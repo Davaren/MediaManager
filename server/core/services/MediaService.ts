@@ -1,0 +1,241 @@
+import * as fs from 'fs';
+import * as path from 'path';
+import type {
+  EditorSavePayload,
+  ExportOptions,
+  TrashResult,
+} from '../../../src/shared/types';
+import {
+  exportImage,
+  hasEdits,
+  loadBaseImage,
+  loadProject,
+  renderPath,
+  revertProject,
+  saveProject,
+} from '../edits';
+import { applyInPlaceRepair, isRepairablePath } from '../imageRepair';
+import { guessMediaContentType } from '../mediaServe';
+import { deleteHeicCache, getHeicDisplayPath, isHeicPath } from '../heic';
+import { getFaceCrop } from '../ai/faceCrop';
+import { getFacesStore } from '../ai/facesStore';
+import { purgePhotoArtifacts } from '../purgeArtifacts';
+import { resolvePhotoDiskPath } from '../backups/resolve';
+import { getTempDir } from '../paths';
+import { photoId } from '../scanner';
+import { deleteThumbnail, getThumbnail } from '../thumbnails';
+import type { MediaManagerDeps } from './deps';
+import type { MediaFileResult } from './types';
+import type { OrganizeService } from './OrganizeService';
+import type { ScanService } from './ScanService';
+
+export class MediaService {
+  constructor(
+    private deps: MediaManagerDeps,
+    private scan: ScanService,
+    private organize: OrganizeService,
+  ) {}
+
+  hasEdits(photoId: string): boolean {
+    return hasEdits(photoId);
+  }
+
+  getEditProject(photoId: string) {
+    try {
+      return loadProject(photoId);
+    } catch (err) {
+      console.warn(`[PhotoManager] Ignoring corrupt edit project for ${photoId}:`, err);
+      return null;
+    }
+  }
+
+  saveEditProject(payload: EditorSavePayload): boolean {
+    saveProject(payload);
+    deleteThumbnail(payload.project.photoId);
+    deleteHeicCache(payload.project.photoId);
+    this.deps.emit('photos:changed', null);
+    return true;
+  }
+
+  revertEdits(photoId: string): boolean {
+    revertProject(photoId);
+    deleteThumbnail(photoId);
+    deleteHeicCache(photoId);
+    this.deps.emit('photos:changed', null);
+    return true;
+  }
+
+  getEditBaseUrl(photoId: string): string {
+    const photo = this.deps.index.get(photoId);
+    if (!photo) throw new Error('Photo not found');
+    return `edit-base://photo/${photoId}`;
+  }
+
+  async exportEditedImage(options: ExportOptions) {
+    const { index, settings, hashStore, emit } = this.deps;
+    const photo = index.get(options.photoId);
+    if (!photo) throw new Error('Photo not found');
+    const result = await exportImage(photo.path, options);
+
+    if (options.mode === 'overwrite') {
+      const stat = fs.statSync(result.path);
+      index.upsert({
+        ...photo,
+        size: stat.size,
+        mtimeMs: stat.mtimeMs,
+      });
+      hashStore.clearHashesForPhoto(options.photoId);
+      revertProject(options.photoId);
+      deleteThumbnail(options.photoId);
+      deleteHeicCache(options.photoId);
+    } else {
+      const newId = photoId(result.path);
+      const location = settings.get().locations.find((l) => l.id === photo.locationId);
+      if (location) {
+        const stat = fs.statSync(result.path);
+        index.upsert({
+          id: newId,
+          path: result.path,
+          locationId: photo.locationId,
+          name: path.basename(result.path),
+          ext: path.extname(result.path).toLowerCase(),
+          kind: 'photo',
+          size: stat.size,
+          mtimeMs: stat.mtimeMs,
+        });
+      }
+    }
+
+    index.flush();
+    emit('photos:changed', null);
+    return result;
+  }
+
+  async resolveThumbnail(id: string): Promise<MediaFileResult | null> {
+    const { index, settings } = this.deps;
+    const photo = index.get(id);
+    if (!photo) return null;
+    const location = settings.get().locations.find((l) => l.id === photo.locationId);
+    try {
+      const diskPath = await resolvePhotoDiskPath(photo, location);
+      const override = renderPath(id);
+      const generate = () =>
+        getThumbnail(photo.id, diskPath, photo.kind, override ?? undefined, photo.ext);
+      let thumb: Awaited<ReturnType<typeof getThumbnail>>;
+      try {
+        thumb = await generate();
+      } catch {
+        if (isRepairablePath(diskPath, photo.kind)) {
+          const repair = await applyInPlaceRepair(diskPath);
+          if (repair.status === 'repaired') {
+            console.info(`[PhotoManager] Repaired corrupt image: ${photo.name}`);
+            this.organize.postRepairUpdate(photo, diskPath);
+            thumb = await generate();
+          } else {
+            return null;
+          }
+        } else {
+          return null;
+        }
+      }
+      if (thumb.durationMs !== undefined && photo.durationMs === undefined) {
+        index.upsert({ ...photo, durationMs: thumb.durationMs });
+      }
+      return { path: thumb.path, contentType: 'image/webp' };
+    } catch {
+      return null;
+    }
+  }
+
+  async resolveMedia(id: string): Promise<MediaFileResult | null> {
+    const { index, settings } = this.deps;
+    const photo = index.get(id);
+    if (!photo) return null;
+    const location = settings.get().locations.find((l) => l.id === photo.locationId);
+    const override = renderPath(id);
+    try {
+      const diskPath = override ?? (await resolvePhotoDiskPath(photo, location));
+      if (isHeicPath(diskPath)) {
+        const display = await getHeicDisplayPath(photo.id, diskPath, override ?? undefined);
+        if (!fs.existsSync(display)) return null;
+        return { path: display, contentType: 'image/jpeg' };
+      }
+      if (!fs.existsSync(diskPath)) return null;
+      return { path: diskPath, contentType: guessMediaContentType(diskPath) };
+    } catch {
+      return null;
+    }
+  }
+
+  async resolveEditBase(id: string): Promise<MediaFileResult | null> {
+    const { index, settings } = this.deps;
+    const photo = index.get(id);
+    if (!photo) return null;
+    const location = settings.get().locations.find((l) => l.id === photo.locationId);
+    try {
+      const diskPath = await resolvePhotoDiskPath(photo, location);
+      const buf = await loadBaseImage(diskPath);
+      const tmp = path.join(getTempDir(), `pm-edit-base-${id}.png`);
+      fs.writeFileSync(tmp, buf);
+      return { path: tmp, contentType: 'image/png' };
+    } catch {
+      return null;
+    }
+  }
+
+  async readEditBaseImage(photoId: string): Promise<string | null> {
+    const result = await this.resolveEditBase(photoId);
+    if (!result) return null;
+    return fs.readFileSync(result.path).toString('base64');
+  }
+
+  async readMediaImage(
+    photoId: string,
+  ): Promise<{ base64: string; contentType: string } | null> {
+    const result = await this.resolveMedia(photoId);
+    if (!result) return null;
+    return {
+      base64: fs.readFileSync(result.path).toString('base64'),
+      contentType: result.contentType ?? guessMediaContentType(result.path),
+    };
+  }
+
+  async resolveFaceCrop(faceId: string): Promise<MediaFileResult | null> {
+    const face = getFacesStore().get(faceId);
+    if (!face) return null;
+    const photo = this.deps.index.get(face.photoId);
+    if (!photo || photo.kind !== 'photo') return null;
+    const location = this.deps.settings.get().locations.find((l) => l.id === photo.locationId);
+    try {
+      const diskPath = await resolvePhotoDiskPath(photo, location);
+      const cropPath = await getFaceCrop(faceId, diskPath, face.box, photo.id);
+      return { path: cropPath, contentType: 'image/jpeg' };
+    } catch {
+      return null;
+    }
+  }
+
+  async trashPhotos(ids: string[]): Promise<TrashResult> {
+    const { index, metadataStore, trashItem, emit } = this.deps;
+    const result: TrashResult = { trashed: [], failed: [] };
+    for (const id of ids) {
+      const photo = index.get(id);
+      if (!photo) continue;
+      if (this.scan.isReadOnlyLocationId(photo.locationId)) {
+        result.failed.push({ id, error: 'Cannot delete media from a read-only phone backup.' });
+        continue;
+      }
+      try {
+        await trashItem(photo.path);
+        index.remove(id);
+        purgePhotoArtifacts(id, metadataStore);
+        result.trashed.push(id);
+      } catch (err) {
+        result.failed.push({ id, error: String((err as Error)?.message ?? err) });
+      }
+    }
+    index.flush();
+    emit('photos:changed', null);
+    return result;
+  }
+}

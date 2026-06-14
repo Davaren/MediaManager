@@ -1,0 +1,16 @@
+export type EventChannel =
+  | 'scan:progress'
+  | 'dupes:progress'
+  | 'organize:progress'
+  | 'ai:progress'
+  | 'repair:progress'
+  | 'photos:changed'
+  | 'ai:reviewQueueReady'
+  | 'ai:clusterProgress';
+
+export type TrashItemFn = (filePath: string) => Promise<void>;
+
+export interface MediaFileResult {
+  path: string;
+  contentType?: string;
+}

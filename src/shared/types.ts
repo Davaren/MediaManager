@@ -1,0 +1,950 @@
+export type ThemePreference = 'system' | 'light' | 'dark';
+
+export type LocationKind = 'folder' | 'ios-backup' | 'android-backup';
+
+export type BackupMediaSource = 'camera' | 'messages' | 'music';
+
+export interface ManagedLocation {
+  id: string;
+  path: string;
+  addedAt: number;
+  kind?: LocationKind;
+  label?: string;
+  backupMeta?: {
+    encrypted?: boolean;
+    deviceName?: string;
+    productVersion?: string;
+    lastBackupDate?: string;
+    locked?: boolean;
+  };
+}
+
+export type MediaKind = 'photo' | 'video' | 'audio';
+
+/** Lightweight catalog entry for renderer — no path or hashes. */
+export interface PhotoSummary {
+  id: string;
+  name: string;
+  ext: string;
+  kind: MediaKind;
+  size: number;
+  mtimeMs: number;
+  locationId: string;
+  width?: number;
+  height?: number;
+  durationMs?: number;
+  /** True when a non-destructive edit project exists for this photo. */
+  hasEdits?: boolean;
+  /** User-editable metadata stored in the app sidecar. */
+  metadata?: PhotoMetadata;
+  /** Compact AI analysis summary for grid badges. */
+  analysis?: PhotoAnalysisSummary;
+  /** Origin within a phone backup (camera roll vs messages). */
+  backupSource?: BackupMediaSource;
+  /** True when indexed from a read-only phone backup location. */
+  fromBackup?: boolean;
+}
+
+/** User-editable metadata (stored in app data, not embedded in files). */
+export interface PhotoMetadata {
+  caption?: string;
+  tags?: string[];
+  /** 1–5 stars; omit when unrated. */
+  rating?: number;
+  notes?: string;
+  /** User override for capture / event date. */
+  dateTakenMs?: number;
+  updatedAt?: number;
+}
+
+export type PhotoMetadataUpdate = Partial<{
+  caption: string;
+  tags: string[];
+  rating: number | null;
+  notes: string;
+  dateTakenMs: number | null;
+}>;
+
+export interface BackupRef {
+  fileID: string;
+  relativePath: string;
+  domain: string;
+  source?: BackupMediaSource;
+  messageContext?: {
+    dateMs?: number;
+    handle?: string;
+    isFromMe?: boolean;
+    messageId?: number;
+    chatId?: number;
+    attachmentId?: number;
+  };
+  /** Binary plist from Manifest.db Files.file column (encryption metadata). */
+  fileBlob?: Buffer | null;
+  /** Manifest.mbdb encryption metadata (legacy backups). */
+  protectionClass?: number;
+  wrappedKeyB64?: string;
+}
+
+/** Full record kept in the main-process index. */
+export interface PhotoRecord {
+  id: string;
+  path: string;
+  locationId: string;
+  name: string;
+  ext: string;
+  kind: MediaKind;
+  size: number;
+  mtimeMs: number;
+  width?: number;
+  height?: number;
+  durationMs?: number;
+  backupRef?: BackupRef;
+}
+
+export type SortMode = 'date-desc' | 'date-asc' | 'name';
+export type GroupBy = 'none' | 'year' | 'month' | 'day' | 'type';
+export type KindFilter = 'all' | 'photo' | 'video' | 'audio';
+
+export type BackupSourceFilter = 'all' | 'camera' | 'messages' | 'music';
+
+export interface PhotosQueryOptions {
+  locationIds?: string[];
+  kind?: KindFilter;
+  sort?: SortMode;
+  groupBy?: GroupBy;
+  photoIds?: string[];
+  /** Filter backup-sourced photos by origin (camera roll vs messages). */
+  backupSource?: BackupSourceFilter;
+  /** Filter to photos containing any of these tags (metadata or AI-suggested). */
+  tags?: string[];
+  /** Filter to photos containing faces assigned to these people. */
+  personIds?: string[];
+  /** When true, only photos with at least one detected face. */
+  hasFaces?: boolean;
+  /** Max photos returned (flat window after filter/sort). */
+  limit?: number;
+  /** Skip this many photos after filter/sort (for pagination). */
+  offset?: number;
+}
+
+export interface PhotoSection {
+  title: string;
+  photos: PhotoSummary[];
+}
+
+export interface PhotosSyncResult {
+  revision: number;
+  added: PhotoSummary[];
+  updated: PhotoSummary[];
+  removed: string[];
+}
+
+export interface AiSyncResult {
+  revision: number;
+  updated: PhotoSummary[];
+}
+
+export interface PhotosQueryResult {
+  sections: PhotoSection[];
+  total: number;
+  hasMore?: boolean;
+}
+
+// ---------- Image editor ----------
+
+export type BlendMode =
+  | 'normal'
+  | 'multiply'
+  | 'screen'
+  | 'overlay'
+  | 'darken'
+  | 'lighten'
+  | 'color-dodge'
+  | 'color-burn'
+  | 'hard-light'
+  | 'soft-light'
+  | 'difference'
+  | 'exclusion'
+  | 'lighter'
+  | 'reflect'
+  | 'glow'
+  | 'xor';
+
+export interface LayerMeta {
+  id: string;
+  name: string;
+  opacity: number;
+  blendMode: BlendMode;
+  visible: boolean;
+}
+
+export interface EditorProject {
+  photoId: string;
+  width: number;
+  height: number;
+  layers: LayerMeta[];
+  activeLayerId: string;
+  updatedAt: number;
+}
+
+export interface EditorLayerPayload {
+  id: string;
+  /** PNG bytes as base64 */
+  pngBase64: string;
+}
+
+export interface EditorSavePayload {
+  project: EditorProject;
+  layers: EditorLayerPayload[];
+  /** Flattened render PNG as base64 */
+  renderBase64: string;
+}
+
+export interface EditorLoadResult {
+  project: EditorProject;
+  layers: EditorLayerPayload[];
+}
+
+export type ExportFormat = 'jpg' | 'png' | 'webp';
+export type ExportMode = 'copy' | 'overwrite';
+
+export interface ExportOptions {
+  photoId: string;
+  /** Flattened image PNG as base64 */
+  imageBase64: string;
+  width: number;
+  height: number;
+  format: ExportFormat;
+  quality: number;
+  mode: ExportMode;
+}
+
+export interface ExportResult {
+  path: string;
+  photoId: string;
+  mode: ExportMode;
+}
+
+export interface DownloadPhotosResult {
+  saved: string[];
+  failed: { id: string; error: string }[];
+}
+
+export type FaceTier = 'essential' | 'enhanced' | 'cloud';
+export type CloudFaceProvider = 'aws-rekognition' | 'azure-face';
+export type CaptionProvider = 'none' | 'remote';
+export type RemoteLlmPreset = 'ollama' | 'openai' | 'openrouter' | 'grok' | 'custom';
+export type LikenessPreset = 'strict' | 'balanced' | 'lenient' | 'custom';
+
+export interface RemoteLlmPresetConfig {
+  id: RemoteLlmPreset;
+  label: string;
+  baseUrl: string;
+  defaultModel: string;
+  extraHeaders?: Record<string, string>;
+}
+
+export interface AiSettings {
+  autoAnalyzeOnScan: boolean;
+  /** @deprecated Use captionProvider */
+  useOllamaWhenAvailable?: boolean;
+  faceTier: FaceTier;
+  cloudFaceProvider: CloudFaceProvider;
+  captionProvider: CaptionProvider;
+  remoteLlmPreset?: RemoteLlmPreset;
+  remoteLlmBaseUrl: string;
+  remoteLlmModel: string;
+  remoteLlmApiKey?: string;
+  remoteLlmExtraHeaders?: Record<string, string>;
+  /** @deprecated Use remoteLlmPreset */
+  openAiCompatiblePreset?: RemoteLlmPreset;
+  /** @deprecated Use remoteLlmBaseUrl */
+  ollamaBaseUrl?: string;
+  /** @deprecated Use remoteLlmModel */
+  ollamaModel?: string;
+  /** @deprecated Use remoteLlmBaseUrl */
+  openAiBaseUrl?: string;
+  /** @deprecated Use remoteLlmModel */
+  openAiModel?: string;
+  /** @deprecated Use remoteLlmApiKey */
+  openAiApiKey?: string;
+  awsRegion?: string;
+  awsAccessKeyId?: string;
+  awsSecretAccessKey?: string;
+  awsRekognitionCollectionId?: string;
+  azureFaceEndpoint?: string;
+  azureFaceApiKey?: string;
+  azurePersonGroupId?: string;
+  faceTierUserOverride?: boolean;
+  captionProviderUserOverride?: boolean;
+  minSceneTagConfidence: number;
+  /** Likeness preset for face matching and clustering (custom uses explicit thresholds below). */
+  likenessPreset?: LikenessPreset;
+  /** Min cosine similarity to suggest a known person during face review. */
+  faceMatchMinScore?: number;
+  /** Min gap between best and second-best person match. */
+  faceMatchMinMargin?: number;
+  /** When true, analysis auto-assigns known people (off by default). */
+  faceAutoAssignEnabled?: boolean;
+  /** Min cosine similarity for auto-assign when enabled. */
+  faceAutoAssignMinScore?: number;
+  /** Min cosine similarity to group unknown faces into clusters. */
+  faceClusterThreshold?: number;
+  /** When true, auto-create placeholder persons after analysis (off by default). */
+  facePlaceholderAutoCreate?: boolean;
+}
+
+export const FACE_API_EMBEDDING_VERSION = 1;
+export const AURAFACE_EMBEDDING_VERSION = 2;
+export const CLOUD_FACE_EMBEDDING_VERSION = 3;
+/** @deprecated Use AURAFACE_EMBEDDING_VERSION */
+export const CURRENT_EMBEDDING_VERSION = AURAFACE_EMBEDDING_VERSION;
+
+export const DEFAULT_FACE_MATCH_MIN_SCORE = 0.45;
+export const DEFAULT_FACE_MATCH_MIN_MARGIN = 0.1;
+export const DEFAULT_FACE_AUTO_ASSIGN_MIN_SCORE = 0.55;
+export const DEFAULT_CLUSTER_THRESHOLD = 0.55;
+
+/** Below this intra-cluster similarity, face review warns the cluster may be mixed. */
+export const LOW_CLUSTER_COHESION_THRESHOLD = 0.52;
+
+export const REMOTE_LLM_PRESETS: RemoteLlmPresetConfig[] = [
+  {
+    id: 'ollama',
+    label: 'Ollama (local)',
+    baseUrl: 'http://127.0.0.1:11434/v1',
+    defaultModel: 'llama3.2-vision',
+  },
+  {
+    id: 'openai',
+    label: 'OpenAI',
+    baseUrl: 'https://api.openai.com/v1',
+    defaultModel: 'gpt-4o-mini',
+  },
+  {
+    id: 'openrouter',
+    label: 'OpenRouter',
+    baseUrl: 'https://openrouter.ai/api/v1',
+    defaultModel: 'openai/gpt-4o-mini',
+    extraHeaders: {
+      'HTTP-Referer': 'https://mediamanager.app',
+      'X-Title': 'Media Manager',
+    },
+  },
+  {
+    id: 'grok',
+    label: 'Grok (xAI)',
+    baseUrl: 'https://api.x.ai/v1',
+    defaultModel: 'grok-2-vision-1212',
+  },
+  {
+    id: 'custom',
+    label: 'Custom',
+    baseUrl: '',
+    defaultModel: '',
+  },
+];
+
+/** @deprecated Use REMOTE_LLM_PRESETS */
+export const OPENAI_COMPATIBLE_PRESET_URLS: Record<RemoteLlmPreset, string> = {
+  ollama: 'http://127.0.0.1:11434/v1',
+  openai: 'https://api.openai.com/v1',
+  openrouter: 'https://openrouter.ai/api/v1',
+  grok: 'https://api.x.ai/v1',
+  custom: '',
+};
+
+export const DEFAULT_AI_SETTINGS: AiSettings = {
+  autoAnalyzeOnScan: false,
+  faceTier: 'essential',
+  cloudFaceProvider: 'aws-rekognition',
+  captionProvider: 'none',
+  remoteLlmPreset: 'openai',
+  remoteLlmBaseUrl: 'https://api.openai.com/v1',
+  remoteLlmModel: 'gpt-4o-mini',
+  awsRegion: 'us-east-1',
+  azureFaceEndpoint: '',
+  minSceneTagConfidence: 0.25,
+  likenessPreset: 'strict',
+  faceMatchMinScore: 0.55,
+  faceMatchMinMargin: 0.15,
+  faceAutoAssignEnabled: false,
+  faceAutoAssignMinScore: DEFAULT_FACE_AUTO_ASSIGN_MIN_SCORE,
+  faceClusterThreshold: 0.62,
+  facePlaceholderAutoCreate: false,
+};
+
+export interface Settings {
+  theme: ThemePreference;
+  locations: ManagedLocation[];
+  ai?: AiSettings;
+}
+
+export interface ScanProgress {
+  locationId: string;
+  phase: 'walking' | 'indexing' | 'done';
+  found: number;
+  processed: number;
+}
+
+export type DupePhase = 'hashing' | 'grouping' | 'done';
+
+export interface DupeProgress {
+  phase: DupePhase;
+  done: number;
+  total: number;
+  /** Photos that still need hash computation this run (0 when everything is cached). */
+  workTotal?: number;
+  /** Hash computations completed this run. */
+  workDone?: number;
+}
+
+export interface DupeGroup {
+  id: string;
+  type: 'exact' | 'similar';
+  photoIds: string[];
+}
+
+export interface DupeScanOptions {
+  locationIds: string[];
+  includeSimilar: boolean;
+  /** Max Hamming distance (0-16) for dHash similarity. */
+  threshold: number;
+}
+
+export type ImageRepairPhase = 'checking' | 'repairing' | 'done';
+
+export interface ImageRepairProgress {
+  phase: ImageRepairPhase;
+  done: number;
+  total: number;
+  label?: string;
+}
+
+export type ImageRepairItemStatus = 'ok' | 'corrupt' | 'repaired' | 'failed' | 'skipped';
+
+export interface ImageRepairItem {
+  id: string;
+  name: string;
+  status: ImageRepairItemStatus;
+  reason?: string;
+  backupPath?: string;
+}
+
+export interface ImageRepairResult {
+  scanned: number;
+  corrupt: number;
+  repaired: number;
+  failed: number;
+  items: ImageRepairItem[];
+}
+
+export interface ImageRepairOptions {
+  locationIds?: string[];
+  photoIds?: string[];
+  /** When true, skip corruption checks and attempt re-encode (user-initiated repair). */
+  force?: boolean;
+}
+
+/** Default max Hamming distance for perceptual similarity (dHash). */
+export const DEFAULT_SIMILAR_THRESHOLD = 3;
+
+export interface SimilarMatch {
+  id: string;
+  /** Hamming distance from the anchor (0 = identical hash, lower = more similar). */
+  distance: number;
+}
+
+export interface FindSimilarOptions {
+  /** Max Hamming distance (0-16). Defaults to {@link DEFAULT_SIMILAR_THRESHOLD}. */
+  threshold?: number;
+  /** Limit search to these managed locations. Defaults to all indexed photos. */
+  locationIds?: string[];
+  /** Omit photos with the same SHA-256 as the anchor. Defaults to true. */
+  excludeExact?: boolean;
+}
+
+export interface FindSimilarResult {
+  anchorId: string;
+  matches: SimilarMatch[];
+}
+
+export interface TrashResult {
+  trashed: string[];
+  failed: { id: string; error: string }[];
+}
+
+export type OrganizePattern = 'year' | 'year-month' | 'year-month-day' | 'type';
+
+export interface OrganizeOptions {
+  locationIds: string[];
+  pattern: OrganizePattern;
+  cleanupEmptyDirs: boolean;
+}
+
+export interface OrganizePlanEntry {
+  photoId: string;
+  from: string;
+  to: string;
+  /** True when the destination name needed a " (2)"-style suffix. */
+  renamed: boolean;
+  /** Copy from source instead of moving (required for read-only phone backup media). */
+  copyOnly?: boolean;
+}
+
+export interface OrganizePlan {
+  pattern: OrganizePattern;
+  moves: OrganizePlanEntry[];
+  alreadyOrganized: number;
+  cleanupEmptyDirs: boolean;
+  /** When true, every entry is copied instead of moved. */
+  copyOnly?: boolean;
+}
+
+export interface OrganizeProgress {
+  done: number;
+  total: number;
+}
+
+export interface OrganizeResult {
+  moved: number;
+  failed: { photoId: string; from: string; error: string }[];
+}
+
+// ---------- AI / faces ----------
+
+export interface Person {
+  id: string;
+  name: string;
+  createdAt: number;
+  representativeFaceId?: string;
+  /** Auto-created during analysis; cleared after user confirms or renames. */
+  isPlaceholder?: boolean;
+  /** AWS UserId or Azure personId when using cloud face tier */
+  externalPersonId?: string;
+  externalProvider?: CloudFaceProvider;
+}
+
+export interface FaceBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface FaceRecord {
+  id: string;
+  photoId: string;
+  personId?: string;
+  box: FaceBox;
+  embedding: number[];
+  confidence: number;
+  /** 1 = face-api, 2 = AuraFace, 3 = cloud vendor face */
+  embeddingVersion?: number;
+  externalFaceId?: string;
+  externalProvider?: CloudFaceProvider;
+}
+
+export type PhotoAnalysisStatus = 'pending' | 'done' | 'failed' | 'skipped';
+
+export interface SceneTagScore {
+  tag: string;
+  score: number;
+}
+
+export interface PhotoAnalysis {
+  photoId: string;
+  sceneTags: SceneTagScore[];
+  suggestedTags: string[];
+  faceIds: string[];
+  analyzedAt: number;
+  sourceMtimeMs?: number;
+  ollamaCaption?: string;
+  status: PhotoAnalysisStatus;
+  error?: string;
+}
+
+export interface PhotoAnalysisSummary {
+  sceneTags: string[];
+  faceCount: number;
+  personNames: string[];
+  status: PhotoAnalysisStatus;
+}
+
+export interface PhotoAnalysisDetail {
+  analysis: PhotoAnalysis | null;
+  faces: FaceRecord[];
+  people: Person[];
+}
+
+export interface AnalyzeOptions {
+  locationIds?: string[];
+  photoIds?: string[];
+  /** @deprecated Use useCaptions */
+  useOllama?: boolean;
+  useCaptions?: boolean;
+  force?: boolean;
+}
+
+export interface AiProgress {
+  phase: 'loading-models' | 'analyzing' | 'photo-done' | 'done';
+  done: number;
+  total: number;
+  label?: string;
+  photoId?: string;
+}
+
+export interface AnalyzeResult {
+  analyzed: number;
+  skipped: number;
+  failed: number;
+}
+
+export interface PersonWithStats extends Person {
+  photoCount: number;
+  faceCount: number;
+  /** Best face to show as avatar (representative or first assigned face). */
+  thumbnailFaceId?: string;
+  /** Extra indexed faces for quick visual validation. */
+  sampleFaceIds?: string[];
+}
+
+export type FaceReviewKind = 'unassigned' | 'suggested_match';
+
+export interface PersonMatchCandidate {
+  personId: string;
+  personName: string;
+  score: number;
+  margin?: number;
+  certain: boolean;
+}
+
+export interface FaceReviewItem {
+  id: string;
+  kind: FaceReviewKind;
+  faceIds: string[];
+  photoIds: string[];
+  representativeFaceId: string;
+  sampleFaceIds: string[];
+  topMatches: PersonMatchCandidate[];
+  clusterCohesion?: number;
+}
+
+export interface TagReviewGroup {
+  tag: string;
+  photoIds: string[];
+  photoCount: number;
+  avgConfidence?: number;
+}
+
+export type ClusterProgressPhase = 'clustering' | 'matching' | 'done';
+
+export interface ClusterProgress {
+  phase: ClusterProgressPhase;
+  done: number;
+  total: number;
+  clustersReady: number;
+}
+
+export interface ClusterProgressEvent {
+  progress: ClusterProgress;
+  items: FaceReviewItem[];
+  tags: TagReviewGroup[];
+  partial: boolean;
+}
+
+export interface UnifiedReviewQueue {
+  faces: FaceReviewItem[];
+  tags: TagReviewGroup[];
+  stats: {
+    unassignedFaces: number;
+    suggestedMatches: number;
+    pendingTags: number;
+    placeholderCount: number;
+  };
+  /** True while face clustering is still in progress. */
+  partial?: boolean;
+}
+
+export interface ReviewPreviewOptions {
+  clusterThreshold?: number;
+  matchMinScore?: number;
+  matchMinMargin?: number;
+}
+
+/** Cheap counts for nav badge; full queue may still be building asynchronously. */
+export interface ReviewQueueStats {
+  unassignedFaces: number;
+  pendingTags: number;
+  placeholderCount: number;
+  /** Face review items + tag groups when exact; approximate otherwise. */
+  badgeCount: number;
+  queueReady: boolean;
+  faceReviewCount?: number;
+  tagReviewCount?: number;
+  clustersReady?: number;
+  facesProcessed?: number;
+  facesTotal?: number;
+}
+
+export interface ReviewQueueReadyEvent {
+  badgeCount: number;
+  faceReviewCount: number;
+  tagReviewCount: number;
+  unassignedFaces: number;
+  pendingTags: number;
+  placeholderCount: number;
+}
+
+export interface AcceptTagsBatchPayload {
+  tag: string;
+  photoIds?: string[];
+}
+
+export interface DismissTagsBatchPayload {
+  tag: string;
+  photoIds?: string[];
+}
+
+export interface PersonDetail {
+  person: PersonWithStats;
+  photoIds: string[];
+  faces: Array<{ faceId: string; photoId: string }>;
+}
+
+export interface ClearPlaceholdersResult {
+  deleted: number;
+  facesUnassigned: number;
+}
+
+export interface FaceAssignPatch {
+  personId?: string | null;
+  createPersonName?: string;
+}
+
+export interface FaceAssignBatchPayload {
+  faceIds: string[];
+  personId?: string | null;
+  createPersonName?: string;
+}
+
+export interface PersonUpdatePatch {
+  name?: string;
+  representativeFaceId?: string;
+  /** Clear isPlaceholder without renaming. */
+  confirmPlaceholder?: boolean;
+  externalPersonId?: string;
+  externalProvider?: CloudFaceProvider;
+}
+
+export interface PersonFacesSummary {
+  representativeFaceId?: string;
+  faceIds: string[];
+}
+
+/** @deprecated Use UnifiedReviewQueue */
+export interface FaceReviewQueue {
+  placeholders: never[];
+  unknownClusters: never[];
+}
+
+export interface AcceptTagsPayload {
+  photoId: string;
+  tags: string[];
+}
+
+export interface HardwareProfile {
+  totalRamGb: number;
+  cpuCount: number;
+  platform: string;
+}
+
+export interface CaptionProviderStatus {
+  provider: CaptionProvider;
+  available: boolean;
+  model?: string;
+  error?: string;
+}
+
+export interface ModelInstallStatus {
+  faceTier: FaceTier;
+  essentialReady: boolean;
+  enhancedReady: boolean;
+  clipReady: boolean;
+  enhancedDownloadProgress?: { label: string; done: number; total: number };
+}
+
+export interface CloudFaceStatus {
+  provider: CloudFaceProvider;
+  available: boolean;
+  collectionReady?: boolean;
+  error?: string;
+}
+
+export interface AiProfileRecommendation {
+  profile: HardwareProfile;
+  recommendedFaceTier: FaceTier;
+  recommendedCaptionProvider: CaptionProvider;
+  ollamaDetected: boolean;
+}
+
+export interface LocationStatus {
+  id: string;
+  kind: LocationKind;
+  label?: string;
+  locked: boolean;
+  encrypted: boolean;
+  passwordSaved?: boolean;
+}
+
+// ---------- Phone browser ----------
+
+export type PhoneCategory =
+  | 'messages'
+  | 'contacts'
+  | 'calendar'
+  | 'notes'
+  | 'mail'
+  | 'music'
+  | 'camera-roll';
+
+export interface PhoneBrowserCapabilities {
+  categories: PhoneCategory[];
+}
+
+export interface PhoneChatSummary {
+  id: number;
+  title: string;
+  lastMessageAt?: number;
+  preview?: string;
+}
+
+export interface PhoneMessageAttachment {
+  attachmentId?: number;
+  photoId?: string;
+  fileName?: string;
+  mimeType?: string;
+  /** Full on-device path from sms.db (used to locate backup blob). */
+  storagePath?: string;
+}
+
+export interface PhoneMessage {
+  id: number;
+  chatId: number;
+  text?: string;
+  dateMs: number;
+  isFromMe: boolean;
+  handle?: string;
+  /** Contact display name when handle matches address book. */
+  partyName?: string;
+  attachments?: PhoneMessageAttachment[];
+}
+
+export interface PhoneContact {
+  id: string;
+  displayName: string;
+  phones?: string[];
+  emails?: string[];
+  organization?: string;
+}
+
+export interface PhoneCalendarEvent {
+  id: string;
+  title: string;
+  startMs: number;
+  endMs?: number;
+  location?: string;
+  notes?: string;
+  allDay?: boolean;
+}
+
+export interface PhoneNote {
+  id: string;
+  title: string;
+  body?: string;
+  modifiedMs?: number;
+}
+
+export interface PhoneEmail {
+  id: string;
+  subject: string;
+  from?: string;
+  to?: string;
+  dateMs?: number;
+  preview?: string;
+}
+
+export interface PhoneMessageLink {
+  locationId: string;
+  chatId: number;
+  messageId: number;
+  handle?: string;
+  dateMs?: number;
+  isFromMe?: boolean;
+  needsRescan?: boolean;
+}
+
+export interface PhoneMessagesQuery {
+  chatId: number;
+  beforeId?: number;
+  limit?: number;
+  highlightMessageId?: number;
+}
+
+export interface PhoneMessagesResult {
+  messages: PhoneMessage[];
+  hasMore: boolean;
+}
+
+export interface PhoneCalendarQuery {
+  startMs?: number;
+  endMs?: number;
+}
+
+export interface PhoneBackupExportResult {
+  rootDir: string;
+  exported: { category: string; count: number }[];
+  media: { saved: number; failed: number };
+  errors: { category: string; detail: string }[];
+}
+
+// ---------- Background tasks ----------
+
+export type BackgroundTaskKind =
+  | 'source-scan'
+  | 'dupe-scan'
+  | 'organize-apply'
+  | 'dupe-trash'
+  | 'ai-analysis'
+  | 'image-repair';
+
+export type BackgroundTaskStatus = 'running' | 'completed' | 'failed' | 'cancelled';
+
+export interface BackgroundTaskProgress {
+  done: number;
+  total: number;
+  /** Human-readable phase label, e.g. "Hashing photos" */
+  label?: string;
+  workDone?: number;
+  workTotal?: number;
+}
+
+export interface SourceScanResult {
+  found: number;
+  processed: number;
+}
+
+export interface BackgroundTask<T = unknown> {
+  id: string;
+  kind: BackgroundTaskKind;
+  title: string;
+  status: BackgroundTaskStatus;
+  progress: BackgroundTaskProgress | null;
+  result: T | null;
+  error: string | null;
+  createdAt: number;
+  /** Set when the user dismisses a finished task from the panel. */
+  dismissed: boolean;
+  /** Managed location id for source scans. */
+  locationId?: string;
+}

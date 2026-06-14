@@ -1,0 +1,81 @@
+/* ---------- Segmented control (theme, people view, phone tabs) ---------- */
+
+.segmented-control,
+.theme-toggle,
+.people-view-toggle,
+.phone-thread-tabs {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.theme-toggle {
+  display: flex;
+  border: none;
+}
+
+.segmented-control button,
+.theme-toggle button,
+.people-view-toggle button,
+.phone-thread-tabs button {
+  padding: 6px 14px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.theme-toggle button {
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+.segmented-control button.active,
+.theme-toggle button.active,
+.people-view-toggle button.active,
+.phone-thread-tabs button.active {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow);
+}
+
+.people-view-toggle {
+  margin-bottom: 16px;
+}
+
+.phone-thread-tabs {
+  margin: 0 16px 12px;
+  flex-shrink: 0;
+}
+
+/* ---------- Dialog overlay ---------- */
+
+.dialog-backdrop,
+.editor-dialog-backdrop,
+.people-merge-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--overlay);
+  padding: 24px;
+}
+
+.dialog-panel,
+.editor-dialog,
+.people-merge-dialog {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--shadow-lg);
+  max-width: min(480px, 100%);
+  width: 100%;
+  padding: 20px;
+}

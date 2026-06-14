@@ -1,0 +1,460 @@
+/* ---------- Photo grid ---------- */
+
+.grid-viewport-wrap {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  display: flex;
+}
+
+.grid-viewport {
+  flex: 1;
+  overflow-y: auto;
+  position: relative;
+}
+
+.grid-viewport-wrap.has-scrubber .grid-viewport {
+  scrollbar-width: none;
+}
+
+.grid-viewport-wrap.has-scrubber .grid-viewport::-webkit-scrollbar {
+  display: none;
+}
+
+.grid-load-more {
+  padding: 16px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.scroll-scrubber {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 14px;
+  z-index: 4;
+  transition: width 0.15s ease;
+}
+
+.scroll-scrubber.expanded {
+  width: 22px;
+}
+
+.scroll-scrubber-track {
+  position: absolute;
+  inset: 4px 2px;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.scroll-scrubber-thumb {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  border-radius: 6px;
+  background: var(--border);
+  transition: background 0.12s ease;
+  pointer-events: none;
+}
+
+.scroll-scrubber.expanded .scroll-scrubber-thumb,
+.scroll-scrubber.dragging .scroll-scrubber-thumb {
+  background: var(--text-muted);
+}
+
+.scroll-scrubber.dragging .scroll-scrubber-thumb {
+  background: var(--accent);
+}
+
+.scroll-scrubber-tick {
+  position: absolute;
+  right: 0;
+  width: 4px;
+  height: 2px;
+  margin-top: -1px;
+  border-radius: 1px;
+  background: var(--text-muted);
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.scroll-scrubber.expanded .scroll-scrubber-tick {
+  width: 6px;
+  opacity: 0.65;
+}
+
+.scroll-scrubber-label {
+  position: absolute;
+  right: calc(100% + 10px);
+  transform: translateY(-50%);
+  padding: 6px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+  pointer-events: none;
+  z-index: 5;
+}
+
+.scroll-scrubber.dragging .scroll-scrubber-label {
+  border-color: var(--accent);
+}
+
+.grid-inner {
+  position: relative;
+  margin: 0 auto;
+}
+
+.photo-cell {
+  position: absolute;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--surface-2);
+  cursor: pointer;
+  outline: none;
+}
+
+.photo-cell img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+
+.photo-cell img.loaded {
+  opacity: 1;
+}
+
+.photo-cell::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 10px;
+  border: 2px solid transparent;
+  transition: border-color 0.1s;
+  pointer-events: none;
+}
+
+.photo-cell:hover::after,
+.photo-cell:focus-visible::after,
+.photo-cell.selected::after {
+  border-color: var(--accent);
+}
+
+.photo-cell.selected {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+.photo-cell .photo-label {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 14px 8px 6px;
+  font-size: 11.5px;
+  color: #fff;
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.65));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+
+.photo-cell:hover .photo-label {
+  opacity: 1;
+}
+
+.grid-section-header {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.grid-section-count {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-muted);
+  background: var(--surface-2);
+  padding: 2px 9px;
+  border-radius: 999px;
+}
+
+.video-badge {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.6);
+  padding: 3px 8px;
+  border-radius: 999px;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.photo-cell:hover .video-badge,
+.photo-cell:hover .audio-badge {
+  opacity: 0;
+}
+
+.audio-badge {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #fff;
+  background: rgba(80, 40, 120, 0.75);
+  padding: 3px 8px;
+  border-radius: 999px;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.message-badge {
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  font-size: 12px;
+  line-height: 1;
+  padding: 3px 5px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.55);
+  z-index: 1;
+}
+
+
+/* ---------- Tile view ---------- */
+
+.photo-cell-tile {
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.photo-cell-tile .tile-thumb-wrap {
+  position: relative;
+  overflow: hidden;
+  flex-shrink: 0;
+  background: var(--surface-2);
+}
+
+.photo-cell-tile .tile-thumb-wrap img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.photo-cell-tile .tile-caption {
+  flex: 1;
+  min-height: 0;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.photo-cell-tile .tile-name {
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.photo-cell-tile .tile-meta {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.photo-cell-tile::after {
+  border-radius: 10px;
+}
+
+.photo-cell-tile.selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+
+/* ---------- List view ---------- */
+
+.grid-viewport-list .grid-inner,
+.grid-viewport-details .grid-inner {
+  position: relative;
+  margin: 0;
+}
+
+.photo-list-row,
+.photo-details-row {
+  position: absolute;
+  left: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  outline: none;
+}
+
+.photo-list-row:hover,
+.photo-list-row:focus-visible,
+.photo-details-row:hover,
+.photo-details-row:focus-visible {
+  background: var(--surface-2);
+}
+
+.photo-list-row.selected,
+.photo-details-row.selected {
+  background: var(--accent-soft, rgba(59, 130, 246, 0.12));
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.photo-list-thumb {
+  flex-shrink: 0;
+  border-radius: 3px;
+  overflow: hidden;
+  background: var(--surface-2);
+  display: flex;
+  position: relative;
+}
+
+.photo-list-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.photo-list-thumb img.loaded {
+  opacity: 1;
+}
+
+.photo-list-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.photo-list-meta {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+  padding-right: 8px;
+}
+
+
+/* ---------- Details view ---------- */
+
+.grid-viewport-details {
+  --details-name: minmax(180px, 2.4fr);
+  --details-date: minmax(120px, 1.4fr);
+  --details-type: minmax(70px, 0.8fr);
+  --details-size: minmax(70px, 0.8fr);
+  --details-dim: minmax(90px, 1fr);
+}
+
+.photo-details-header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: var(--details-name) var(--details-date) var(--details-type) var(--details-size) var(--details-dim);
+  gap: 8px;
+  align-items: center;
+  height: 32px;
+  margin: 0 20px;
+  padding: 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.photo-details-row {
+  display: grid;
+  grid-template-columns: var(--details-name) var(--details-date) var(--details-type) var(--details-size) var(--details-dim);
+  gap: 8px;
+  padding: 0 8px;
+}
+
+.details-col {
+  min-width: 0;
+  font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.details-col-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.details-col-date,
+.details-col-type,
+.details-col-size,
+.details-col-dim {
+  color: var(--text-muted);
+}
+
+.photo-details-row.selected .details-col-date,
+.photo-details-row.selected .details-col-type,
+.photo-details-row.selected .details-col-size,
+.photo-details-row.selected .details-col-dim {
+  color: var(--text);
+}
+
+.empty-state {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  color: var(--text-muted);
+  text-align: center;
+  padding: 40px;
+}
+
+.empty-state h2 {
+  margin: 0;
+  font-size: 18px;
+  color: var(--text);
+}
+
+.empty-state .button-primary {
+  margin-top: 6px;
+}

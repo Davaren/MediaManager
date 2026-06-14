@@ -1,0 +1,449 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { api } from '../api';
+import FaceAssignDialog from './FaceAssignDialog';
+import {
+  boxFromPoints,
+  boxesEqual,
+  clientToNormalized,
+  faceBoxOverlayStyle,
+  getImageRect,
+  MIN_FACE_BOX_SIZE,
+  moveFaceBox,
+  normalizeFaceBox,
+  resizeFaceBox,
+  type ResizeHandle,
+} from '../faceBoxGeometry';
+import type { FaceBox, FaceRecord, PersonWithStats, PhotoAnalysisDetail } from '../shared/types';
+
+interface Props {
+  photoId: string;
+  className?: string;
+  onNamed?: () => void;
+  tagMode?: boolean;
+  onTagModeChange?: (active: boolean) => void;
+  onCreatingChange?: (creating: boolean) => void;
+  highlightFaceIds?: string[];
+}
+
+interface DraftBox extends FaceBox {}
+
+type GeometryEdit =
+  | {
+      kind: 'create';
+      startX: number;
+      startY: number;
+    }
+  | {
+      kind: 'move';
+      faceId: string;
+      startBox: FaceBox;
+      startX: number;
+      startY: number;
+    }
+  | {
+      kind: 'resize';
+      faceId: string;
+      handle: ResizeHandle;
+      startBox: FaceBox;
+    };
+
+export default function FaceOverlay({
+  photoId,
+  className,
+  onNamed,
+  tagMode: tagModeProp,
+  onTagModeChange,
+  onCreatingChange,
+  highlightFaceIds,
+}: Props) {
+  const [detail, setDetail] = useState<PhotoAnalysisDetail | null>(null);
+  const [allPeople, setAllPeople] = useState<PersonWithStats[]>([]);
+  const [editingFace, setEditingFace] = useState<FaceRecord | null>(null);
+  const [selectedFaceId, setSelectedFaceId] = useState<string | null>(null);
+  const [internalTagMode, setInternalTagMode] = useState(false);
+  const [draftBox, setDraftBox] = useState<DraftBox | null>(null);
+  const [previewBoxes, setPreviewBoxes] = useState<Record<string, FaceBox>>({});
+  const [creating, setCreating] = useState(false);
+  const [savingGeometry, setSavingGeometry] = useState(false);
+  const [layoutTick, setLayoutTick] = useState(0);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const geometryRef = useRef<GeometryEdit | null>(null);
+  const previewBoxesRef = useRef<Record<string, FaceBox>>({});
+  const finishCreateRef = useRef<(box: FaceBox) => Promise<void>>(async () => {});
+  const finishGeometryRef = useRef<(faceId: string, next: FaceBox, original: FaceBox) => Promise<void>>(
+    async () => {},
+  );
+
+  const highlightSet = useMemo(
+    () => (highlightFaceIds?.length ? new Set(highlightFaceIds) : null),
+    [highlightFaceIds],
+  );
+  const tagMode = tagModeProp ?? internalTagMode;
+  const setTagMode = onTagModeChange ?? setInternalTagMode;
+  const busy = creating || savingGeometry;
+
+  const load = useCallback(async () => {
+    const [data, people] = await Promise.all([api.getPhotoAnalysis(photoId), api.listPeople()]);
+    setDetail(data);
+    setAllPeople(people);
+  }, [photoId]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  useEffect(() => {
+    if (!editingFace) return;
+    void api.listPeople().then(setAllPeople);
+  }, [editingFace?.id]);
+
+  useEffect(() => api.onPhotosChanged(() => void load()), [load]);
+
+  useEffect(() => {
+    onTagModeChange?.(false);
+    setInternalTagMode(false);
+    setDraftBox(null);
+    setSelectedFaceId(null);
+    setPreviewBoxes({});
+    geometryRef.current = null;
+  }, [photoId, onTagModeChange]);
+
+  useEffect(() => {
+    onCreatingChange?.(busy);
+  }, [busy, onCreatingChange]);
+
+  useEffect(() => {
+    previewBoxesRef.current = previewBoxes;
+  }, [previewBoxes]);
+
+  useEffect(() => {
+    const el = wrapRef.current;
+    const root = el?.parentElement;
+    if (!el || !root) return;
+    const img = root.querySelector('img');
+    if (!img) return;
+    const bump = () => setLayoutTick((n) => n + 1);
+    const observer = new ResizeObserver(bump);
+    observer.observe(root);
+    observer.observe(img);
+    img.addEventListener('load', bump);
+    return () => {
+      observer.disconnect();
+      img.removeEventListener('load', bump);
+    };
+  }, [photoId]);
+
+  const peopleById = new Map(allPeople.map((p) => [p.id, p]));
+  const faces = detail?.faces ?? [];
+
+  const displayBox = (face: FaceRecord): FaceBox => previewBoxes[face.id] ?? face.box;
+
+  const handleAssigned = async () => {
+    setEditingFace(null);
+    await load();
+    onNamed?.();
+  };
+
+  const pointFromClient = (clientX: number, clientY: number) => {
+    const rect = getImageRect(wrapRef.current);
+    if (!rect) return null;
+    return clientToNormalized(clientX, clientY, rect);
+  };
+
+  const finishCreate = async (box: FaceBox) => {
+    const normalized = normalizeFaceBox(box);
+    if (normalized.w < MIN_FACE_BOX_SIZE || normalized.h < MIN_FACE_BOX_SIZE) {
+      setDraftBox(null);
+      return;
+    }
+    setCreating(true);
+    try {
+      const face = await api.createManualFace(photoId, normalized);
+      await load();
+      setEditingFace(face);
+      setSelectedFaceId(face.id);
+      setTagMode(false);
+    } catch (err) {
+      window.alert(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCreating(false);
+      setDraftBox(null);
+    }
+  };
+
+  const finishGeometry = async (faceId: string, nextBox: FaceBox, originalBox: FaceBox) => {
+    if (boxesEqual(originalBox, nextBox)) {
+      setPreviewBoxes((prev) => {
+        const next = { ...prev };
+        delete next[faceId];
+        return next;
+      });
+      return;
+    }
+
+    setSavingGeometry(true);
+    try {
+      await api.updateFaceBox(faceId, nextBox);
+      await load();
+      onNamed?.();
+    } catch (err) {
+      window.alert(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSavingGeometry(false);
+      setPreviewBoxes((prev) => {
+        const next = { ...prev };
+        delete next[faceId];
+        return next;
+      });
+    }
+  };
+
+  const deleteFace = async (faceId: string) => {
+    const ok = window.confirm('Remove this face tag from the photo?');
+    if (!ok) return;
+    setSavingGeometry(true);
+    try {
+      await api.deleteFace(faceId);
+      if (selectedFaceId === faceId) setSelectedFaceId(null);
+      if (editingFace?.id === faceId) setEditingFace(null);
+      await load();
+      onNamed?.();
+    } catch (err) {
+      window.alert(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSavingGeometry(false);
+    }
+  };
+
+  finishCreateRef.current = finishCreate;
+  finishGeometryRef.current = finishGeometry;
+
+  useEffect(() => {
+    const onPointerMove = (e: PointerEvent) => {
+      const edit = geometryRef.current;
+      if (!edit) return;
+      const point = pointFromClient(e.clientX, e.clientY);
+      if (!point) return;
+
+      if (edit.kind === 'create') {
+        setDraftBox(boxFromPoints(edit.startX, edit.startY, point.x, point.y));
+        return;
+      }
+
+      if (edit.kind === 'move') {
+        const dx = point.x - edit.startX;
+        const dy = point.y - edit.startY;
+        setPreviewBoxes((prev) => ({
+          ...prev,
+          [edit.faceId]: moveFaceBox(edit.startBox, dx, dy),
+        }));
+        return;
+      }
+
+      setPreviewBoxes((prev) => ({
+        ...prev,
+        [edit.faceId]: resizeFaceBox(edit.startBox, edit.handle, point),
+      }));
+    };
+
+    const onPointerUp = async (e: PointerEvent) => {
+      const edit = geometryRef.current;
+      if (!edit) return;
+      geometryRef.current = null;
+
+      if (edit.kind === 'create') {
+        const point = pointFromClient(e.clientX, e.clientY);
+        if (!point) {
+          setDraftBox(null);
+          return;
+        }
+        const box = boxFromPoints(edit.startX, edit.startY, point.x, point.y);
+        setDraftBox(null);
+        await finishCreateRef.current(box);
+        return;
+      }
+
+      const preview = previewBoxesRef.current[edit.faceId];
+      if (preview) {
+        await finishGeometryRef.current(edit.faceId, preview, edit.startBox);
+      }
+    };
+
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
+    return () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
+    };
+  }, [photoId]);
+
+  const startCreate = (e: React.PointerEvent) => {
+    if (!tagMode || busy || e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const point = pointFromClient(e.clientX, e.clientY);
+    if (!point) return;
+    geometryRef.current = { kind: 'create', startX: point.x, startY: point.y };
+    setDraftBox({ x: point.x, y: point.y, w: 0, h: 0 });
+    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+  };
+
+  const startMove = (face: FaceRecord, e: React.PointerEvent) => {
+    if (tagMode || busy || e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const point = pointFromClient(e.clientX, e.clientY);
+    if (!point) return;
+    setSelectedFaceId(face.id);
+    geometryRef.current = {
+      kind: 'move',
+      faceId: face.id,
+      startBox: displayBox(face),
+      startX: point.x,
+      startY: point.y,
+    };
+    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+  };
+
+  const startResize = (face: FaceRecord, handle: ResizeHandle, e: React.PointerEvent) => {
+    if (tagMode || busy || e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setSelectedFaceId(face.id);
+    geometryRef.current = {
+      kind: 'resize',
+      faceId: face.id,
+      handle,
+      startBox: displayBox(face),
+    };
+    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+  };
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!selectedFaceId || tagMode || editingFace) return;
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        const target = e.target as HTMLElement;
+        if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') return;
+        e.preventDefault();
+        void deleteFace(selectedFaceId);
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [selectedFaceId, tagMode, editingFace]);
+
+  const showTagToggle = tagModeProp === undefined;
+
+  return (
+    <div
+      ref={wrapRef}
+      className={`face-overlay-wrap${tagMode ? ' face-overlay-wrap--tagging' : ''}${className ? ` ${className}` : ''}`}
+      onPointerDown={tagMode ? startCreate : undefined}
+    >
+      {faces.map((face) => {
+        const box = displayBox(face);
+        const selected = selectedFaceId === face.id;
+        const highlighted = highlightSet?.has(face.id) ?? false;
+        const dimmed = highlightSet && !highlighted;
+        const style = faceBoxOverlayStyle(box, wrapRef.current);
+        void layoutTick;
+        return (
+          <div
+            key={face.id}
+            className={`face-box${selected ? ' face-box--selected' : ''}${highlighted ? ' face-box--highlight' : ''}${dimmed ? ' face-box--dimmed' : ''}`}
+            style={style}
+            onPointerDown={(e) => startMove(face, e)}
+          >
+            <button
+              type="button"
+              className={`face-box-label${face.personId ? ' named' : ''}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                setSelectedFaceId(face.id);
+                setEditingFace(face);
+              }}
+              onPointerDown={(e) => e.stopPropagation()}
+            >
+              {face.personId ? peopleById.get(face.personId)?.name ?? 'Name' : 'Name'}
+            </button>
+            {selected && !tagMode && (
+              <>
+                <button
+                  type="button"
+                  className="face-box-delete"
+                  title="Remove face tag"
+                  aria-label="Remove face tag"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void deleteFace(face.id);
+                  }}
+                  onPointerDown={(e) => e.stopPropagation()}
+                >
+                  ✕
+                </button>
+                {(['nw', 'ne', 'sw', 'se'] as ResizeHandle[]).map((handle) => (
+                  <span
+                    key={handle}
+                    className={`face-box-handle face-box-handle--${handle}`}
+                    onPointerDown={(e) => startResize(face, handle, e)}
+                  />
+                ))}
+              </>
+            )}
+          </div>
+        );
+      })}
+
+      {draftBox && (
+        <div
+          className="face-box face-box--draft"
+          style={faceBoxOverlayStyle(draftBox, wrapRef.current)}
+        />
+      )}
+
+      {showTagToggle && (
+        <button
+          type="button"
+          className={`face-tag-toggle${tagMode ? ' active' : ''}`}
+          disabled={busy}
+          onClick={(e) => {
+            e.stopPropagation();
+            setTagMode(!tagMode);
+            setDraftBox(null);
+            geometryRef.current = null;
+          }}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          {creating ? 'Saving…' : tagMode ? 'Cancel tag' : 'Tag person'}
+        </button>
+      )}
+
+      {tagMode && !busy && (
+        <div className="face-tag-hint">Drag a box around a face</div>
+      )}
+
+      {!tagMode && !busy && faces.length > 0 && (
+        <div className="face-tag-hint face-tag-hint--edit">
+          Drag a box to move · corners to resize · ✕ or Delete to remove
+        </div>
+      )}
+
+      {editingFace && (
+        <FaceAssignDialog
+          faceIds={[editingFace.id]}
+          representativeFaceId={editingFace.id}
+          currentPersonId={editingFace.personId}
+          initialName={
+            editingFace.personId ? peopleById.get(editingFace.personId)?.name ?? '' : ''
+          }
+          people={allPeople}
+          onAssigned={() => void handleAssigned()}
+          onClose={() => setEditingFace(null)}
+        />
+      )}
+    </div>
+  );
+}

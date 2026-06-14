@@ -1,0 +1,329 @@
+import { api } from '../api';
+import { supportsImageRepair, supportsOpenExternal, supportsRevealInExplorer } from '../platform';
+import { isRepairablePhoto } from './imageRepair';
+import type { PhoneMessageLink, PhotoSummary } from './types';
+
+export type PhotoActionId =
+  | 'open'
+  | 'preview'
+  | 'editMetadata'
+  | 'tag'
+  | 'edit'
+  | 'similar'
+  | 'slideshow'
+  | 'viewInMessages'
+  | 'aiAnalyze'
+  | 'revert'
+  | 'download'
+  | 'sendToFolder'
+  | 'repair'
+  | 'delete'
+  | 'reveal'
+  | 'openExternal';
+
+export type PhotoActionGroup = 'view' | 'edit' | 'enrich' | 'organize' | 'platform' | 'danger';
+
+export interface PhotoActionHandlers {
+  onOpen?: (photoId: string) => void;
+  onPreview?: (photoId: string) => void;
+  onEdit?: (photo: PhotoSummary) => void;
+  onShowSimilar?: (photo: PhotoSummary) => void;
+  onSlideshow?: () => void;
+  onViewInMessages?: (link: PhoneMessageLink) => void;
+  onDownload?: () => void;
+  onSendToFolder?: () => void;
+  onDelete?: () => void;
+  onAiAnalyze?: () => void;
+  onRevert?: (photoId: string) => void;
+  onRepair?: (photoId: string) => void;
+}
+
+export interface PhotoActionOptions {
+  photo: PhotoSummary;
+  isPlayable: boolean;
+  selectedCount?: number;
+  copyOnly?: boolean;
+  similarLoading?: boolean;
+  downloadSelectionCount?: number;
+  aiAnalyzeSelectionCount?: number;
+  slideshowSelectionCount?: number;
+  handlers: PhotoActionHandlers;
+}
+
+export interface ResolvedPhotoAction {
+  id: PhotoActionId;
+  label: string;
+  group: PhotoActionGroup;
+  variant?: 'default' | 'danger';
+  disabled?: boolean;
+  loading?: boolean;
+  shortcut?: string;
+  run: () => void;
+}
+
+function countSuffix(count?: number) {
+  return count !== undefined && count > 1 ? ` (${count})` : '';
+}
+
+export function sendToFolderLabel(copyOnly?: boolean, selectedCount = 1) {
+  const base = copyOnly ? 'Copy to Folder' : 'Send to Folder';
+  return selectedCount > 1 ? `${base} (${selectedCount})` : base;
+}
+
+export function buildContextMenuActions(opts: PhotoActionOptions): ResolvedPhotoAction[] {
+  const {
+    photo,
+    isPlayable,
+    selectedCount = 1,
+    copyOnly,
+    similarLoading,
+    downloadSelectionCount,
+    aiAnalyzeSelectionCount,
+    slideshowSelectionCount,
+    handlers,
+  } = opts;
+
+  const actions: ResolvedPhotoAction[] = [];
+
+  if (handlers.onOpen) {
+    actions.push({
+      id: 'open',
+      label: 'Open full screen',
+      group: 'view',
+      run: () => handlers.onOpen!(photo.id),
+    });
+  }
+  if (handlers.onPreview) {
+    actions.push({
+      id: 'preview',
+      label: 'Preview',
+      group: 'view',
+      run: () => handlers.onPreview!(photo.id),
+    });
+  }
+  if (handlers.onPreview) {
+    actions.push({
+      id: 'editMetadata',
+      label: 'Edit metadata',
+      group: 'edit',
+      run: () => {
+        handlers.onPreview!(photo.id);
+        requestAnimationFrame(() => {
+          document.getElementById('preview-metadata')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        });
+      },
+    });
+  }
+  if (!isPlayable && handlers.onEdit) {
+    actions.push({
+      id: 'edit',
+      label: 'Edit',
+      group: 'edit',
+      run: () => handlers.onEdit!(photo),
+    });
+  }
+  if (!isPlayable && handlers.onShowSimilar) {
+    actions.push({
+      id: 'similar',
+      label: 'Show similar',
+      group: 'edit',
+      disabled: similarLoading,
+      loading: similarLoading,
+      run: () => handlers.onShowSimilar!(photo),
+    });
+  }
+  if (handlers.onSlideshow) {
+    actions.push({
+      id: 'slideshow',
+      label: `Slideshow${countSuffix(slideshowSelectionCount)}`,
+      group: 'edit',
+      run: handlers.onSlideshow,
+    });
+  }
+  if (photo.backupSource === 'messages' && handlers.onViewInMessages) {
+    actions.push({
+      id: 'viewInMessages',
+      label: 'View in Messages',
+      group: 'enrich',
+      run: () => {
+        void api.getPhotoMessageLink(photo.id).then((link) => {
+          if (link) handlers.onViewInMessages!(link);
+        });
+      },
+    });
+  }
+  if (handlers.onAiAnalyze) {
+    actions.push({
+      id: 'aiAnalyze',
+      label: `AI analyze${countSuffix(aiAnalyzeSelectionCount)}`,
+      group: 'enrich',
+      run: handlers.onAiAnalyze,
+    });
+  }
+  if (handlers.onDownload) {
+    actions.push({
+      id: 'download',
+      label: `Download${countSuffix(downloadSelectionCount)}`,
+      group: 'organize',
+      run: handlers.onDownload,
+    });
+  }
+  if (handlers.onSendToFolder) {
+    actions.push({
+      id: 'sendToFolder',
+      label: sendToFolderLabel(copyOnly, selectedCount),
+      group: 'organize',
+      run: handlers.onSendToFolder,
+    });
+  }
+  if (!isPlayable && photo.hasEdits) {
+    actions.push({
+      id: 'revert',
+      label: 'Revert edits',
+      group: 'organize',
+      run: () => {
+        if (window.confirm('Revert to the original? All edits will be lost.')) {
+          void api.revertEdits(photo.id);
+        }
+      },
+    });
+  }
+  if (supportsImageRepair() && isRepairablePhoto(photo) && handlers.onRepair) {
+    actions.push({
+      id: 'repair',
+      label: 'Repair photo',
+      group: 'organize',
+      run: () => handlers.onRepair!(photo.id),
+    });
+  }
+  if (supportsRevealInExplorer()) {
+    actions.push({
+      id: 'reveal',
+      label: 'Show in Explorer',
+      group: 'platform',
+      run: () => api.revealPhoto(photo.id),
+    });
+  }
+  if (isPlayable && supportsOpenExternal()) {
+    actions.push({
+      id: 'openExternal',
+      label: 'Open in default player',
+      group: 'platform',
+      run: () => api.openPhotoExternal(photo.id),
+    });
+  }
+  if (handlers.onDelete) {
+    actions.push({
+      id: 'delete',
+      label: `Delete${countSuffix(selectedCount)}`,
+      group: 'danger',
+      variant: 'danger',
+      run: handlers.onDelete,
+    });
+  }
+
+  return actions;
+}
+
+export function buildToolbarActions(opts: PhotoActionOptions): ResolvedPhotoAction[] {
+  const { photo, isPlayable, similarLoading, handlers } = opts;
+  const actions: ResolvedPhotoAction[] = [];
+
+  if (!isPlayable && handlers.onEdit) {
+    actions.push({
+      id: 'edit',
+      label: 'Edit',
+      group: 'edit',
+      run: () => handlers.onEdit!(photo),
+    });
+  }
+  if (!isPlayable && handlers.onShowSimilar) {
+    actions.push({
+      id: 'similar',
+      label: similarLoading ? 'Searching…' : 'Similar',
+      group: 'edit',
+      disabled: similarLoading,
+      loading: similarLoading,
+      run: () => handlers.onShowSimilar!(photo),
+    });
+  }
+  if (!isPlayable && (photo.hasEdits || handlers.onRevert)) {
+    actions.push({
+      id: 'revert',
+      label: 'Revert',
+      group: 'organize',
+      run: () => {
+        if (handlers.onRevert) {
+          handlers.onRevert(photo.id);
+        } else if (window.confirm('Revert to the original? All edits will be lost.')) {
+          void api.revertEdits(photo.id);
+        }
+      },
+    });
+  }
+  if (photo.fromBackup && handlers.onDownload) {
+    actions.push({
+      id: 'download',
+      label: 'Download',
+      group: 'organize',
+      run: handlers.onDownload,
+    });
+  }
+  if (supportsRevealInExplorer()) {
+    actions.push({
+      id: 'reveal',
+      label: 'Show in Explorer',
+      group: 'platform',
+      run: () => api.revealPhoto(photo.id),
+    });
+  }
+
+  return actions;
+}
+
+export function buildPreviewActions(
+  opts: PhotoActionOptions & { tagMode?: boolean; onToggleTag?: () => void },
+): ResolvedPhotoAction[] {
+  const toolbar = buildToolbarActions(opts);
+  if (!opts.isPlayable && opts.onToggleTag) {
+    return [
+      {
+        id: 'tag',
+        label: opts.tagMode ? 'Cancel tag' : 'Tag person',
+        group: 'edit',
+        run: opts.onToggleTag,
+      },
+      ...toolbar,
+    ];
+  }
+  return toolbar;
+}
+
+export const SELECTION_ACTION_ORDER = ['download', 'sendToFolder', 'delete', 'clear'] as const;
+
+export function selectionActionLabel(
+  id: (typeof SELECTION_ACTION_ORDER)[number],
+  copyOnly?: boolean,
+): string {
+  switch (id) {
+    case 'download':
+      return 'Download';
+    case 'sendToFolder':
+      return copyOnly ? 'Copy to Folder' : 'Send to Folder';
+    case 'delete':
+      return 'Delete';
+    case 'clear':
+      return 'Clear';
+  }
+}
+
+/** Group context menu actions for rendering with separators. */
+export function groupContextMenuActions(actions: ResolvedPhotoAction[]): ResolvedPhotoAction[][] {
+  const order: PhotoActionGroup[] = ['view', 'edit', 'enrich', 'organize', 'platform', 'danger'];
+  const groups: ResolvedPhotoAction[][] = [];
+  for (const group of order) {
+    const items = actions.filter((a) => a.group === group);
+    if (items.length > 0) groups.push(items);
+  }
+  return groups;
+}

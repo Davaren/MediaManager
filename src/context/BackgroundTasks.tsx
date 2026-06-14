@@ -1,0 +1,543 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import { api } from '../api';
+import { deleteProgressLabel, deleteProgressTitle } from '../deleteCopy';
+import { locationDisplayName } from '../format';
+import { formatProgressCount } from '../shared/progressLabel';
+import type {
+  AnalyzeOptions,
+  BackgroundTask,
+  BackgroundTaskKind,
+  BackgroundTaskStatus,
+  DupeGroup,
+  DupeScanOptions,
+  ImageRepairOptions,
+  ImageRepairResult,
+  ManagedLocation,
+  OrganizePlan,
+  OrganizeResult,
+  ScanProgress,
+  SourceScanResult,
+  TrashResult,
+} from '../shared/types';
+
+type TaskMap = Map<string, BackgroundTask>;
+
+interface BackgroundTasksContextValue {
+  tasks: BackgroundTask[];
+  visibleTasks: BackgroundTask[];
+  syncScanLocations: (locations: ManagedLocation[]) => void;
+  startDupeScan: (options: DupeScanOptions) => string;
+  startOrganizeApply: (plan: OrganizePlan, title?: string) => string;
+  startDupeTrash: (ids: string[], title?: string) => string;
+  startAiAnalysis: (options?: AnalyzeOptions, onComplete?: () => void) => string;
+  startImageRepair: (options: ImageRepairOptions, onComplete?: () => void) => string;
+  cancelTask: (taskId: string) => void;
+  dismissTask: (taskId: string) => void;
+  getTask: (taskId: string) => BackgroundTask | undefined;
+  findTask: (kind: BackgroundTaskKind, status?: BackgroundTaskStatus) => BackgroundTask | undefined;
+}
+
+const BackgroundTasksContext = createContext<BackgroundTasksContextValue | null>(null);
+
+function scanProgressLabel(progress: ScanProgress): string {
+  if (progress.found > 0) {
+    return formatProgressCount(progress.processed, progress.found, 'Starting scan');
+  }
+  if (progress.processed > 0) {
+    return formatProgressCount(progress.processed, progress.processed);
+  }
+  return 'Starting scan';
+}
+
+function scanTaskTitle(locations: ManagedLocation[], locationId: string): string {
+  const location = locations.find((loc) => loc.id === locationId);
+  if (!location) return 'Scanning source';
+  return `Scanning ${locationDisplayName(location)}`;
+}
+
+function createTask(
+  kind: BackgroundTaskKind,
+  title: string,
+  extra: Partial<BackgroundTask> = {},
+): BackgroundTask {
+  return {
+    id: crypto.randomUUID(),
+    kind,
+    title,
+    status: 'running',
+    progress: null,
+    result: null,
+    error: null,
+    createdAt: Date.now(),
+    dismissed: false,
+    ...extra,
+  };
+}
+
+function scanTaskProgress(progress: ScanProgress): BackgroundTask['progress'] {
+  const total = progress.found > 0 ? progress.found : Math.max(progress.processed, 1);
+  return {
+    done: progress.processed,
+    total,
+    label: scanProgressLabel(progress),
+  };
+}
+
+function updateTask(map: TaskMap, id: string, patch: Partial<BackgroundTask>): TaskMap {
+  const task = map.get(id);
+  if (!task) return map;
+  const next = new Map(map);
+  next.set(id, { ...task, ...patch });
+  return next;
+}
+
+export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
+  const [tasks, setTasks] = useState<TaskMap>(new Map());
+  const activeDupeScanId = useRef<string | null>(null);
+  const activeOrganizeId = useRef<string | null>(null);
+  const activeAiAnalysisId = useRef<string | null>(null);
+  const activeImageRepairId = useRef<string | null>(null);
+  const activeSourceScanIds = useRef<Map<string, string>>(new Map());
+  const scanLocationsRef = useRef<ManagedLocation[]>([]);
+  const cancelledIds = useRef<Set<string>>(new Set());
+
+  const syncScanLocations = useCallback((locations: ManagedLocation[]) => {
+    scanLocationsRef.current = locations;
+  }, []);
+
+  const patchTask = useCallback((id: string, patch: Partial<BackgroundTask>) => {
+    setTasks((prev) => updateTask(prev, id, patch));
+  }, []);
+
+  useEffect(() => {
+    const unsubDupe = api.onDupeProgress((p) => {
+      const id = activeDupeScanId.current;
+      if (!id) return;
+      const label =
+        p.phase === 'grouping'
+          ? 'Comparing photos'
+          : p.phase === 'done'
+            ? 'Done'
+            : p.workTotal && p.workTotal > 0
+              ? 'Hashing photos'
+              : 'Checking photos';
+      setTasks((prev) => {
+        const task = prev.get(id);
+        if (!task || task.status !== 'running') return prev;
+        return updateTask(prev, id, {
+          progress: {
+            done: p.done,
+            total: p.total,
+            label,
+            workDone: p.workDone,
+            workTotal: p.workTotal,
+          },
+        });
+      });
+    });
+
+    const unsubOrganize = api.onOrganizeProgress((p) => {
+      const id = activeOrganizeId.current;
+      if (!id) return;
+      patchTask(id, {
+        progress: { done: p.done, total: p.total, label: 'Moving files' },
+      });
+    });
+
+    const unsubAi = api.onAiProgress((p) => {
+      const id = activeAiAnalysisId.current;
+      if (!id) return;
+      setTasks((prev) => {
+        const task = prev.get(id);
+        if (!task || task.status !== 'running') return prev;
+        return updateTask(prev, id, {
+          progress: {
+            done: p.done,
+            total: p.total,
+            label:
+              p.label ??
+              (p.phase === 'loading-models'
+                ? 'Loading models'
+                : p.phase === 'photo-done'
+                  ? 'Updating library'
+                  : 'Analyzing'),
+          },
+        });
+      });
+    });
+
+    const unsubRepair = api.onRepairProgress((p) => {
+      const id = activeImageRepairId.current;
+      if (!id) return;
+      setTasks((prev) => {
+        const task = prev.get(id);
+        if (!task || task.status !== 'running') return prev;
+        return updateTask(prev, id, {
+          progress: {
+            done: p.done,
+            total: p.total,
+            label: p.label ?? (p.phase === 'repairing' ? 'Repairing photos' : 'Checking photos'),
+          },
+        });
+      });
+    });
+
+    const unsubScan = api.onScanProgress((p) => {
+      if (p.phase === 'done') {
+        const taskId = activeSourceScanIds.current.get(p.locationId);
+        if (!taskId) return;
+        activeSourceScanIds.current.delete(p.locationId);
+        setTasks((prev) => {
+          const task = prev.get(taskId);
+          if (!task || task.status !== 'running') return prev;
+          const result: SourceScanResult = { found: p.found, processed: p.processed };
+          const total = p.found > 0 ? p.found : Math.max(p.processed, 1);
+          return updateTask(prev, taskId, {
+            status: 'completed',
+            result,
+            progress: {
+              done: p.processed,
+              total,
+              label: 'Done',
+            },
+          });
+        });
+        return;
+      }
+
+      setTasks((prev) => {
+        let taskId = activeSourceScanIds.current.get(p.locationId);
+        if (!taskId) {
+          const task = createTask(
+            'source-scan',
+            scanTaskTitle(scanLocationsRef.current, p.locationId),
+            { locationId: p.locationId },
+          );
+          taskId = task.id;
+          activeSourceScanIds.current.set(p.locationId, taskId);
+          return new Map(prev).set(taskId, {
+            ...task,
+            progress: scanTaskProgress(p),
+          });
+        }
+
+        const task = prev.get(taskId);
+        if (!task || task.status !== 'running') return prev;
+        return updateTask(prev, taskId, {
+          title: scanTaskTitle(scanLocationsRef.current, p.locationId),
+          progress: scanTaskProgress(p),
+        });
+      });
+    });
+
+    return () => {
+      unsubDupe();
+      unsubOrganize();
+      unsubAi();
+      unsubRepair();
+      unsubScan();
+    };
+  }, [patchTask]);
+
+  const startDupeScan = useCallback(
+    (options: DupeScanOptions): string => {
+      const existing = [...tasks.values()].find(
+        (t) => t.kind === 'dupe-scan' && t.status === 'running',
+      );
+      if (existing) return existing.id;
+
+      const task = createTask('dupe-scan', 'Scanning for duplicates');
+      activeDupeScanId.current = task.id;
+      setTasks((prev) =>
+        new Map(prev).set(task.id, {
+          ...task,
+          progress: { done: 0, total: 0, label: 'Starting scan' },
+        }),
+      );
+
+      void (async () => {
+        try {
+          const result = await api.scanDupes(options);
+          if (cancelledIds.current.has(task.id)) return;
+          if (activeDupeScanId.current === task.id) activeDupeScanId.current = null;
+          patchTask(task.id, {
+            status: 'completed',
+            result,
+            progress: { done: 1, total: 1, label: 'Done' },
+          });
+        } catch (err) {
+          if (cancelledIds.current.has(task.id)) return;
+          patchTask(task.id, {
+            status: 'failed',
+            error: String(err instanceof Error ? err.message : err),
+          });
+        } finally {
+          if (activeDupeScanId.current === task.id) activeDupeScanId.current = null;
+        }
+      })();
+
+      return task.id;
+    },
+    [patchTask, tasks],
+  );
+
+  const startOrganizeApply = useCallback(
+    (plan: OrganizePlan, title?: string): string => {
+      const existing = [...tasks.values()].find(
+        (t) => t.kind === 'organize-apply' && t.status === 'running',
+      );
+      if (existing) return existing.id;
+
+      const count = plan.moves.length;
+      const copying = plan.copyOnly === true;
+      const task = createTask(
+        'organize-apply',
+        title ??
+          (copying
+            ? count === 1
+              ? 'Copying 1 file'
+              : `Copying ${count} files`
+            : count === 1
+              ? 'Organizing 1 file'
+              : `Organizing ${count} files`),
+      );
+      activeOrganizeId.current = task.id;
+      setTasks((prev) =>
+        new Map(prev).set(task.id, {
+          ...task,
+          progress: { done: 0, total: count, label: copying ? 'Copying files' : 'Moving files' },
+        }),
+      );
+
+      void (async () => {
+        try {
+          const result = await api.applyOrganize(plan);
+          patchTask(task.id, {
+            status: 'completed',
+            result,
+            progress: { done: count, total: count, label: 'Done' },
+          });
+        } catch (err) {
+          patchTask(task.id, {
+            status: 'failed',
+            error: String(err instanceof Error ? err.message : err),
+          });
+        } finally {
+          if (activeOrganizeId.current === task.id) activeOrganizeId.current = null;
+        }
+      })();
+
+      return task.id;
+    },
+    [patchTask, tasks],
+  );
+
+  const startDupeTrash = useCallback(
+    (ids: string[], title?: string): string => {
+      const task = createTask(
+        'dupe-trash',
+        title ?? deleteProgressTitle(ids.length),
+      );
+      setTasks((prev) =>
+        new Map(prev).set(task.id, {
+          ...task,
+          progress: { done: 0, total: ids.length, label: deleteProgressLabel() },
+        }),
+      );
+
+      void (async () => {
+        try {
+          const result = await api.trashPhotos(ids);
+          patchTask(task.id, {
+            status: 'completed',
+            result,
+            progress: { done: ids.length, total: ids.length, label: 'Done' },
+          });
+        } catch (err) {
+          patchTask(task.id, {
+            status: 'failed',
+            error: String(err instanceof Error ? err.message : err),
+          });
+        }
+      })();
+
+      return task.id;
+    },
+    [patchTask],
+  );
+
+  const startAiAnalysis = useCallback(
+    (options?: AnalyzeOptions, onComplete?: () => void): string => {
+      for (const task of tasks.values()) {
+        if (task.kind === 'ai-analysis' && task.status === 'running') {
+          cancelledIds.current.add(task.id);
+          void api.cancelAnalysis();
+          patchTask(task.id, { status: 'cancelled' });
+        }
+      }
+
+      const task = createTask('ai-analysis', 'AI photo analysis');
+      activeAiAnalysisId.current = task.id;
+      setTasks((prev) =>
+        new Map(prev).set(task.id, {
+          ...task,
+          progress: { done: 0, total: 0, label: 'Starting' },
+        }),
+      );
+
+      void (async () => {
+        try {
+          const result = await api.startAnalysis(options);
+          if (cancelledIds.current.has(task.id)) return;
+          patchTask(task.id, {
+            status: 'completed',
+            result,
+            progress: { done: 1, total: 1, label: 'Done' },
+          });
+          onComplete?.();
+        } catch (err) {
+          if (cancelledIds.current.has(task.id)) return;
+          patchTask(task.id, {
+            status: 'failed',
+            error: String(err instanceof Error ? err.message : err),
+          });
+        } finally {
+          if (activeAiAnalysisId.current === task.id) activeAiAnalysisId.current = null;
+        }
+      })();
+
+      return task.id;
+    },
+    [patchTask, tasks],
+  );
+
+  const startImageRepair = useCallback(
+    (options: ImageRepairOptions, onComplete?: () => void): string => {
+      const existing = [...tasks.values()].find(
+        (t) => t.kind === 'image-repair' && t.status === 'running',
+      );
+      if (existing) return existing.id;
+
+      const task = createTask('image-repair', 'Repairing photos');
+      activeImageRepairId.current = task.id;
+      setTasks((prev) =>
+        new Map(prev).set(task.id, {
+          ...task,
+          progress: { done: 0, total: 0, label: 'Starting repair' },
+        }),
+      );
+
+      void (async () => {
+        try {
+          const result = await api.repairImages(options);
+          if (cancelledIds.current.has(task.id)) return;
+          if (activeImageRepairId.current === task.id) activeImageRepairId.current = null;
+          patchTask(task.id, {
+            status: 'completed',
+            result,
+            progress: { done: 1, total: 1, label: 'Done' },
+          });
+          onComplete?.();
+        } catch (err) {
+          if (cancelledIds.current.has(task.id)) return;
+          patchTask(task.id, {
+            status: 'failed',
+            error: String(err instanceof Error ? err.message : err),
+          });
+        } finally {
+          if (activeImageRepairId.current === task.id) activeImageRepairId.current = null;
+        }
+      })();
+
+      return task.id;
+    },
+    [patchTask, tasks],
+  );
+
+  const cancelTask = useCallback(
+    (taskId: string) => {
+      const task = tasks.get(taskId);
+      if (!task || task.status !== 'running') return;
+      cancelledIds.current.add(taskId);
+      if (task.kind === 'dupe-scan') void api.cancelDupes();
+      if (task.kind === 'ai-analysis') void api.cancelAnalysis();
+      if (task.kind === 'image-repair') void api.cancelImageRepair();
+      patchTask(taskId, { status: 'cancelled' });
+    },
+    [patchTask, tasks],
+  );
+
+  const dismissTask = useCallback((taskId: string) => {
+    setTasks((prev) => updateTask(prev, taskId, { dismissed: true }));
+  }, []);
+
+  const getTask = useCallback((taskId: string) => tasks.get(taskId), [tasks]);
+
+  const findTask = useCallback(
+    (kind: BackgroundTaskKind, status?: BackgroundTaskStatus) => {
+      for (const task of tasks.values()) {
+        if (task.kind === kind && (!status || task.status === status)) return task;
+      }
+      return undefined;
+    },
+    [tasks],
+  );
+
+  const taskList = useMemo(() => [...tasks.values()].sort((a, b) => b.createdAt - a.createdAt), [tasks]);
+  const visibleTasks = useMemo(
+    () => taskList.filter((t) => !t.dismissed),
+    [taskList],
+  );
+
+  const value = useMemo(
+    () => ({
+      tasks: taskList,
+      visibleTasks,
+      syncScanLocations,
+      startDupeScan,
+      startOrganizeApply,
+      startDupeTrash,
+      startAiAnalysis,
+      startImageRepair,
+      cancelTask,
+      dismissTask,
+      getTask,
+      findTask,
+    }),
+    [
+      taskList,
+      visibleTasks,
+      syncScanLocations,
+      startDupeScan,
+      startOrganizeApply,
+      startDupeTrash,
+      startAiAnalysis,
+      startImageRepair,
+      cancelTask,
+      dismissTask,
+      getTask,
+      findTask,
+    ],
+  );
+
+  return (
+    <BackgroundTasksContext.Provider value={value}>{children}</BackgroundTasksContext.Provider>
+  );
+}
+
+export function useBackgroundTasks(): BackgroundTasksContextValue {
+  const ctx = useContext(BackgroundTasksContext);
+  if (!ctx) throw new Error('useBackgroundTasks must be used within BackgroundTasksProvider');
+  return ctx;
+}
+
+export type { DupeGroup, OrganizeResult, TrashResult };

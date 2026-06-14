@@ -1,0 +1,36 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCallback } from 'react';
+import { api } from '../api';
+import type { Settings } from '../shared/types';
+
+export function useSettingsQuery() {
+  const queryClient = useQueryClient();
+
+  const query = useQuery({
+    queryKey: ['settings'],
+    queryFn: () => api.getSettings(),
+  });
+
+  const updateSettings = useCallback(
+    (patch: Partial<Settings> | ((prev: Settings) => Settings)) => {
+      queryClient.setQueryData<Settings>(['settings'], (prev) => {
+        if (!prev) return prev;
+        return typeof patch === 'function' ? patch(prev) : { ...prev, ...patch };
+      });
+    },
+    [queryClient],
+  );
+
+  const invalidate = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: ['settings'] });
+  }, [queryClient]);
+
+  return { ...query, updateSettings, invalidate };
+}
+
+export function useInvalidatePhotosQuery() {
+  const queryClient = useQueryClient();
+  return useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: ['photos'] });
+  }, [queryClient]);
+}

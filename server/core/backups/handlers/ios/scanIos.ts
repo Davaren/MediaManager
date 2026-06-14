@@ -1,0 +1,149 @@
+import * as fs from 'fs';
+import * as path from 'path';
+import type { ManagedLocation, ScanProgress } from '../../../../src/shared/types';
+import type { PhotoIndex } from '../../../store';
+import { mediaKind } from '../../../scanner';
+import type { IosKeybagSession } from '../../types';
+import { getBackupSession } from '../../session';
+import { decryptIosFileToCache } from '../../ios/decrypt';
+import { enrichMessageName, loadSmsAttachmentMeta } from '../../ios/smsDb';
+import { backupPhotoId } from '../shared/backupPhotoId';
+import type { ManifestAdapter } from '../types';
+import { createManifestDbAdapter, createManifestMbdbAdapter } from './manifestAdapter';
+
+function createAdapter(session: IosKeybagSession): ManifestAdapter {
+  return session.handlerId === 'ios-manifest-mbdb'
+    ? createManifestMbdbAdapter(session)
+    : createManifestDbAdapter(session);
+}
+
+export async function scanIosBackupWithAdapter(
+  location: ManagedLocation,
+  index: PhotoIndex,
+  onProgress: (p: ScanProgress) => void,
+): Promise<void> {
+  const session = getBackupSession(location.id) as IosKeybagSession | undefined;
+  if (!session) throw new Error('iOS backup session not initialized');
+  if (session.encrypted && !session.keybag) {
+    throw new Error('Encrypted backup is locked.');
+  }
+
+  const adapter = createAdapter(session);
+  try {
+    const entries = adapter.queryMedia();
+
+    let smsMeta = new Map<string, import('../../ios/smsDb').SmsAttachmentMeta>();
+    const smsFile = adapter.findFile('Library/SMS/sms.db', 'HomeDomain');
+    if (smsFile) {
+      try {
+        const smsCache = await decryptIosFileToCache(session, location.id, {
+          id: backupPhotoId(session.handlerId, location.id, smsFile.fileID),
+          path: adapter.resolveBlobPath(smsFile.fileID) ?? '',
+          locationId: location.id,
+          name: 'sms.db',
+          ext: '.db',
+          kind: 'photo',
+          size: 0,
+          mtimeMs: Date.now(),
+          backupRef: {
+            fileID: smsFile.fileID,
+            relativePath: 'Library/SMS/sms.db',
+            domain: 'HomeDomain',
+          },
+        });
+        smsMeta = loadSmsAttachmentMeta(smsCache);
+      } catch {
+        // sms.db enrichment is optional
+      }
+    }
+
+    const seen = new Set<string>();
+    let found = 0;
+    let processed = 0;
+
+    for (const entry of entries) {
+      found++;
+      const id = backupPhotoId(session.handlerId, location.id, entry.fileID);
+      seen.add(id);
+
+      const blobPath = adapter.resolveBlobPath(entry.fileID);
+      if (!blobPath) continue;
+
+      let stat: fs.Stats;
+      try {
+        stat = fs.statSync(blobPath);
+      } catch {
+        continue;
+      }
+
+      const ext = path.extname(entry.relativePath).toLowerCase();
+      const sms = smsMeta.get(entry.relativePath);
+      const naming = enrichMessageName(entry.relativePath, sms, entry.source);
+      const fileSize = entry.mbdbMeta?.size ?? stat.size;
+      const fileMtime = entry.mbdbMeta?.mtimeMs ?? stat.mtimeMs;
+
+      const existing = index.get(id);
+      if (
+        existing &&
+        existing.size === fileSize &&
+        existing.mtimeMs === (naming.mtimeMs ?? fileMtime)
+      ) {
+        processed++;
+        continue;
+      }
+
+      if (existing) index.hashStore.clearHashesForPhoto(id);
+
+      index.upsert({
+        id,
+        path: blobPath,
+        locationId: location.id,
+        name: naming.name,
+        ext,
+        kind: mediaKind(ext),
+        size: fileSize,
+        mtimeMs: naming.mtimeMs ?? fileMtime,
+        backupRef: {
+          fileID: entry.fileID,
+          relativePath: entry.relativePath,
+          domain: entry.domain,
+          source: entry.source,
+          ...(entry.mbdbMeta?.wrappedKey && session.encrypted
+            ? {
+                protectionClass: entry.mbdbMeta.protectionClass,
+                wrappedKeyB64: entry.mbdbMeta.wrappedKey.toString('base64'),
+              }
+            : {}),
+          ...(sms
+            ? {
+                messageContext: {
+                  dateMs: sms.dateMs,
+                  handle: sms.handle,
+                  isFromMe: sms.isFromMe,
+                  messageId: sms.messageId,
+                  chatId: sms.chatId,
+                  attachmentId: sms.attachmentId,
+                },
+              }
+            : {}),
+        },
+      });
+      processed++;
+
+      if (processed % 50 === 0) {
+        onProgress({ locationId: location.id, phase: 'indexing', found, processed });
+      }
+    }
+
+    const toRemove: string[] = [];
+    index.forEachByLocation(location.id, (photo) => {
+      if (!seen.has(photo.id)) toRemove.push(photo.id);
+    });
+    for (const id of toRemove) index.remove(id);
+
+    index.flush();
+    onProgress({ locationId: location.id, phase: 'done', found, processed });
+  } finally {
+    adapter.close();
+  }
+}

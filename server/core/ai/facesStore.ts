@@ -1,0 +1,321 @@
+import * as crypto from 'crypto';
+import type { FaceBox, FaceRecord } from '../../../src/shared/types';
+import { CURRENT_EMBEDDING_VERSION } from '../../../src/shared/types';
+import { readJson, scheduleJsonWrite, flushJsonWrite, userDataJsonFile } from './jsonStore';
+import { rebuildAiSummaryForPhoto } from './aiSummaryCompute';
+
+function boxIoU(a: FaceBox, b: FaceBox): number {
+  const x1 = Math.max(a.x, b.x);
+  const y1 = Math.max(a.y, b.y);
+  const x2 = Math.min(a.x + a.w, b.x + b.w);
+  const y2 = Math.min(a.y + a.h, b.y + b.h);
+  const inter = Math.max(0, x2 - x1) * Math.max(0, y2 - y1);
+  const union = a.w * a.h + b.w * b.h - inter;
+  return union > 0 ? inter / union : 0;
+}
+
+interface FacesFile {
+  faces: Record<string, FaceRecord>;
+  byPhoto: Record<string, string[]>;
+}
+
+export class FacesStore {
+  private file = userDataJsonFile('faces.json');
+  private data: FacesFile;
+  private byPerson: Map<string, string[]> = new Map();
+
+  constructor() {
+    this.data = readJson(this.file, { faces: {}, byPhoto: {} });
+    this.rebuildPersonIndex();
+  }
+
+  private rebuildPersonIndex(): void {
+    this.byPerson.clear();
+    for (const face of Object.values(this.data.faces)) {
+      if (!face.personId) continue;
+      const ids = this.byPerson.get(face.personId);
+      if (ids) ids.push(face.id);
+      else this.byPerson.set(face.personId, [face.id]);
+    }
+  }
+
+  private trackPerson(face: FaceRecord, previousPersonId?: string): void {
+    if (previousPersonId && previousPersonId !== face.personId) {
+      const prev = this.byPerson.get(previousPersonId);
+      if (prev) {
+        const next = prev.filter((id) => id !== face.id);
+        if (next.length > 0) this.byPerson.set(previousPersonId, next);
+        else this.byPerson.delete(previousPersonId);
+      }
+    }
+    if (face.personId) {
+      const ids = this.byPerson.get(face.personId);
+      if (ids) {
+        if (!ids.includes(face.id)) ids.push(face.id);
+      } else {
+        this.byPerson.set(face.personId, [face.id]);
+      }
+    }
+  }
+
+  private untrackPerson(faceId: string, personId?: string): void {
+    if (!personId) return;
+    const ids = this.byPerson.get(personId);
+    if (!ids) return;
+    const next = ids.filter((id) => id !== faceId);
+    if (next.length > 0) this.byPerson.set(personId, next);
+    else this.byPerson.delete(personId);
+  }
+
+  get(faceId: string): FaceRecord | null {
+    return this.data.faces[faceId] ?? null;
+  }
+
+  getByPhoto(photoId: string): FaceRecord[] {
+    const ids = this.data.byPhoto[photoId] ?? [];
+    return ids.map((id) => this.data.faces[id]).filter(Boolean);
+  }
+
+  getAll(): FaceRecord[] {
+    return Object.values(this.data.faces);
+  }
+
+  getUnknown(): FaceRecord[] {
+    return this.getAll().filter((f) => !f.personId);
+  }
+
+  getByPerson(personId: string): FaceRecord[] {
+    const ids = this.byPerson.get(personId) ?? [];
+    return ids.map((id) => this.data.faces[id]).filter(Boolean);
+  }
+
+  getPhotoIdsByPerson(personId: string): string[] {
+    const ids = new Set<string>();
+    for (const face of this.getByPerson(personId)) {
+      ids.add(face.photoId);
+    }
+    return [...ids];
+  }
+
+  private touchPhoto(photoId: string): void {
+    rebuildAiSummaryForPhoto(photoId);
+  }
+
+  addFace(photoId: string, face: Omit<FaceRecord, 'id' | 'photoId'>): FaceRecord {
+    const id = crypto.randomUUID();
+    const record: FaceRecord = { id, photoId, ...face };
+    this.data.faces[id] = record;
+    if (!this.data.byPhoto[photoId]) this.data.byPhoto[photoId] = [];
+    this.data.byPhoto[photoId].push(id);
+    this.trackPerson(record);
+    this.save();
+    this.touchPhoto(photoId);
+    return record;
+  }
+
+  replaceForPhoto(photoId: string, faces: Omit<FaceRecord, 'id' | 'photoId'>[]): FaceRecord[] {
+    const existing = this.getByPhoto(photoId);
+    const priorAssignments = existing
+      .filter((f) => f.personId)
+      .map((f) => ({ box: f.box, personId: f.personId! }));
+
+    for (const id of existing.map((f) => f.id)) {
+      const prev = this.data.faces[id];
+      if (prev?.personId) this.untrackPerson(id, prev.personId);
+      delete this.data.faces[id];
+    }
+    delete this.data.byPhoto[photoId];
+
+    const created: FaceRecord[] = [];
+    for (const face of faces) {
+      let personId = face.personId;
+      if (!personId && priorAssignments.length > 0) {
+        let bestIou = 0;
+        let bestPerson: string | undefined;
+        for (const prior of priorAssignments) {
+          const iou = boxIoU(face.box, prior.box);
+          if (iou > bestIou) {
+            bestIou = iou;
+            bestPerson = prior.personId;
+          }
+        }
+        if (bestIou >= 0.5 && bestPerson) {
+          personId = bestPerson;
+        }
+      }
+
+      const id = crypto.randomUUID();
+      const record: FaceRecord = {
+        id,
+        photoId,
+        box: face.box,
+        embedding: face.embedding,
+        confidence: face.confidence,
+        embeddingVersion: face.embeddingVersion ?? CURRENT_EMBEDDING_VERSION,
+        ...(personId ? { personId } : {}),
+      };
+      this.data.faces[id] = record;
+      this.trackPerson(record);
+      created.push(record);
+    }
+    if (created.length > 0) {
+      this.data.byPhoto[photoId] = created.map((f) => f.id);
+    }
+    this.save();
+    this.touchPhoto(photoId);
+    return created;
+  }
+
+  assignPerson(faceId: string, personId: string | undefined): FaceRecord | null {
+    const face = this.data.faces[faceId];
+    if (!face) return null;
+    const previousPersonId = face.personId;
+    if (personId) face.personId = personId;
+    else delete face.personId;
+    this.trackPerson(face, previousPersonId);
+    this.save();
+    this.touchPhoto(face.photoId);
+    return face;
+  }
+
+  /** Assign multiple faces to one person (or clear) in a single save. */
+  assignPersonBatch(
+    faceIds: string[],
+    personId: string | undefined,
+  ): { faces: FaceRecord[]; photoIds: string[] } {
+    const updated: FaceRecord[] = [];
+    const photoIds = new Set<string>();
+    for (const faceId of faceIds) {
+      const face = this.data.faces[faceId];
+      if (!face) continue;
+      const previousPersonId = face.personId;
+      if (personId) face.personId = personId;
+      else delete face.personId;
+      this.trackPerson(face, previousPersonId);
+      updated.push(face);
+      photoIds.add(face.photoId);
+    }
+    if (updated.length > 0) {
+      this.save();
+      for (const photoId of photoIds) this.touchPhoto(photoId);
+    }
+    return { faces: updated, photoIds: [...photoIds] };
+  }
+
+  /** Reassign every face from one person to another (or clear assignments when toPersonId is omitted). */
+  reassignAllFromPerson(fromPersonId: string, toPersonId?: string): string[] {
+    const photoIds = new Set<string>();
+    let changed = false;
+    for (const face of this.getByPerson(fromPersonId)) {
+      const previousPersonId = face.personId;
+      if (toPersonId) face.personId = toPersonId;
+      else delete face.personId;
+      this.trackPerson(face, previousPersonId);
+      photoIds.add(face.photoId);
+      changed = true;
+    }
+    if (changed) {
+      this.save();
+      for (const photoId of photoIds) this.touchPhoto(photoId);
+    }
+    return [...photoIds];
+  }
+
+  /** Clear face assignments that reference people who no longer exist. */
+  clearOrphanPersonIds(validPersonIds: Set<string>): string[] {
+    const photoIds = new Set<string>();
+    let changed = false;
+    for (const face of this.getAll()) {
+      if (face.personId && !validPersonIds.has(face.personId)) {
+        this.untrackPerson(face.id, face.personId);
+        delete face.personId;
+        photoIds.add(face.photoId);
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.save();
+      for (const photoId of photoIds) this.touchPhoto(photoId);
+    }
+    return [...photoIds];
+  }
+
+  deleteForPhoto(photoId: string): void {
+    const ids = this.data.byPhoto[photoId] ?? [];
+    for (const id of ids) {
+      const face = this.data.faces[id];
+      if (face?.personId) this.untrackPerson(id, face.personId);
+      delete this.data.faces[id];
+    }
+    delete this.data.byPhoto[photoId];
+    this.save();
+    this.touchPhoto(photoId);
+  }
+
+  deleteFace(faceId: string): boolean {
+    const face = this.data.faces[faceId];
+    if (!face) return false;
+    if (face.personId) this.untrackPerson(faceId, face.personId);
+    delete this.data.faces[faceId];
+    const list = this.data.byPhoto[face.photoId];
+    if (list) {
+      const next = list.filter((id) => id !== faceId);
+      if (next.length > 0) this.data.byPhoto[face.photoId] = next;
+      else delete this.data.byPhoto[face.photoId];
+    }
+    this.save();
+    this.touchPhoto(face.photoId);
+    return true;
+  }
+
+  updateFace(
+    faceId: string,
+    patch: Partial<Pick<FaceRecord, 'box' | 'embedding' | 'confidence' | 'embeddingVersion'>>,
+  ): FaceRecord | null {
+    const face = this.data.faces[faceId];
+    if (!face) return null;
+    if (patch.box) face.box = patch.box;
+    if (patch.embedding) face.embedding = patch.embedding;
+    if (patch.confidence !== undefined) face.confidence = patch.confidence;
+    if (patch.embeddingVersion !== undefined) face.embeddingVersion = patch.embeddingVersion;
+    this.save();
+    this.touchPhoto(face.photoId);
+    return face;
+  }
+
+  rekeyPhoto(oldId: string, newId: string): void {
+    const faceIds = this.data.byPhoto[oldId];
+    if (!faceIds) return;
+    delete this.data.byPhoto[oldId];
+    this.data.byPhoto[newId] = faceIds;
+    for (const faceId of faceIds) {
+      const face = this.data.faces[faceId];
+      if (face) face.photoId = newId;
+    }
+    this.save();
+    this.touchPhoto(newId);
+  }
+
+  private save(): void {
+    scheduleJsonWrite(this.file, this.data);
+  }
+
+  async flush(): Promise<void> {
+    await flushJsonWrite(this.file);
+  }
+}
+
+let shared: FacesStore | null = null;
+
+export function getFacesStore(): FacesStore {
+  if (!shared) shared = new FacesStore();
+  return shared;
+}
+
+export function rekeyFaces(oldId: string, newId: string): void {
+  getFacesStore().rekeyPhoto(oldId, newId);
+}
+
+export async function flushFacesStore(): Promise<void> {
+  await getFacesStore().flush();
+}

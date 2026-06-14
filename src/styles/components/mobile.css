@@ -1,0 +1,88 @@
+/* ---------- Mobile / responsive ---------- */
+
+@media (max-width: 900px) {
+  .app {
+    flex-direction: column;
+  }
+
+  .sidebar-wrap {
+    width: 100% !important;
+    max-height: 42vh;
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .sidebar {
+    border-right: none;
+  }
+
+  .content {
+    min-height: 0;
+    flex: 1;
+  }
+
+  .toolbar h1 {
+    font-size: 18px;
+  }
+
+  .nav-item,
+  .icon-button,
+  .button-primary,
+  .button-secondary {
+    min-height: 44px;
+    min-width: 44px;
+  }
+
+  .lightbox-top button,
+  .wizard-actions button {
+    min-height: 44px;
+    padding: 10px 14px;
+  }
+
+  .grid-viewport {
+    -webkit-overflow-scrolling: touch;
+  }
+}
+
+@media (max-width: 600px) {
+  .sidebar-wrap {
+    max-height: 38vh;
+  }
+
+  .nav {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px;
+  }
+
+  .nav-item {
+    justify-content: flex-start;
+    padding: 10px 12px;
+  }
+
+  .toolbar {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .selection-banner {
+    font-size: 13px;
+  }
+}
+
+.app-shell,
+.app {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.sidebar-header,
+.toolbar,
+.lightbox-top,
+.phone-browser-header {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.content {
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+}

@@ -1,0 +1,251 @@
+import type { MediaManagerApi } from './shared/api.types';
+import type { DownloadPhotosResult, ReviewPreviewOptions, Settings, UnifiedReviewQueue } from './shared/types';
+import { IPC_EVENT_CHANNELS } from './shared/routes';
+import { createHttpApiMethods } from './shared/routeBinding';
+import { downloadBackupPhotosInBrowser } from './downloadBackup';
+import { editBaseUrl, mediaUrl } from './mediaUrls';
+import { isElectron } from './platform';
+
+const API_BASE = import.meta.env.VITE_API_BASE ?? '/api';
+
+async function bytesToBase64(bytes: Uint8Array): Promise<string> {
+  const chunkSize = 8192;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const slice = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode.apply(null, slice as unknown as number[]);
+  }
+  return btoa(binary);
+}
+
+async function fetchImageBase64(url: string): Promise<string | null> {
+  const res = await fetch(url);
+  if (!res.ok) return null;
+  const buffer = await res.arrayBuffer();
+  return bytesToBase64(new Uint8Array(buffer));
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
+    ...init,
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(body.error ?? `Request failed (${res.status})`);
+  }
+  return body as T;
+}
+
+type EventPayload = { channel: string; payload: unknown };
+
+let eventSource: EventSource | null = null;
+const eventHandlers = new Map<string, Set<(payload: unknown) => void>>();
+
+function ensureEventSource(): EventSource {
+  if (eventSource) return eventSource;
+  eventSource = new EventSource(`${API_BASE}/events`);
+  eventSource.onmessage = (event) => {
+    try {
+      const data = JSON.parse(event.data) as EventPayload;
+      const handlers = eventHandlers.get(data.channel);
+      if (!handlers) return;
+      for (const handler of handlers) {
+        handler(data.payload);
+      }
+    } catch {
+      // Ignore malformed SSE payloads.
+    }
+  };
+  return eventSource;
+}
+
+function subscribeEvent<T>(
+  channel: (typeof IPC_EVENT_CHANNELS)[number],
+  callback: (payload: T) => void,
+): () => void {
+  ensureEventSource();
+  let set = eventHandlers.get(channel);
+  if (!set) {
+    set = new Set();
+    eventHandlers.set(channel, set);
+  }
+  const listener = (payload: unknown) => callback(payload as T);
+  set.add(listener);
+  return () => set!.delete(listener);
+}
+
+const manifestMethods = createHttpApiMethods(request);
+
+export function createHttpApi(): MediaManagerApi {
+  return {
+    ...(manifestMethods as unknown as MediaManagerApi),
+
+    addLocation: (path?: string) =>
+      request('/locations', {
+        method: 'POST',
+        body: JSON.stringify(path ? { path } : {}),
+      }),
+    addBackupLocation: async (path?: string) => {
+      const picked =
+        path?.trim() ||
+        (await request<{ path: string | null }>('/locations/pick-backup', {
+          method: 'POST',
+          body: '{}',
+        })).path;
+      if (!picked) {
+        throw new Error('No backup path selected.');
+      }
+      return request<Settings>('/locations', {
+        method: 'POST',
+        body: JSON.stringify({ path: picked, backup: true }),
+      });
+    },
+    pickBackup: () =>
+      request<{ path: string | null }>('/locations/pick-backup', { method: 'POST', body: '{}' }).then(
+        (r) => r.path,
+      ),
+    rescanLocation: (id) =>
+      request(`/locations/${encodeURIComponent(id)}/rescan`, { method: 'POST', body: '{}' }).then(() => undefined),
+    getPhoneMessages: (locationId, query) => {
+      const params = new URLSearchParams();
+      if (query.beforeId !== undefined) params.set('beforeId', String(query.beforeId));
+      if (query.limit !== undefined) params.set('limit', String(query.limit));
+      if (query.highlightMessageId !== undefined) {
+        params.set('highlightMessageId', String(query.highlightMessageId));
+      }
+      const qs = params.toString();
+      return request(
+        `/locations/${encodeURIComponent(locationId)}/phone/messages/chats/${query.chatId}${qs ? `?${qs}` : ''}`,
+      );
+    },
+    getPhoneCalendarEvents: (locationId, query) => {
+      const params = new URLSearchParams();
+      if (query?.startMs !== undefined) params.set('startMs', String(query.startMs));
+      if (query?.endMs !== undefined) params.set('endMs', String(query.endMs));
+      const qs = params.toString();
+      return request(`/locations/${encodeURIComponent(locationId)}/phone/calendar${qs ? `?${qs}` : ''}`);
+    },
+    getPhotoMessageLink: async (photoId) => {
+      try {
+        return await request(`/photos/${encodeURIComponent(photoId)}/message-link`);
+      } catch {
+        return null;
+      }
+    },
+    downloadBackupPhotos: async (photoIds, destDir) => {
+      if (isElectron()) {
+        return window.api.downloadBackupPhotos(photoIds, destDir);
+      }
+      if (destDir) {
+        return request<DownloadPhotosResult>('/photos/download-backup', {
+          method: 'POST',
+          body: JSON.stringify({ photoIds, destDir }),
+        });
+      }
+      return downloadBackupPhotosInBrowser(photoIds, async (id) => {
+        const photo = await request<{ name?: string }>(`/photos/${encodeURIComponent(id)}`);
+        return photo?.name ?? 'download';
+      });
+    },
+    exportPhoneBackup: async (locationId, destDir) => {
+      if (isElectron()) {
+        return window.api.exportPhoneBackup(locationId, destDir);
+      }
+      let folder = destDir;
+      if (!folder) {
+        folder = (await request<{ path: string | null }>('/photos/pick-folder', {
+          method: 'POST',
+          body: JSON.stringify({}),
+        })).path ?? undefined;
+        if (!folder) {
+          return { rootDir: '', exported: [], media: { saved: 0, failed: 0 }, errors: [] };
+        }
+      }
+      return request(`/locations/${encodeURIComponent(locationId)}/phone/export`, {
+        method: 'POST',
+        body: JSON.stringify({ destDir: folder }),
+      });
+    },
+    syncPhotos: (sinceRevision) => request(`/photos/sync?since=${sinceRevision}`),
+    syncAiData: (sinceRevision) => request(`/ai/sync?since=${sinceRevision}`),
+    revealPhoto: async () => undefined,
+    openPhotoExternal: async () => undefined,
+    createFolder: async (parentDir, name) => {
+      const result = await request<{ path: string }>('/photos/create-folder', {
+        method: 'POST',
+        body: JSON.stringify({ parentDir, name }),
+      });
+      return result.path;
+    },
+    cancelDupes: () => request('/dupes/cancel', { method: 'POST', body: '{}' }).then(() => undefined),
+    cancelImageRepair: () =>
+      request('/images/repair/cancel', { method: 'POST', body: '{}' }).then(() => undefined),
+    cancelAnalysis: () => request('/ai/cancel', { method: 'POST', body: '{}' }).then(() => undefined),
+    deletePerson: (personId) =>
+      request(`/ai/people/${encodeURIComponent(personId)}`, { method: 'DELETE' }).then(() => undefined),
+    deleteFace: (faceId) =>
+      request(`/ai/faces/${encodeURIComponent(faceId)}`, { method: 'DELETE' }).then(() => undefined),
+    getFaceReviewQueue: (preview?: ReviewPreviewOptions) => {
+      const params = new URLSearchParams();
+      if (preview?.clusterThreshold !== undefined) {
+        params.set('clusterThreshold', String(preview.clusterThreshold));
+      }
+      if (preview?.matchMinScore !== undefined) {
+        params.set('matchMinScore', String(preview.matchMinScore));
+      }
+      if (preview?.matchMinMargin !== undefined) {
+        params.set('matchMinMargin', String(preview.matchMinMargin));
+      }
+      const qs = params.toString();
+      return request<UnifiedReviewQueue>(`/ai/review${qs ? `?${qs}` : ''}`);
+    },
+    getReviewQueueStats: () => request<import('./shared/types').ReviewQueueStats>('/ai/review/stats'),
+    hasEdits: async (photoId) => {
+      const result = await request<{ hasEdits: boolean }>(`/edits/${encodeURIComponent(photoId)}/has`);
+      return result.hasEdits;
+    },
+    saveEditProject: async (payload) => {
+      const result = await request<{ ok: boolean }>('/edits/save', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      return result.ok;
+    },
+    revertEdits: async (photoId) => {
+      const result = await request<{ ok: boolean }>(
+        `/edits/${encodeURIComponent(photoId)}/revert`,
+        { method: 'POST', body: '{}' },
+      );
+      return result.ok;
+    },
+    loadBaseImage: async (photoId) => editBaseUrl(photoId),
+    readEditBaseImage: (photoId) => fetchImageBase64(editBaseUrl(photoId)),
+    readMediaImage: async (photoId) => {
+      const url = mediaUrl(photoId);
+      const res = await fetch(url);
+      if (!res.ok) return null;
+      const buffer = await res.arrayBuffer();
+      const base64 = await bytesToBase64(new Uint8Array(buffer));
+      return { base64, contentType: res.headers.get('content-type') ?? 'image/jpeg' };
+    },
+
+    onScanProgress: (cb) => subscribeEvent('scan:progress', cb),
+    onDupeProgress: (cb) => subscribeEvent('dupes:progress', cb),
+    onOrganizeProgress: (cb) => subscribeEvent('organize:progress', cb),
+    onAiProgress: (cb) => subscribeEvent('ai:progress', cb),
+    onRepairProgress: (cb) => subscribeEvent('repair:progress', cb),
+    onPhotosChanged: (cb) => subscribeEvent('photos:changed', () => cb()),
+    onReviewQueueReady: (cb) => subscribeEvent('ai:reviewQueueReady', cb),
+    onClusterProgress: (cb) => subscribeEvent('ai:clusterProgress', cb),
+  };
+}
+
+export async function checkApiHealth(): Promise<boolean> {
+  try {
+    const res = await fetch(`${API_BASE}/health`);
+    return res.ok;
+  } catch {
+    return false;
+  }
+}

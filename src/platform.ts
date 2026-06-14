@@ -1,0 +1,18 @@
+export {
+  getCapabilities,
+  getRuntimePlatform,
+  isBrowser,
+  isCapacitorNative,
+  isElectron,
+  isMacOS,
+  isMobile,
+  supportsAiAnalysis,
+  supportsImageRepair,
+  supportsOpenExternal,
+  supportsOrganizeFiles,
+  supportsRecycleBin,
+  supportsRevealInExplorer,
+  trashDestinationLabel,
+  type PlatformCapabilities,
+  type RuntimePlatform,
+} from './platform/capabilities';

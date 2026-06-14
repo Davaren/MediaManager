@@ -1,0 +1,56 @@
+import type { GroupBy, KindFilter, PhotoSection, PhotoSummary, PhotosQueryOptions } from './types';
+import { effectiveMediaKind } from './mediaKind';
+
+export type { GroupBy, KindFilter, PhotosQueryOptions };
+
+export function groupTitle(photo: PhotoSummary, groupBy: GroupBy): string {
+  if (groupBy === 'type') return photo.ext.replace(/^\./, '').toUpperCase();
+  const d = new Date(photo.mtimeMs);
+  if (groupBy === 'year') return String(d.getFullYear());
+  if (groupBy === 'month') {
+    return d.toLocaleString(undefined, { month: 'long', year: 'numeric' });
+  }
+  return d.toLocaleString(undefined, { month: 'long', day: 'numeric', year: 'numeric' });
+}
+
+export function queryPhotos(
+  all: PhotoSummary[],
+  options: Pick<
+    PhotosQueryOptions,
+    'locationIds' | 'kind' | 'sort' | 'groupBy' | 'photoIds' | 'backupSource'
+  >,
+): PhotoSummary[] | PhotoSection[] {
+  let filtered = all;
+  if (options.locationIds && options.locationIds.length > 0) {
+    const scope = new Set(options.locationIds);
+    filtered = filtered.filter((p) => scope.has(p.locationId));
+  }
+  if (options.kind && options.kind !== 'all') {
+    filtered = filtered.filter((p) => effectiveMediaKind(p) === options.kind);
+  }
+  if (options.photoIds) {
+    const idSet = new Set(options.photoIds);
+    filtered = filtered.filter((p) => idSet.has(p.id));
+  }
+  if (options.backupSource && options.backupSource !== 'all') {
+    filtered = filtered.filter((p) => p.backupSource === options.backupSource);
+  }
+
+  const sort = options.sort ?? 'date-desc';
+  const sorted = [...filtered];
+  if (sort === 'date-desc') sorted.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  else if (sort === 'date-asc') sorted.sort((a, b) => a.mtimeMs - b.mtimeMs);
+  else sorted.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+
+  const groupBy = options.groupBy ?? 'none';
+  if (groupBy === 'none') return sorted;
+
+  const byTitle = new Map<string, PhotoSummary[]>();
+  for (const photo of sorted) {
+    const title = groupTitle(photo, groupBy);
+    const list = byTitle.get(title) ?? [];
+    list.push(photo);
+    byTitle.set(title, list);
+  }
+  return [...byTitle.entries()].map(([title, photos]) => ({ title, photos }));
+}

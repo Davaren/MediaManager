@@ -1,0 +1,63 @@
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
+import type { MediaManagerApi } from '../src/shared/api.types';
+import type {
+  DownloadPhotosResult,
+  PhoneBackupExportResult,
+  Settings,
+} from '../src/shared/types';
+import { IPC_EVENT_CHANNELS } from '../src/shared/routes';
+import { createIpcApiMethods } from '../src/shared/routeBinding';
+
+function subscribe<T>(channel: string, callback: (payload: T) => void): () => void {
+  const listener = (_event: Electron.IpcRendererEvent, payload: T) => callback(payload);
+  ipcRenderer.on(channel, listener);
+  return () => ipcRenderer.removeListener(channel, listener);
+}
+
+function subscribeEvent<T>(
+  channel: (typeof IPC_EVENT_CHANNELS)[number],
+  callback: (payload: T) => void,
+): () => void {
+  return subscribe(channel, callback);
+}
+
+const invoke = (channel: string, ...args: unknown[]) => ipcRenderer.invoke(channel, ...args);
+
+const manifestMethods = createIpcApiMethods(invoke);
+
+const api: MediaManagerApi = {
+  ...(manifestMethods as unknown as MediaManagerApi),
+
+  addLocation: (path?: string) => invoke('locations:add', path) as Promise<Settings>,
+  addBackupLocation: (path?: string) =>
+    path
+      ? (invoke('locations:addBackupPath', path) as Promise<Settings>)
+      : (invoke('locations:addBackup') as Promise<Settings>),
+  pickBackup: () => invoke('locations:pickBackup') as Promise<string | null>,
+  rescanLocation: (id) => invoke('locations:rescan', id).then(() => undefined),
+  exportPhoneBackup: (locationId, destDir) =>
+    invoke('phone:exportBackup', locationId, destDir) as Promise<PhoneBackupExportResult>,
+  downloadBackupPhotos: (photoIds, destDir) =>
+    invoke('photos:downloadBackup', photoIds, destDir) as Promise<DownloadPhotosResult>,
+  revealPhoto: (id) => invoke('photos:reveal', id).then(() => undefined),
+  openPhotoExternal: (id) => invoke('photos:openExternal', id).then(() => undefined),
+  pickFolder: (defaultPath) => invoke('photos:pickFolder', defaultPath) as Promise<string | null>,
+  deleteFace: (faceId) => invoke('ai:deleteFace', faceId).then(() => undefined),
+  deletePerson: (personId) => invoke('ai:deletePerson', personId).then(() => undefined),
+
+  onScanProgress: (cb) => subscribeEvent('scan:progress', cb),
+  onDupeProgress: (cb) => subscribeEvent('dupes:progress', cb),
+  onOrganizeProgress: (cb) => subscribeEvent('organize:progress', cb),
+  onAiProgress: (cb) => subscribeEvent('ai:progress', cb),
+  onRepairProgress: (cb) => subscribeEvent('repair:progress', cb),
+  onPhotosChanged: (cb) => subscribeEvent('photos:changed', () => cb()),
+  onReviewQueueReady: (cb) => subscribeEvent('ai:reviewQueueReady', cb),
+  onClusterProgress: (cb) => subscribeEvent('ai:clusterProgress', cb),
+};
+
+export type Api = MediaManagerApi;
+contextBridge.exposeInMainWorld('api', api);
+contextBridge.exposeInMainWorld('runtimePlatform', process.platform);
+contextBridge.exposeInMainWorld('electronFs', {
+  getPathForFile: (file: File) => webUtils.getPathForFile(file),
+});

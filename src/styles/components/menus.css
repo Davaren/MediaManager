@@ -1,0 +1,154 @@
+/* ---------- View mode selector ---------- */
+
+.view-mode-selector {
+  position: relative;
+}
+
+.view-mode-selector--nested .view-mode-trigger {
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  padding: 5px 10px;
+}
+
+.view-mode-selector--nested .view-mode-trigger:hover {
+  background: var(--bg);
+}
+
+.view-mode-trigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: inherit;
+  color: var(--text);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+
+.view-mode-trigger:hover {
+  background: var(--surface);
+}
+
+.view-mode-trigger-label {
+  font-size: 13px;
+}
+
+.view-mode-chevron {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+
+/* ---------- Unified menu panel ---------- */
+
+.menu-panel {
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  min-width: 180px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: var(--shadow-lg);
+  padding: 4px;
+}
+
+.menu-panel--context {
+  position: fixed;
+  z-index: 200;
+  min-width: 200px;
+}
+
+.menu-panel--dropdown {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+}
+
+.menu-panel--dropdown-right {
+  left: auto;
+  right: 0;
+}
+
+.menu-panel--radio {
+  min-width: 210px;
+}
+
+.menu-panel--wide {
+  min-width: 220px;
+  max-height: 400px;
+  overflow-y: auto;
+}
+
+.menu-panel button,
+.menu-panel .menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  background: transparent;
+  border: none;
+}
+
+.menu-panel button:hover:not(:disabled),
+.menu-panel .menu-item:hover:not(:disabled) {
+  background: var(--surface-2);
+}
+
+.menu-panel button:disabled,
+.menu-panel .menu-item:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.menu-panel button.menu-item--danger,
+.menu-panel .menu-item--danger {
+  color: var(--danger);
+}
+
+.menu-panel button.menu-item--danger:hover:not(:disabled),
+.menu-panel .menu-item--danger:hover:not(:disabled) {
+  background: var(--danger-soft);
+}
+
+.menu-panel button.menu-item--active,
+.menu-panel .menu-item--active {
+  background: var(--accent-soft, rgba(59, 130, 246, 0.12));
+}
+
+.menu-item-shortcut {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.menu-item-check {
+  margin-left: auto;
+  color: var(--accent);
+  font-size: 12px;
+}
+
+.menu-separator,
+.context-menu-separator {
+  height: 1px;
+  margin: 4px 8px;
+  background: var(--border);
+}
+
+/* Backward-compat: legacy menu classes inherit from .menu-panel via Menu.tsx variants */
+
+.view-mode-check {
+  margin-left: auto;
+  color: var(--accent);
+  font-size: 12px;
+}

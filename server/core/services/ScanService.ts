@@ -1,0 +1,494 @@
+import * as crypto from 'crypto';
+import * as path from 'path';
+import type {
+  AnalyzeOptions,
+  AnalyzeResult,
+  LocationStatus,
+  ManagedLocation,
+  PhotoMetadata,
+  PhotoMetadataUpdate,
+  PhotoRecord,
+  Settings,
+  ThemePreference,
+  AiSettings,
+} from '../../../src/shared/types';
+import { DEFAULT_AI_SETTINGS } from '../../../src/shared/types';
+import { normalizeAiSettings } from '../ai/aiSettingsMigration';
+import { hasEdits, listEditedPhotoIds } from '../edits';
+import { enrichSummary } from '../ai/queryFilter';
+import { toSummary } from '../photosQuery';
+import { normalizePathForCompare } from '../pathNormalize';
+import { scanLocation } from '../scanner';
+import {
+  canAddAsFolder,
+  detectLocationKind,
+  discoverNestedBackups,
+  isBackupLocation,
+  isDirectBackupRoot,
+  isReadOnlyLocation,
+} from '../backups/detect';
+import { describeMissingIosBackup } from '../backups/ios/resolveRoot';
+import {
+  clearBackupSession,
+  getBackupSession,
+  setBackupSession,
+} from '../backups/session';
+import {
+  getBackupHandler,
+  getHandlerForKindAndPath,
+} from '../backups/handlers/registry';
+import { agentLog } from '../ai/debugLog';
+import type { MediaManagerDeps } from './deps';
+
+export type StartAnalysisFn = (options?: AnalyzeOptions) => Promise<AnalyzeResult>;
+
+export class ScanService {
+  private scanChain: Promise<void> = Promise.resolve();
+  private startAnalysis: StartAnalysisFn = async () => ({
+    analyzed: 0,
+    skipped: 0,
+    failed: 0,
+    cancelled: false,
+  });
+
+  constructor(private deps: MediaManagerDeps) {}
+
+  setStartAnalysis(fn: StartAnalysisFn): void {
+    this.startAnalysis = fn;
+  }
+
+  getIndexedCount(): number {
+    return this.deps.index.all().length;
+  }
+
+  getRevision(): number {
+    return this.deps.index.getRevision();
+  }
+
+  flush(): void {
+    this.deps.index.flush();
+  }
+
+  getSettings(): Settings {
+    return this.deps.settings.get();
+  }
+
+  setTheme(theme: ThemePreference): Settings {
+    return this.deps.settings.update({ theme });
+  }
+
+  updateAiSettings(patch: Partial<AiSettings>): Settings {
+    const current = this.deps.settings.get();
+    return this.deps.settings.update({
+      ai: normalizeAiSettings({ ...current.ai, ...patch }),
+    });
+  }
+
+  addLocation(dir: string): Settings {
+    const resolved = path.resolve(dir);
+
+    if (isDirectBackupRoot(resolved)) {
+      const detected = detectLocationKind(resolved);
+      return this.registerLocation(detected.path, detected);
+    }
+
+    const folder = canAddAsFolder(resolved);
+    if (!folder) {
+      const iosHint = describeMissingIosBackup(resolved);
+      if (iosHint) throw new Error(iosHint);
+      throw new Error(
+        'Could not detect a supported backup or media folder. Choose an iOS backup folder (with Manifest.db or Manifest.mbdb), an Android .ab file, or a folder containing photos.',
+      );
+    }
+
+    let settings = this.registerLocation(folder.path, folder);
+
+    for (const detected of discoverNestedBackups(resolved)) {
+      if (
+        !settings.locations.some(
+          (l) => normalizePathForCompare(l.path) === normalizePathForCompare(detected.path),
+        )
+      ) {
+        settings = this.registerLocation(detected.path, detected);
+      }
+    }
+
+    return settings;
+  }
+
+  addBackupLocation(dir: string): Settings {
+    const detected = detectLocationKind(dir);
+    if (detected.kind === 'folder') {
+      const hint = describeMissingIosBackup(dir);
+      throw new Error(
+        hint ??
+          'Selected path is not a phone backup. Choose an iOS backup folder (with Manifest.db) or an Android .ab file.',
+      );
+    }
+    return this.registerLocation(detected.path, detected);
+  }
+
+  async autoUnlockSavedBackups(): Promise<Settings> {
+    const current = this.deps.settings.get();
+    let locations = current.locations;
+    let changed = false;
+
+    for (const loc of locations) {
+      if (!loc.backupMeta?.locked) continue;
+      const password = this.deps.passwordStore.get(loc.id);
+      if (!password) continue;
+      try {
+        await this.applyBackupUnlock(loc, password);
+        locations = locations.map((l) =>
+          l.id === loc.id
+            ? {
+                ...l,
+                backupMeta: { ...l.backupMeta, locked: false, encrypted: true },
+              }
+            : l,
+        );
+        changed = true;
+        this.enqueueScan(locations.find((l) => l.id === loc.id)!);
+      } catch {
+        this.deps.passwordStore.remove(loc.id);
+      }
+    }
+
+    return changed ? this.deps.settings.update({ locations }) : current;
+  }
+
+  async unlockLocation(
+    id: string,
+    password: string,
+    rememberPassword = false,
+  ): Promise<Settings> {
+    const current = this.deps.settings.get();
+    const location = current.locations.find((l) => l.id === id);
+    if (!location) throw new Error('Location not found');
+    if (!isBackupLocation(location.kind)) throw new Error('This location is not a phone backup.');
+
+    await this.applyBackupUnlock(location, password);
+
+    if (rememberPassword) {
+      this.deps.passwordStore.save(id, password);
+    } else {
+      this.deps.passwordStore.remove(id);
+    }
+
+    const locations = current.locations.map((l) =>
+      l.id === id
+        ? {
+            ...l,
+            backupMeta: { ...l.backupMeta, locked: false, encrypted: true },
+          }
+        : l,
+    );
+    const updated = this.deps.settings.update({ locations });
+    const unlocked = updated.locations.find((l) => l.id === id)!;
+    this.enqueueScan(unlocked);
+    return updated;
+  }
+
+  hasSavedBackupPassword(id: string): boolean {
+    return this.deps.passwordStore.has(id);
+  }
+
+  getLocationStatus(id: string): LocationStatus | null {
+    const location = this.deps.settings.get().locations.find((l) => l.id === id);
+    if (!location) return null;
+    return {
+      id: location.id,
+      kind: location.kind ?? 'folder',
+      label: location.label,
+      locked: location.backupMeta?.locked ?? false,
+      encrypted: location.backupMeta?.encrypted ?? false,
+      passwordSaved: this.deps.passwordStore.has(id),
+    };
+  }
+
+  isReadOnlyLocationId(id: string): boolean {
+    const location = this.deps.settings.get().locations.find((l) => l.id === id);
+    return isReadOnlyLocation(location?.kind);
+  }
+
+  renameLocation(id: string, label: string): Settings {
+    const current = this.deps.settings.get();
+    if (!current.locations.some((l) => l.id === id)) {
+      throw new Error('Location not found');
+    }
+    const trimmed = label.trim();
+    return this.deps.settings.update({
+      locations: current.locations.map((l) =>
+        l.id === id ? { ...l, label: trimmed || undefined } : l,
+      ),
+    });
+  }
+
+  removeLocation(id: string, options?: { purgeArtifacts?: boolean }): Settings {
+    const { settings, index, passwordStore, emit } = this.deps;
+    const current = settings.get();
+    const beforeCount = index.getIdsByLocation(id).length;
+    const updated = settings.update({
+      locations: current.locations.filter((l) => l.id !== id),
+    });
+    clearBackupSession(id);
+    passwordStore.remove(id);
+    index.removeByLocation(id);
+    const purged = this.purgeOrphanedPhotos();
+    index.flush();
+    agentLog(
+      'context.ts:removeLocation',
+      'location removed',
+      { id, removedByLocation: beforeCount, purgedOrphans: purged, purgeArtifacts: !!options?.purgeArtifacts },
+      'H-remove',
+    );
+    emit('photos:changed', null);
+    return updated;
+  }
+
+  rescanLocation(id: string): void {
+    const location = this.deps.settings.get().locations.find((l) => l.id === id);
+    if (location) this.enqueueScan(location);
+  }
+
+  rescanAllLocations(): void {
+    for (const location of this.deps.settings.get().locations) {
+      this.enqueueScan(location);
+    }
+  }
+
+  getPhoto(id: string) {
+    const photo = this.deps.index.get(id);
+    if (!photo) return null;
+    const metadata = this.deps.metadataStore.get(id);
+    return {
+      ...photo,
+      hasEdits: hasEdits(id),
+      ...(metadata ? { metadata } : {}),
+    };
+  }
+
+  getPhotoMetadata(id: string): PhotoMetadata | null {
+    if (!this.deps.index.get(id)) return null;
+    return this.deps.metadataStore.get(id);
+  }
+
+  updatePhotoMetadata(id: string, patch: PhotoMetadataUpdate): PhotoMetadata {
+    const { index, metadataStore, emit } = this.deps;
+    const photo = index.get(id);
+    if (!photo) throw new Error('Photo not found');
+    const metadata = metadataStore.update(id, patch);
+    index.upsert(photo);
+    emit('photos:changed', null);
+    return metadata;
+  }
+
+  syncPhotos(sinceRevision: number) {
+    const { index, metadataStore } = this.deps;
+    const edited = listEditedPhotoIds();
+    index.setHasEditsFn((id) => edited.has(id));
+    index.setGetMetadataFn((id) => metadataStore.getForSummary(id));
+    const delta = index.sync(sinceRevision);
+    if (sinceRevision === 0 && delta.added.length === 0 && delta.updated.length === 0) {
+      return {
+        revision: index.getRevision(),
+        added: index.allSummaries().map(enrichSummary),
+        updated: [],
+        removed: [],
+      };
+    }
+    return {
+      revision: delta.revision,
+      added: delta.added.map(enrichSummary),
+      updated: delta.updated.map(enrichSummary),
+      removed: delta.removed,
+    };
+  }
+
+  getPhotoDownloadName(id: string): string | null {
+    return this.deps.index.get(id)?.name ?? null;
+  }
+
+  getLocationById(locationId: string): ManagedLocation | undefined {
+    return this.deps.settings.get().locations.find((l) => l.id === locationId);
+  }
+
+  getManagedLocation(id: string): ManagedLocation {
+    const location = this.deps.settings.get().locations.find((l) => l.id === id);
+    if (!location) throw new Error('Location not found.');
+    return location;
+  }
+
+  getCandidatesByLocation(locationIds: string[]): PhotoRecord[] {
+    if (locationIds.length === 0) {
+      return this.deps.index.all();
+    }
+    const result: PhotoRecord[] = [];
+    for (const locationId of locationIds) {
+      this.deps.index.forEachByLocation(locationId, (p) => result.push(p));
+    }
+    return result;
+  }
+
+  refreshPhotosInIndex(photoIds: Iterable<string>): void {
+    const { index } = this.deps;
+    for (const photoId of photoIds) {
+      const photo = index.get(photoId);
+      if (photo) index.upsert(photo);
+    }
+    index.flush();
+  }
+
+  purgeOrphanedPhotos(): number {
+    const active = new Set(this.deps.settings.get().locations.map((l) => l.id));
+    const orphans = this.deps.index.all().filter((p) => !active.has(p.locationId));
+    if (orphans.length === 0) return 0;
+    for (const photo of orphans) {
+      this.deps.index.remove(photo.id);
+    }
+    this.deps.index.flush();
+    return orphans.length;
+  }
+
+  reconcileBackupSessionsOnStartup(): void {
+    const current = this.deps.settings.get();
+    let changed = false;
+    const locations = current.locations.map((loc) => {
+      if (!isBackupLocation(loc.kind) || getBackupSession(loc.id)) return loc;
+      try {
+        const detected = detectLocationKind(loc.path);
+        if (loc.kind === 'ios-backup') {
+          const handler = getHandlerForKindAndPath(loc.kind, loc.path)!;
+          void handler.initSession(loc.path, loc.id).then((session) => {
+            setBackupSession(loc.id, session);
+          });
+        }
+        if (detected.encrypted) {
+          if (!loc.backupMeta?.locked || !loc.backupMeta?.encrypted) changed = true;
+          return {
+            ...loc,
+            backupMeta: {
+              ...loc.backupMeta,
+              encrypted: true,
+              locked: true,
+            },
+          };
+        }
+        if (loc.backupMeta?.encrypted || loc.backupMeta?.locked) {
+          changed = true;
+          return {
+            ...loc,
+            backupMeta: {
+              ...loc.backupMeta,
+              encrypted: false,
+              locked: false,
+            },
+          };
+        }
+      } catch {
+        // keep location as-is if detection fails
+      }
+      return loc;
+    });
+    if (changed) this.deps.settings.update({ locations });
+  }
+
+  private registerLocation(
+    dir: string,
+    detected: ReturnType<typeof detectLocationKind>,
+  ): Settings {
+    const current = this.deps.settings.get();
+    if (current.locations.some((l) => normalizePathForCompare(l.path) === normalizePathForCompare(dir))) {
+      return current;
+    }
+
+    const kind = detected.kind;
+    const encrypted = detected.encrypted ?? false;
+    const locked = isBackupLocation(kind) && encrypted;
+
+    const location: ManagedLocation = {
+      id: crypto.randomUUID(),
+      path: dir,
+      addedAt: Date.now(),
+      kind,
+      label: detected.label,
+      backupMeta: isBackupLocation(kind)
+        ? {
+            encrypted,
+            deviceName: detected.deviceName,
+            productVersion: detected.productVersion,
+            lastBackupDate: detected.lastBackupDate,
+            locked,
+          }
+        : undefined,
+    };
+
+    const updated = this.deps.settings.update({ locations: [...current.locations, location] });
+
+    if (isBackupLocation(kind)) {
+      const handler = getBackupHandler(detected.handlerId!);
+      if (kind === 'ios-backup') {
+        void handler.initSession(dir, location.id).then((session) => {
+          setBackupSession(location.id, session);
+          if (!locked) this.enqueueScan(location);
+        });
+      } else if (kind === 'android-backup' && !locked) {
+        void handler.initSession(dir, location.id).then((session) => {
+          setBackupSession(location.id, session);
+          this.enqueueScan(location);
+        });
+      }
+    } else {
+      this.enqueueScan(location);
+    }
+
+    return updated;
+  }
+
+  private async applyBackupUnlock(location: ManagedLocation, password: string): Promise<void> {
+    const handler = getHandlerForKindAndPath(location.kind, location.path);
+    if (!handler) throw new Error('No backup handler for this location.');
+    const session = await handler.unlockSession(location.path, location.id, password);
+    setBackupSession(location.id, session);
+  }
+
+  private async runScan(location: ManagedLocation): Promise<void> {
+    if (location.backupMeta?.locked) return;
+
+    const { index, settings, emit } = this.deps;
+    emit('scan:progress', { locationId: location.id, phase: 'indexing', found: 0, processed: 0 });
+    const kind = location.kind ?? 'folder';
+    const handler = getHandlerForKindAndPath(kind, location.path);
+    if (handler) {
+      if (kind === 'android-backup' && !getBackupSession(location.id)) {
+        const session = await handler.initSession(location.path, location.id);
+        setBackupSession(location.id, session);
+      }
+      await handler.scan(location, index, (p) => emit('scan:progress', p));
+    } else {
+      const locationRoot = normalizePathForCompare(path.resolve(location.path));
+      const skipPrefixes = settings
+        .get()
+        .locations.filter((l) => isBackupLocation(l.kind))
+        .map((l) => path.resolve(l.path))
+        .filter((p) => normalizePathForCompare(p).startsWith(locationRoot + path.sep));
+      await scanLocation(location, index, (p) => emit('scan:progress', p), {
+        skipPrefixes,
+      });
+    }
+
+    emit('photos:changed', null);
+    const ai = normalizeAiSettings(settings.get().ai);
+    if (ai.autoAnalyzeOnScan) {
+      void this.startAnalysis({ locationIds: [location.id] });
+    }
+  }
+
+  enqueueScan(location: ManagedLocation): void {
+    this.scanChain = this.scanChain
+      .then(() => this.runScan(location))
+      .catch((err) => {
+        console.error(`[ScanService] Scan failed for ${location.path}:`, err);
+      });
+  }
+}

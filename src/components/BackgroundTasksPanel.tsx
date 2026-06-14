@@ -1,0 +1,125 @@
+import { useEffect } from 'react';
+import { useBackgroundTasks } from '../context/BackgroundTasks';
+import { deleteDoneMessage } from '../deleteCopy';
+import { formatTaskProgressLabel, progressPercent } from '../shared/progressLabel';
+import type { BackgroundTask, BackgroundTaskKind, ImageRepairResult, SourceScanResult } from '../shared/types';
+
+interface Props {
+  onViewTask?: (task: BackgroundTask) => void;
+}
+
+function statusLabel(task: BackgroundTask): string {
+  if (task.status === 'running') {
+    return formatTaskProgressLabel(task.progress);
+  }
+  if (task.status === 'completed') {
+    if (task.kind === 'source-scan') {
+      const r = task.result as SourceScanResult | null;
+      const count = r?.processed ?? 0;
+      return count === 0 ? 'No media found' : `Indexed ${count} file${count === 1 ? '' : 's'}`;
+    }
+    if (task.kind === 'dupe-scan') {
+      const groups = (task.result as { length?: number } | null)?.length ?? 0;
+      return groups === 0 ? 'No duplicates found' : `Found ${groups} duplicate group${groups === 1 ? '' : 's'}`;
+    }
+    if (task.kind === 'organize-apply') {
+      const moved = (task.result as { moved?: number } | null)?.moved ?? 0;
+      return `Moved ${moved} file${moved === 1 ? '' : 's'}`;
+    }
+    if (task.kind === 'dupe-trash') {
+      const trashed = (task.result as { trashed?: string[] } | null)?.trashed?.length ?? 0;
+      return deleteDoneMessage(trashed);
+    }
+    if (task.kind === 'ai-analysis') {
+      const r = task.result as { analyzed?: number } | null;
+      const n = r?.analyzed ?? 0;
+      return n === 0 ? 'No photos analyzed' : `Analyzed ${n} photo${n === 1 ? '' : 's'}`;
+    }
+    if (task.kind === 'image-repair') {
+      const r = task.result as ImageRepairResult | null;
+      if (!r) return 'Complete';
+      if (r.repaired === 0 && r.corrupt === 0) return 'No corrupted photos found';
+      if (r.repaired === 0) return `${r.corrupt} corrupt, none recovered`;
+      return `Repaired ${r.repaired} photo${r.repaired === 1 ? '' : 's'}`;
+    }
+    return 'Complete';
+  }
+  if (task.status === 'cancelled') return 'Cancelled';
+  return task.error ?? 'Failed';
+}
+
+function canCancel(kind: BackgroundTaskKind): boolean {
+  return kind === 'dupe-scan' || kind === 'ai-analysis' || kind === 'image-repair';
+}
+
+function canView(task: BackgroundTask): boolean {
+  return (
+    task.status === 'completed' &&
+    (task.kind === 'dupe-scan' ||
+      task.kind === 'organize-apply' ||
+      task.kind === 'ai-analysis' ||
+      task.kind === 'image-repair')
+  );
+}
+
+export default function BackgroundTasksPanel({ onViewTask }: Props) {
+  const { visibleTasks, cancelTask, dismissTask } = useBackgroundTasks();
+
+  useEffect(() => {
+    document.documentElement.dataset.bgTasksVisible =
+      visibleTasks.length > 0 ? 'true' : 'false';
+    return () => {
+      delete document.documentElement.dataset.bgTasksVisible;
+    };
+  }, [visibleTasks.length]);
+
+  if (visibleTasks.length === 0) return null;
+
+  return (
+    <div className="bg-tasks-panel bg-tasks-panel--docked" aria-live="polite">
+      <div className="bg-tasks-header">
+        <span>Background tasks</span>
+      </div>
+      <div className="bg-tasks-list">
+        {visibleTasks.map((task) => {
+          const pct = progressPercent(task.progress, task.status === 'completed');
+
+          return (
+            <div key={task.id} className={`bg-task bg-task--${task.status}`}>
+              <div className="bg-task-header">
+                <span className="bg-task-title">{task.title}</span>
+                <div className="bg-task-actions">
+                  {task.status === 'running' && canCancel(task.kind) && (
+                    <button className="icon-button" title="Cancel" onClick={() => cancelTask(task.id)}>
+                      ✕
+                    </button>
+                  )}
+                  {(task.status === 'completed' || task.status === 'failed' || task.status === 'cancelled') && (
+                    <button className="icon-button" title="Dismiss" onClick={() => dismissTask(task.id)}>
+                      ✕
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {task.status === 'running' && (
+                <div className="progress-track bg-task-progress">
+                  <div className="progress-fill" style={{ width: `${pct}%` }} />
+                </div>
+              )}
+
+              <div className="bg-task-footer">
+                <span className="bg-task-status">{statusLabel(task)}</span>
+                {canView(task) && onViewTask && (
+                  <button className="button-secondary bg-task-view" onClick={() => onViewTask(task)}>
+                    View results
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

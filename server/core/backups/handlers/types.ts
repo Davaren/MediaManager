@@ -1,0 +1,83 @@
+import type {
+  ManagedLocation,
+  PhoneCalendarEvent,
+  PhoneCalendarQuery,
+  PhoneCategory,
+  PhoneChatSummary,
+  PhoneContact,
+  PhoneEmail,
+  PhoneMessage,
+  PhoneMessagesQuery,
+  PhoneMessagesResult,
+  PhoneNote,
+  PhotoRecord,
+  ScanProgress,
+} from '../../../../src/shared/types';
+import type { PhotoIndex } from '../../store';
+import type { BackupSession, DetectedLocation } from '../types';
+
+export type BackupHandlerId =
+  | 'ios-manifest-db'
+  | 'ios-manifest-mbdb'
+  | 'android-ab';
+
+export type PhoneDbKey = 'sms' | 'contacts' | 'calendar' | 'notes' | 'mail';
+
+export type PhoneDbPaths = Partial<Record<PhoneDbKey, string | null>>;
+
+export type ScanProgressFn = (p: ScanProgress) => void;
+
+export interface BackupHandler {
+  readonly id: BackupHandlerId;
+  readonly kind: 'ios-backup' | 'android-backup';
+
+  detect(inputPath: string): DetectedLocation | null;
+  initSession(path: string, locationId: string): Promise<BackupSession>;
+  unlockSession(path: string, locationId: string, password: string): Promise<BackupSession>;
+  ensureSession(location: ManagedLocation): Promise<BackupSession>;
+
+  scan(location: ManagedLocation, index: PhotoIndex, onProgress: ScanProgressFn): Promise<void>;
+  resolvePhotoPath(
+    photo: PhotoRecord,
+    location: ManagedLocation,
+    session: BackupSession,
+  ): Promise<string>;
+
+  resolvePhoneDb(location: ManagedLocation, key: PhoneDbKey): Promise<string | null>;
+  availablePhoneCategories(resolvedPaths: PhoneDbPaths): PhoneCategory[];
+  readChats(dbPath: string, search?: string): PhoneChatSummary[];
+  readMessages(dbPath: string, query: PhoneMessagesQuery): PhoneMessagesResult;
+  readContacts(dbPath: string, search?: string): PhoneContact[];
+  readCalendar(dbPath: string, query: PhoneCalendarQuery): PhoneCalendarEvent[];
+  readNotes(dbPath: string, search?: string): PhoneNote[];
+  readMail(dbPath: string, search?: string): PhoneEmail[];
+}
+
+export interface MediaEntry {
+  fileID: string;
+  relativePath: string;
+  domain: string;
+  source?: import('../../../../src/shared/types').BackupMediaSource;
+  mbdbMeta?: {
+    size?: number;
+    mtimeMs?: number;
+    protectionClass?: number;
+    wrappedKey?: Buffer;
+  };
+}
+
+export interface ManifestFileRef {
+  fileID: string;
+  relativePath: string;
+  fileBlob: Buffer | null;
+  protectionClass?: number;
+  wrappedKeyB64?: string;
+}
+
+export interface ManifestAdapter {
+  queryMedia(): MediaEntry[];
+  findFile(relativePath: string, domain?: string): ManifestFileRef | null;
+  findMailDb(): ManifestFileRef | null;
+  resolveBlobPath(fileID: string): string | null;
+  close(): void;
+}

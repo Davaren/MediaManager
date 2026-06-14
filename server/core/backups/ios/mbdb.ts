@@ -1,0 +1,182 @@
+import * as crypto from 'crypto';
+import * as fs from 'fs';
+import type { ManifestMediaEntry } from './mediaQuery';
+import {
+  classifyBackupMediaSource,
+  isBackupCameraDomainPath,
+  isBackupMediaPath,
+  isBackupMusicDomainPath,
+} from '../mediaPaths';
+
+function readBytes(data: Buffer, offset: number): [Buffer, number] {
+  if (offset + 2 > data.length) return [Buffer.alloc(0), data.length];
+  const len = data.readUInt16BE(offset);
+  offset += 2;
+  if (len === 0xffff) return [Buffer.alloc(0), offset];
+  return [data.subarray(offset, offset + len), offset + len];
+}
+
+function readString(data: Buffer, offset: number): [string, number] {
+  const [bytes, next] = readBytes(data, offset);
+  return [bytes.toString('utf8'), next];
+}
+
+function readInt(data: Buffer, offset: number, size: number): [number, number] {
+  let value = 0;
+  for (let i = 0; i < size; i++) {
+    value = (value << 8) + data[offset + i];
+  }
+  return [value, offset + size];
+}
+
+export interface MbdbRecord {
+  domain: string;
+  relativePath: string;
+  fileID: string;
+  size: number;
+  mtimeMs: number;
+  protectionClass?: number;
+  wrappedKey?: Buffer;
+}
+
+function mbdbFileId(domain: string, relativePath: string): string {
+  return crypto.createHash('sha1').update(`${domain}-${relativePath}`).digest('hex');
+}
+
+export { mbdbFileId };
+
+const mbdbRecordCache = new Map<string, MbdbRecord[]>();
+
+export function getMbdbRecords(mbdbPath: string): MbdbRecord[] {
+  let cached = mbdbRecordCache.get(mbdbPath);
+  if (!cached) {
+    cached = parseMbdbFile(mbdbPath);
+    mbdbRecordCache.set(mbdbPath, cached);
+  }
+  return cached;
+}
+
+export function parseMbdbFile(mbdbPath: string): MbdbRecord[] {
+  const data = fs.readFileSync(mbdbPath);
+  if (data.subarray(0, 4).toString('ascii') !== 'mbdb') {
+    throw new Error('Invalid Manifest.mbdb file.');
+  }
+
+  let offset = 6; // skip "mbdb" + 2 unknown bytes
+  const records: MbdbRecord[] = [];
+
+  while (offset < data.length) {
+    const [domain, o1] = readString(data, offset);
+    offset = o1;
+    const [relativePath, o2] = readString(data, offset);
+    offset = o2;
+    const [, o3] = readString(data, offset);
+    offset = o3;
+    const [, o4] = readString(data, offset);
+    offset = o4;
+    const [unknown1, o5] = readBytes(data, offset);
+    offset = o5;
+    const [, o6] = readInt(data, offset, 2);
+    offset = o6;
+    const [, o7] = readInt(data, offset, 4);
+    offset = o7;
+    const [, o8] = readInt(data, offset, 4);
+    offset = o8;
+    const [, o9] = readInt(data, offset, 4);
+    offset = o9;
+    const [, o10] = readInt(data, offset, 4);
+    offset = o10;
+    const [mtime, o11] = readInt(data, offset, 4);
+    offset = o11;
+    const [, o12] = readInt(data, offset, 4);
+    offset = o12;
+    const [, o13] = readInt(data, offset, 4);
+    offset = o13;
+    const [size, o14] = readInt(data, offset, 8);
+    offset = o14;
+    const [, o15] = readInt(data, offset, 1);
+    offset = o15;
+    const [numProps, o16] = readInt(data, offset, 1);
+    offset = o16;
+    let protectionClass: number | undefined;
+    for (let i = 0; i < numProps; i++) {
+      const [propName, p1] = readString(data, offset);
+      offset = p1;
+      const [propValue, p2] = readString(data, offset);
+      offset = p2;
+      if (
+        propName === 'ProtectionClass' ||
+        propName.includes('fileProtectionClass')
+      ) {
+        const n = parseInt(propValue, 10);
+        if (!Number.isNaN(n)) protectionClass = n;
+      }
+    }
+
+    if (!domain || !relativePath || size <= 0) continue;
+
+    let wrappedKey: Buffer | undefined;
+    if (unknown1.length > 4) {
+      if (protectionClass === undefined) {
+        protectionClass = unknown1.readUInt32BE(0);
+      }
+      wrappedKey = Buffer.from(unknown1.subarray(4));
+    }
+
+    records.push({
+      domain,
+      relativePath: relativePath.replace(/\\/g, '/'),
+      fileID: mbdbFileId(domain, relativePath),
+      size,
+      mtimeMs: mtime > 0 ? mtime * 1000 : Date.now(),
+      protectionClass,
+      wrappedKey,
+    });
+  }
+
+  return records;
+}
+
+export function findMbdbFile(
+  mbdbPath: string,
+  relativePath: string,
+  domain = 'HomeDomain',
+): MbdbRecord | null {
+  const normalized = relativePath.replace(/\\/g, '/');
+  return (
+    getMbdbRecords(mbdbPath).find(
+      (r) => r.domain === domain && r.relativePath === normalized,
+    ) ?? null
+  );
+}
+
+export function findMbdbMailFile(mbdbPath: string): MbdbRecord | null {
+  return (
+    getMbdbRecords(mbdbPath).find(
+      (r) =>
+        r.relativePath.includes('Envelope Index') || r.relativePath.endsWith('EnvelopeIndex'),
+    ) ?? null
+  );
+}
+
+export function queryMbdbMedia(mbdbPath: string): ManifestMediaEntry[] {
+  return parseMbdbFile(mbdbPath)
+    .filter((r) => {
+      if (!isBackupMediaPath(r.relativePath)) return false;
+      if (isBackupMusicDomainPath(r.relativePath)) return true;
+      return isBackupCameraDomainPath(r.relativePath, r.domain);
+    })
+    .map((r) => ({
+      fileID: r.fileID,
+      domain: r.domain,
+      relativePath: r.relativePath,
+      fileBlob: null,
+      source: classifyBackupMediaSource(r.relativePath),
+      mbdbMeta: {
+        size: r.size,
+        mtimeMs: r.mtimeMs,
+        protectionClass: r.protectionClass,
+        wrappedKey: r.wrappedKey,
+      },
+    }));
+}

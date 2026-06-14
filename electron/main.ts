@@ -1,0 +1,392 @@
+import {
+  BrowserWindow,
+  app,
+  dialog,
+  ipcMain,
+  protocol,
+  safeStorage,
+  shell,
+} from 'electron';
+import * as fs from 'fs';
+import * as path from 'path';
+import type {
+  AcceptTagsPayload,
+  AiSettings,
+  AnalyzeOptions,
+  DupeScanOptions,
+  EditorSavePayload,
+  ExportOptions,
+  FaceAssignPatch,
+  FaceAssignBatchPayload,
+  FaceBox,
+  PersonUpdatePatch,
+  FindSimilarOptions,
+  ImageRepairOptions,
+  OrganizeOptions,
+  OrganizePlan,
+  PhotoMetadataUpdate,
+  PhotosQueryOptions,
+  PhoneCalendarQuery,
+  PhoneMessagesQuery,
+  ThemePreference,
+} from '../src/shared/types';
+import { IPC_EVENT_CHANNELS } from '../src/shared/routes';
+import { registerIpcRoutes } from '../src/shared/routeBinding';
+import { MediaManagerContext } from '../server/core/context';
+import { serveMediaFetchResponse } from '../server/core/mediaServe';
+import { configurePaths } from '../server/core/paths';
+import { initReadonlySqliteBackend } from '../server/core/sqlite/readonlyDb';
+import { createDefaultSecretCrypto } from '../server/core/secretCrypto';
+
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'thumb', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
+  { scheme: 'media', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
+  { scheme: 'edit-base', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
+  { scheme: 'face', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
+]);
+
+let mainWindow: BrowserWindow | null = null;
+let ctx: MediaManagerContext;
+
+function send(channel: string, payload: unknown): void {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send(channel, payload);
+  }
+}
+
+function migrateLegacyUserData(): void {
+  const userData = app.getPath('userData');
+  const legacy = path.join(path.dirname(userData), 'photo-manager');
+  if (legacy === userData || !fs.existsSync(legacy)) return;
+  try {
+    const hasNewData = fs.existsSync(userData) && fs.readdirSync(userData).length > 0;
+    if (hasNewData) return;
+    fs.cpSync(legacy, userData, { recursive: true });
+  } catch {
+    // Non-fatal — fresh install if migration fails.
+  }
+}
+
+function createSecretCrypto() {
+  if (safeStorage.isEncryptionAvailable()) {
+    return {
+      encrypt: (plain: string) => safeStorage.encryptString(plain).toString('base64'),
+      decrypt: (encoded: string) => safeStorage.decryptString(Buffer.from(encoded, 'base64')),
+    };
+  }
+  return createDefaultSecretCrypto();
+}
+
+function createWindow(): void {
+  mainWindow = new BrowserWindow({
+    width: 1360,
+    height: 860,
+    minWidth: 880,
+    minHeight: 560,
+    backgroundColor: '#101216',
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+
+  mainWindow.once('ready-to-show', () => mainWindow?.show());
+  mainWindow.setMenuBarVisibility(false);
+
+  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  if (devUrl) {
+    mainWindow.loadURL(devUrl);
+  } else {
+    mainWindow.loadFile(path.join(__dirname, '../dist/index.html'));
+  }
+}
+
+function extractId(requestUrl: string): string {
+  const url = new URL(requestUrl);
+  return url.pathname.replace(/^\/+/, '') || url.hostname;
+}
+
+function registerProtocols(): void {
+  protocol.handle('thumb', async (request) => {
+    const id = extractId(request.url);
+    const result = await ctx.resolveThumbnail(id);
+    if (!result) return new Response(null, { status: 404 });
+    return serveMediaFetchResponse(request, result.path, result.contentType);
+  });
+
+  protocol.handle('media', async (request) => {
+    const id = extractId(request.url);
+    const result = await ctx.resolveMedia(id);
+    if (!result) return new Response(null, { status: 404 });
+    return serveMediaFetchResponse(request, result.path, result.contentType);
+  });
+
+  protocol.handle('edit-base', async (request) => {
+    const id = extractId(request.url);
+    const result = await ctx.resolveEditBase(id);
+    if (!result) return new Response(null, { status: 404 });
+    return serveMediaFetchResponse(request, result.path, result.contentType);
+  });
+
+  protocol.handle('face', async (request) => {
+    const id = extractId(request.url);
+    const result = await ctx.resolveFaceCrop(id);
+    if (!result) return new Response(null, { status: 404 });
+    return serveMediaFetchResponse(request, result.path, result.contentType);
+  });
+}
+
+function wireContextEvents(): void {
+  for (const channel of IPC_EVENT_CHANNELS) {
+    ctx.on(channel, (payload) => send(channel, payload));
+  }
+}
+
+function createIpcHandlerMap(): Record<string, (...args: unknown[]) => unknown> {
+  return {
+    'settings:get': () => ctx.getSettings(),
+    'settings:setTheme': (theme) => ctx.setTheme(theme as ThemePreference),
+    'settings:updateAi': (patch) => ctx.updateAiSettings(patch as Partial<AiSettings>),
+    'locations:unlock': (id, password, rememberPassword) =>
+      ctx.unlockLocation(id as string, password as string, (rememberPassword as boolean) ?? false),
+    'locations:status': (id) => ctx.getLocationStatus(id as string),
+    'locations:rename': (id, label) => ctx.renameLocation(id as string, label as string),
+    'locations:remove': (id, options) =>
+      ctx.removeLocation(id as string, options as { purgeArtifacts?: boolean } | undefined),
+    'locations:rescan': (id) => {
+      ctx.rescanLocation(id as string);
+    },
+    'phone:capabilities': (locationId) => ctx.getPhoneCapabilities(locationId as string),
+    'phone:chats': (locationId, search) => ctx.getPhoneChats(locationId as string, search as string | undefined),
+    'phone:messages': (locationId, query) =>
+      ctx.getPhoneMessages(locationId as string, query as PhoneMessagesQuery),
+    'phone:contacts': (locationId, search) => ctx.getPhoneContacts(locationId as string, search as string | undefined),
+    'phone:calendar': (locationId, query) =>
+      ctx.getPhoneCalendarEvents(
+        locationId as string,
+        (query as PhoneCalendarQuery | undefined) ?? {},
+      ),
+    'phone:notes': (locationId, search) => ctx.getPhoneNotes(locationId as string, search as string | undefined),
+    'phone:mail': (locationId, search) => ctx.getPhoneMail(locationId as string, search as string | undefined),
+    'photos:messageLink': (photoId) => ctx.getPhotoMessageLink(photoId as string),
+    'photos:query': (options) => ctx.queryPhotos(options as PhotosQueryOptions),
+    'photos:get': (id) => ctx.getPhoto(id as string),
+    'photos:getMetadata': (id) => ctx.getPhotoMetadata(id as string),
+    'photos:updateMetadata': (id, patch) => ctx.updatePhotoMetadata(id as string, patch as PhotoMetadataUpdate),
+    'photos:sync': (sinceRevision) => ctx.syncPhotos(sinceRevision as number),
+    'ai:sync': (sinceRevision) => ctx.syncAiData(sinceRevision as number),
+    'photos:findSimilar': (targetPhotoId, options) =>
+      ctx.findSimilar(targetPhotoId as string, options as FindSimilarOptions | undefined),
+    'photos:createFolder': (parentDir, name) => ctx.createFolder(parentDir as string, name as string),
+    'photos:planMoveToFolder': (photoIds, destDir) =>
+      ctx.planMoveToFolder(photoIds as string[], destDir as string),
+    'organize:plan': (options) => ctx.planOrganize(options as OrganizeOptions),
+    'organize:apply': (plan) => ctx.applyOrganize(plan as OrganizePlan),
+    'dupes:scan': (options) => ctx.scanDupes(options as DupeScanOptions),
+    'dupes:cancel': () => {
+      ctx.cancelDupes();
+    },
+    'dupes:trash': (ids) => ctx.trashPhotos(ids as string[]),
+    'images:repair': (options) => ctx.repairImages((options as ImageRepairOptions | undefined) ?? {}),
+    'images:repairCancel': () => {
+      ctx.cancelImageRepair();
+    },
+    'ai:analyze': (options) => ctx.startAnalysis(options as AnalyzeOptions | undefined),
+    'ai:reembed': () => ctx.startReembedFaces(),
+    'ai:cancel': () => {
+      ctx.cancelAnalysis();
+    },
+    'ai:getPhotoAnalysis': (id) => ctx.getPhotoAnalysis(id as string),
+    'ai:listPeople': () => ctx.listPeople(),
+    'ai:listPersonFaces': (personId) => ctx.listPersonFaces(personId as string),
+    'ai:getPersonDetail': (personId) => ctx.getPersonDetail(personId as string),
+    'ai:clearPlaceholders': () => ctx.clearAllPlaceholders(),
+    'ai:createPerson': (name, representativeFaceId) =>
+      ctx.createPerson(name as string, representativeFaceId as string | undefined),
+    'ai:updatePerson': (personId, patch) => ctx.updatePerson(personId as string, patch as PersonUpdatePatch),
+    'ai:deletePerson': (personId) => {
+      ctx.deletePerson(personId as string);
+    },
+    'ai:mergePeople': (sourceId, targetId) => ctx.mergePeople(sourceId as string, targetId as string),
+    'ai:assignFace': (faceId, patch) => ctx.assignFace(faceId as string, patch as FaceAssignPatch),
+    'ai:assignFacesBatch': (payload) => ctx.assignFacesBatch(payload as FaceAssignBatchPayload),
+    'ai:createManualFace': (photoId, box) => ctx.createManualFace(photoId as string, box as FaceBox),
+    'ai:deleteFace': (faceId) => {
+      ctx.deleteFace(faceId as string);
+    },
+    'ai:updateFaceBox': (faceId, box) => ctx.updateFaceBox(faceId as string, box as FaceBox),
+    'ai:reviewClusters': (preview) =>
+      ctx.getFaceReviewQueue(
+        preview as import('../src/shared/types').ReviewPreviewOptions | undefined,
+      ),
+    'ai:reviewQueueStats': () => ctx.getReviewQueueStats(),
+    'ai:acceptTags': (payload) => ctx.acceptSuggestedTags(payload as AcceptTagsPayload),
+    'ai:acceptTagsBatch': (payload) =>
+      ctx.acceptSuggestedTagsBatch(payload as import('../src/shared/types').AcceptTagsBatchPayload),
+    'ai:dismissTagsBatch': (payload) =>
+      ctx.dismissSuggestedTagsBatch(payload as import('../src/shared/types').DismissTagsBatchPayload),
+    'ai:captionProviderStatus': () => ctx.getCaptionProviderStatus(),
+    'ai:hardwareProfile': () => ctx.getHardwareProfile(),
+    'ai:modelInstallStatus': () => ctx.getModelInstallStatus(),
+    'ai:cloudFaceStatus': () => ctx.getCloudFaceStatus(),
+    'ai:downloadEnhancedModels': () => ctx.downloadEnhancedModels(),
+    'edits:has': (photoId) => ctx.hasEdits(photoId as string),
+    'edits:get': (photoId) => ctx.getEditProject(photoId as string),
+    'edits:save': (payload) => ctx.saveEditProject(payload as EditorSavePayload),
+    'edits:revert': (photoId) => ctx.revertEdits(photoId as string),
+    'edits:loadBase': (photoId) => ctx.getEditBaseUrl(photoId as string),
+    'edits:readBaseImage': (photoId) => ctx.readEditBaseImage(photoId as string),
+    'media:readImage': (photoId) => ctx.readMediaImage(photoId as string),
+    'edits:export': (options) => ctx.exportEditedImage(options as ExportOptions),
+  };
+}
+
+function registerIpc(): void {
+  registerIpcRoutes(ipcMain, createIpcHandlerMap());
+
+  ipcMain.handle('locations:add', async (_e, folderPath?: string) => {
+    if (folderPath) return ctx.addLocation(folderPath);
+    const result = await dialog.showOpenDialog(mainWindow!, {
+      title: 'Add managed location',
+      properties: ['openDirectory'],
+    });
+    if (result.canceled || result.filePaths.length === 0) return ctx.getSettings();
+    return ctx.addLocation(result.filePaths[0]);
+  });
+
+  ipcMain.handle('locations:addBackupPath', (_e, backupPath: string) =>
+    ctx.addBackupLocation(backupPath),
+  );
+
+  ipcMain.handle('locations:addBackup', async () => {
+    const folder = await dialog.showOpenDialog(mainWindow!, {
+      title: 'Select iPhone/iTunes backup folder',
+      properties: ['openDirectory'],
+    });
+    if (!folder.canceled && folder.filePaths.length > 0) {
+      return ctx.addBackupLocation(folder.filePaths[0]);
+    }
+    const file = await dialog.showOpenDialog(mainWindow!, {
+      title: 'Select Android backup (.ab)',
+      properties: ['openFile'],
+      filters: [{ name: 'Android backup', extensions: ['ab'] }],
+    });
+    if (file.canceled || file.filePaths.length === 0) return ctx.getSettings();
+    return ctx.addBackupLocation(file.filePaths[0]);
+  });
+
+  ipcMain.handle('phone:exportBackup', async (_e, locationId: string, destDir?: string) => {
+    let folder = destDir;
+    if (!folder) {
+      const picked = await dialog.showOpenDialog(mainWindow!, {
+        title: 'Choose export destination folder',
+        properties: ['openDirectory', 'createDirectory'],
+      });
+      if (picked.canceled || picked.filePaths.length === 0) {
+        return { rootDir: '', exported: [], media: { saved: 0, failed: 0 }, errors: [] };
+      }
+      folder = picked.filePaths[0];
+    }
+    return ctx.exportPhoneBackup(locationId, folder);
+  });
+
+  ipcMain.handle('locations:pickBackup', async () => {
+    const folder = await dialog.showOpenDialog(mainWindow!, {
+      title: 'Select iPhone/iTunes backup folder',
+      properties: ['openDirectory'],
+    });
+    if (!folder.canceled && folder.filePaths.length > 0) return folder.filePaths[0];
+    const file = await dialog.showOpenDialog(mainWindow!, {
+      title: 'Select Android backup (.ab)',
+      properties: ['openFile'],
+      filters: [{ name: 'Android backup', extensions: ['ab'] }],
+    });
+    if (file.canceled || file.filePaths.length === 0) return null;
+    return file.filePaths[0];
+  });
+
+  ipcMain.handle('photos:reveal', (_e, id: string) => {
+    const photo = ctx.getPhoto(id);
+    if (photo) shell.showItemInFolder(photo.path);
+  });
+
+  ipcMain.handle('photos:openExternal', (_e, id: string) => {
+    const photo = ctx.getPhoto(id);
+    if (photo) void shell.openPath(photo.path);
+  });
+
+  ipcMain.handle('photos:downloadBackup', async (_e, photoIds: string[], destDir?: string) => {
+    if (photoIds.length === 0) return { saved: [], failed: [] };
+
+    if (photoIds.length === 1 && !destDir) {
+      const photo = ctx.getPhoto(photoIds[0]);
+      const result = await dialog.showSaveDialog(mainWindow!, {
+        title: 'Save photo',
+        defaultPath: photo?.name ?? 'photo.jpg',
+      });
+      if (result.canceled || !result.filePath) return { saved: [], failed: [] };
+      return ctx.downloadBackupPhotoToPath(photoIds[0], result.filePath);
+    }
+
+    let folder = destDir;
+    if (!folder) {
+      const picked = await dialog.showOpenDialog(mainWindow!, {
+        title: 'Choose download folder',
+        properties: ['openDirectory', 'createDirectory'],
+      });
+      if (picked.canceled || picked.filePaths.length === 0) return { saved: [], failed: [] };
+      folder = picked.filePaths[0];
+    }
+    return ctx.downloadBackupPhotos(photoIds, folder);
+  });
+
+  ipcMain.handle('photos:pickFolder', async (_e, defaultPath?: string) => {
+    const result = await dialog.showOpenDialog(mainWindow!, {
+      title: 'Choose destination folder',
+      defaultPath: defaultPath || undefined,
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (result.canceled || result.filePaths.length === 0) return null;
+    const picked = result.filePaths[0];
+    ctx.validateManagedFolder(picked);
+    return picked;
+  });
+}
+
+app.whenReady().then(async () => {
+  migrateLegacyUserData();
+  configurePaths({
+    userDataDir: app.getPath('userData'),
+    tempDir: app.getPath('temp'),
+  });
+
+  await initReadonlySqliteBackend();
+
+  ctx = new MediaManagerContext({
+    trashItem: (filePath) => shell.trashItem(filePath),
+    secretCrypto: createSecretCrypto(),
+  });
+  await ctx.autoUnlockSavedBackups();
+  wireContextEvents();
+
+  if (process.env.VITE_DEV_SERVER_URL) {
+    console.log(
+      `[PhotoManager] Indexed ${ctx.getIndexedCount().toLocaleString()} photos (revision ${ctx.getRevision()})`,
+    );
+  }
+
+  registerProtocols();
+  registerIpc();
+  createWindow();
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  });
+});
+
+app.on('window-all-closed', () => {
+  ctx?.flush();
+  if (process.platform !== 'darwin') app.quit();
+});

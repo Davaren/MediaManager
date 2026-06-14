@@ -1,0 +1,204 @@
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import sharp from 'sharp';
+import type { MediaKind } from '../../src/shared/types';
+import { bmpToTempPng, isBmpPath } from './bmp';
+import { runFfmpeg } from './ffmpeg';
+import { getHeicDisplayPath, isHeicPath } from './heic';
+import { getUserDataDir } from './paths';
+import { decodeSemaphore } from './semaphore';
+
+const THUMB_SIZE = 320;
+
+let thumbDir: string | null = null;
+
+function getThumbDir(): string {
+  if (!thumbDir) {
+    thumbDir = path.join(getUserDataDir(), 'thumbs');
+    fs.mkdirSync(thumbDir, { recursive: true });
+  }
+  return thumbDir;
+}
+
+export function thumbnailPath(id: string): string {
+  return path.join(getThumbDir(), `${id}.webp`);
+}
+
+export interface ThumbnailResult {
+  path: string;
+  /** Set when duration was probed from video or audio. */
+  durationMs?: number;
+}
+
+interface FrameExtraction {
+  framePath: string;
+  durationMs?: number;
+}
+
+function parseDuration(stderr: string): number | undefined {
+  const m = stderr.match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/);
+  if (!m) return undefined;
+  return Math.round((Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3])) * 1000);
+}
+
+/** Extracts a poster frame (~1s in, falling back to the first frame). */
+async function extractVideoFrame(sourcePath: string, id: string): Promise<FrameExtraction> {
+  const framePath = path.join(os.tmpdir(), `pm-frame-${id}.png`);
+  let stderr = await runFfmpeg(['-ss', '1', '-i', sourcePath, '-frames:v', '1', '-y', framePath]);
+  let durationMs = parseDuration(stderr);
+
+  const produced = fs.existsSync(framePath) && fs.statSync(framePath).size > 0;
+  if (!produced) {
+    stderr = await runFfmpeg(['-i', sourcePath, '-frames:v', '1', '-y', framePath]);
+    durationMs = durationMs ?? parseDuration(stderr);
+    if (!fs.existsSync(framePath) || fs.statSync(framePath).size === 0) {
+      throw new Error(`ffmpeg could not extract a frame from ${sourcePath}`);
+    }
+  }
+  return { framePath, durationMs };
+}
+
+async function probeAudioDuration(sourcePath: string): Promise<number | undefined> {
+  const stderr = await runFfmpeg(['-i', sourcePath, '-f', 'null', '-']);
+  return parseDuration(stderr);
+}
+
+/** Extracts embedded album art when present; always probes duration. */
+async function extractAudioArt(
+  sourcePath: string,
+  id: string,
+): Promise<{ framePath?: string; durationMs?: number }> {
+  const framePath = path.join(os.tmpdir(), `pm-audio-${id}.png`);
+  let stderr = await runFfmpeg(['-i', sourcePath, '-frames:v', '1', '-y', framePath]);
+  let durationMs = parseDuration(stderr);
+
+  const produced = fs.existsSync(framePath) && fs.statSync(framePath).size > 0;
+  if (!produced) {
+    try {
+      fs.unlinkSync(framePath);
+    } catch {}
+    durationMs = durationMs ?? (await probeAudioDuration(sourcePath));
+    return { durationMs };
+  }
+  return { framePath, durationMs };
+}
+
+async function generateAudioPlaceholder(id: string): Promise<string> {
+  const framePath = path.join(os.tmpdir(), `pm-audio-ph-${id}.png`);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="320" viewBox="0 0 320 320">
+    <rect width="320" height="320" fill="#2a2a3e"/>
+    <text x="160" y="190" font-size="120" text-anchor="middle" fill="#8888aa">&#9835;</text>
+  </svg>`;
+  await sharp(Buffer.from(svg)).png().toFile(framePath);
+  return framePath;
+}
+
+const inFlight = new Map<string, Promise<ThumbnailResult>>();
+
+/**
+ * Returns the path to a cached thumbnail for the media file, generating it on
+ * first request. Videos get a poster frame extracted with ffmpeg first.
+ * Throws if the source can't be decoded.
+ */
+export async function getThumbnail(
+  id: string,
+  sourcePath: string,
+  kind: MediaKind,
+  overrideSource?: string,
+  ext?: string,
+): Promise<ThumbnailResult> {
+  const out = thumbnailPath(id);
+  const effectiveSource = overrideSource ?? sourcePath;
+  if (fs.existsSync(out)) {
+    if (!overrideSource) return { path: out };
+    try {
+      fs.unlinkSync(out);
+    } catch {}
+  }
+
+  const existing = inFlight.get(id);
+  if (existing) return existing;
+
+  const job = (async (): Promise<ThumbnailResult> => {
+    const tmp = `${out}.tmp-${process.pid}`;
+    let frame: FrameExtraction | null = null;
+    let audioArt: { framePath?: string; durationMs?: number } | null = null;
+    let placeholderPath: string | null = null;
+    let bmpTemp: string | null = null;
+    let probedDurationMs: number | undefined;
+    try {
+      let input = effectiveSource;
+      if (isHeicPath(effectiveSource)) {
+        input = await getHeicDisplayPath(id, sourcePath, overrideSource);
+      } else if (isBmpPath(effectiveSource, ext)) {
+        bmpTemp = await bmpToTempPng(effectiveSource, id);
+        input = bmpTemp;
+      } else if (!overrideSource && kind === 'video') {
+        frame = await decodeSemaphore.acquire(() => extractVideoFrame(sourcePath, id));
+        input = frame.framePath;
+      } else if (!overrideSource && kind === 'audio') {
+        audioArt = await decodeSemaphore.acquire(() => extractAudioArt(sourcePath, id));
+        probedDurationMs = audioArt?.durationMs;
+        if (audioArt?.framePath) {
+          input = audioArt.framePath;
+        } else {
+          placeholderPath = await generateAudioPlaceholder(id);
+          input = placeholderPath;
+        }
+      }
+      await decodeSemaphore.acquire(() =>
+        sharp(input, { failOn: 'truncated', sequentialRead: true })
+          .rotate()
+          .resize(THUMB_SIZE, THUMB_SIZE, { fit: 'cover', position: 'attention' })
+          .webp({ quality: 78 })
+          .toFile(tmp),
+      );
+      fs.renameSync(tmp, out);
+      return { path: out, durationMs: frame?.durationMs ?? probedDurationMs };
+    } catch (err) {
+      try {
+        fs.unlinkSync(tmp);
+      } catch {}
+      throw err;
+    } finally {
+      if (frame) {
+        try {
+          fs.unlinkSync(frame.framePath);
+        } catch {}
+      }
+      if (audioArt?.framePath) {
+        try {
+          fs.unlinkSync(audioArt.framePath);
+        } catch {}
+      }
+      if (placeholderPath) {
+        try {
+          fs.unlinkSync(placeholderPath);
+        } catch {}
+      }
+      if (bmpTemp) {
+        try {
+          fs.unlinkSync(bmpTemp);
+        } catch {}
+      }
+      inFlight.delete(id);
+    }
+  })();
+
+  inFlight.set(id, job);
+  return job;
+}
+
+export function deleteThumbnail(id: string): void {
+  try {
+    fs.unlinkSync(thumbnailPath(id));
+  } catch {}
+}
+
+/** Moves a cached thumbnail to a new id (used when a file is moved on disk). */
+export function rekeyThumbnail(oldId: string, newId: string): void {
+  try {
+    fs.renameSync(thumbnailPath(oldId), thumbnailPath(newId));
+  } catch {}
+}

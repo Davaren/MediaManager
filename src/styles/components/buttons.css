@@ -1,0 +1,47 @@
+/* ---------- Buttons ---------- */
+
+.button-primary {
+  background: var(--accent);
+  color: #fff;
+  padding: 8px 16px;
+  border-radius: 8px;
+  font-weight: 600;
+  transition: filter 0.12s;
+}
+
+.button-primary:hover {
+  filter: brightness(1.08);
+}
+
+.button-primary:disabled {
+  opacity: 0.5;
+  cursor: default;
+  filter: none;
+}
+
+.button-secondary {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+  padding: 7px 14px;
+  border-radius: 8px;
+  font-weight: 500;
+  transition: background 0.12s;
+}
+
+.button-secondary:hover {
+  background: var(--border);
+}
+
+.button-danger {
+  background: var(--danger);
+  color: #fff;
+  padding: 8px 16px;
+  border-radius: 8px;
+  font-weight: 600;
+}
+
+.button-danger:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

@@ -1,0 +1,164 @@
+import type {
+  AcceptTagsPayload,
+  AcceptTagsBatchPayload,
+  DismissTagsBatchPayload,
+  ClearPlaceholdersResult,
+  AiProgress,
+  AiSettings,
+  AiSyncResult,
+  AnalyzeOptions,
+  AnalyzeResult,
+  DupeGroup,
+  DupeProgress,
+  DupeScanOptions,
+  EditorLoadResult,
+  EditorSavePayload,
+  ExportOptions,
+  ExportResult,
+  FaceAssignPatch,
+  FaceAssignBatchPayload,
+  FaceBox,
+  PersonUpdatePatch,
+  UnifiedReviewQueue,
+  ReviewPreviewOptions,
+  ReviewQueueStats,
+  ReviewQueueReadyEvent,
+  ClusterProgressEvent,
+  FaceRecord,
+  FindSimilarOptions,
+  FindSimilarResult,
+  ImageRepairOptions,
+  ImageRepairProgress,
+  ImageRepairResult,
+  OrganizeOptions,
+  OrganizePlan,
+  OrganizeProgress,
+  OrganizeResult,
+  CaptionProviderStatus,
+  ModelInstallStatus,
+  CloudFaceStatus,
+  AiProfileRecommendation,
+  Person,
+  PersonDetail,
+  PersonFacesSummary,
+  PersonWithStats,
+  PhotoAnalysisDetail,
+  PhotoMetadata,
+  PhotoMetadataUpdate,
+  PhotoRecord,
+  PhotosQueryOptions,
+  PhotosQueryResult,
+  PhotosSyncResult,
+  ScanProgress,
+  Settings,
+  ThemePreference,
+  TrashResult,
+  LocationStatus,
+  DownloadPhotosResult,
+  PhoneBrowserCapabilities,
+  PhoneCalendarEvent,
+  PhoneCalendarQuery,
+  PhoneChatSummary,
+  PhoneContact,
+  PhoneEmail,
+  PhoneMessageLink,
+  PhoneMessagesQuery,
+  PhoneMessagesResult,
+  PhoneNote,
+  PhoneBackupExportResult,
+} from './types';
+
+export interface MediaManagerApi {
+  getSettings(): Promise<Settings>;
+  setTheme(theme: ThemePreference): Promise<Settings>;
+  updateAiSettings(patch: Partial<AiSettings>): Promise<Settings>;
+
+  addLocation(path?: string): Promise<Settings>;
+  addBackupLocation(path?: string): Promise<Settings>;
+  pickBackup(): Promise<string | null>;
+  unlockLocation(id: string, password: string, rememberPassword?: boolean): Promise<Settings>;
+  getLocationStatus(id: string): Promise<LocationStatus | null>;
+  renameLocation(id: string, label: string): Promise<Settings>;
+  removeLocation(id: string, options?: { purgeArtifacts?: boolean }): Promise<Settings>;
+  rescanLocation(id: string): Promise<void>;
+
+  getPhoneCapabilities(locationId: string): Promise<PhoneBrowserCapabilities>;
+  getPhoneChats(locationId: string, search?: string): Promise<PhoneChatSummary[]>;
+  getPhoneMessages(locationId: string, query: PhoneMessagesQuery): Promise<PhoneMessagesResult>;
+  getPhoneContacts(locationId: string, search?: string): Promise<PhoneContact[]>;
+  getPhoneCalendarEvents(locationId: string, query?: PhoneCalendarQuery): Promise<PhoneCalendarEvent[]>;
+  getPhoneNotes(locationId: string, search?: string): Promise<PhoneNote[]>;
+  getPhoneMail(locationId: string, search?: string): Promise<PhoneEmail[]>;
+  getPhotoMessageLink(photoId: string): Promise<PhoneMessageLink | null>;
+  downloadBackupPhotos(photoIds: string[], destDir?: string): Promise<DownloadPhotosResult>;
+  exportPhoneBackup(locationId: string, destDir?: string): Promise<PhoneBackupExportResult>;
+
+  queryPhotos(options: PhotosQueryOptions): Promise<PhotosQueryResult>;
+  getPhoto(id: string): Promise<(PhotoRecord & { hasEdits?: boolean; metadata?: PhotoMetadata }) | null>;
+  getPhotoMetadata(id: string): Promise<PhotoMetadata | null>;
+  updatePhotoMetadata(id: string, patch: PhotoMetadataUpdate): Promise<PhotoMetadata>;
+  syncPhotos(sinceRevision: number): Promise<PhotosSyncResult>;
+  syncAiData(sinceRevision: number): Promise<AiSyncResult>;
+  revealPhoto(id: string): Promise<void>;
+  openPhotoExternal(id: string): Promise<void>;
+  findSimilar(photoId: string, options?: FindSimilarOptions): Promise<FindSimilarResult>;
+  pickFolder(defaultPath?: string): Promise<string | null>;
+  createFolder(parentDir: string, name: string): Promise<string>;
+  planMoveToFolder(photoIds: string[], destDir: string): Promise<OrganizePlan>;
+
+  planOrganize(options: OrganizeOptions): Promise<OrganizePlan>;
+  applyOrganize(plan: OrganizePlan): Promise<OrganizeResult>;
+
+  scanDupes(options: DupeScanOptions): Promise<DupeGroup[]>;
+  cancelDupes(): Promise<void>;
+  trashPhotos(ids: string[]): Promise<TrashResult>;
+
+  repairImages(options?: ImageRepairOptions): Promise<ImageRepairResult>;
+  cancelImageRepair(): Promise<void>;
+
+  startAnalysis(options?: AnalyzeOptions): Promise<AnalyzeResult>;
+  reembedFaces(): Promise<AnalyzeResult>;
+  cancelAnalysis(): Promise<void>;
+  getPhotoAnalysis(id: string): Promise<PhotoAnalysisDetail | null>;
+  listPeople(): Promise<PersonWithStats[]>;
+  listPersonFaces(personId: string): Promise<PersonFacesSummary>;
+  getPersonDetail(personId: string): Promise<PersonDetail>;
+  createPerson(name: string, representativeFaceId?: string): Promise<Person>;
+  updatePerson(personId: string, patch: PersonUpdatePatch): Promise<Person>;
+  deletePerson(personId: string): Promise<void>;
+  mergePeople(sourceId: string, targetId: string): Promise<Person>;
+  clearAllPlaceholders(): Promise<ClearPlaceholdersResult>;
+  assignFace(faceId: string, patch: FaceAssignPatch): Promise<FaceRecord>;
+  assignFacesBatch(payload: FaceAssignBatchPayload): Promise<{ updated: number }>;
+  createManualFace(photoId: string, box: FaceBox): Promise<FaceRecord>;
+  deleteFace(faceId: string): Promise<void>;
+  updateFaceBox(faceId: string, box: FaceBox): Promise<FaceRecord>;
+  getFaceReviewQueue(preview?: ReviewPreviewOptions): Promise<UnifiedReviewQueue>;
+  getReviewQueueStats(): Promise<ReviewQueueStats>;
+  acceptSuggestedTags(payload: AcceptTagsPayload): Promise<PhotoMetadata>;
+  acceptSuggestedTagsBatch(payload: AcceptTagsBatchPayload): Promise<{ updated: number }>;
+  dismissSuggestedTagsBatch(payload: DismissTagsBatchPayload): Promise<{ updated: number }>;
+  getCaptionProviderStatus(): Promise<CaptionProviderStatus>;
+  getHardwareProfile(): Promise<AiProfileRecommendation>;
+  getModelInstallStatus(): Promise<ModelInstallStatus>;
+  getCloudFaceStatus(): Promise<CloudFaceStatus>;
+  downloadEnhancedModels(): Promise<{ ok: boolean; error?: string }>;
+
+  hasEdits(photoId: string): Promise<boolean>;
+  getEditProject(photoId: string): Promise<EditorLoadResult | null>;
+  saveEditProject(payload: EditorSavePayload): Promise<boolean>;
+  revertEdits(photoId: string): Promise<boolean>;
+  loadBaseImage(photoId: string): Promise<string>;
+  readEditBaseImage(photoId: string): Promise<string | null>;
+  readMediaImage(photoId: string): Promise<{ base64: string; contentType: string } | null>;
+  exportImage(options: ExportOptions): Promise<ExportResult>;
+
+  onScanProgress(cb: (p: ScanProgress) => void): () => void;
+  onDupeProgress(cb: (p: DupeProgress) => void): () => void;
+  onOrganizeProgress(cb: (p: OrganizeProgress) => void): () => void;
+  onAiProgress(cb: (p: AiProgress) => void): () => void;
+  onRepairProgress(cb: (p: ImageRepairProgress) => void): () => void;
+  onPhotosChanged(cb: () => void): () => void;
+  onReviewQueueReady(cb: (payload: ReviewQueueReadyEvent) => void): () => void;
+  onClusterProgress(cb: (payload: ClusterProgressEvent) => void): () => void;
+}

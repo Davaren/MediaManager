@@ -1,0 +1,196 @@
+import type { IpcMain } from 'electron';
+import type { ApiRouteDefinition, ApiRouteName } from './routes';
+import {
+  API_ROUTE_MANIFEST,
+  getManifestClientRoutes,
+  getManifestIpcRoutes,
+} from './routes';
+
+type IpcInvoke = (channel: string, ...args: unknown[]) => Promise<unknown>;
+
+type HttpRequest = <T>(path: string, init?: RequestInit) => Promise<T>;
+
+/** Substitute `:param` placeholders in an HTTP path using positional argument values. */
+export function buildHttpPath(template: string, args: unknown[]): string {
+  let argIndex = 0;
+  return template.replace(/:([a-zA-Z]+)/g, () => {
+    const value = args[argIndex++];
+    return encodeURIComponent(String(value ?? ''));
+  });
+}
+
+/** Append query string pairs from trailing optional object arguments (e.g. search filters). */
+export function appendQueryFromArgs(httpPath: string, args: unknown[], routeName: ApiRouteName): string {
+  if (routeName === 'removeLocation') {
+    const options = args[1] as { purgeArtifacts?: boolean } | undefined;
+    if (options?.purgeArtifacts) {
+      return `${httpPath}?purgeArtifacts=1`;
+    }
+    return httpPath;
+  }
+
+  if (routeName === 'syncPhotos' || routeName === 'syncAiData') {
+    const since = args[0];
+    return `${httpPath}?since=${encodeURIComponent(String(since ?? 0))}`;
+  }
+
+  if (routeName === 'getFaceReviewQueue') {
+    const preview = args[0] as
+      | { clusterThreshold?: number; matchMinScore?: number; matchMinMargin?: number }
+      | undefined;
+    if (!preview) return httpPath;
+    const params = new URLSearchParams();
+    if (preview.clusterThreshold !== undefined) {
+      params.set('clusterThreshold', String(preview.clusterThreshold));
+    }
+    if (preview.matchMinScore !== undefined) {
+      params.set('matchMinScore', String(preview.matchMinScore));
+    }
+    if (preview.matchMinMargin !== undefined) {
+      params.set('matchMinMargin', String(preview.matchMinMargin));
+    }
+    const qs = params.toString();
+    return qs ? `${httpPath}?${qs}` : httpPath;
+  }
+
+  const lastArg = args[args.length - 1];
+  if (typeof lastArg !== 'object' || lastArg === null || Array.isArray(lastArg)) {
+    if (routeName === 'getPhoneChats' || routeName === 'getPhoneContacts' || routeName === 'getPhoneNotes' || routeName === 'getPhoneMail') {
+      const search = args[1];
+      if (typeof search === 'string' && search.length > 0) {
+        return `${httpPath}?search=${encodeURIComponent(search)}`;
+      }
+    }
+    return httpPath;
+  }
+
+  if (routeName === 'getPhoneCalendarEvents') {
+    const query = lastArg as { startMs?: number; endMs?: number };
+    const params = new URLSearchParams();
+    if (query.startMs !== undefined) params.set('startMs', String(query.startMs));
+    if (query.endMs !== undefined) params.set('endMs', String(query.endMs));
+    const qs = params.toString();
+    return qs ? `${httpPath}?${qs}` : httpPath;
+  }
+
+  return httpPath;
+}
+
+function bodyArgIndex(route: ApiRouteDefinition): number {
+  const pathParamCount = (route.httpPath?.match(/:[a-zA-Z]+/g) ?? []).length;
+  if (route.httpMethod === 'GET' || route.httpMethod === 'DELETE') return -1;
+  return pathParamCount;
+}
+
+function buildRequestBody(route: ApiRouteDefinition, args: unknown[]): string | undefined {
+  const bodyIndex = bodyArgIndex(route);
+  if (bodyIndex < 0) {
+    if (route.httpMethod === 'POST' || route.httpMethod === 'PATCH') return '{}';
+    return undefined;
+  }
+
+  const payload = args[bodyIndex];
+  if (route.name === 'findSimilar') {
+    return JSON.stringify({ photoId: args[0], options: args[1] });
+  }
+  if (route.name === 'createPerson') {
+    return JSON.stringify({ name: args[0], representativeFaceId: args[1] });
+  }
+  if (route.name === 'mergePeople') {
+    return JSON.stringify({ sourceId: args[0], targetId: args[1] });
+  }
+  if (route.name === 'createManualFace') {
+    return JSON.stringify({ photoId: args[0], box: args[1] });
+  }
+  if (route.name === 'updateFaceBox') {
+    return JSON.stringify({ box: args[1] });
+  }
+  if (route.name === 'unlockLocation') {
+    return JSON.stringify({ password: args[1], rememberPassword: args[2] });
+  }
+  if (route.name === 'renameLocation') {
+    return JSON.stringify({ label: args[1] });
+  }
+  if (route.name === 'trashPhotos') {
+    return JSON.stringify({ ids: args[0] });
+  }
+  if (route.name === 'planMoveToFolder') {
+    return JSON.stringify({ photoIds: args[0], destDir: args[1] });
+  }
+  if (route.name === 'exportPhoneBackup') {
+    return JSON.stringify({ destDir: args[1] });
+  }
+  if (route.name === 'downloadBackupPhotos') {
+    return JSON.stringify({ photoIds: args[0], destDir: args[1] });
+  }
+  if (route.name === 'createFolder') {
+    return JSON.stringify({ parentDir: args[0], name: args[1] });
+  }
+  if (route.name === 'pickFolder') {
+    return JSON.stringify({ defaultPath: args[0] });
+  }
+  if (route.name === 'setTheme') {
+    return JSON.stringify({ theme: args[0] });
+  }
+  if (typeof payload === 'object' && payload !== null) {
+    return JSON.stringify(payload);
+  }
+  return JSON.stringify(payload ?? {});
+}
+
+/** Register ipcMain.handle for manifest routes that have a direct handler. */
+export function registerIpcRoutes(
+  ipcMain: IpcMain,
+  handlers: Record<string, (...args: unknown[]) => unknown>,
+  routes: readonly ApiRouteDefinition[] = getManifestIpcRoutes(),
+): void {
+  const registered = new Set<string>();
+  for (const route of routes) {
+    if (registered.has(route.ipcChannel)) continue;
+    const handler = handlers[route.ipcChannel];
+    if (!handler) continue;
+    ipcMain.handle(route.ipcChannel, (_event, ...args: unknown[]) => handler(...args));
+    registered.add(route.ipcChannel);
+  }
+}
+
+/** Build preload invoke wrappers for manifest IPC routes. */
+export function createIpcApiMethods(
+  invoke: IpcInvoke,
+  routes: readonly ApiRouteDefinition[] = getManifestIpcRoutes(),
+): Partial<Record<ApiRouteName, (...args: unknown[]) => Promise<unknown>>> {
+  const methods: Partial<Record<ApiRouteName, (...args: unknown[]) => Promise<unknown>>> = {};
+  for (const route of routes) {
+    methods[route.name] = (...args: unknown[]) => invoke(route.ipcChannel, ...args);
+  }
+  return methods;
+}
+
+/** Build HTTP fetch wrappers for manifest routes with standard request/response shapes. */
+export function createHttpApiMethods(
+  request: HttpRequest,
+  routes: readonly ApiRouteDefinition[] = getManifestClientRoutes(),
+): Partial<Record<ApiRouteName, (...args: unknown[]) => Promise<unknown>>> {
+  const methods: Partial<Record<ApiRouteName, (...args: unknown[]) => Promise<unknown>>> = {};
+
+  for (const route of routes) {
+    if (!route.httpPath || !route.httpMethod) continue;
+
+    methods[route.name] = (...args: unknown[]) => {
+      const pathWithParams = buildHttpPath(route.httpPath!, args);
+      const path = appendQueryFromArgs(pathWithParams, args, route.name);
+      const body = buildRequestBody(route, args);
+      const init: RequestInit = { method: route.httpMethod };
+      if (body !== undefined) init.body = body;
+      return request(path, init);
+    };
+  }
+
+  return methods;
+}
+
+export function listRegisteredIpcChannels(
+  routes: readonly ApiRouteDefinition[] = API_ROUTE_MANIFEST,
+): string[] {
+  return routes.map((route) => route.ipcChannel);
+}
