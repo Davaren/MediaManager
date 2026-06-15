@@ -89,6 +89,7 @@ function scanTaskProgress(progress: ScanProgress): BackgroundTask['progress'] {
     done: progress.processed,
     total,
     label: scanProgressLabel(progress),
+    detail: progress.currentFolder,
   };
 }
 
@@ -192,6 +193,26 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
     });
 
     const unsubScan = api.onScanProgress((p) => {
+      if (p.phase === 'error') {
+        const taskId = activeSourceScanIds.current.get(p.locationId);
+        if (!taskId) return;
+        activeSourceScanIds.current.delete(p.locationId);
+        setTasks((prev) => {
+          const task = prev.get(taskId);
+          if (!task || task.status !== 'running') return prev;
+          return updateTask(prev, taskId, {
+            status: 'failed',
+            error: p.error ?? 'Scan failed',
+            progress: {
+              done: 0,
+              total: 1,
+              label: 'Scan failed',
+            },
+          });
+        });
+        return;
+      }
+
       if (p.phase === 'done') {
         const taskId = activeSourceScanIds.current.get(p.locationId);
         if (!taskId) return;

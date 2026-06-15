@@ -38,6 +38,8 @@ function computeAiSummary(photoId: string): PhotoAnalysisSummary | null {
     faceCount: faces.length,
     personNames,
     status: analysisEntry?.status ?? 'pending',
+    analyzedAt: analysisEntry?.analyzedAt,
+    hasAiCaption: !!analysisEntry?.ollamaCaption,
   };
 }
 

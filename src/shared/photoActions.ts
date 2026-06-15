@@ -36,6 +36,7 @@ export interface PhotoActionHandlers {
   onAiAnalyze?: () => void;
   onRevert?: (photoId: string) => void;
   onRepair?: (photoId: string) => void;
+  onEditMetadata?: (photoId: string) => void;
 }
 
 export interface PhotoActionOptions {
@@ -101,17 +102,19 @@ export function buildContextMenuActions(opts: PhotoActionOptions): ResolvedPhoto
       run: () => handlers.onPreview!(photo.id),
     });
   }
-  if (handlers.onPreview) {
+  if (handlers.onEditMetadata) {
     actions.push({
       id: 'editMetadata',
       label: 'Edit metadata',
       group: 'edit',
-      run: () => {
-        handlers.onPreview!(photo.id);
-        requestAnimationFrame(() => {
-          document.getElementById('preview-metadata')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        });
-      },
+      run: () => handlers.onEditMetadata!(photo.id),
+    });
+  } else if (handlers.onPreview) {
+    actions.push({
+      id: 'editMetadata',
+      label: 'Edit metadata',
+      group: 'edit',
+      run: () => handlers.onPreview!(photo.id),
     });
   }
   if (!isPlayable && handlers.onEdit) {
@@ -234,6 +237,7 @@ export function buildToolbarActions(opts: PhotoActionOptions): ResolvedPhotoActi
       id: 'edit',
       label: 'Edit',
       group: 'edit',
+      shortcut: 'E',
       run: () => handlers.onEdit!(photo),
     });
   }
@@ -244,7 +248,25 @@ export function buildToolbarActions(opts: PhotoActionOptions): ResolvedPhotoActi
       group: 'edit',
       disabled: similarLoading,
       loading: similarLoading,
+      shortcut: 'S',
       run: () => handlers.onShowSimilar!(photo),
+    });
+  }
+  if (handlers.onAiAnalyze) {
+    actions.push({
+      id: 'aiAnalyze',
+      label: 'AI analyze',
+      group: 'enrich',
+      shortcut: 'A',
+      run: handlers.onAiAnalyze,
+    });
+  }
+  if (handlers.onSendToFolder) {
+    actions.push({
+      id: 'sendToFolder',
+      label: sendToFolderLabel(opts.copyOnly, opts.selectedCount ?? 1),
+      group: 'organize',
+      run: handlers.onSendToFolder,
     });
   }
   if (!isPlayable && (photo.hasEdits || handlers.onRevert)) {
@@ -269,6 +291,14 @@ export function buildToolbarActions(opts: PhotoActionOptions): ResolvedPhotoActi
       run: handlers.onDownload,
     });
   }
+  if (supportsImageRepair() && isRepairablePhoto(photo) && handlers.onRepair) {
+    actions.push({
+      id: 'repair',
+      label: 'Repair',
+      group: 'organize',
+      run: () => handlers.onRepair!(photo.id),
+    });
+  }
   if (supportsRevealInExplorer()) {
     actions.push({
       id: 'reveal',
@@ -277,8 +307,36 @@ export function buildToolbarActions(opts: PhotoActionOptions): ResolvedPhotoActi
       run: () => api.revealPhoto(photo.id),
     });
   }
+  if (isPlayable && supportsOpenExternal()) {
+    actions.push({
+      id: 'openExternal',
+      label: 'Open in player',
+      group: 'platform',
+      run: () => api.openPhotoExternal(photo.id),
+    });
+  }
+  if (handlers.onDelete) {
+    actions.push({
+      id: 'delete',
+      label: 'Delete',
+      group: 'danger',
+      variant: 'danger',
+      run: handlers.onDelete,
+    });
+  }
 
   return actions;
+}
+
+export const PREVIEW_PRIMARY_ACTION_IDS: PhotoActionId[] = ['tag', 'edit', 'similar', 'aiAnalyze'];
+
+export function splitPreviewActions(actions: ResolvedPhotoAction[]): {
+  primary: ResolvedPhotoAction[];
+  overflow: ResolvedPhotoAction[];
+} {
+  const primary = actions.filter((a) => PREVIEW_PRIMARY_ACTION_IDS.includes(a.id));
+  const overflow = actions.filter((a) => !PREVIEW_PRIMARY_ACTION_IDS.includes(a.id));
+  return { primary, overflow };
 }
 
 export function buildPreviewActions(
@@ -291,6 +349,7 @@ export function buildPreviewActions(
         id: 'tag',
         label: opts.tagMode ? 'Cancel tag' : 'Tag person',
         group: 'edit',
+        shortcut: 'T',
         run: opts.onToggleTag,
       },
       ...toolbar,
@@ -317,13 +376,32 @@ export function selectionActionLabel(
   }
 }
 
-/** Group context menu actions for rendering with separators. */
-export function groupContextMenuActions(actions: ResolvedPhotoAction[]): ResolvedPhotoAction[][] {
-  const order: PhotoActionGroup[] = ['view', 'edit', 'enrich', 'organize', 'platform', 'danger'];
+const ACTION_GROUP_ORDER: PhotoActionGroup[] = ['view', 'edit', 'enrich', 'organize', 'platform', 'danger'];
+
+export const ACTION_GROUP_LABELS: Record<PhotoActionGroup, string | null> = {
+  view: null,
+  edit: 'Edit',
+  enrich: 'AI',
+  organize: 'Organize',
+  platform: 'File',
+  danger: null,
+};
+
+/** Group photo actions for rendering with separators. */
+export function groupPhotoActions(actions: ResolvedPhotoAction[]): ResolvedPhotoAction[][] {
   const groups: ResolvedPhotoAction[][] = [];
-  for (const group of order) {
+  for (const group of ACTION_GROUP_ORDER) {
     const items = actions.filter((a) => a.group === group);
     if (items.length > 0) groups.push(items);
   }
   return groups;
 }
+
+/** @deprecated Use groupPhotoActions */
+export const groupContextMenuActions = groupPhotoActions;
+
+function actionTitle(action: ResolvedPhotoAction): string | undefined {
+  return action.shortcut ? `${action.label} (${action.shortcut})` : undefined;
+}
+
+export { actionTitle };

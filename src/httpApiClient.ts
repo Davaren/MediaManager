@@ -236,8 +236,9 @@ export function createHttpApi(): MediaManagerApi {
     onAiProgress: (cb) => subscribeEvent('ai:progress', cb),
     onRepairProgress: (cb) => subscribeEvent('repair:progress', cb),
     onPhotosChanged: (cb) => subscribeEvent('photos:changed', () => cb()),
-    onReviewQueueReady: (cb) => subscribeEvent('ai:reviewQueueReady', cb),
-    onClusterProgress: (cb) => subscribeEvent('ai:clusterProgress', cb),
+  onReviewQueueReady: (cb) => subscribeEvent('ai:reviewQueueReady', cb),
+  onReviewDelta: (cb) => subscribeEvent('ai:reviewDelta', cb),
+  onClusterProgress: (cb) => subscribeEvent('ai:clusterProgress', cb),
   };
 }
 

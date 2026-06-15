@@ -4,11 +4,12 @@ import { locationDisplayName } from '../format';
 
 interface Props {
   location: ManagedLocation;
+  nestedBackups?: ManagedLocation[];
   onConfirm: (purgeArtifacts: boolean) => Promise<void>;
   onClose: () => void;
 }
 
-export default function RemoveLocationDialog({ location, onConfirm, onClose }: Props) {
+export default function RemoveLocationDialog({ location, nestedBackups = [], onConfirm, onClose }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const label = locationDisplayName(location);
@@ -39,6 +40,13 @@ export default function RemoveLocationDialog({ location, onConfirm, onClose }: P
         <p>
           Remove <strong>{label}</strong> from Media Manager? Your files on disk are not deleted.
         </p>
+        {nestedBackups.length > 0 && (
+          <p>
+            This will also remove {nestedBackups.length} nested backup
+            {nestedBackups.length === 1 ? '' : 's'} found inside this folder:{' '}
+            {nestedBackups.map((backup) => locationDisplayName(backup)).join(', ')}.
+          </p>
+        )}
         <p>
           Media Manager may have cached thumbnails, face detections, edits, captions, and other
           derived data for this source. Do you want to keep that data?

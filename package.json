@@ -24,7 +24,8 @@
     "build:mobile": "vite build && cap sync",
     "open:android": "cap open android",
     "open:ios": "cap open ios",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test server/core/ai/reviewQueueIncremental.test.ts"
   },
   "build": {
     "appId": "com.mediamanager.app",

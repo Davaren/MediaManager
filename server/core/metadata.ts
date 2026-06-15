@@ -1,5 +1,6 @@
 import * as fs from 'fs';
-import type { PhotoMetadata, PhotoMetadataUpdate } from '../../src/shared/types';
+import type { PhotoMetadata, PhotoMetadataUpdate, PhotoRecord } from '../../src/shared/types';
+import { defaultDateTakenMs, shouldPopulateDateTaken } from '../../src/shared/photoDate';
 import { userDataFile } from './paths';
 
 interface MetadataFile {
@@ -65,6 +66,24 @@ export class MetadataStore {
   getForSummary(photoId: string): PhotoMetadata | undefined {
     const meta = this.get(photoId);
     return meta ?? undefined;
+  }
+
+  ensureDefaultDateTaken(
+    photoId: string,
+    photo: Pick<PhotoRecord, 'mtimeMs' | 'birthtimeMs'>,
+  ): void {
+    if (!shouldPopulateDateTaken(this.get(photoId))) return;
+    this.update(photoId, { dateTakenMs: defaultDateTakenMs(photo) });
+  }
+
+  backfillMissingDateTaken(photos: PhotoRecord[]): number {
+    let updated = 0;
+    for (const photo of photos) {
+      if (!shouldPopulateDateTaken(this.get(photo.id))) continue;
+      this.update(photo.id, { dateTakenMs: defaultDateTakenMs(photo) });
+      updated++;
+    }
+    return updated;
   }
 
   update(photoId: string, patch: PhotoMetadataUpdate): PhotoMetadata {

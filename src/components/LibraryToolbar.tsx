@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { locationDisplayName } from '../format';
+import { buildLocationTree, locationFilterLabel } from '../locations';
 import type {
   BackupSourceFilter,
   GroupBy,
@@ -44,6 +44,8 @@ interface LibraryToolbarProps {
   onBackupSourceFilterChange?: (filter: BackupSourceFilter) => void;
   personFilter?: string | null;
   onClearPersonFilter?: () => void;
+  tagFilter?: string | null;
+  onClearTagFilter?: () => void;
   editedOnly?: boolean;
   onEditedOnlyChange?: (value: boolean) => void;
   endSlot?: ReactNode;
@@ -69,18 +71,19 @@ export default function LibraryToolbar({
   onBackupSourceFilterChange,
   personFilter,
   onClearPersonFilter,
+  tagFilter,
+  onClearTagFilter,
   editedOnly,
   onEditedOnlyChange,
   endSlot,
   'aria-label': ariaLabel = 'Library controls',
 }: LibraryToolbarProps) {
-  const showFilters =
+  const showContentFilters =
     onKindFilterChange ||
-    onGroupByChange ||
-    onLocationFilterChange ||
     onBackupSourceFilterChange ||
     onEditedOnlyChange ||
-    (personFilter && onClearPersonFilter);
+    (personFilter && onClearPersonFilter) ||
+    (tagFilter && onClearTagFilter);
 
   return (
     <Toolbar aria-label={ariaLabel}>
@@ -89,7 +92,17 @@ export default function LibraryToolbar({
         {startSlot}
       </ToolbarStart>
       <ToolbarGroups>
-        <ToolbarGroup label="View options">
+        <ToolbarGroup label="View">
+          <ViewModeSelector value={viewMode} onChange={onViewModeChange} nested />
+          {onGroupByChange && groupBy !== undefined && (
+            <ToolbarSelect value={groupBy} aria-label="Group by" onChange={onGroupByChange}>
+              {GROUP_BY_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </ToolbarSelect>
+          )}
           {previewPanel && (
             <ToolbarToggleButton
               pressed={previewPanel.open}
@@ -101,10 +114,9 @@ export default function LibraryToolbar({
               ◧ Preview
             </ToolbarToggleButton>
           )}
-          <ViewModeSelector value={viewMode} onChange={onViewModeChange} nested />
         </ToolbarGroup>
 
-        {showFilters && (
+        {showContentFilters && (
           <>
             <ToolbarSeparator />
             <ToolbarGroup label="Filters">
@@ -121,19 +133,6 @@ export default function LibraryToolbar({
                   ))}
                 </ToolbarSelect>
               )}
-              {onGroupByChange && groupBy !== undefined && (
-                <ToolbarSelect
-                  value={groupBy}
-                  aria-label="Group by"
-                  onChange={onGroupByChange}
-                >
-                  {GROUP_BY_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </ToolbarSelect>
-              )}
               {onLocationFilterChange && locationFilter !== undefined && locations && (
                 <ToolbarSelect
                   value={locationFilter}
@@ -141,11 +140,16 @@ export default function LibraryToolbar({
                   onChange={onLocationFilterChange}
                 >
                   <option value="all">All locations</option>
-                  {locations.map((loc) => (
-                    <option key={loc.id} value={loc.id}>
-                      {locationDisplayName(loc)}
-                    </option>
-                  ))}
+                  {buildLocationTree(locations).flatMap(({ location, children }) => [
+                    <option key={location.id} value={location.id}>
+                      {locationFilterLabel(location)}
+                    </option>,
+                    ...children.map((child) => (
+                      <option key={child.id} value={child.id}>
+                        {locationFilterLabel(child, 1)}
+                      </option>
+                    )),
+                  ])}
                 </ToolbarSelect>
               )}
               {onBackupSourceFilterChange && backupSourceFilter !== undefined && (
@@ -176,17 +180,18 @@ export default function LibraryToolbar({
                   Clear person
                 </button>
               )}
+              {tagFilter && onClearTagFilter && (
+                <button type="button" className="toolbar-group-btn" onClick={onClearTagFilter}>
+                  Clear tag
+                </button>
+              )}
             </ToolbarGroup>
           </>
         )}
 
         <ToolbarSeparator />
         <ToolbarGroup label="Sort">
-          <ToolbarSelect
-            value={sortMode}
-            aria-label="Sort order"
-            onChange={onSortModeChange}
-          >
+          <ToolbarSelect value={sortMode} aria-label="Sort order" onChange={onSortModeChange}>
             {SORT_OPTIONS.map((opt) => (
               <option key={opt.value} value={opt.value}>
                 {opt.label}

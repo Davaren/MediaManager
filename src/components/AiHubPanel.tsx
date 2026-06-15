@@ -12,6 +12,8 @@ interface Props {
   settings?: AiSettings;
   activeTab: AiHubTab;
   onTabChange: (tab: AiHubTab) => void;
+  forceReanalyze: boolean;
+  onForceReanalyzeChange: (value: boolean) => void;
   reviewBadgeCount?: number;
   onPhotosChanged: () => void;
   onSettingsUpdated?: (ai: AiSettings) => void;
@@ -29,6 +31,8 @@ export default function AiHubPanel({
   settings,
   activeTab,
   onTabChange,
+  forceReanalyze,
+  onForceReanalyzeChange,
   reviewBadgeCount = 0,
   onPhotosChanged,
   onSettingsUpdated,
@@ -72,6 +76,8 @@ export default function AiHubPanel({
         <AnalyzeWizard
           locations={locations}
           selectedPhotoIds={selectedPhotoIds}
+          forceReanalyze={forceReanalyze}
+          onForceReanalyzeChange={onForceReanalyzeChange}
           onPhotosChanged={onPhotosChanged}
           onReviewFaces={() => onTabChange('review')}
           resumeTaskId={resumeTaskId}

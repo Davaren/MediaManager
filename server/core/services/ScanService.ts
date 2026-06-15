@@ -8,6 +8,7 @@ import type {
   PhotoMetadata,
   PhotoMetadataUpdate,
   PhotoRecord,
+  ScanProgress,
   Settings,
   ThemePreference,
   AiSettings,
@@ -18,7 +19,7 @@ import { hasEdits, listEditedPhotoIds } from '../edits';
 import { enrichSummary } from '../ai/queryFilter';
 import { toSummary } from '../photosQuery';
 import { normalizePathForCompare } from '../pathNormalize';
-import { scanLocation } from '../scanner';
+import { scanLocation, formatScanFolder } from '../scanner';
 import {
   canAddAsFolder,
   detectLocationKind,
@@ -44,6 +45,7 @@ export type StartAnalysisFn = (options?: AnalyzeOptions) => Promise<AnalyzeResul
 
 export class ScanService {
   private scanChain: Promise<void> = Promise.resolve();
+  private lastLibrarySyncProcessed = new Map<string, number>();
   private startAnalysis: StartAnalysisFn = async () => ({
     analyzed: 0,
     skipped: 0,
@@ -102,6 +104,9 @@ export class ScanService {
     }
 
     let settings = this.registerLocation(folder.path, folder);
+    const parentLocation = settings.locations.find(
+      (l) => normalizePathForCompare(l.path) === normalizePathForCompare(folder.path),
+    )!;
 
     for (const detected of discoverNestedBackups(resolved)) {
       if (
@@ -109,7 +114,7 @@ export class ScanService {
           (l) => normalizePathForCompare(l.path) === normalizePathForCompare(detected.path),
         )
       ) {
-        settings = this.registerLocation(detected.path, detected);
+        settings = this.registerLocation(detected.path, detected, parentLocation.id);
       }
     }
 
@@ -227,13 +232,28 @@ export class ScanService {
   removeLocation(id: string, options?: { purgeArtifacts?: boolean }): Settings {
     const { settings, index, passwordStore, emit } = this.deps;
     const current = settings.get();
-    const beforeCount = index.getIdsByLocation(id).length;
+    const idsToRemove = new Set<string>([id]);
+    let foundChild = true;
+    while (foundChild) {
+      foundChild = false;
+      for (const loc of current.locations) {
+        if (loc.parentId && idsToRemove.has(loc.parentId) && !idsToRemove.has(loc.id)) {
+          idsToRemove.add(loc.id);
+          foundChild = true;
+        }
+      }
+    }
+
+    let beforeCount = 0;
+    for (const removeId of idsToRemove) {
+      beforeCount += index.getIdsByLocation(removeId).length;
+      clearBackupSession(removeId);
+      passwordStore.remove(removeId);
+      index.removeByLocation(removeId);
+    }
     const updated = settings.update({
-      locations: current.locations.filter((l) => l.id !== id),
+      locations: current.locations.filter((l) => !idsToRemove.has(l.id)),
     });
-    clearBackupSession(id);
-    passwordStore.remove(id);
-    index.removeByLocation(id);
     const purged = this.purgeOrphanedPhotos();
     index.flush();
     agentLog(
@@ -350,6 +370,15 @@ export class ScanService {
     return orphans.length;
   }
 
+  rescanEmptyLocationsOnStartup(): void {
+    for (const location of this.deps.settings.get().locations) {
+      if (location.backupMeta?.locked) continue;
+      if (this.deps.index.getIdsByLocation(location.id).length === 0) {
+        this.enqueueScan(location);
+      }
+    }
+  }
+
   reconcileBackupSessionsOnStartup(): void {
     const current = this.deps.settings.get();
     let changed = false;
@@ -396,9 +425,14 @@ export class ScanService {
   private registerLocation(
     dir: string,
     detected: ReturnType<typeof detectLocationKind>,
+    parentId?: string,
   ): Settings {
     const current = this.deps.settings.get();
-    if (current.locations.some((l) => normalizePathForCompare(l.path) === normalizePathForCompare(dir))) {
+    const existing = current.locations.find(
+      (l) => normalizePathForCompare(l.path) === normalizePathForCompare(dir),
+    );
+    if (existing) {
+      this.enqueueScan(existing);
       return current;
     }
 
@@ -410,6 +444,7 @@ export class ScanService {
       id: crypto.randomUUID(),
       path: dir,
       addedAt: Date.now(),
+      ...(parentId ? { parentId } : {}),
       kind,
       label: detected.label,
       backupMeta: isBackupLocation(kind)
@@ -452,11 +487,33 @@ export class ScanService {
     setBackupSession(location.id, session);
   }
 
+  private forwardScanProgress(p: ScanProgress): void {
+    const { emit } = this.deps;
+    emit('scan:progress', p);
+    if (p.phase === 'indexing' && p.processed > 0) {
+      const prev = this.lastLibrarySyncProcessed.get(p.locationId) ?? 0;
+      if (p.processed > prev) {
+        this.lastLibrarySyncProcessed.set(p.locationId, p.processed);
+        emit('photos:changed', null);
+      }
+    }
+    if (p.phase === 'done' || p.phase === 'error') {
+      this.lastLibrarySyncProcessed.delete(p.locationId);
+    }
+  }
+
   private async runScan(location: ManagedLocation): Promise<void> {
     if (location.backupMeta?.locked) return;
 
     const { index, settings, emit } = this.deps;
-    emit('scan:progress', { locationId: location.id, phase: 'indexing', found: 0, processed: 0 });
+    const onProgress = (p: ScanProgress) => this.forwardScanProgress(p);
+    onProgress({
+      locationId: location.id,
+      phase: 'indexing',
+      found: 0,
+      processed: 0,
+      currentFolder: formatScanFolder(location.path, location.path),
+    });
     const kind = location.kind ?? 'folder';
     const handler = getHandlerForKindAndPath(kind, location.path);
     if (handler) {
@@ -464,7 +521,7 @@ export class ScanService {
         const session = await handler.initSession(location.path, location.id);
         setBackupSession(location.id, session);
       }
-      await handler.scan(location, index, (p) => emit('scan:progress', p));
+      await handler.scan(location, index, onProgress);
     } else {
       const locationRoot = normalizePathForCompare(path.resolve(location.path));
       const skipPrefixes = settings
@@ -472,7 +529,7 @@ export class ScanService {
         .locations.filter((l) => isBackupLocation(l.kind))
         .map((l) => path.resolve(l.path))
         .filter((p) => normalizePathForCompare(p).startsWith(locationRoot + path.sep));
-      await scanLocation(location, index, (p) => emit('scan:progress', p), {
+      await scanLocation(location, index, onProgress, {
         skipPrefixes,
       });
     }
@@ -488,7 +545,15 @@ export class ScanService {
     this.scanChain = this.scanChain
       .then(() => this.runScan(location))
       .catch((err) => {
+        const message = err instanceof Error ? err.message : String(err);
         console.error(`[ScanService] Scan failed for ${location.path}:`, err);
+        this.deps.emit('scan:progress', {
+          locationId: location.id,
+          phase: 'error',
+          found: 0,
+          processed: 0,
+          error: message,
+        });
       });
   }
 }

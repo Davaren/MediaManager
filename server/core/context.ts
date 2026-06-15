@@ -10,6 +10,8 @@ import type {
   ExportOptions,
   FaceAssignPatch,
   FaceAssignBatchPayload,
+  FaceAssignBatchResult,
+  ExcludeFacesFromReviewPayload,
   PersonUpdatePatch,
   FaceBox,
   FaceRecord,
@@ -119,11 +121,17 @@ export class MediaManagerContext {
 
     this.scanService.setStartAnalysis((opts) => this.aiService.startAnalysis(opts));
 
+    const backfilledDates = metadataStore.backfillMissingDateTaken(index.all());
+    if (backfilledDates > 0) {
+      this.emit('photos:changed', null);
+    }
+
     const purged = this.scanService.purgeOrphanedPhotos();
     if (purged > 0) {
       agentLog('context.ts:startup', 'purged orphan index photos', { purged }, 'H-orphan');
     }
     this.scanService.reconcileBackupSessionsOnStartup();
+    this.scanService.rescanEmptyLocationsOnStartup();
     this.aiService.reconcileFacePersonAssignmentsOnStartup();
     this.aiService.warmReviewQueueOnStartup();
   }
@@ -352,8 +360,12 @@ export class MediaManagerContext {
     return this.aiService.assignFace(faceId, patch);
   }
 
-  assignFacesBatch(payload: FaceAssignBatchPayload): { updated: number } {
+  assignFacesBatch(payload: FaceAssignBatchPayload): FaceAssignBatchResult {
     return this.aiService.assignFacesBatch(payload);
+  }
+
+  excludeFacesFromReviewCluster(payload: ExcludeFacesFromReviewPayload) {
+    return this.aiService.excludeFacesFromReviewCluster(payload);
   }
 
   getPersonDetail(personId: string): PersonDetail {

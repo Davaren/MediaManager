@@ -1,6 +1,10 @@
 import type { AiSettings, CaptionProviderStatus } from '../../../src/shared/types';
 import { normalizeAiSettings } from './aiSettingsMigration';
-import { checkRemoteLlmStatus, describePhotoWithRemoteLlm } from './remoteLlmClient';
+import {
+  checkRemoteLlmStatus,
+  describePhotoWithRemoteLlm,
+  type CaptionOptions,
+} from './remoteLlmClient';
 
 export function shouldUseCaptions(
   ai: AiSettings,
@@ -31,8 +35,9 @@ export async function describePhotoWithCaptionProvider(
   filePath: string,
   photoId: string,
   settings: AiSettings,
+  options?: CaptionOptions,
 ): Promise<{ caption: string; tags: string[] } | null> {
   const ai = normalizeAiSettings(settings);
   if (ai.captionProvider === 'none') return null;
-  return describePhotoWithRemoteLlm(filePath, photoId, ai);
+  return describePhotoWithRemoteLlm(filePath, photoId, ai, options);
 }

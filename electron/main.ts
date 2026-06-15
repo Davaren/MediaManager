@@ -39,10 +39,50 @@ import { initReadonlySqliteBackend } from '../server/core/sqlite/readonlyDb';
 import { createDefaultSecretCrypto } from '../server/core/secretCrypto';
 
 protocol.registerSchemesAsPrivileged([
-  { scheme: 'thumb', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
-  { scheme: 'media', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
-  { scheme: 'edit-base', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
-  { scheme: 'face', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
+  {
+    scheme: 'thumb',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      stream: true,
+      corsEnabled: true,
+      bypassCSP: true,
+    },
+  },
+  {
+    scheme: 'media',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      stream: true,
+      corsEnabled: true,
+      bypassCSP: true,
+    },
+  },
+  {
+    scheme: 'edit-base',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      stream: true,
+      corsEnabled: true,
+      bypassCSP: true,
+    },
+  },
+  {
+    scheme: 'face',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      stream: true,
+      corsEnabled: true,
+      bypassCSP: true,
+    },
+  },
 ]);
 
 let mainWindow: BrowserWindow | null = null;
@@ -105,7 +145,13 @@ function createWindow(): void {
 
 function extractId(requestUrl: string): string {
   const url = new URL(requestUrl);
-  return url.pathname.replace(/^\/+/, '') || url.hostname;
+  const fromPath = url.pathname.replace(/^\/+/, '');
+  const raw = fromPath || url.hostname;
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
 }
 
 function registerProtocols(): void {
@@ -212,6 +258,8 @@ function createIpcHandlerMap(): Record<string, (...args: unknown[]) => unknown> 
     'ai:mergePeople': (sourceId, targetId) => ctx.mergePeople(sourceId as string, targetId as string),
     'ai:assignFace': (faceId, patch) => ctx.assignFace(faceId as string, patch as FaceAssignPatch),
     'ai:assignFacesBatch': (payload) => ctx.assignFacesBatch(payload as FaceAssignBatchPayload),
+    'ai:excludeFacesFromReview': (payload) =>
+      ctx.excludeFacesFromReviewCluster(payload as import('../src/shared/types').ExcludeFacesFromReviewPayload),
     'ai:createManualFace': (photoId, box) => ctx.createManualFace(photoId as string, box as FaceBox),
     'ai:deleteFace': (faceId) => {
       ctx.deleteFace(faceId as string);

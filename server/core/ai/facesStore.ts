@@ -3,6 +3,7 @@ import type { FaceBox, FaceRecord } from '../../../src/shared/types';
 import { CURRENT_EMBEDDING_VERSION } from '../../../src/shared/types';
 import { readJson, scheduleJsonWrite, flushJsonWrite, userDataJsonFile } from './jsonStore';
 import { rebuildAiSummaryForPhoto } from './aiSummaryCompute';
+import { deleteFaceCrop } from './faceCrop';
 
 function boxIoU(a: FaceBox, b: FaceBox): number {
   const x1 = Math.max(a.x, b.x);
@@ -123,6 +124,7 @@ export class FacesStore {
       const prev = this.data.faces[id];
       if (prev?.personId) this.untrackPerson(id, prev.personId);
       delete this.data.faces[id];
+      deleteFaceCrop(id);
     }
     delete this.data.byPhoto[photoId];
 

@@ -83,6 +83,22 @@ export function useImageZoomPan() {
     else setZoom(DOUBLE_CLICK_ZOOM);
   }, [zoom, resetView]);
 
+  const zoomIn = useCallback(() => {
+    setZoom((z) => {
+      const next = Math.min(MAX_ZOOM, z * ZOOM_FACTOR);
+      if (next === 1) setPan({ x: 0, y: 0 });
+      return next;
+    });
+  }, []);
+
+  const zoomOut = useCallback(() => {
+    setZoom((z) => {
+      const next = Math.max(MIN_ZOOM, z / ZOOM_FACTOR);
+      if (next === 1) setPan({ x: 0, y: 0 });
+      return next;
+    });
+  }, []);
+
   const transformStyle =
     zoom !== 1 || pan.x !== 0 || pan.y !== 0
       ? { transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }
@@ -91,6 +107,8 @@ export function useImageZoomPan() {
   return {
     zoom,
     resetView,
+    zoomIn,
+    zoomOut,
     onWheel,
     onMouseDown,
     onMouseMove,

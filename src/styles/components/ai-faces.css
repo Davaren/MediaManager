@@ -138,6 +138,7 @@
   border: 2px solid rgba(100, 180, 255, 0.9);
   box-sizing: border-box;
   pointer-events: auto;
+  overflow: visible;
 }
 
 .face-box--draft {
@@ -167,6 +168,10 @@
   background: rgba(20, 24, 32, 0.85);
   color: #fff;
   font-size: 11px;
+  line-height: 1.2;
+  white-space: nowrap;
+  width: max-content;
+  max-width: none;
   cursor: pointer;
 }
 
@@ -778,6 +783,40 @@
   flex-wrap: wrap;
   gap: 10px;
   margin-bottom: 12px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.face-thumb-wrap {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.face-thumb-remove {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 15%);
+}
+
+.face-thumb-remove:hover {
+  background: var(--danger, #c62828);
+  border-color: var(--danger, #c62828);
+  color: #fff;
 }
 
 .face-review-meta {
@@ -860,8 +899,22 @@
   color: var(--text-muted);
 }
 
+.metadata-ai-caption-block {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.metadata-ai-caption-preview {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+
 .metadata-ai-caption {
-  margin-top: 6px;
+  align-self: flex-start;
   font-size: 12px;
 }
 

@@ -23,6 +23,8 @@ interface Props {
   onTagModeChange?: (active: boolean) => void;
   onCreatingChange?: (creating: boolean) => void;
   highlightFaceIds?: string[];
+  /** When false, hide face boxes unless tag mode is active. Default true. */
+  showBoxes?: boolean;
 }
 
 interface DraftBox extends FaceBox {}
@@ -55,6 +57,7 @@ export default function FaceOverlay({
   onTagModeChange,
   onCreatingChange,
   highlightFaceIds,
+  showBoxes = true,
 }: Props) {
   const [detail, setDetail] = useState<PhotoAnalysisDetail | null>(null);
   const [allPeople, setAllPeople] = useState<PersonWithStats[]>([]);
@@ -336,6 +339,7 @@ export default function FaceOverlay({
   }, [selectedFaceId, tagMode, editingFace]);
 
   const showTagToggle = tagModeProp === undefined;
+  const boxesVisible = showBoxes || tagMode;
 
   return (
     <div
@@ -343,7 +347,8 @@ export default function FaceOverlay({
       className={`face-overlay-wrap${tagMode ? ' face-overlay-wrap--tagging' : ''}${className ? ` ${className}` : ''}`}
       onPointerDown={tagMode ? startCreate : undefined}
     >
-      {faces.map((face) => {
+      {boxesVisible &&
+        faces.map((face) => {
         const box = displayBox(face);
         const selected = selectedFaceId === face.id;
         const highlighted = highlightSet?.has(face.id) ?? false;
@@ -395,9 +400,9 @@ export default function FaceOverlay({
             )}
           </div>
         );
-      })}
+        })}
 
-      {draftBox && (
+      {boxesVisible && draftBox && (
         <div
           className="face-box face-box--draft"
           style={faceBoxOverlayStyle(draftBox, wrapRef.current)}
@@ -425,7 +430,7 @@ export default function FaceOverlay({
         <div className="face-tag-hint">Drag a box around a face</div>
       )}
 
-      {!tagMode && !busy && faces.length > 0 && (
+      {boxesVisible && !tagMode && !busy && faces.length > 0 && (
         <div className="face-tag-hint face-tag-hint--edit">
           Drag a box to move · corners to resize · ✕ or Delete to remove
         </div>

@@ -12,6 +12,7 @@ import type {
 } from '../shared/types';
 import {
   DEFAULT_AI_SETTINGS,
+  DEFAULT_CAPTION_PROMPT,
   DEFAULT_CLUSTER_THRESHOLD,
   DEFAULT_FACE_AUTO_ASSIGN_MIN_SCORE,
   DEFAULT_FACE_MATCH_MIN_MARGIN,
@@ -27,10 +28,22 @@ interface Props {
   onUpdated: (ai: AiSettings) => void;
 }
 
-const FACE_TIER_OPTIONS: { value: FaceTier; label: string }[] = [
-  { value: 'essential', label: 'Essential' },
-  { value: 'enhanced', label: 'Enhanced' },
-  { value: 'cloud', label: 'Cloud' },
+const FACE_TIER_OPTIONS: { value: FaceTier; label: string; hint: string }[] = [
+  {
+    value: 'essential',
+    label: 'Essential',
+    hint: 'Face-api.js — fast, runs fully offline. Good default for most libraries.',
+  },
+  {
+    value: 'enhanced',
+    label: 'Enhanced',
+    hint: 'AuraFace — preferred for accuracy; ~280 MB download required.',
+  },
+  {
+    value: 'cloud',
+    label: 'Cloud',
+    hint: 'AWS Rekognition or Azure Face — best accuracy, sends images to your vendor.',
+  },
 ];
 
 const CAPTION_OPTIONS: { value: CaptionProvider; label: string }[] = [
@@ -74,6 +87,7 @@ export default function AiSettingsPanel({ settings, onUpdated }: Props) {
     draft.captionProvider,
     draft.remoteLlmBaseUrl,
     draft.remoteLlmModel,
+    draft.remoteLlmVisionModel,
     draft.remoteLlmPreset,
     draft.awsRegion,
     draft.azureFaceEndpoint,
@@ -103,6 +117,7 @@ export default function AiSettingsPanel({ settings, onUpdated }: Props) {
     const patch: Partial<AiSettings> = { remoteLlmPreset: preset };
     if (config?.baseUrl) patch.remoteLlmBaseUrl = config.baseUrl;
     if (config?.defaultModel) patch.remoteLlmModel = config.defaultModel;
+    if (config?.defaultVisionModel) patch.remoteLlmVisionModel = config.defaultVisionModel;
     void save(patch);
     setDraft((d) => ({ ...d, ...patch }));
   };
@@ -138,6 +153,11 @@ export default function AiSettingsPanel({ settings, onUpdated }: Props) {
     }
   };
 
+  const activeRemotePreset =
+    REMOTE_LLM_PRESETS.find((p) => p.id === (draft.remoteLlmPreset ?? 'openai')) ??
+    REMOTE_LLM_PRESETS[0];
+  const activeFaceTierHint = FACE_TIER_OPTIONS.find((o) => o.value === draft.faceTier)?.hint;
+
   return (
     <div className="ai-settings-panel">
       {hardware && (
@@ -158,6 +178,8 @@ export default function AiSettingsPanel({ settings, onUpdated }: Props) {
         onChange={(v) => void save({ faceTier: v })}
         aria-label="Face tier"
       />
+
+      {activeFaceTierHint && <p className="metadata-hint">{activeFaceTierHint}</p>}
 
       {installStatus && (
         <p className="metadata-hint">
@@ -314,6 +336,10 @@ export default function AiSettingsPanel({ settings, onUpdated }: Props) {
 
       <h4 className="people-subsection-title">Vision captions (optional)</h4>
 
+      <p className="metadata-hint">
+        Scene tags use CLIP locally. Captions use a remote or local LLM — configure the provider below.
+      </p>
+
       <SegmentedControl
         value={draft.captionProvider}
         options={CAPTION_OPTIONS}
@@ -329,6 +355,9 @@ export default function AiSettingsPanel({ settings, onUpdated }: Props) {
             onChange={(v) => applyRemoteLlmPreset(v)}
             aria-label="Remote LLM preset"
           />
+          {activeRemotePreset.description && (
+            <p className="metadata-hint">{activeRemotePreset.description}</p>
+          )}
           <label className="metadata-field">
             <span>API base URL</span>
             <input
@@ -344,10 +373,11 @@ export default function AiSettingsPanel({ settings, onUpdated }: Props) {
             />
           </label>
           <label className="metadata-field">
-            <span>Model</span>
+            <span>{draft.remoteLlmPreset === 'ollama' ? 'Completion model (text)' : 'Model'}</span>
             <input
               type="text"
               value={draft.remoteLlmModel}
+              placeholder={activeRemotePreset.defaultModel || undefined}
               disabled={saving}
               onChange={(e) => setDraft((d) => ({ ...d, remoteLlmModel: e.target.value }))}
               onBlur={() => {
@@ -356,7 +386,32 @@ export default function AiSettingsPanel({ settings, onUpdated }: Props) {
                 }
               }}
             />
+            {activeRemotePreset.modelHint && (
+              <span className="metadata-hint">{activeRemotePreset.modelHint}</span>
+            )}
           </label>
+          {draft.remoteLlmPreset === 'ollama' && (
+            <label className="metadata-field">
+              <span>Vision model (image)</span>
+              <input
+                type="text"
+                value={draft.remoteLlmVisionModel ?? ''}
+                placeholder={activeRemotePreset.defaultVisionModel}
+                disabled={saving}
+                onChange={(e) =>
+                  setDraft((d) => ({ ...d, remoteLlmVisionModel: e.target.value }))
+                }
+                onBlur={() => {
+                  if (draft.remoteLlmVisionModel !== settings.remoteLlmVisionModel) {
+                    void save({ remoteLlmVisionModel: draft.remoteLlmVisionModel });
+                  }
+                }}
+              />
+              {activeRemotePreset.visionModelHint && (
+                <span className="metadata-hint">{activeRemotePreset.visionModelHint}</span>
+              )}
+            </label>
+          )}
           <label className="metadata-field">
             <span>API key (optional for local servers)</span>
             <input
@@ -370,6 +425,35 @@ export default function AiSettingsPanel({ settings, onUpdated }: Props) {
                 }
               }}
             />
+          </label>
+          <label className="metadata-field">
+            <span>Caption prompt</span>
+            <textarea
+              rows={6}
+              value={draft.captionPrompt ?? DEFAULT_CAPTION_PROMPT}
+              disabled={saving}
+              onChange={(e) => setDraft((d) => ({ ...d, captionPrompt: e.target.value }))}
+              onBlur={() => {
+                const value = draft.captionPrompt ?? DEFAULT_CAPTION_PROMPT;
+                if (value !== (settings.captionPrompt ?? DEFAULT_CAPTION_PROMPT)) {
+                  void save({ captionPrompt: value });
+                }
+              }}
+            />
+            <span className="metadata-hint">
+              Instructions sent to the LLM when building captions. Use{' '}
+              <code>CAPTION: … TAGS: tag1, tag2</code> in the response format.
+            </span>
+            {(draft.captionPrompt ?? DEFAULT_CAPTION_PROMPT) !== DEFAULT_CAPTION_PROMPT && (
+              <button
+                type="button"
+                className="button-secondary"
+                disabled={saving}
+                onClick={() => void save({ captionPrompt: DEFAULT_CAPTION_PROMPT })}
+              >
+                Reset to default
+              </button>
+            )}
           </label>
         </>
       )}
@@ -392,7 +476,6 @@ export default function AiSettingsPanel({ settings, onUpdated }: Props) {
           faceMatchMinMargin: draft.faceMatchMinMargin ?? DEFAULT_FACE_MATCH_MIN_MARGIN,
         }}
         disabled={saving}
-        useSliders={false}
         onPresetChange={(preset, values) => {
           void save(likenessSettingsPatch(preset, values));
           setDraft((d) => ({ ...d, ...likenessSettingsPatch(preset, values) }));

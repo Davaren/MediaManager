@@ -6,6 +6,7 @@ export type EventChannel =
   | 'repair:progress'
   | 'photos:changed'
   | 'ai:reviewQueueReady'
+  | 'ai:reviewDelta'
   | 'ai:clusterProgress';
 
 export type TrashItemFn = (filePath: string) => Promise<void>;

@@ -17,12 +17,16 @@ import type {
   ExportResult,
   FaceAssignPatch,
   FaceAssignBatchPayload,
+  FaceAssignBatchResult,
+  ExcludeFacesFromReviewPayload,
+  ExcludeFacesFromReviewResult,
   FaceBox,
   PersonUpdatePatch,
   UnifiedReviewQueue,
   ReviewPreviewOptions,
   ReviewQueueStats,
   ReviewQueueReadyEvent,
+  ReviewDeltaEvent,
   ClusterProgressEvent,
   FaceRecord,
   FindSimilarOptions,
@@ -129,7 +133,10 @@ export interface MediaManagerApi {
   mergePeople(sourceId: string, targetId: string): Promise<Person>;
   clearAllPlaceholders(): Promise<ClearPlaceholdersResult>;
   assignFace(faceId: string, patch: FaceAssignPatch): Promise<FaceRecord>;
-  assignFacesBatch(payload: FaceAssignBatchPayload): Promise<{ updated: number }>;
+  assignFacesBatch(payload: FaceAssignBatchPayload): Promise<FaceAssignBatchResult>;
+  excludeFacesFromReviewCluster(
+    payload: ExcludeFacesFromReviewPayload,
+  ): Promise<ExcludeFacesFromReviewResult>;
   createManualFace(photoId: string, box: FaceBox): Promise<FaceRecord>;
   deleteFace(faceId: string): Promise<void>;
   updateFaceBox(faceId: string, box: FaceBox): Promise<FaceRecord>;
@@ -160,5 +167,6 @@ export interface MediaManagerApi {
   onRepairProgress(cb: (p: ImageRepairProgress) => void): () => void;
   onPhotosChanged(cb: () => void): () => void;
   onReviewQueueReady(cb: (payload: ReviewQueueReadyEvent) => void): () => void;
+  onReviewDelta(cb: (payload: ReviewDeltaEvent) => void): () => void;
   onClusterProgress(cb: (payload: ClusterProgressEvent) => void): () => void;
 }

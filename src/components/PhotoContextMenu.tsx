@@ -24,6 +24,7 @@ interface Props {
   onClose: () => void;
   onOpen: (photoId: string) => void;
   onPreview: (photoId: string) => void;
+  onEditMetadata?: (photoId: string) => void;
   onEdit?: (photo: PhotoSummary) => void;
   onShowSimilar?: (photo: PhotoSummary) => void;
   onSendToFolder?: () => void;
@@ -48,6 +49,7 @@ export default function PhotoContextMenu({
   onClose,
   onOpen,
   onPreview,
+  onEditMetadata,
   onEdit,
   onShowSimilar,
   onSendToFolder,
@@ -68,6 +70,7 @@ export default function PhotoContextMenu({
   const handlers: PhotoActionHandlers = {
     onOpen,
     onPreview,
+    onEditMetadata,
     onEdit,
     onShowSimilar,
     onSlideshow,

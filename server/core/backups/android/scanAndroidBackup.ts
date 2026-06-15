@@ -4,8 +4,10 @@ import * as path from 'path';
 import * as tar from 'tar';
 import { Readable } from 'stream';
 import type { ManagedLocation, ScanProgress } from '../../../../src/shared/types';
+import { photoTimestampsFromStat } from '../../../../src/shared/photoDate';
 import type { PhotoIndex } from '../../store';
-import { mediaKind } from '../../scanner';
+import { getMetadataStore } from '../../metadata';
+import { mediaKind, shouldReportScanProgress, formatScanFolder } from '../../scanner';
 import type { AndroidAbSession } from '../types';
 import { ensureBackupCacheDir, getBackupSession } from '../session';
 import { extractAbTarBuffer } from './abExtract';
@@ -172,6 +174,8 @@ export async function scanAndroidBackup(
 
     const existing = index.get(id);
     const mtime = naming.mtimeMs ?? stat.mtimeMs;
+    const timestamps = photoTimestampsFromStat(stat);
+    getMetadataStore().ensureDefaultDateTaken(id, { ...timestamps, mtimeMs: mtime });
     if (existing && existing.size === stat.size && existing.mtimeMs === mtime) {
       processed++;
       continue;
@@ -188,6 +192,7 @@ export async function scanAndroidBackup(
       kind: mediaKind(ext),
       size: stat.size,
       mtimeMs: mtime,
+      birthtimeMs: timestamps.birthtimeMs,
       backupRef: {
         fileID: rel,
         relativePath: rel,
@@ -208,8 +213,14 @@ export async function scanAndroidBackup(
     });
     processed++;
 
-    if (processed % 50 === 0) {
-      onProgress({ locationId: location.id, phase: 'indexing', found, processed });
+    if (shouldReportScanProgress(processed)) {
+      onProgress({
+        locationId: location.id,
+        phase: 'indexing',
+        found,
+        processed,
+        currentFolder: formatScanFolder(session.extractDir, path.dirname(full)),
+      });
     }
   }
 
@@ -220,5 +231,11 @@ export async function scanAndroidBackup(
   for (const id of toRemove) index.remove(id);
 
   index.flush();
-  onProgress({ locationId: location.id, phase: 'done', found, processed });
+  onProgress({
+    locationId: location.id,
+    phase: 'done',
+    found,
+    processed,
+    currentFolder: formatScanFolder(session.extractDir, session.extractDir),
+  });
 }

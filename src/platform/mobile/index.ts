@@ -38,6 +38,7 @@ import { ensureMediaBlobUrl, ensureThumbDataUrl, clearMobileMediaUrl } from './m
 import { queryMobilePhotos } from './photosQuery';
 import {
   allSummaries,
+  backfillMobileDateTaken,
   getMobileStoreSync,
   loadMobileStore,
   saveEditFlags,
@@ -73,7 +74,12 @@ async function ensureGalleryIndexed(): Promise<void> {
     store.settings.locations = [galleryLocation(), ...store.settings.locations];
     await saveSettings(store.settings);
   }
-  if (Object.keys(store.index.photos).length > 0) return;
+  if (Object.keys(store.index.photos).length > 0) {
+    if (backfillMobileDateTaken(store)) {
+      await saveMetadataMap(store.metadata);
+    }
+    return;
+  }
 
   const location = store.settings.locations.find((l) => l.id === GALLERY_LOCATION_ID) ?? galleryLocation();
   const photos = await scanGalleryLocation(location, (progress: ScanProgress) => {
@@ -81,7 +87,9 @@ async function ensureGalleryIndexed(): Promise<void> {
   });
   store.index.photos = photos;
   store.index.revision += 1;
+  backfillMobileDateTaken(store);
   await saveIndex(store.index);
+  await saveMetadataMap(store.metadata);
   await loadPersistedEdits(Object.keys(photos));
   emitMobileEvent('photos:changed', undefined);
 }
@@ -383,6 +391,7 @@ export function createMobileApi(): MediaManagerApi {
     clearAllPlaceholders: () => unsupported('People'),
     assignFace: () => unsupported('People'),
     assignFacesBatch: () => unsupported('People'),
+    excludeFacesFromReviewCluster: () => unsupported('People'),
     createManualFace: () => unsupported('People'),
     deleteFace: () => unsupported('People'),
     updateFaceBox: () => unsupported('People'),
@@ -463,6 +472,7 @@ export function createMobileApi(): MediaManagerApi {
     onRepairProgress: (cb) => subscribeMobileEvent('repair:progress', cb),
     onPhotosChanged: (cb) => subscribeMobileEvent('photos:changed', () => cb()),
     onReviewQueueReady: () => () => undefined,
+    onReviewDelta: () => () => undefined,
     onClusterProgress: () => () => undefined,
   };
 }

@@ -10,6 +10,7 @@ import type {
   ExportOptions,
   FaceAssignPatch,
   FaceAssignBatchPayload,
+  ExcludeFacesFromReviewPayload,
   FaceBox,
   FindSimilarOptions,
   ImageRepairOptions,
@@ -309,6 +310,11 @@ export function createManifestHttpHandlers(): Record<string, HttpRouteHandler> {
     assignFacesBatch: async ({ ctx, readJsonBody, sendJson }) => {
       const body = await readJsonBody<FaceAssignBatchPayload>();
       sendJson(200, ctx.assignFacesBatch(body));
+    },
+
+    excludeFacesFromReviewCluster: async ({ ctx, readJsonBody, sendJson }) => {
+      const body = await readJsonBody<ExcludeFacesFromReviewPayload>();
+      sendJson(200, ctx.excludeFacesFromReviewCluster(body));
     },
 
     createManualFace: async ({ ctx, readJsonBody, sendJson }) => {

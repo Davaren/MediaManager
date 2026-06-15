@@ -1,7 +1,9 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import type { ManagedLocation, PhoneMessage, PhoneMessageAttachment } from '../../../../src/shared/types';
+import { photoTimestampsFromStat } from '../../../../src/shared/photoDate';
 import type { PhotoIndex } from '../../store';
+import { getMetadataStore } from '../../metadata';
 import { mediaKind } from '../../scanner';
 import { getBackupSession } from '../session';
 import type { IosKeybagSession } from '../types';
@@ -59,6 +61,10 @@ export class IosAttachmentPhotoResolver {
         return undefined;
       }
 
+      const timestamps = photoTimestampsFromStat(stat);
+      const mtimeMs = msg.dateMs || stat.mtimeMs;
+      getMetadataStore().ensureDefaultDateTaken(id, { ...timestamps, mtimeMs });
+
       this.index.upsert({
         id,
         path: blobPath,
@@ -67,7 +73,8 @@ export class IosAttachmentPhotoResolver {
         ext,
         kind: mediaKind(ext),
         size: stat.size,
-        mtimeMs: msg.dateMs || stat.mtimeMs,
+        mtimeMs,
+        birthtimeMs: timestamps.birthtimeMs,
         backupRef: {
           fileID: fileRef.fileID,
           relativePath,

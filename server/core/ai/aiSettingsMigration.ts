@@ -23,6 +23,8 @@ function toOpenAiCompatibleBaseUrl(url: string): string {
   return `${trimmed}/v1`;
 }
 
+export { toOpenAiCompatibleBaseUrl };
+
 function migrateCaptionProvider(raw: Partial<AiSettings> | undefined): AiSettings['captionProvider'] {
   const rawProvider = raw?.captionProvider as string | undefined;
   if (rawProvider === 'ollama' || rawProvider === 'openai-compatible') return 'remote';
@@ -64,13 +66,35 @@ function migrateRemoteLlmModel(raw: Partial<AiSettings> | undefined, preset: Rem
   if (raw?.remoteLlmModel) return raw.remoteLlmModel;
 
   const rawProvider = raw?.captionProvider as string | undefined;
-  if (rawProvider === 'ollama' && raw?.ollamaModel) return raw.ollamaModel;
   if (raw?.openAiModel) return raw.openAiModel;
-  if (raw?.ollamaModel && preset === 'ollama') return raw.ollamaModel;
+  if (raw?.ollamaModel && preset === 'ollama' && !/vision/i.test(raw.ollamaModel)) {
+    return raw.ollamaModel;
+  }
 
   const presetConfig = REMOTE_LLM_PRESETS.find((p) => p.id === preset);
   if (presetConfig?.defaultModel) return presetConfig.defaultModel;
   return DEFAULT_AI_SETTINGS.remoteLlmModel;
+}
+
+function migrateRemoteLlmVisionModel(
+  raw: Partial<AiSettings> | undefined,
+  preset: RemoteLlmPreset,
+  textModel: string,
+): string | undefined {
+  if (preset !== 'ollama') return undefined;
+  if (raw?.remoteLlmVisionModel) return raw.remoteLlmVisionModel;
+
+  const rawProvider = raw?.captionProvider as string | undefined;
+  if (raw?.remoteLlmModel && /vision/i.test(raw.remoteLlmModel)) return raw.remoteLlmModel;
+  if (raw?.ollamaModel && /vision/i.test(raw.ollamaModel)) return raw.ollamaModel;
+  if (rawProvider === 'ollama' && raw?.ollamaModel) return raw.ollamaModel;
+
+  const presetConfig = REMOTE_LLM_PRESETS.find((p) => p.id === preset);
+  return presetConfig?.defaultVisionModel ?? 'llava';
+}
+
+function looksLikeVisionModel(name: string): boolean {
+  return /vision|vl|llava|moondream|bakllava/i.test(name);
 }
 
 export function normalizeAiSettings(raw: Partial<AiSettings> | undefined): AiSettings {
@@ -80,6 +104,19 @@ export function normalizeAiSettings(raw: Partial<AiSettings> | undefined): AiSet
   merged.remoteLlmPreset = migrateRemoteLlmPreset(raw, merged.captionProvider);
   merged.remoteLlmBaseUrl = migrateRemoteLlmBaseUrl(raw, merged.remoteLlmPreset);
   merged.remoteLlmModel = migrateRemoteLlmModel(raw, merged.remoteLlmPreset);
+  merged.remoteLlmVisionModel = migrateRemoteLlmVisionModel(
+    raw,
+    merged.remoteLlmPreset,
+    merged.remoteLlmModel,
+  );
+
+  if (merged.remoteLlmPreset === 'ollama') {
+    merged.remoteLlmBaseUrl = toOpenAiCompatibleBaseUrl(merged.remoteLlmBaseUrl);
+    if (merged.remoteLlmVisionModel && looksLikeVisionModel(merged.remoteLlmModel)) {
+      const presetConfig = REMOTE_LLM_PRESETS.find((p) => p.id === 'ollama');
+      merged.remoteLlmModel = presetConfig?.defaultModel ?? 'llama3.2';
+    }
+  }
 
   if (!merged.remoteLlmApiKey && raw?.openAiApiKey) {
     merged.remoteLlmApiKey = raw.openAiApiKey;

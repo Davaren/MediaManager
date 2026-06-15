@@ -10,8 +10,8 @@ import { thumbUrl } from '../mediaUrls';
 import { loadLayoutPrefs, updateLayoutPrefs } from '../shared/layoutPrefs';
 import { supportsRecycleBin } from '../platform';
 import type { DupeGroup, PhotoSummary, TrashResult } from '../shared/types';
-import Lightbox from './Lightbox';
-import PreviewPane from './PreviewPane';
+import Lightbox, { type LightboxHandlers } from './Lightbox';
+import PreviewPane, { type PreviewPaneHandlers } from './PreviewPane';
 import ResizeHandle from './ResizeHandle';
 
 const CLICK_DELAY_MS = 250;
@@ -379,10 +379,8 @@ interface DupeReviewPreviewProps {
   onNavigate: (photoId: string) => void;
   onOpenFullscreen: (photoId: string) => void;
   onClose: () => void;
-  onEdit: (photo: PhotoSummary) => void;
-  onShowSimilar?: (photo: PhotoSummary) => void;
+  previewHandlers: PreviewPaneHandlers;
   similarLoading?: boolean;
-  onMetadataSaved?: () => void;
 }
 
 const DupeReviewPreview = memo(function DupeReviewPreview({
@@ -394,10 +392,8 @@ const DupeReviewPreview = memo(function DupeReviewPreview({
   onNavigate,
   onOpenFullscreen,
   onClose,
-  onEdit,
-  onShowSimilar,
+  previewHandlers,
   similarLoading,
-  onMetadataSaved,
 }: DupeReviewPreviewProps) {
   return (
     <div className="preview-pane-wrap" style={{ width: previewWidth }}>
@@ -412,13 +408,13 @@ const DupeReviewPreview = memo(function DupeReviewPreview({
         index={previewIndex}
         total={reviewPhotoIds.length}
         photoIds={reviewPhotoIds}
-        onNavigate={onNavigate}
-        onOpenFullscreen={() => onOpenFullscreen(previewPhoto.id)}
-        onClose={onClose}
-        onEdit={onEdit}
-        onShowSimilar={onShowSimilar}
         similarLoading={similarLoading}
-        onMetadataSaved={onMetadataSaved}
+        handlers={{
+          ...previewHandlers,
+          onNavigate,
+          onOpenFullscreen: () => onOpenFullscreen(previewPhoto.id),
+          onClose,
+        }}
       />
     </div>
   );
@@ -434,8 +430,12 @@ export interface DupeReviewViewProps {
   photosById: Map<string, PhotoSummary>;
   trashDisabled?: boolean;
   onEdit?: (photo: PhotoSummary) => void;
-  onShowSimilar?: (photo: PhotoSummary) => void;
+  onShowSimilar?: (photo: PhotoSummary, opts?: { keepViewer?: boolean }) => void;
   similarLoading?: boolean;
+  onAiAnalyze?: (photoIds: string[]) => void;
+  onDownload?: (photoIds: string[]) => void;
+  onViewInMessages?: PreviewPaneHandlers['onViewInMessages'];
+  onFacesChanged?: () => void;
   onRestart: () => void;
   onConfirmTrash: (ids: string[], options?: TrashConfirmOptions) => void;
   onGroupsChange: (groups: DupeGroup[]) => void;
@@ -449,6 +449,10 @@ export default function DupeReviewView({
   onEdit = () => {},
   onShowSimilar,
   similarLoading,
+  onAiAnalyze,
+  onDownload,
+  onViewInMessages,
+  onFacesChanged,
   onRestart,
   onConfirmTrash,
   onGroupsChange,
@@ -817,10 +821,19 @@ export default function DupeReviewView({
               onNavigate={handlePreviewNavigate}
               onOpenFullscreen={handleOpenFullscreen}
               onClose={handlePreviewClose}
-              onEdit={onEdit}
-              onShowSimilar={onShowSimilar}
               similarLoading={similarLoading}
-              onMetadataSaved={onMetadataSaved}
+              previewHandlers={{
+                onNavigate: handlePreviewNavigate,
+                onOpenFullscreen: () => handleOpenFullscreen(previewPhoto.id),
+                onClose: handlePreviewClose,
+                onEdit,
+                onShowSimilar,
+                onMetadataSaved,
+                onAiAnalyze: onAiAnalyze ? (id) => onAiAnalyze([id]) : undefined,
+                onDownload,
+                onViewInMessages,
+                onFacesChanged,
+              }}
             />
           )}
         </div>
@@ -839,11 +852,18 @@ export default function DupeReviewView({
           photoIds={reviewPhotoIds}
           photoId={lightboxPhotoId}
           photosById={photosById}
-          onNavigate={handleLightboxNavigate}
-          onClose={handleLightboxClose}
-          onEdit={onEdit}
-          onShowSimilar={onShowSimilar}
           similarLoading={similarLoading}
+          handlers={{
+            onNavigate: handleLightboxNavigate,
+            onClose: handleLightboxClose,
+            onEdit,
+            onShowSimilar,
+            onMetadataSaved,
+            onAiAnalyze: onAiAnalyze ? (id) => onAiAnalyze([id]) : undefined,
+            onDownload,
+            onViewInMessages,
+            onFacesChanged,
+          } satisfies LightboxHandlers}
         />
       )}
     </>

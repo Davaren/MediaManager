@@ -1,5 +1,6 @@
 import type { PhotoMetadata, PhotoRecord, PhotoSummary, Settings } from '../../shared/types';
 import { DEFAULT_AI_SETTINGS } from '../../shared/types';
+import { defaultDateTakenMs, shouldPopulateDateTaken } from '../../shared/photoDate';
 
 export interface MobilePhotoRecord extends PhotoRecord {
   /** Resolvable URI for the device gallery asset. */
@@ -111,6 +112,7 @@ export function toPhotoSummary(
     kind: photo.kind,
     size: photo.size,
     mtimeMs: photo.mtimeMs,
+    birthtimeMs: photo.birthtimeMs,
     locationId: photo.locationId,
     width: photo.width,
     height: photo.height,
@@ -119,6 +121,20 @@ export function toPhotoSummary(
   if (options.hasEdits) summary.hasEdits = true;
   if (options.metadata) summary.metadata = options.metadata;
   return summary;
+}
+
+export function backfillMobileDateTaken(store: MobileStoreData): boolean {
+  let changed = false;
+  for (const photo of Object.values(store.index.photos)) {
+    if (!shouldPopulateDateTaken(store.metadata[photo.id])) continue;
+    store.metadata[photo.id] = {
+      ...(store.metadata[photo.id] ?? {}),
+      dateTakenMs: defaultDateTakenMs(photo),
+      updatedAt: Date.now(),
+    };
+    changed = true;
+  }
+  return changed;
 }
 
 export function allSummaries(store: MobileStoreData): PhotoSummary[] {

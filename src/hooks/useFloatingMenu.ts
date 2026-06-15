@@ -43,7 +43,10 @@ export function useFloatingMenu({
     };
     const onPointer = (e: MouseEvent) => {
       if (!dismissOnOutsideClick) return;
-      if (!menuRef.current?.contains(e.target as Node)) onClose();
+      const target = e.target as Node;
+      if (menuRef.current?.contains(target)) return;
+      if (anchor?.mode === 'anchored' && anchor.triggerRef.current?.contains(target)) return;
+      onClose();
     };
     const onScroll = () => {
       if (dismissOnScroll) onClose();

@@ -19,10 +19,13 @@ import type {
   ReviewPreviewOptions,
   ReviewQueueStats,
   ReviewQueueReadyEvent,
+  ReviewDeltaEvent,
   ClusterProgress,
   ClusterProgressEvent,
   FaceReviewItem,
   TagReviewGroup,
+  ExcludeFacesFromReviewPayload,
+  ExcludeFacesFromReviewResult,
   DismissTagsBatchPayload,
   ClearPlaceholdersResult,
 } from '../../../src/shared/types';
@@ -36,10 +39,17 @@ import { enrichSummary } from '../ai/queryFilter';
 import { getPhotoIdsChangedSince, getAiRevision } from '../ai/aiRevision';
 import {
   assignPlaceholderPersonsForUnknownClusters,
+  buildPersonProfiles,
   getMatchOptionsFromSettings,
   getClusterThresholdFromSettings,
   type MatchOptions,
+  type PersonProfile,
 } from '../ai/personMatching';
+import {
+  patchReviewItemsAfterAssignment,
+  recomputeReviewStats,
+  updatePersonProfiles,
+} from '../ai/reviewQueueIncremental';
 import { runReviewQueueFacesBuild } from '../ai/reviewQueueWorkerRunner';
 import { deleteFaceCrop } from '../ai/faceCrop';
 import { embedFaceRegion } from '../ai/faceAnalysis';
@@ -66,6 +76,8 @@ export class AiService {
   private faceReviewPartialCache = new Map<string, FaceReviewItem>();
   private faceReviewBuildProgress: ClusterProgress | null = null;
   private faceIndexedCache = new Map<string, boolean>();
+  private cachedPersonProfiles: PersonProfile[] | null = null;
+  private reviewRebuildDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     private deps: MediaManagerDeps,
@@ -115,9 +127,14 @@ export class AiService {
 
   async startAnalysis(options: AnalyzeOptions = {}): Promise<AnalyzeResult> {
     const { index, settings, emit } = this.deps;
+    this.invalidateFaceReviewCache();
     const providerCtx = this.faceProviderContext();
     const run = async () => {
+      const cancelledBeforeStart = this.aiAnalysisCancelled;
       this.aiAnalysisCancelled = false;
+      if (cancelledBeforeStart) {
+        return { analyzed: 0, skipped: 0, failed: 0 };
+      }
       let photos;
       if (options.photoIds && options.photoIds.length > 0) {
         const idSet = new Set(options.photoIds);
@@ -142,10 +159,11 @@ export class AiService {
       () => undefined,
     );
     const analysisResult = await result;
-    emit('photos:changed', null);
     if (!this.aiAnalysisCancelled && analysisResult.analyzed > 0) {
+      this.scheduleReviewQueueRebuild();
       this.schedulePostAnalysisClustering();
     }
+    emit('photos:changed', null);
     return analysisResult;
   }
 
@@ -155,8 +173,13 @@ export class AiService {
 
   async startReembedFaces(): Promise<AnalyzeResult> {
     const { index, settings, emit } = this.deps;
+    this.invalidateFaceReviewCache();
     const run = async () => {
+      const cancelledBeforeStart = this.aiAnalysisCancelled;
       this.aiAnalysisCancelled = false;
+      if (cancelledBeforeStart) {
+        return { analyzed: 0, skipped: 0, failed: 0 };
+      }
       const photos = index.all();
       return (await import('../ai/analysisJob')).runReembedJob(
         photos,
@@ -172,10 +195,11 @@ export class AiService {
       () => undefined,
     );
     const analysisResult = await result;
-    emit('photos:changed', null);
     if (!this.aiAnalysisCancelled && analysisResult.analyzed > 0) {
+      this.scheduleReviewQueueRebuild();
       this.schedulePostAnalysisClustering();
     }
+    emit('photos:changed', null);
     return analysisResult;
   }
 
@@ -418,12 +442,15 @@ export class AiService {
 
     const photo = index.get(face.photoId);
     if (photo) index.upsert(photo);
-    this.invalidateFaceReviewCache();
+    this.applyAssignmentFeedback([faceId], {
+      personId,
+      unassign: patch.personId === null,
+    });
     emit('photos:changed', null);
     return updated;
   }
 
-  assignFacesBatch(payload: FaceAssignBatchPayload): { updated: number } {
+  assignFacesBatch(payload: FaceAssignBatchPayload): { updated: number; reviewDelta?: ReviewDeltaEvent } {
     const { emit } = this.deps;
     const { faceIds } = payload;
     if (!faceIds.length) throw new Error('No faces specified.');
@@ -466,9 +493,34 @@ export class AiService {
       affectedPhotoIds.add(photoId);
     }
     this.scan.refreshPhotosInIndex(affectedPhotoIds);
-    this.invalidateFaceReviewCache();
+    const reviewDelta = this.applyAssignmentFeedback(faceIds, {
+      personId,
+      unassign: payload.personId === null,
+    });
     emit('photos:changed', null);
-    return { updated: faces.length };
+    return { updated: faces.length, ...(reviewDelta ? { reviewDelta } : {}) };
+  }
+
+  excludeFacesFromReviewCluster(
+    payload: ExcludeFacesFromReviewPayload,
+  ): ExcludeFacesFromReviewResult {
+    const { emit } = this.deps;
+    const { faceIds } = payload;
+    if (!faceIds.length) throw new Error('No faces specified.');
+
+    const facesStore = getFacesStore();
+    for (const faceId of faceIds) {
+      const face = facesStore.get(faceId);
+      if (!face) throw new Error(`Face not found: ${faceId}`);
+      if (face.personId) throw new Error('Cannot exclude an assigned face from review.');
+    }
+
+    const reviewDelta = this.patchReviewQueueRemovingFaces(faceIds, {
+      spawnSingletons: true,
+      scheduleRebuild: 'debounced',
+    });
+    emit('photos:changed', null);
+    return { ...(reviewDelta ? { reviewDelta } : {}) };
   }
 
   getUnifiedReviewQueue(preview?: ReviewPreviewOptions): Promise<UnifiedReviewQueue> {
@@ -519,8 +571,10 @@ export class AiService {
     unassignedFaces: number,
     placeholderCount: number,
   ): UnifiedReviewQueue {
-    const faces = [...this.faceReviewPartialCache.values()].sort(
-      (a, b) => b.faceIds.length - a.faceIds.length,
+    const faces = this.sanitizeFaceReviewItems(
+      [...this.faceReviewPartialCache.values()].sort(
+        (a, b) => b.faceIds.length - a.faceIds.length,
+      ),
     );
     const suggestedMatches = faces.filter((f) => f.kind === 'suggested_match').length;
     const pendingTags = tags.reduce((sum, g) => sum + g.photoCount, 0);
@@ -555,7 +609,10 @@ export class AiService {
     const cacheKey = JSON.stringify({ clusterThreshold, matchOptions, embeddingVersion });
 
     if (!preview && this.faceReviewCache && this.faceReviewCacheKey === cacheKey) {
-      return this.faceReviewCache;
+      return {
+        ...this.faceReviewCache,
+        faces: this.sanitizeFaceReviewItems(this.faceReviewCache.faces),
+      };
     }
 
     if (!preview && this.faceReviewBuildPromise) {
@@ -618,6 +675,10 @@ export class AiService {
     if (!isPreview) {
       this.faceReviewPartialCache.clear();
       this.faceReviewBuildProgress = null;
+      this.cachedPersonProfiles =
+        normalizedAi.faceTier === 'cloud'
+          ? []
+          : buildPersonProfiles(allFaces, confirmedPeople, embeddingVersion);
       const initialPayload: ClusterProgressEvent = {
         progress: {
           phase: 'clustering',
@@ -643,7 +704,7 @@ export class AiService {
           const currentTags = this.getTagReviewGroups();
           const payload: ClusterProgressEvent = {
             progress,
-            items,
+            items: this.sanitizeFaceReviewItems(items),
             tags: currentTags,
             partial: progress.phase !== 'done',
           };
@@ -651,17 +712,19 @@ export class AiService {
         }
       : undefined;
 
-    const faces = await runReviewQueueFacesBuild(
-      {
-        allFaces,
-        confirmedPeople,
-        embeddingVersion,
-        faceTier: normalizedAi.faceTier,
-        clusterThreshold,
-        matchOptions,
-        indexedFaceIds,
-      },
-      onBatch,
+    const faces = this.sanitizeFaceReviewItems(
+      await runReviewQueueFacesBuild(
+        {
+          allFaces,
+          confirmedPeople,
+          embeddingVersion,
+          faceTier: normalizedAi.faceTier,
+          clusterThreshold,
+          matchOptions,
+          indexedFaceIds,
+        },
+        onBatch,
+      ),
     );
 
     if (generation !== this.reviewBuildGeneration) {
@@ -947,10 +1010,137 @@ export class AiService {
             matchOptions,
           });
         } finally {
-          this.invalidateFaceReviewCache();
+          this.scheduleReviewQueueRebuild();
           emit('photos:changed', null);
         }
       })();
+    });
+  }
+
+  private applyAssignmentFeedback(
+    assignedFaceIds: string[],
+    options: { personId?: string; unassign?: boolean },
+  ): ReviewDeltaEvent | null {
+    if (options.unassign || assignedFaceIds.length === 0) {
+      this.scheduleReviewQueueRebuild();
+      return null;
+    }
+
+    return this.patchReviewQueueRemovingFaces(assignedFaceIds, {
+      spawnSingletons: false,
+      scheduleRebuild: 'on-partial',
+      personId: options.personId,
+    });
+  }
+
+  private patchReviewQueueRemovingFaces(
+    removedFaceIds: string[],
+    options: {
+      spawnSingletons?: boolean;
+      scheduleRebuild?: 'never' | 'debounced' | 'on-partial';
+      personId?: string;
+    } = {},
+  ): ReviewDeltaEvent | null {
+    const ai = normalizeAiSettings(this.deps.settings.get().ai);
+    if (ai.faceTier === 'cloud') {
+      this.ensureReviewQueueWarm();
+      return null;
+    }
+
+    if (!this.faceReviewCache) {
+      this.ensureReviewQueueWarm();
+      return null;
+    }
+
+    const facesStore = getFacesStore();
+    const peopleStore = getPeopleStore();
+    const confirmedPeople = peopleStore.getAll().filter((p) => !p.isPlaceholder);
+    const allFaces = facesStore.getAll();
+    const embeddingVersion = getExpectedEmbeddingVersion(ai);
+    const matchOptions = getMatchOptionsFromSettings(ai);
+
+    const affectedPersonIds: string[] = [];
+    if (options.personId) {
+      const person = peopleStore.get(options.personId);
+      if (person && !person.isPlaceholder) {
+        affectedPersonIds.push(options.personId);
+      }
+    }
+
+    if (this.cachedPersonProfiles === null) {
+      this.cachedPersonProfiles = buildPersonProfiles(allFaces, confirmedPeople, embeddingVersion);
+    } else if (affectedPersonIds.length > 0) {
+      this.cachedPersonProfiles = updatePersonProfiles(
+        this.cachedPersonProfiles,
+        affectedPersonIds,
+        allFaces,
+        confirmedPeople,
+        embeddingVersion,
+      );
+    }
+
+    const patch = patchReviewItemsAfterAssignment(
+      this.faceReviewCache.faces,
+      new Set(removedFaceIds),
+      (id) => facesStore.get(id),
+      this.cachedPersonProfiles,
+      matchOptions,
+      (faceIds, preferredId) => this.pickIndexedFaceIds(faceIds, preferredId),
+      { spawnSingletons: options.spawnSingletons ?? false },
+    );
+
+    const tags = this.getTagReviewGroups();
+    const placeholderCount = peopleStore.getPlaceholders().length;
+    const stats = recomputeReviewStats(allFaces, patch.items, tags, placeholderCount);
+
+    this.faceReviewCache = {
+      faces: patch.items,
+      tags,
+      stats,
+      partial: false,
+    };
+
+    const delta: ReviewDeltaEvent = {
+      faces: patch.items,
+      removedIds: patch.removedIds,
+      stats,
+      badgeCount: patch.items.length + tags.length,
+      faceReviewCount: patch.items.length,
+      tagReviewCount: tags.length,
+    };
+
+    this.deps.emit('ai:reviewDelta', delta);
+
+    const scheduleMode = options.scheduleRebuild ?? 'on-partial';
+    if (scheduleMode === 'debounced') {
+      this.scheduleDebouncedReviewQueueRebuild();
+    } else if (scheduleMode === 'on-partial' && patch.partialStructuralChange) {
+      this.scheduleDebouncedReviewQueueRebuild();
+    }
+
+    return delta;
+  }
+
+  private ensureReviewQueueWarm(): void {
+    if (!this.faceReviewCache && !this.faceReviewBuildPromise) {
+      this.scheduleReviewQueueRebuild();
+    }
+  }
+
+  private scheduleDebouncedReviewQueueRebuild(delayMs = 1500): void {
+    if (this.reviewRebuildDebounceTimer) {
+      clearTimeout(this.reviewRebuildDebounceTimer);
+    }
+    this.reviewRebuildDebounceTimer = setTimeout(() => {
+      this.reviewRebuildDebounceTimer = null;
+      this.scheduleReviewQueueRebuild();
+    }, delayMs);
+  }
+
+  private scheduleReviewQueueRebuild(): void {
+    this.invalidateFaceReviewCache();
+    setImmediate(() => {
+      void this.getFaceReviewQueue().catch(() => undefined);
     });
   }
 
@@ -964,12 +1154,37 @@ export class AiService {
   }
 
   private invalidateFaceReviewCache(): void {
+    if (this.reviewRebuildDebounceTimer) {
+      clearTimeout(this.reviewRebuildDebounceTimer);
+      this.reviewRebuildDebounceTimer = null;
+    }
     this.faceReviewCache = null;
     this.faceReviewCacheKey = null;
+    this.cachedPersonProfiles = null;
     this.faceReviewPartialCache.clear();
     this.faceReviewBuildProgress = null;
     this.faceIndexedCache.clear();
     this.reviewBuildGeneration++;
+  }
+
+  private sanitizeFaceReviewItems(items: FaceReviewItem[]): FaceReviewItem[] {
+    const facesStore = getFacesStore();
+    return items
+      .map((item) => {
+        const faceIds = item.faceIds.filter((id) => !!facesStore.get(id));
+        const sampleFaceIds = item.sampleFaceIds.filter((id) => !!facesStore.get(id));
+        const thumbs = sampleFaceIds.length > 0 ? sampleFaceIds : faceIds.slice(0, 6);
+        if (faceIds.length === 0) return null;
+        const representativeFaceId =
+          thumbs.find((id) => id === item.representativeFaceId) ?? thumbs[0] ?? faceIds[0]!;
+        return {
+          ...item,
+          faceIds,
+          sampleFaceIds: thumbs,
+          representativeFaceId,
+        };
+      })
+      .filter((item): item is FaceReviewItem => item !== null);
   }
 
   private isFaceIndexedCached(faceId: string): boolean {

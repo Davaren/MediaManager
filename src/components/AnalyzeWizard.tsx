@@ -17,6 +17,8 @@ type Step = 'configure' | 'scanning' | 'done';
 interface Props {
   locations: ManagedLocation[];
   selectedPhotoIds?: string[];
+  forceReanalyze: boolean;
+  onForceReanalyzeChange: (value: boolean) => void;
   onPhotosChanged: () => void;
   onReviewFaces?: () => void;
   resumeTaskId?: string | null;
@@ -26,18 +28,19 @@ interface Props {
 export default function AnalyzeWizard({
   locations,
   selectedPhotoIds,
+  forceReanalyze,
+  onForceReanalyzeChange,
   onPhotosChanged,
   onReviewFaces,
   resumeTaskId,
   onResumeConsumed,
 }: Props) {
-  const { startAiAnalysis, getTask, cancelTask } = useBackgroundTasks();
+  const { startAiAnalysis, getTask, findTask, cancelTask } = useBackgroundTasks();
   const [step, setStep] = useState<Step>('configure');
   const [scopeIds, setScopeIds] = useState<Set<string>>(() => new Set(locations.map((l) => l.id)));
   const [useCaptions, setUseCaptions] = useState(true);
   const [faceTier, setFaceTier] = useState(DEFAULT_AI_SETTINGS.faceTier);
   const [captionProvider, setCaptionProvider] = useState(DEFAULT_AI_SETTINGS.captionProvider);
-  const [forceReanalyze, setForceReanalyze] = useState(false);
   const [scanTaskId, setScanTaskId] = useState<string | null>(null);
   const [result, setResult] = useState<AnalyzeResult | null>(null);
   const [lastError, setLastError] = useState<string | null>(null);
@@ -58,11 +61,13 @@ export default function AnalyzeWizard({
     void api.getModelInstallStatus().then(setInstallStatus);
   }, []);
 
+  // Resume when returning to this view or from the task panel.
   useEffect(() => {
-    if (!resumeTaskId) return;
-    const task = getTask(resumeTaskId);
+    const id = resumeTaskId ?? findTask('ai-analysis', 'running')?.id;
+    if (!id) return;
+    setScanTaskId(id);
+    const task = getTask(id);
     if (!task || task.kind !== 'ai-analysis') return;
-    setScanTaskId(task.id);
     if (task.status === 'running') setStep('scanning');
     else if (task.status === 'completed') {
       setResult(task.result as AnalyzeResult);
@@ -71,8 +76,8 @@ export default function AnalyzeWizard({
       setLastError(task.error ?? 'Analysis failed');
       setStep('configure');
     }
-    onResumeConsumed?.();
-  }, [resumeTaskId, getTask, onResumeConsumed]);
+    if (resumeTaskId) onResumeConsumed?.();
+  }, [resumeTaskId, findTask, getTask, onResumeConsumed]);
 
   useEffect(() => {
     if (!scanTask) return;
@@ -110,7 +115,7 @@ export default function AnalyzeWizard({
       locationIds: selectedPhotoIds?.length ? undefined : [...scopeIds],
       photoIds: selectedPhotoIds?.length ? selectedPhotoIds : undefined,
       useCaptions: captionProvider === 'none' ? false : useCaptions,
-      force,
+      force: force === true,
     };
     const taskId = startAiAnalysis(options);
     setScanTaskId(taskId);
@@ -189,7 +194,7 @@ export default function AnalyzeWizard({
             <input
               type="checkbox"
               checked={forceReanalyze}
-              onChange={(e) => setForceReanalyze(e.target.checked)}
+              onChange={(e) => onForceReanalyzeChange(e.target.checked)}
             />
             Re-analyze already processed photos
           </label>
@@ -202,7 +207,7 @@ export default function AnalyzeWizard({
                 (!selectedPhotoIds?.length && scopeIds.size === 0) ||
                 locations.length === 0
               }
-              onClick={() => startScan()}
+              onClick={() => startScan(forceReanalyze)}
             >
               Start analysis
             </button>
@@ -214,7 +219,7 @@ export default function AnalyzeWizard({
                 locations.length === 0
               }
               onClick={() => {
-                setForceReanalyze(true);
+                onForceReanalyzeChange(true);
                 startScan(true);
               }}
             >
@@ -267,7 +272,7 @@ export default function AnalyzeWizard({
             <button
               className={reviewPending && onReviewFaces ? 'button-secondary' : 'button-primary'}
               onClick={() => {
-                setForceReanalyze(true);
+                onForceReanalyzeChange(true);
                 startScan(true);
               }}
             >

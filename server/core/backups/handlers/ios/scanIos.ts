@@ -1,8 +1,10 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import type { ManagedLocation, ScanProgress } from '../../../../src/shared/types';
+import { photoTimestampsFromStat } from '../../../../../src/shared/photoDate';
 import type { PhotoIndex } from '../../../store';
-import { mediaKind } from '../../../scanner';
+import { getMetadataStore } from '../../../metadata';
+import { mediaKind, shouldReportScanProgress, formatBackupScanFolder } from '../../../scanner';
 import type { IosKeybagSession } from '../../types';
 import { getBackupSession } from '../../session';
 import { decryptIosFileToCache } from '../../ios/decrypt';
@@ -81,13 +83,12 @@ export async function scanIosBackupWithAdapter(
       const naming = enrichMessageName(entry.relativePath, sms, entry.source);
       const fileSize = entry.mbdbMeta?.size ?? stat.size;
       const fileMtime = entry.mbdbMeta?.mtimeMs ?? stat.mtimeMs;
+      const timestamps = photoTimestampsFromStat(stat);
+      const mtimeMs = naming.mtimeMs ?? fileMtime;
+      getMetadataStore().ensureDefaultDateTaken(id, { ...timestamps, mtimeMs });
 
       const existing = index.get(id);
-      if (
-        existing &&
-        existing.size === fileSize &&
-        existing.mtimeMs === (naming.mtimeMs ?? fileMtime)
-      ) {
+      if (existing && existing.size === fileSize && existing.mtimeMs === mtimeMs) {
         processed++;
         continue;
       }
@@ -102,7 +103,8 @@ export async function scanIosBackupWithAdapter(
         ext,
         kind: mediaKind(ext),
         size: fileSize,
-        mtimeMs: naming.mtimeMs ?? fileMtime,
+        mtimeMs,
+        birthtimeMs: timestamps.birthtimeMs,
         backupRef: {
           fileID: entry.fileID,
           relativePath: entry.relativePath,
@@ -130,8 +132,14 @@ export async function scanIosBackupWithAdapter(
       });
       processed++;
 
-      if (processed % 50 === 0) {
-        onProgress({ locationId: location.id, phase: 'indexing', found, processed });
+      if (shouldReportScanProgress(processed)) {
+        onProgress({
+          locationId: location.id,
+          phase: 'indexing',
+          found,
+          processed,
+          currentFolder: formatBackupScanFolder(entry.relativePath),
+        });
       }
     }
 
@@ -142,7 +150,13 @@ export async function scanIosBackupWithAdapter(
     for (const id of toRemove) index.remove(id);
 
     index.flush();
-    onProgress({ locationId: location.id, phase: 'done', found, processed });
+    onProgress({
+      locationId: location.id,
+      phase: 'done',
+      found,
+      processed,
+      currentFolder: 'backup root',
+    });
   } finally {
     adapter.close();
   }

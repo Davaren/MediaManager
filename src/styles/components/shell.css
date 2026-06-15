@@ -95,9 +95,25 @@
   gap: 10px;
 }
 
+.bg-task-status-block {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
 .bg-task-status {
   font-size: 12px;
   color: var(--text-muted);
+}
+
+.bg-task-detail {
+  font-size: 11px;
+  color: var(--text-muted);
+  opacity: 0.85;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .bg-task-view {

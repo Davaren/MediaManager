@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import FaceReviewCard, { type FaceReviewFilter } from './FaceReviewCard';
 import TagReviewCard from './TagReviewCard';
@@ -8,6 +8,7 @@ import type {
   ClusterProgress,
   FaceReviewItem,
   PersonWithStats,
+  ReviewDeltaEvent,
   UnifiedReviewQueue,
 } from '../shared/types';
 import { DEFAULT_AI_SETTINGS } from '../shared/types';
@@ -53,6 +54,28 @@ export default function ReviewPanel({
   const [faceFilter, setFaceFilter] = useState<FaceReviewFilter>('all');
   const [showTuning, setShowTuning] = useState(false);
   const [clearing, setClearing] = useState(false);
+  const skipPhotosChangedLoadUntilRef = useRef(0);
+  const photosChangedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const applyReviewDelta = useCallback(
+    (delta: ReviewDeltaEvent) => {
+      skipPhotosChangedLoadUntilRef.current = Date.now() + 600;
+      setQueue((prev) => {
+        const next: UnifiedReviewQueue = {
+          faces: delta.faces,
+          tags: prev?.tags ?? [],
+          stats: delta.stats,
+          partial: false,
+        };
+        onQueueUpdated?.(delta.badgeCount);
+        return next;
+      });
+      setQueueBuilding(false);
+      setClusterProgress(null);
+      setLoading(false);
+    },
+    [onQueueUpdated],
+  );
 
   const applyQueueUpdate = useCallback(
     (next: UnifiedReviewQueue, building: boolean) => {
@@ -98,9 +121,29 @@ export default function ReviewPanel({
   useEffect(
     () =>
       api.onPhotosChanged(() => {
-        void load();
+        if (Date.now() < skipPhotosChangedLoadUntilRef.current) return;
+        if (photosChangedTimerRef.current) clearTimeout(photosChangedTimerRef.current);
+        photosChangedTimerRef.current = setTimeout(() => {
+          photosChangedTimerRef.current = null;
+          void load();
+        }, 400);
       }),
     [load],
+  );
+
+  useEffect(
+    () => () => {
+      if (photosChangedTimerRef.current) clearTimeout(photosChangedTimerRef.current);
+    },
+    [],
+  );
+
+  useEffect(
+    () =>
+      api.onReviewDelta((delta) => {
+        applyReviewDelta(delta);
+      }),
+    [applyReviewDelta],
   );
 
   useEffect(
@@ -145,12 +188,13 @@ export default function ReviewPanel({
       api.onReviewQueueReady(() => {
         setQueueBuilding(false);
         setClusterProgress(null);
+        void load();
       }),
-    [],
+    [load],
   );
 
-  const handleChanged = async () => {
-    await load();
+  const handleChanged = () => {
+    void api.listPeople().then(setPeople);
     onPhotosChanged?.();
   };
 

@@ -149,6 +149,20 @@ export async function serveMediaFetchResponse(
     });
   }
 
+  // Small files (face crops, icons) load more reliably in <img> as buffers than streams.
+  if (size <= 512 * 1024) {
+    const data = await fs.promises.readFile(filePath);
+    return new Response(data, {
+      status: 200,
+      headers: {
+        'Content-Type': type,
+        'Content-Length': String(data.length),
+        'Accept-Ranges': 'bytes',
+        ...cors,
+      },
+    });
+  }
+
   const stream = fs.createReadStream(filePath);
   return new Response(Readable.toWeb(stream), {
     status: 200,

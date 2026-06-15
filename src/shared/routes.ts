@@ -118,6 +118,7 @@ export const API_ROUTE_MANIFEST: readonly ApiRouteDefinition[] = [
   { name: 'clearAllPlaceholders', httpMethod: 'POST', httpPath: '/ai/people/clear-placeholders', ipcChannel: 'ai:clearPlaceholders' },
   { name: 'assignFace', httpMethod: 'PATCH', httpPath: '/ai/faces/:faceId', ipcChannel: 'ai:assignFace' },
   { name: 'assignFacesBatch', httpMethod: 'POST', httpPath: '/ai/faces/assign-batch', ipcChannel: 'ai:assignFacesBatch' },
+  { name: 'excludeFacesFromReviewCluster', httpMethod: 'POST', httpPath: '/ai/review/exclude-faces', ipcChannel: 'ai:excludeFacesFromReview' },
   { name: 'createManualFace', httpMethod: 'POST', httpPath: '/ai/faces', ipcChannel: 'ai:createManualFace' },
   { name: 'deleteFace', httpMethod: 'DELETE', httpPath: '/ai/faces/:faceId', ipcChannel: 'ai:deleteFace', clientCustom: true },
   { name: 'updateFaceBox', httpMethod: 'PATCH', httpPath: '/ai/faces/:faceId/box', ipcChannel: 'ai:updateFaceBox' },
@@ -169,6 +170,7 @@ export const IPC_EVENT_CHANNELS = [
   'repair:progress',
   'photos:changed',
   'ai:reviewQueueReady',
+  'ai:reviewDelta',
   'ai:clusterProgress',
 ] as const;
 

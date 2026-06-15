@@ -10,6 +10,7 @@ import { isBackupLocationKind } from '../backupPhotos';
 import { locationDisplayName } from '../format';
 import { formatProgressCount, formatTaskProgressLabel, progressPercent } from '../shared/progressLabel';
 import DupeReviewView, { type TrashConfirmOptions } from './DupeReviewView';
+import type { PreviewPaneHandlers } from './PreviewPane';
 import WizardSteps from './ui/WizardSteps';
 
 import {
@@ -30,8 +31,11 @@ interface Props {
   resumeTaskId?: string | null;
   onResumeConsumed?: () => void;
   onEdit?: (photo: PhotoSummary) => void;
-  onShowSimilar?: (photo: PhotoSummary) => void;
+  onShowSimilar?: (photo: PhotoSummary, opts?: { keepViewer?: boolean }) => void;
   similarLoading?: boolean;
+  onAiAnalyze?: (photoIds: string[]) => void;
+  onDownload?: (photoIds: string[]) => void;
+  onViewInMessages?: PreviewPaneHandlers['onViewInMessages'];
 }
 
 const STEP_ORDER: Step[] = ['configure', 'scanning', 'review', 'trashing', 'done'];
@@ -45,6 +49,9 @@ export default function DuplicateWizard({
   onEdit,
   onShowSimilar,
   similarLoading,
+  onAiAnalyze,
+  onDownload,
+  onViewInMessages,
 }: Props) {
   const { startDupeScan, startDupeTrash, getTask, findTask, cancelTask } = useBackgroundTasks();
   const scannableLocations = useMemo(
@@ -349,6 +356,9 @@ export default function DuplicateWizard({
         onEdit={onEdit}
         onShowSimilar={onShowSimilar}
         similarLoading={similarLoading}
+        onAiAnalyze={onAiAnalyze}
+        onDownload={onDownload}
+        onViewInMessages={onViewInMessages}
         onRestart={restart}
         onConfirmTrash={handleConfirmTrash}
         onGroupsChange={setGroups}

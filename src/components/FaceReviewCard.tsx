@@ -100,6 +100,21 @@ export default function FaceReviewCard({
     }
   };
 
+  const removeFaceFromGroup = async (faceId: string) => {
+    if (!current || saving) return;
+    setSaving(true);
+    try {
+      if (current.faceIds.length <= 1) {
+        await api.deleteFace(faceId);
+      } else {
+        await api.excludeFacesFromReviewCluster({ faceIds: [faceId] });
+      }
+      onAssigned();
+    } finally {
+      setSaving(false);
+    }
+  };
+
   useEffect(() => {
     if (!current) return;
     const onKey = (e: KeyboardEvent) => {
@@ -135,9 +150,9 @@ export default function FaceReviewCard({
   }
 
   const progress = ((index + 1) / queue.length) * 100;
-  const thumbIds =
-    current.sampleFaceIds.length > 0 ? current.sampleFaceIds : [current.representativeFaceId];
   const topMatch = current.topMatches[0];
+  const thumbFaceIds =
+    current.sampleFaceIds.length > 0 ? current.sampleFaceIds : current.faceIds;
   const openPhoto = (photoId: string) =>
     onOpenPhoto?.(photoId, {
       highlightFaceIds: current.faceIds,
@@ -174,8 +189,19 @@ export default function FaceReviewCard({
         <div className="face-review-faces">
           <h4 className="review-section-label">Face samples</h4>
           <div className="face-review-thumbs">
-            {thumbIds.map((id) => (
-              <FaceThumb key={id} faceId={id} fallback="?" size="lg" />
+            {thumbFaceIds.map((id) => (
+              <FaceThumb
+                key={id}
+                faceId={id}
+                fallback="?"
+                size="lg"
+                removeLabel={
+                  current.faceIds.length > 1
+                    ? 'Remove from this group'
+                    : 'Remove erroneous face'
+                }
+                onRemove={() => void removeFaceFromGroup(id)}
+              />
             ))}
           </div>
           <p className="face-review-meta">
@@ -270,7 +296,9 @@ export default function FaceReviewCard({
       </div>
 
       <p className="face-review-hint">
-        Press S to skip{topMatch?.certain ? ', Enter to confirm top match' : ''}
+        Click × on a face to remove it from this group
+        {current.faceIds.length > 1 ? '' : ' (deletes the face detection)'}
+        . Press S to skip{topMatch?.certain ? ', Enter to confirm top match' : ''}
       </p>
     </div>
   );

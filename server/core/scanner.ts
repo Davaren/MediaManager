@@ -8,7 +8,9 @@ import {
   mediaKind,
   VIDEO_EXTENSIONS,
 } from '../../src/shared/mediaKind';
+import { photoTimestampsFromStat } from '../../src/shared/photoDate';
 import { normalizePathForCompare } from './pathNormalize';
+import { getMetadataStore } from './metadata';
 import type { PhotoIndex } from './store';
 
 export { IMAGE_EXTENSIONS, VIDEO_EXTENSIONS, AUDIO_EXTENSIONS, mediaKind };
@@ -26,6 +28,26 @@ export interface ScanLocationOptions {
   skipPrefixes?: string[];
 }
 
+/** Report often enough for incremental library updates without flooding events. */
+export function shouldReportScanProgress(processed: number): boolean {
+  return processed === 1 || processed % 25 === 0;
+}
+
+/** Display folder for paths inside a phone backup (relative archive paths). */
+export function formatBackupScanFolder(relativePath: string): string {
+  const dir = path.dirname(relativePath);
+  return dir === '.' ? 'backup root' : dir;
+}
+
+/** Display path for the folder currently being scanned. */
+export function formatScanFolder(locationRoot: string, folderPath: string): string {
+  const root = path.resolve(locationRoot);
+  const folder = path.resolve(folderPath);
+  const rel = path.relative(root, folder);
+  if (!rel || rel === '.') return path.basename(root) || root;
+  return rel;
+}
+
 function isUnderSkipPrefix(dir: string, skipPrefixes: string[]): boolean {
   const normalized = normalizePathForCompare(path.resolve(dir));
   for (const prefix of skipPrefixes) {
@@ -37,7 +59,10 @@ function isUnderSkipPrefix(dir: string, skipPrefixes: string[]): boolean {
   return false;
 }
 
-async function* walk(dir: string, skipPrefixes: string[]): AsyncGenerator<string> {
+async function* walk(
+  dir: string,
+  skipPrefixes: string[],
+): AsyncGenerator<{ type: 'enter'; dir: string } | { type: 'file'; path: string }> {
   if (isUnderSkipPrefix(dir, skipPrefixes)) return;
 
   let entries: fs.Dirent[];
@@ -46,15 +71,21 @@ async function* walk(dir: string, skipPrefixes: string[]): AsyncGenerator<string
   } catch {
     return; // unreadable directory, skip
   }
+  const subdirs: string[] = [];
   for (const entry of entries) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
       if (!isUnderSkipPrefix(full, skipPrefixes)) {
-        yield* walk(full, skipPrefixes);
+        subdirs.push(full);
       }
     } else if (entry.isFile() && isMediaFile(entry.name)) {
-      yield full;
+      yield { type: 'file', path: full };
     }
+  }
+
+  for (const subdir of subdirs) {
+    yield { type: 'enter', dir: subdir };
+    yield* walk(subdir, skipPrefixes);
   }
 }
 
@@ -68,9 +99,33 @@ export async function scanLocation(
   const seen = new Set<string>();
   let found = 0;
   let processed = 0;
+  let currentFolder = location.path;
+  let lastFolderReportMs = 0;
 
-  for await (const filePath of walk(location.path, skipPrefixes)) {
+  const emitProgress = () => {
+    onProgress({
+      locationId: location.id,
+      phase: 'indexing',
+      found,
+      processed,
+      currentFolder: formatScanFolder(location.path, currentFolder),
+    });
+  };
+
+  for await (const item of walk(location.path, skipPrefixes)) {
+    if (item.type === 'enter') {
+      currentFolder = item.dir;
+      const now = Date.now();
+      if (now - lastFolderReportMs >= 200) {
+        lastFolderReportMs = now;
+        emitProgress();
+      }
+      continue;
+    }
+
+    const filePath = item.path;
     found++;
+    currentFolder = path.dirname(filePath);
     const id = photoId(filePath);
     seen.add(id);
 
@@ -81,9 +136,16 @@ export async function scanLocation(
       continue;
     }
 
+    const timestamps = photoTimestampsFromStat(stat);
+    const metadataStore = getMetadataStore();
+    metadataStore.ensureDefaultDateTaken(id, timestamps);
+
     const existing = index.get(id);
     if (existing && existing.size === stat.size && existing.mtimeMs === stat.mtimeMs) {
       processed++;
+      if (shouldReportScanProgress(processed)) {
+        emitProgress();
+      }
       continue; // unchanged, keep cached hashes
     }
 
@@ -100,12 +162,12 @@ export async function scanLocation(
       ext,
       kind: mediaKind(ext),
       size: stat.size,
-      mtimeMs: stat.mtimeMs,
+      ...timestamps,
     });
     processed++;
 
-    if (processed % 50 === 0) {
-      onProgress({ locationId: location.id, phase: 'indexing', found, processed });
+    if (shouldReportScanProgress(processed)) {
+      emitProgress();
     }
   }
 
@@ -117,5 +179,11 @@ export async function scanLocation(
   for (const id of toRemove) index.remove(id);
 
   index.flush();
-  onProgress({ locationId: location.id, phase: 'done', found, processed });
+  onProgress({
+    locationId: location.id,
+    phase: 'done',
+    found,
+    processed,
+    currentFolder: formatScanFolder(location.path, location.path),
+  });
 }

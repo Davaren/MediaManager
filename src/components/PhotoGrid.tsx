@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { formatBytes, formatDate, formatDuration } from '../format';
 import { thumbUrl } from '../mediaUrls';
 import { effectiveMediaKind } from '../shared/mediaKind';
+import { resolveDateTakenMs } from '../shared/photoDate';
 import type { PhotoSection, PhotoSummary } from '../shared/types';
 import { getViewConfig, type LibraryViewMode } from '../shared/viewMode';
 import PhotoContextMenu, { type PhotoContextMenuState } from './PhotoContextMenu';
@@ -21,6 +22,7 @@ interface Props {
   selectedIds?: Set<string>;
   similarDistances?: Map<string, number>;
   onPreview: (photoId: string) => void;
+  onEditMetadata?: (photoId: string) => void;
   onOpen: (photoId: string) => void;
   onSelect?: (
     photo: PhotoSummary,
@@ -84,7 +86,7 @@ function mediaBadge(photo: PhotoSummary): React.ReactNode {
 }
 
 function photoDateLabel(photo: PhotoSummary): string {
-  const ms = photo.metadata?.dateTakenMs ?? photo.mtimeMs;
+  const ms = resolveDateTakenMs(photo, photo.metadata);
   return new Date(ms).toLocaleString(undefined, { month: 'long', year: 'numeric' });
 }
 
@@ -181,6 +183,7 @@ export default function PhotoGrid({
   selectedIds,
   similarDistances,
   onPreview,
+  onEditMetadata,
   onOpen,
   onSelect,
   onEdit,
@@ -798,6 +801,7 @@ export default function PhotoGrid({
           onClose={() => setContextMenu(null)}
           onOpen={onOpen}
           onPreview={onPreview}
+          onEditMetadata={onEditMetadata}
           onEdit={onEdit}
           onShowSimilar={onShowSimilar}
           onViewInMessages={onViewInMessages}

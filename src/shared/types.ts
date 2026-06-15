@@ -8,6 +8,8 @@ export interface ManagedLocation {
   id: string;
   path: string;
   addedAt: number;
+  /** Set when this backup was discovered inside a scanned folder. */
+  parentId?: string;
   kind?: LocationKind;
   label?: string;
   backupMeta?: {
@@ -29,6 +31,8 @@ export interface PhotoSummary {
   kind: MediaKind;
   size: number;
   mtimeMs: number;
+  /** File creation time when available from the filesystem. */
+  birthtimeMs?: number;
   locationId: string;
   width?: number;
   height?: number;
@@ -95,6 +99,8 @@ export interface PhotoRecord {
   kind: MediaKind;
   size: number;
   mtimeMs: number;
+  /** File creation time when available from the filesystem. */
+  birthtimeMs?: number;
   width?: number;
   height?: number;
   durationMs?: number;
@@ -239,8 +245,16 @@ export type LikenessPreset = 'strict' | 'balanced' | 'lenient' | 'custom';
 export interface RemoteLlmPresetConfig {
   id: RemoteLlmPreset;
   label: string;
+  /** Short summary shown when this preset is selected. */
+  description?: string;
   baseUrl: string;
   defaultModel: string;
+  /** Local vision model for Ollama /api/chat (separate from completion model). */
+  defaultVisionModel?: string;
+  /** Hint under the completion / model field. */
+  modelHint?: string;
+  /** Hint under the vision model field (Ollama only). */
+  visionModelHint?: string;
   extraHeaders?: Record<string, string>;
 }
 
@@ -254,6 +268,10 @@ export interface AiSettings {
   remoteLlmPreset?: RemoteLlmPreset;
   remoteLlmBaseUrl: string;
   remoteLlmModel: string;
+  /** Vision model for Ollama image understanding (/api/chat). Completion uses remoteLlmModel. */
+  remoteLlmVisionModel?: string;
+  /** Instructions sent to the LLM when generating captions and tags. */
+  captionPrompt?: string;
   remoteLlmApiKey?: string;
   remoteLlmExtraHeaders?: Record<string, string>;
   /** @deprecated Use remoteLlmPreset */
@@ -312,20 +330,29 @@ export const REMOTE_LLM_PRESETS: RemoteLlmPresetConfig[] = [
   {
     id: 'ollama',
     label: 'Ollama (local)',
+    description: 'Runs captions locally via Ollama — no API key required.',
     baseUrl: 'http://127.0.0.1:11434/v1',
-    defaultModel: 'llama3.2-vision',
+    defaultModel: 'llama3.2',
+    defaultVisionModel: 'llava',
+    modelHint: 'Preferred: llama3.2 — formats captions and tags from the vision description.',
+    visionModelHint:
+      'Preferred: llava — most accurate for people and family photos. moondream is faster but less reliable. On Ollama 0.30+, avoid llama3.2-vision (use llava instead).',
   },
   {
     id: 'openai',
     label: 'OpenAI',
+    description: 'OpenAI-compatible API with built-in vision.',
     baseUrl: 'https://api.openai.com/v1',
     defaultModel: 'gpt-4o-mini',
+    modelHint: 'Preferred: gpt-4o-mini — vision and captions in one model.',
   },
   {
     id: 'openrouter',
     label: 'OpenRouter',
+    description: 'Route to many hosted models through one API.',
     baseUrl: 'https://openrouter.ai/api/v1',
     defaultModel: 'openai/gpt-4o-mini',
+    modelHint: 'Preferred: openai/gpt-4o-mini or another vision-capable chat model.',
     extraHeaders: {
       'HTTP-Referer': 'https://mediamanager.app',
       'X-Title': 'Media Manager',
@@ -334,14 +361,18 @@ export const REMOTE_LLM_PRESETS: RemoteLlmPresetConfig[] = [
   {
     id: 'grok',
     label: 'Grok (xAI)',
+    description: 'xAI vision API for image understanding and captions.',
     baseUrl: 'https://api.x.ai/v1',
     defaultModel: 'grok-2-vision-1212',
+    modelHint: 'Preferred: grok-2-vision-1212 — includes built-in vision.',
   },
   {
     id: 'custom',
     label: 'Custom',
+    description: 'Any OpenAI-compatible endpoint with a vision-capable model.',
     baseUrl: '',
     defaultModel: '',
+    modelHint: 'Use a model that accepts image input (e.g. gpt-4o-mini, llava).',
   },
 ];
 
@@ -354,6 +385,16 @@ export const OPENAI_COMPATIBLE_PRESET_URLS: Record<RemoteLlmPreset, string> = {
   custom: '',
 };
 
+export const DEFAULT_CAPTION_PROMPT = `Personal family photo library captioner. Describe only what is literally visible.
+
+Include: people (count, age range, gender presentation, clothing, hair, expression, pose, activity, interaction); setting; lighting, colors, mood; visible text, signs, or notable objects.
+
+One concise neutral sentence, then 3-6 short comma-separated tags. Factual, everyday positive or neutral language. Do not assume identity, relationship, or unstated emotion. No dark, tragic, morbid, or alarming themes. Children/babies: neutral or positive only—never distressed, worrisome, or references to death, danger, illness, injury, or mourning.
+
+Format exactly:
+CAPTION: [sentence]
+TAGS: tag1, tag2, tag3`;
+
 export const DEFAULT_AI_SETTINGS: AiSettings = {
   autoAnalyzeOnScan: false,
   faceTier: 'essential',
@@ -362,6 +403,7 @@ export const DEFAULT_AI_SETTINGS: AiSettings = {
   remoteLlmPreset: 'openai',
   remoteLlmBaseUrl: 'https://api.openai.com/v1',
   remoteLlmModel: 'gpt-4o-mini',
+  captionPrompt: DEFAULT_CAPTION_PROMPT,
   awsRegion: 'us-east-1',
   azureFaceEndpoint: '',
   minSceneTagConfidence: 0.25,
@@ -382,9 +424,12 @@ export interface Settings {
 
 export interface ScanProgress {
   locationId: string;
-  phase: 'walking' | 'indexing' | 'done';
+  phase: 'walking' | 'indexing' | 'done' | 'error';
   found: number;
   processed: number;
+  /** Folder currently being scanned, relative to the managed location root when possible. */
+  currentFolder?: string;
+  error?: string;
 }
 
 export type DupePhase = 'hashing' | 'grouping' | 'done';
@@ -569,6 +614,10 @@ export interface PhotoAnalysisSummary {
   faceCount: number;
   personNames: string[];
   status: PhotoAnalysisStatus;
+  /** When analysis last completed (for UI refresh after caption generation). */
+  analyzedAt?: number;
+  /** True when an AI caption is stored for this photo. */
+  hasAiCaption?: boolean;
 }
 
 export interface PhotoAnalysisDetail {
@@ -696,6 +745,16 @@ export interface ReviewQueueReadyEvent {
   placeholderCount: number;
 }
 
+/** Incremental review queue update after face-to-person assignment. */
+export interface ReviewDeltaEvent {
+  faces: FaceReviewItem[];
+  removedIds: string[];
+  stats: UnifiedReviewQueue['stats'];
+  badgeCount: number;
+  faceReviewCount: number;
+  tagReviewCount: number;
+}
+
 export interface AcceptTagsBatchPayload {
   tag: string;
   photoIds?: string[];
@@ -726,6 +785,19 @@ export interface FaceAssignBatchPayload {
   faceIds: string[];
   personId?: string | null;
   createPersonName?: string;
+}
+
+export interface FaceAssignBatchResult {
+  updated: number;
+  reviewDelta?: ReviewDeltaEvent;
+}
+
+export interface ExcludeFacesFromReviewPayload {
+  faceIds: string[];
+}
+
+export interface ExcludeFacesFromReviewResult {
+  reviewDelta?: ReviewDeltaEvent;
 }
 
 export interface PersonUpdatePatch {
@@ -925,6 +997,8 @@ export interface BackgroundTaskProgress {
   total: number;
   /** Human-readable phase label, e.g. "Hashing photos" */
   label?: string;
+  /** Secondary detail, e.g. the folder currently being scanned. */
+  detail?: string;
   workDone?: number;
   workTotal?: number;
 }

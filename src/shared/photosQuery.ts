@@ -1,11 +1,12 @@
 import type { GroupBy, KindFilter, PhotoSection, PhotoSummary, PhotosQueryOptions } from './types';
+import { resolveDateTakenMs } from './photoDate';
 import { effectiveMediaKind } from './mediaKind';
 
 export type { GroupBy, KindFilter, PhotosQueryOptions };
 
 export function groupTitle(photo: PhotoSummary, groupBy: GroupBy): string {
   if (groupBy === 'type') return photo.ext.replace(/^\./, '').toUpperCase();
-  const d = new Date(photo.mtimeMs);
+  const d = new Date(resolveDateTakenMs(photo, photo.metadata));
   if (groupBy === 'year') return String(d.getFullYear());
   if (groupBy === 'month') {
     return d.toLocaleString(undefined, { month: 'long', year: 'numeric' });
@@ -38,8 +39,9 @@ export function queryPhotos(
 
   const sort = options.sort ?? 'date-desc';
   const sorted = [...filtered];
-  if (sort === 'date-desc') sorted.sort((a, b) => b.mtimeMs - a.mtimeMs);
-  else if (sort === 'date-asc') sorted.sort((a, b) => a.mtimeMs - b.mtimeMs);
+  const sortDate = (photo: PhotoSummary) => resolveDateTakenMs(photo, photo.metadata);
+  if (sort === 'date-desc') sorted.sort((a, b) => sortDate(b) - sortDate(a));
+  else if (sort === 'date-asc') sorted.sort((a, b) => sortDate(a) - sortDate(b));
   else sorted.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
 
   const groupBy = options.groupBy ?? 'none';

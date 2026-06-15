@@ -52,6 +52,105 @@ export default function LikenessPresetControl({
     onValuesChange({ ...values, ...patch });
   };
 
+  const commitValues = () => {
+    onValuesBlur?.();
+  };
+
+  const sliders = (
+    <>
+      <label className="metadata-field">
+        <span>Cluster similarity ({DEFAULT_CLUSTER_THRESHOLD} default)</span>
+        <input
+          type="range"
+          min={0.3}
+          max={0.9}
+          step={0.01}
+          value={values.faceClusterThreshold}
+          disabled={disabled}
+          onChange={(e) => updateValue({ faceClusterThreshold: parseFloat(e.target.value) })}
+          onPointerUp={commitValues}
+        />
+        <span className="likeness-value">{values.faceClusterThreshold.toFixed(2)}</span>
+      </label>
+
+      <label className="metadata-field">
+        <span>Match min score ({DEFAULT_FACE_MATCH_MIN_SCORE} default)</span>
+        <input
+          type="range"
+          min={0.2}
+          max={0.9}
+          step={0.01}
+          value={values.faceMatchMinScore}
+          disabled={disabled}
+          onChange={(e) => updateValue({ faceMatchMinScore: parseFloat(e.target.value) })}
+          onPointerUp={commitValues}
+        />
+        <span className="likeness-value">{values.faceMatchMinScore.toFixed(2)}</span>
+      </label>
+
+      <label className="metadata-field">
+        <span>Match min margin ({DEFAULT_FACE_MATCH_MIN_MARGIN} default)</span>
+        <input
+          type="range"
+          min={0}
+          max={0.3}
+          step={0.01}
+          value={values.faceMatchMinMargin}
+          disabled={disabled}
+          onChange={(e) => updateValue({ faceMatchMinMargin: parseFloat(e.target.value) })}
+          onPointerUp={commitValues}
+        />
+        <span className="likeness-value">{values.faceMatchMinMargin.toFixed(2)}</span>
+      </label>
+    </>
+  );
+
+  const numberInputs = (
+    <>
+      <label className="metadata-field">
+        <span>Match min score ({DEFAULT_FACE_MATCH_MIN_SCORE} default)</span>
+        <input
+          type="number"
+          min={0}
+          max={1}
+          step={0.01}
+          value={values.faceMatchMinScore}
+          disabled={disabled}
+          onChange={(e) => updateValue({ faceMatchMinScore: parseFloat(e.target.value) || 0 })}
+          onBlur={onValuesBlur}
+        />
+      </label>
+
+      <label className="metadata-field">
+        <span>Match min margin ({DEFAULT_FACE_MATCH_MIN_MARGIN} default)</span>
+        <input
+          type="number"
+          min={0}
+          max={1}
+          step={0.01}
+          value={values.faceMatchMinMargin}
+          disabled={disabled}
+          onChange={(e) => updateValue({ faceMatchMinMargin: parseFloat(e.target.value) || 0 })}
+          onBlur={onValuesBlur}
+        />
+      </label>
+
+      <label className="metadata-field">
+        <span>Cluster similarity ({DEFAULT_CLUSTER_THRESHOLD} default)</span>
+        <input
+          type="number"
+          min={0}
+          max={1}
+          step={0.01}
+          value={values.faceClusterThreshold}
+          disabled={disabled}
+          onChange={(e) => updateValue({ faceClusterThreshold: parseFloat(e.target.value) || 0 })}
+          onBlur={onValuesBlur}
+        />
+      </label>
+    </>
+  );
+
   return (
     <div className={['likeness-preset-control', className].filter(Boolean).join(' ')}>
       <SegmentedControl
@@ -73,111 +172,14 @@ export default function LikenessPresetControl({
       />
       <p className="likeness-preset-description">{activeConfig.description}</p>
 
-      {!isCustom && (
+      {!useSliders && !isCustom && (
         <p className="metadata-hint likeness-preset-summary">
           Cluster {values.faceClusterThreshold.toFixed(2)} · Match {values.faceMatchMinScore.toFixed(2)} ·
           Margin {values.faceMatchMinMargin.toFixed(2)}
         </p>
       )}
 
-      {isCustom &&
-        (useSliders ? (
-          <>
-            <label className="metadata-field">
-              <span>Cluster similarity ({DEFAULT_CLUSTER_THRESHOLD} default)</span>
-              <input
-                type="range"
-                min={0.3}
-                max={0.9}
-                step={0.01}
-                value={values.faceClusterThreshold}
-                disabled={disabled}
-                onChange={(e) =>
-                  updateValue({ faceClusterThreshold: parseFloat(e.target.value) })
-                }
-              />
-              <span className="likeness-value">{values.faceClusterThreshold.toFixed(2)}</span>
-            </label>
-
-            <label className="metadata-field">
-              <span>Match min score ({DEFAULT_FACE_MATCH_MIN_SCORE} default)</span>
-              <input
-                type="range"
-                min={0.2}
-                max={0.9}
-                step={0.01}
-                value={values.faceMatchMinScore}
-                disabled={disabled}
-                onChange={(e) => updateValue({ faceMatchMinScore: parseFloat(e.target.value) })}
-              />
-              <span className="likeness-value">{values.faceMatchMinScore.toFixed(2)}</span>
-            </label>
-
-            <label className="metadata-field">
-              <span>Match min margin ({DEFAULT_FACE_MATCH_MIN_MARGIN} default)</span>
-              <input
-                type="range"
-                min={0}
-                max={0.3}
-                step={0.01}
-                value={values.faceMatchMinMargin}
-                disabled={disabled}
-                onChange={(e) => updateValue({ faceMatchMinMargin: parseFloat(e.target.value) })}
-              />
-              <span className="likeness-value">{values.faceMatchMinMargin.toFixed(2)}</span>
-            </label>
-          </>
-        ) : (
-          <>
-            <label className="metadata-field">
-              <span>Match min score ({DEFAULT_FACE_MATCH_MIN_SCORE} default)</span>
-              <input
-                type="number"
-                min={0}
-                max={1}
-                step={0.01}
-                value={values.faceMatchMinScore}
-                disabled={disabled}
-                onChange={(e) =>
-                  updateValue({ faceMatchMinScore: parseFloat(e.target.value) || 0 })
-                }
-                onBlur={onValuesBlur}
-              />
-            </label>
-
-            <label className="metadata-field">
-              <span>Match min margin ({DEFAULT_FACE_MATCH_MIN_MARGIN} default)</span>
-              <input
-                type="number"
-                min={0}
-                max={1}
-                step={0.01}
-                value={values.faceMatchMinMargin}
-                disabled={disabled}
-                onChange={(e) =>
-                  updateValue({ faceMatchMinMargin: parseFloat(e.target.value) || 0 })
-                }
-                onBlur={onValuesBlur}
-              />
-            </label>
-
-            <label className="metadata-field">
-              <span>Cluster similarity ({DEFAULT_CLUSTER_THRESHOLD} default)</span>
-              <input
-                type="number"
-                min={0}
-                max={1}
-                step={0.01}
-                value={values.faceClusterThreshold}
-                disabled={disabled}
-                onChange={(e) =>
-                  updateValue({ faceClusterThreshold: parseFloat(e.target.value) || 0 })
-                }
-                onBlur={onValuesBlur}
-              />
-            </label>
-          </>
-        ))}
+      {useSliders ? sliders : isCustom ? numberInputs : null}
     </div>
   );
 }

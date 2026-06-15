@@ -14,6 +14,7 @@ export function toSummary(
     kind: photo.kind ?? mediaKind(photo.ext),
     size: photo.size,
     mtimeMs: photo.mtimeMs,
+    birthtimeMs: photo.birthtimeMs,
     locationId: photo.locationId,
     durationMs: photo.durationMs,
     width: photo.width,

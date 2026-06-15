@@ -26,7 +26,8 @@ export function editBaseUrl(photoId: string): string {
 }
 
 export function faceUrl(faceId: string): string {
+  const encoded = encodeURIComponent(faceId);
   return isElectron()
-    ? `face://crop/${faceId}`
-    : `${API_BASE}/media/face/${encodeURIComponent(faceId)}`;
+    ? `face://face/${encoded}`
+    : `${API_BASE}/media/face/${encoded}`;
 }

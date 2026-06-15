@@ -1,9 +1,23 @@
 export type EditorPanelId = 'colors' | 'layers' | 'history';
 
+export type PreviewDetailsTab = 'summary' | 'edit';
+
+/** @deprecated Migrated to previewDetailsExpanded / previewDetailsTab */
+export interface PreviewSectionCollapsed {
+  details?: boolean;
+  ai?: boolean;
+  metadata?: boolean;
+}
+
 export interface LayoutPrefs {
   sidebarWidth: number;
   previewWidth: number;
   previewPanelOpen: boolean;
+  /** @deprecated Kept for migration only */
+  previewSectionsCollapsed: PreviewSectionCollapsed;
+  previewDetailsExpanded: boolean;
+  previewDetailsTab: PreviewDetailsTab;
+  lightboxShowFaceBoxes: boolean;
   editorPanelsWidth: number;
   editorPanelOrder: EditorPanelId[];
   editorPanelHeights: Partial<Record<EditorPanelId, number>>;
@@ -13,6 +27,10 @@ const DEFAULTS: LayoutPrefs = {
   sidebarWidth: 264,
   previewWidth: 340,
   previewPanelOpen: false,
+  previewSectionsCollapsed: { metadata: true },
+  previewDetailsExpanded: false,
+  previewDetailsTab: 'summary',
+  lightboxShowFaceBoxes: true,
   editorPanelsWidth: 260,
   editorPanelOrder: ['colors', 'layers', 'history'],
   editorPanelHeights: { layers: 200, history: 160 },
@@ -20,8 +38,37 @@ const DEFAULTS: LayoutPrefs = {
 
 const STORAGE_KEY = 'layoutPrefs';
 
+export const PREVIEW_DETAILS_EVENT = 'mediamanager:preview-details';
+
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
+}
+
+function sanitizePreviewDetailsTab(value: unknown): PreviewDetailsTab {
+  if (value === 'ai' || value === 'edit') return 'edit';
+  return 'summary';
+}
+
+function migratePreviewDetails(
+  data: Partial<LayoutPrefs>,
+  previewSectionsCollapsed: PreviewSectionCollapsed,
+): { expanded: boolean; tab: PreviewDetailsTab } {
+  if (data.previewDetailsExpanded !== undefined || data.previewDetailsTab !== undefined) {
+    return {
+      expanded: Boolean(data.previewDetailsExpanded),
+      tab: sanitizePreviewDetailsTab(data.previewDetailsTab),
+    };
+  }
+  if (!previewSectionsCollapsed.metadata) {
+    return { expanded: true, tab: 'edit' };
+  }
+  if (!previewSectionsCollapsed.ai) {
+    return { expanded: true, tab: 'edit' };
+  }
+  if (!previewSectionsCollapsed.details) {
+    return { expanded: true, tab: 'summary' };
+  }
+  return { expanded: false, tab: 'summary' };
 }
 
 function sanitize(raw: unknown): LayoutPrefs {
@@ -44,10 +91,27 @@ function sanitize(raw: unknown): LayoutPrefs {
     }
   }
 
+  const collapsedRaw =
+    data.previewSectionsCollapsed && typeof data.previewSectionsCollapsed === 'object'
+      ? (data.previewSectionsCollapsed as PreviewSectionCollapsed)
+      : {};
+  const previewSectionsCollapsed: PreviewSectionCollapsed = {
+    details: Boolean(collapsedRaw.details),
+    ai: Boolean(collapsedRaw.ai),
+    metadata: collapsedRaw.metadata !== undefined ? Boolean(collapsedRaw.metadata) : true,
+  };
+
+  const previewDetails = migratePreviewDetails(data, previewSectionsCollapsed);
+
   return {
     sidebarWidth: clamp(Number(data.sidebarWidth) || DEFAULTS.sidebarWidth, 200, 480),
     previewWidth: clamp(Number(data.previewWidth) || DEFAULTS.previewWidth, 260, Number.MAX_SAFE_INTEGER),
     previewPanelOpen: Boolean(data.previewPanelOpen),
+    previewSectionsCollapsed,
+    previewDetailsExpanded: previewDetails.expanded,
+    previewDetailsTab: previewDetails.tab,
+    lightboxShowFaceBoxes:
+      data.lightboxShowFaceBoxes !== undefined ? Boolean(data.lightboxShowFaceBoxes) : DEFAULTS.lightboxShowFaceBoxes,
     editorPanelsWidth: clamp(Number(data.editorPanelsWidth) || DEFAULTS.editorPanelsWidth, 200, 420),
     editorPanelOrder: uniqueOrder,
     editorPanelHeights: { ...DEFAULTS.editorPanelHeights, ...heights },
@@ -61,7 +125,12 @@ export function loadLayoutPrefs(): LayoutPrefs {
   } catch {
     /* ignore */
   }
-  return { ...DEFAULTS, editorPanelOrder: [...DEFAULTS.editorPanelOrder], editorPanelHeights: { ...DEFAULTS.editorPanelHeights } };
+  return {
+    ...DEFAULTS,
+    editorPanelOrder: [...DEFAULTS.editorPanelOrder],
+    editorPanelHeights: { ...DEFAULTS.editorPanelHeights },
+    previewSectionsCollapsed: { ...DEFAULTS.previewSectionsCollapsed },
+  };
 }
 
 export function saveLayoutPrefs(prefs: LayoutPrefs): void {
@@ -76,4 +145,11 @@ export function updateLayoutPrefs(patch: Partial<LayoutPrefs>): LayoutPrefs {
   const next = sanitize({ ...loadLayoutPrefs(), ...patch });
   saveLayoutPrefs(next);
   return next;
+}
+
+export function requestPreviewDetails(tab: PreviewDetailsTab = 'summary'): void {
+  updateLayoutPrefs({ previewDetailsExpanded: true, previewDetailsTab: tab });
+  window.dispatchEvent(
+    new CustomEvent(PREVIEW_DETAILS_EVENT, { detail: { expanded: true, tab } }),
+  );
 }

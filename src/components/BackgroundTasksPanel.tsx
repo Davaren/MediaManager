@@ -109,7 +109,14 @@ export default function BackgroundTasksPanel({ onViewTask }: Props) {
               )}
 
               <div className="bg-task-footer">
-                <span className="bg-task-status">{statusLabel(task)}</span>
+                <div className="bg-task-status-block">
+                  <span className="bg-task-status">{statusLabel(task)}</span>
+                  {task.status === 'running' && task.progress?.detail && (
+                    <span className="bg-task-detail" title={task.progress.detail}>
+                      {task.progress.detail}
+                    </span>
+                  )}
+                </div>
                 {canView(task) && onViewTask && (
                   <button className="button-secondary bg-task-view" onClick={() => onViewTask(task)}>
                     View results

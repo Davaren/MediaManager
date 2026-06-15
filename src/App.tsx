@@ -24,6 +24,7 @@ import { useDeletePhotos } from './hooks/useDeletePhotos';
 import { usePhotoQuery } from './hooks/usePhotoQuery';
 import { isBackupLocation, isBackupPhoto } from './backupPhotos';
 import { locationDisplayName } from './format';
+import { buildLocationTree, collectChildLocationIds } from './locations';
 import type {
   BackgroundTask,
   GroupBy,
@@ -40,7 +41,7 @@ import type {
 import { DEFAULT_SIMILAR_THRESHOLD, DEFAULT_AI_SETTINGS } from './shared/types';
 import { effectiveMediaKind } from './shared/mediaKind';
 import { loadViewMode, saveViewMode, type LibraryViewMode } from './shared/viewMode';
-import { loadLayoutPrefs, updateLayoutPrefs } from './shared/layoutPrefs';
+import { loadLayoutPrefs, requestPreviewDetails, updateLayoutPrefs } from './shared/layoutPrefs';
 import { resolveSlideshowScope } from './shared/slideshow';
 import { extractDroppedPaths, hasFileDrop } from './dropPaths';
 import { isElectron } from './platform';
@@ -103,6 +104,7 @@ function AppContent() {
   const [removeLocationTarget, setRemoveLocationTarget] = useState<ManagedLocation | null>(null);
   const [locationDropActive, setLocationDropActive] = useState(false);
   const [locationDropError, setLocationDropError] = useState<string | null>(null);
+  const [libraryExpanded, setLibraryExpanded] = useState(true);
   const [renamingLocationId, setRenamingLocationId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const renameInputRef = useRef<HTMLInputElement>(null);
@@ -117,6 +119,7 @@ function AppContent() {
   const [reviewBadgeCount, setReviewBadgeCount] = useState(0);
   const [reviewQueueReady, setReviewQueueReady] = useState(false);
   const [aiHubTab, setAiHubTab] = useState<'analyze' | 'review'>('analyze');
+  const [aiForceReanalyze, setAiForceReanalyze] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [selectionAnchorId, setSelectionAnchorId] = useState<string | null>(null);
   const [sendToFolderIds, setSendToFolderIds] = useState<string[] | null>(null);
@@ -129,6 +132,7 @@ function AppContent() {
     matchIds: { id: string; distance: number }[];
   } | null>(null);
   const [personFilter, setPersonFilter] = useState<string | null>(null);
+  const [tagFilter, setTagFilter] = useState<string | null>(null);
   const [similarLoading, setSimilarLoading] = useState(false);
   const [apiConnected, setApiConnected] = useState(!isBrowser());
   const layoutPrefs = loadLayoutPrefs();
@@ -165,6 +169,7 @@ function AppContent() {
       groupBy: similarFilter ? ('none' as const) : groupBy,
       photoIds,
       personIds: personFilter ? [personFilter] : undefined,
+      tags: tagFilter ? [tagFilter] : undefined,
       backupSource,
     };
   }, [
@@ -175,6 +180,7 @@ function AppContent() {
     groupBy,
     similarFilter,
     personFilter,
+    tagFilter,
     backupSourceFilter,
   ]);
 
@@ -293,6 +299,10 @@ function AppContent() {
       setReviewBadgeCount(payload.badgeCount);
       setReviewQueueReady(true);
     });
+    const unsubReviewDelta = api.onReviewDelta((payload) => {
+      setReviewBadgeCount(payload.badgeCount);
+      setReviewQueueReady(true);
+    });
     const unsubClusterProgress = api.onClusterProgress((event) => {
       setReviewQueueReady(false);
       const clusterCount = event.progress.clustersReady;
@@ -307,6 +317,7 @@ function AppContent() {
     return () => {
       unsubChanged();
       unsubReviewReady();
+      unsubReviewDelta();
       unsubClusterProgress();
       unsubAi();
       if (debounceTimer.current) clearTimeout(debounceTimer.current);
@@ -405,6 +416,14 @@ function AppContent() {
     setPreviewPanelOpen(true);
     updateLayoutPrefs({ previewPanelOpen: true });
   }, []);
+
+  const openPreviewMetadata = useCallback(
+    (photoId: string) => {
+      requestPreviewDetails('edit');
+      openPreview(photoId);
+    },
+    [openPreview],
+  );
 
   const togglePreviewPanel = useCallback(() => {
     setPreviewPanelOpen((open) => {
@@ -542,7 +561,7 @@ function AppContent() {
   const clearSimilarFilter = useCallback(() => setSimilarFilter(null), []);
 
   const showSimilar = useCallback(
-    async (photo: PhotoSummary) => {
+    async (photo: PhotoSummary, opts?: { keepViewer?: boolean }) => {
       if (effectiveMediaKind(photo) !== 'photo' || similarLoading) return;
       setSimilarLoading(true);
       try {
@@ -556,20 +575,38 @@ function AppContent() {
           excludeExact: true,
         });
         const anchor = photosById.get(result.anchorId);
+        const similarIds = [result.anchorId, ...result.matchIds.map((m) => m.id)];
         setSimilarFilter({
           anchorId: result.anchorId,
           anchorName: anchor?.name ?? photo.name,
           matchIds: result.matches,
         });
+        setNavScopeIds(similarIds);
         setView('library');
-        setLightboxPhotoId(null);
-        setPreviewPhotoId(result.anchorId);
+        if (!opts?.keepViewer) {
+          setLightboxPhotoId(null);
+          setPreviewPhotoId(result.anchorId);
+        }
       } finally {
         setSimilarLoading(false);
       }
     },
     [locationFilter, settings?.locations, similarLoading, photosById],
   );
+
+  const filterByPersonName = useCallback(async (name: string) => {
+    const people = await api.listPeople();
+    const person = people.find((p) => p.name === name);
+    if (person) {
+      setPersonFilter(person.id);
+      setView('library');
+    }
+  }, []);
+
+  const filterBySceneTag = useCallback((tag: string) => {
+    setTagFilter(tag);
+    setView('library');
+  }, []);
 
   const openPhoneBrowser = useCallback(
     (
@@ -756,7 +793,7 @@ function AppContent() {
   const analyzePhotos = useCallback(
     (ids: string[]) => {
       if (ids.length === 0) return;
-      startAiAnalysis({ photoIds: ids, useCaptions: true }, () => {
+      startAiAnalysis({ photoIds: ids, useCaptions: true, force: true }, () => {
         void syncPhotos();
       });
     },
@@ -779,7 +816,6 @@ function AppContent() {
   });
 
   const openEditor = useCallback(async (photo: PhotoSummary) => {
-    setPreviewPhotoId(null);
     try {
       const full = await api.getPhoto(photo.id);
       setEditorPhoto(full ?? ({ ...photo, path: '' } as PhotoRecord));
@@ -822,11 +858,16 @@ function AppContent() {
 
   const addLocation = (path?: string) => {
     const before = locations;
-    api.addLocation(path).then((s) => {
-      setSettings(s);
-      enqueueLockedBackups(before, s.locations);
-      void syncPhotos();
-    });
+    api
+      .addLocation(path)
+      .then((s) => {
+        setSettings(s);
+        enqueueLockedBackups(before, s.locations);
+        void syncPhotos();
+      })
+      .catch((err) => {
+        setLocationDropError(err instanceof Error ? err.message : String(err));
+      });
   };
 
   const addLocationPaths = useCallback(
@@ -868,6 +909,7 @@ function AppContent() {
     if (!hasFileDrop(e.dataTransfer)) return;
     e.preventDefault();
     e.stopPropagation();
+    setLibraryExpanded(true);
     setLocationDropActive(true);
   }, []);
 
@@ -907,9 +949,10 @@ function AppContent() {
   const confirmRemoveLocation = async (purgeArtifacts: boolean) => {
     if (!removeLocationTarget) return;
     const id = removeLocationTarget.id;
+    const removedIds = new Set([id, ...collectChildLocationIds(locations, id)]);
     const s = await api.removeLocation(id, { purgeArtifacts });
     setSettings(s);
-    if (locationFilter === id) setLocationFilter('all');
+    if (removedIds.has(locationFilter)) setLocationFilter('all');
     void syncPhotos();
   };
 
@@ -932,6 +975,90 @@ function AppContent() {
     void api.renameLocation(id, label).then(setSettings);
   };
 
+  const renderLocationItem = (loc: ManagedLocation, isChild: boolean) => (
+    <div
+      key={loc.id}
+      className={`location-item${isChild ? ' is-child' : ''}${isLocationActive(loc) ? ' active' : ''}`}
+      title={loc.path}
+      onClick={(e) => {
+        if ((e.target as HTMLElement).closest('.location-actions, .location-name-input')) return;
+        handleLocationClick(loc);
+      }}
+      onContextMenu={(e) => handleLocationContextMenu(e, loc)}
+    >
+      <span>{locationIcon(loc)}</span>
+      {renamingLocationId === loc.id ? (
+        <input
+          ref={renameInputRef}
+          className="location-name-input"
+          value={renameDraft}
+          aria-label="Location name"
+          onChange={(e) => setRenameDraft(e.target.value)}
+          onBlur={commitLocationRename}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              commitLocationRename();
+            } else if (e.key === 'Escape') {
+              e.preventDefault();
+              cancelLocationRename();
+            }
+            e.stopPropagation();
+          }}
+          onClick={(e) => e.stopPropagation()}
+        />
+      ) : (
+        <span
+          className="location-name"
+          title="Double-click to rename"
+          onDoubleClick={() => {
+            if (locationClickTimerRef.current) {
+              clearTimeout(locationClickTimerRef.current);
+              locationClickTimerRef.current = null;
+            }
+            startLocationRename(loc);
+          }}
+        >
+          {locationDisplayName(loc)}
+          {loc.backupMeta?.locked ? ' (locked)' : ''}
+        </span>
+      )}
+      <span className="location-actions">
+        {loc.backupMeta?.locked && (
+          <button
+            className="icon-button"
+            title="Unlock backup"
+            onClick={() => openUnlockDialog(loc)}
+          >
+            🔒
+          </button>
+        )}
+        <button
+          className="icon-button"
+          title="Rename"
+          onClick={() => startLocationRename(loc)}
+        >
+          ✎
+        </button>
+        <button
+          className="icon-button"
+          title="Rescan"
+          disabled={!!loc.backupMeta?.locked}
+          onClick={() => api.rescanLocation(loc.id)}
+        >
+          ⟳
+        </button>
+        <button
+          className="icon-button"
+          title="Remove location"
+          onClick={() => setRemoveLocationTarget(loc)}
+        >
+          ✕
+        </button>
+      </span>
+    </div>
+  );
+
   return (
     <div className="app-shell">
       {isBrowser() && !apiConnected && (
@@ -949,13 +1076,70 @@ function AppContent() {
         </div>
 
         <nav className="nav">
-          <button
-            className={`nav-item ${view === 'library' ? 'active' : ''}`}
-            aria-current={view === 'library' ? 'page' : undefined}
-            onClick={() => setView('library')}
+          <div
+            className={`nav-group library-nav${locationDropActive ? ' location-drop-active' : ''}${libraryExpanded ? '' : ' is-collapsed'}`}
+            onDragEnter={handleLocationDragEnter}
+            onDragOver={handleLocationDragOver}
+            onDragLeave={handleLocationDragLeave}
+            onDrop={handleLocationDrop}
           >
-            <span>🖼️</span> Library
-          </button>
+            <div className={`nav-item-row${view === 'library' ? ' active' : ''}`}>
+              <button
+                type="button"
+                className="nav-collapse-toggle"
+                title={libraryExpanded ? 'Collapse locations' : 'Expand locations'}
+                aria-expanded={libraryExpanded}
+                aria-controls="library-locations"
+                onClick={() => setLibraryExpanded((open) => !open)}
+              >
+                {libraryExpanded ? '▾' : '▸'}
+              </button>
+              <button
+                type="button"
+                className="nav-item-label"
+                aria-current={view === 'library' ? 'page' : undefined}
+                onClick={() => setView('library')}
+              >
+                <span>🖼️</span> Library
+              </button>
+              <button
+                className="icon-button"
+                title="Add folder"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setLibraryExpanded(true);
+                  addLocation();
+                }}
+              >
+                +
+              </button>
+            </div>
+            {libraryExpanded && (
+              <div id="library-locations" className="nav-children">
+                <div className="location-list">
+              {locations.length === 0 && (
+                <div className="location-empty">
+                  No locations yet. Add a folder, or drag one here to browse photos.
+                </div>
+              )}
+              {locationDropActive && (
+                <div className="location-drop-hint">Drop folder to add</div>
+              )}
+              {locationDropError && <div className="location-drop-error">{locationDropError}</div>}
+              {buildLocationTree(locations).map(({ location: loc, children }) => (
+                <div key={loc.id} className="location-tree-node">
+                  {renderLocationItem(loc, false)}
+                  {children.length > 0 && (
+                    <div className="location-children">
+                      {children.map((child) => renderLocationItem(child, true))}
+                    </div>
+                  )}
+                </div>
+              ))}
+                </div>
+              </div>
+            )}
+          </div>
           {supportsAiAnalysis() && (
           <button
             className={`nav-item ${view === 'people' ? 'active' : ''}`}
@@ -1017,122 +1201,6 @@ function AppContent() {
           </button>
         </nav>
 
-        <div
-          className={`sidebar-section${locationDropActive ? ' location-section-drop-active' : ''}`}
-          onDragEnter={handleLocationDragEnter}
-          onDragOver={handleLocationDragOver}
-          onDragLeave={handleLocationDragLeave}
-          onDrop={handleLocationDrop}
-        >
-          <div className="sidebar-section-header">
-            <span className="sidebar-section-title">Managed locations</span>
-            <button
-              className="icon-button"
-              title="Add folder"
-              onClick={(e) => {
-                e.stopPropagation();
-                addLocation();
-              }}
-            >
-              +
-            </button>
-          </div>
-          <div className="location-list">
-            {locations.length === 0 && (
-              <div className="location-empty">
-                No locations yet. Add a folder, or drag one here to browse photos.
-              </div>
-            )}
-            {locationDropActive && (
-              <div className="location-drop-hint">Drop folder to add</div>
-            )}
-            {locationDropError && <div className="location-drop-error">{locationDropError}</div>}
-            {locations.map((loc) => (
-              <div
-                key={loc.id}
-                className={`location-item${isLocationActive(loc) ? ' active' : ''}`}
-                title={loc.path}
-                onClick={(e) => {
-                  if ((e.target as HTMLElement).closest('.location-actions, .location-name-input')) return;
-                  handleLocationClick(loc);
-                }}
-                onContextMenu={(e) => handleLocationContextMenu(e, loc)}
-              >
-                <span>{locationIcon(loc)}</span>
-                {renamingLocationId === loc.id ? (
-                  <input
-                    ref={renameInputRef}
-                    className="location-name-input"
-                    value={renameDraft}
-                    aria-label="Location name"
-                    onChange={(e) => setRenameDraft(e.target.value)}
-                    onBlur={commitLocationRename}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        commitLocationRename();
-                      } else if (e.key === 'Escape') {
-                        e.preventDefault();
-                        cancelLocationRename();
-                      }
-                      e.stopPropagation();
-                    }}
-                    onClick={(e) => e.stopPropagation()}
-                  />
-                ) : (
-                  <span
-                    className="location-name"
-                    title="Double-click to rename"
-                    onDoubleClick={() => {
-                      if (locationClickTimerRef.current) {
-                        clearTimeout(locationClickTimerRef.current);
-                        locationClickTimerRef.current = null;
-                      }
-                      startLocationRename(loc);
-                    }}
-                  >
-                    {locationDisplayName(loc)}
-                    {loc.backupMeta?.locked ? ' (locked)' : ''}
-                  </span>
-                )}
-                <span className="location-actions">
-                  {loc.backupMeta?.locked && (
-                    <button
-                      className="icon-button"
-                      title="Unlock backup"
-                      onClick={() => openUnlockDialog(loc)}
-                    >
-                      🔒
-                    </button>
-                  )}
-                  <button
-                    className="icon-button"
-                    title="Rename"
-                    onClick={() => startLocationRename(loc)}
-                  >
-                    ✎
-                  </button>
-                  <button
-                    className="icon-button"
-                    title="Rescan"
-                    disabled={!!loc.backupMeta?.locked}
-                    onClick={() => api.rescanLocation(loc.id)}
-                  >
-                    ⟳
-                  </button>
-                  <button
-                    className="icon-button"
-                    title="Remove location"
-                    onClick={() => setRemoveLocationTarget(loc)}
-                  >
-                    ✕
-                  </button>
-                </span>
-              </div>
-            ))}
-          </div>
-        </div>
-
       </aside>
 
       <BackgroundTasksPanel onViewTask={handleViewTask} />
@@ -1149,7 +1217,7 @@ function AppContent() {
         {view === 'library' ? (
           <>
             <LibraryToolbar
-              title="Library"
+              title={activeLocation ? locationDisplayName(activeLocation) : 'Library'}
               viewMode={libraryViewMode}
               onViewModeChange={handleLibraryViewMode}
               kindFilter={kindFilter}
@@ -1159,15 +1227,14 @@ function AppContent() {
               sortMode={sortMode}
               onSortModeChange={setSortMode}
               previewPanel={{ open: previewPanelOpen, onToggle: togglePreviewPanel }}
-              locationFilter={locationFilter}
-              onLocationFilterChange={setLocationFilter}
-              locations={locations}
               backupSourceFilter={showBackupSourceFilter ? backupSourceFilter : undefined}
               onBackupSourceFilterChange={
                 showBackupSourceFilter ? setBackupSourceFilter : undefined
               }
               personFilter={personFilter}
               onClearPersonFilter={personFilter ? () => setPersonFilter(null) : undefined}
+              tagFilter={tagFilter}
+              onClearTagFilter={tagFilter ? () => setTagFilter(null) : undefined}
               startSlot={
                 similarFilter ? (
                   <div className="similar-filter-banner">
@@ -1244,6 +1311,7 @@ function AppContent() {
                     loadingMore={libraryLoadingMore}
                     onLoadMore={() => void loadMoreLibrary()}
                     onPreview={openPreview}
+                    onEditMetadata={openPreviewMetadata}
                     onOpen={(id) => {
                       setNavScopeIds(null);
                       setStartSlideshow(false);
@@ -1279,20 +1347,31 @@ function AppContent() {
                         index={previewNavIndex}
                         total={previewNavIds.length}
                         photoIds={previewNavIds}
-                        onNavigate={(id) => setPreviewPhotoId(id)}
-                        onOpenFullscreen={() => openFullscreenFromPreview(previewPhoto.id)}
-                        onStartSlideshow={(seconds) =>
-                          startSlideshowFullscreen(previewPhoto.id, previewNavIds, seconds)
-                        }
-                        onClose={closePreview}
-                        onEdit={openEditor}
-                        onShowSimilar={showSimilar}
                         similarLoading={similarLoading}
-                        onMetadataSaved={() => void syncPhotos()}
-                        onFacesChanged={() => void syncPhotos()}
-                        onViewInMessages={openMessageFromPhoto}
-                        onRescanLocation={(id) => void api.rescanLocation(id)}
-                        onDownload={(ids) => void downloadBackupPhotos(ids)}
+                        similarDistance={similarDistances?.get(previewPhoto.id)}
+                        highlightFaceIds={lightboxHighlightFaceIds}
+                        handlers={{
+                          onNavigate: (id) => setPreviewPhotoId(id),
+                          onOpenFullscreen: () => openFullscreenFromPreview(previewPhoto.id),
+                          onClose: closePreview,
+                          onEdit: openEditor,
+                          onShowSimilar: showSimilar,
+                          onMetadataSaved: () => void syncPhotos(),
+                          onFacesChanged: () => void syncPhotos(),
+                          onViewInMessages: openMessageFromPhoto,
+                          onRescanLocation: (id) => void api.rescanLocation(id),
+                          onDownload: (ids) => void downloadBackupPhotos(ids),
+                          onAiAnalyze: (id) => analyzePhotos([id]),
+                          onSendToFolder: openSendToFolder,
+                          onDelete: deleteSelectedPhotos,
+                          onRepair: repairPhoto,
+                          onFilterPersonByName: filterByPersonName,
+                          onFilterSceneTag: filterBySceneTag,
+                          onExport: (id) => {
+                            const p = allPhotosById.get(id);
+                            if (p) void openEditor(p);
+                          },
+                        }}
                       />
                     ) : (
                       <aside className="preview-pane preview-pane-empty">
@@ -1389,6 +1468,8 @@ function AppContent() {
                   settings={{ ...DEFAULT_AI_SETTINGS, ...settings.ai }}
                   activeTab={aiHubTab}
                   onTabChange={setAiHubTab}
+                  forceReanalyze={aiForceReanalyze}
+                  onForceReanalyzeChange={setAiForceReanalyze}
                   reviewBadgeCount={reviewBadgeCount}
                   onPhotosChanged={() => {
                     void syncPhotos();
@@ -1485,6 +1566,9 @@ function AppContent() {
               onEdit={openEditor}
               onShowSimilar={showSimilar}
               similarLoading={similarLoading}
+              onAiAnalyze={analyzePhotos}
+              onDownload={(ids) => void downloadBackupPhotos(ids)}
+              onViewInMessages={openMessageFromPhoto}
             />
             </Suspense>
           </>
@@ -1496,22 +1580,36 @@ function AppContent() {
           photoIds={browsePhotoIds}
           photoId={lightboxPhotoId}
           photosById={allPhotosById}
-          onNavigate={(id) => {
-            setLightboxPhotoId(id);
-            setPreviewPhotoId(id);
-          }}
-          onClose={closeLightbox}
-          onEdit={openEditor}
-          onShowSimilar={showSimilar}
           similarLoading={similarLoading}
-          onFacesChanged={() => void syncPhotos()}
-          onViewInMessages={openMessageFromPhoto}
-          onRescanLocation={(id) => void api.rescanLocation(id)}
-          onDownload={(ids) => void downloadBackupPhotos(ids)}
+          similarDistance={similarDistances?.get(lightboxPhotoId)}
+          highlightFaceIds={lightboxHighlightFaceIds}
           autoStartSlideshow={startSlideshow}
           onSlideshowStarted={() => setStartSlideshow(false)}
           initialSlideshowSeconds={lightboxSlideshowSeconds}
-          highlightFaceIds={lightboxHighlightFaceIds}
+          handlers={{
+            onNavigate: (id) => {
+              setLightboxPhotoId(id);
+              setPreviewPhotoId(id);
+            },
+            onClose: closeLightbox,
+            onEdit: openEditor,
+            onShowSimilar: showSimilar,
+            onFacesChanged: () => void syncPhotos(),
+            onViewInMessages: openMessageFromPhoto,
+            onRescanLocation: (id) => void api.rescanLocation(id),
+            onDownload: (ids) => void downloadBackupPhotos(ids),
+            onAiAnalyze: (id) => analyzePhotos([id]),
+            onSendToFolder: openSendToFolder,
+            onDelete: deleteSelectedPhotos,
+            onRepair: repairPhoto,
+            onMetadataSaved: () => void syncPhotos(),
+            onFilterPersonByName: filterByPersonName,
+            onFilterSceneTag: filterBySceneTag,
+            onExport: (id) => {
+              const p = allPhotosById.get(id);
+              if (p) void openEditor(p);
+            },
+          }}
         />
       )}
 
@@ -1545,6 +1643,7 @@ function AppContent() {
       {removeLocationTarget && (
         <RemoveLocationDialog
           location={removeLocationTarget}
+          nestedBackups={locations.filter((l) => l.parentId === removeLocationTarget.id)}
           onConfirm={confirmRemoveLocation}
           onClose={() => setRemoveLocationTarget(null)}
         />

@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
-import type { PhotoMetadata, PhotoMetadataUpdate } from '../shared/types';
+import type { PhotoAnalysisSummary, PhotoMetadata, PhotoMetadataUpdate } from '../shared/types';
 
 interface Props {
   photoId: string;
   initial?: PhotoMetadata;
+  /** Compact analysis summary; when it changes, AI caption data is refetched. */
+  analysisSummary?: PhotoAnalysisSummary;
   onSaved?: () => void;
 }
 
@@ -21,7 +23,7 @@ function fromDateInputValue(value: string): number | null {
   return Number.isFinite(ms) ? ms : null;
 }
 
-export default function MetadataEditor({ photoId, initial, onSaved }: Props) {
+export default function MetadataEditor({ photoId, initial, analysisSummary, onSaved }: Props) {
   const [caption, setCaption] = useState(initial?.caption ?? '');
   const [tagsText, setTagsText] = useState(initial?.tags?.join(', ') ?? '');
   const [rating, setRating] = useState<number | undefined>(initial?.rating);
@@ -40,7 +42,14 @@ export default function MetadataEditor({ photoId, initial, onSaved }: Props) {
     setNotes(initial?.notes ?? '');
     setDateTaken(toDateInputValue(initial?.dateTakenMs));
     setSaved(false);
-  }, [photoId, initial]);
+  }, [
+    photoId,
+    initial?.caption,
+    initial?.tags,
+    initial?.rating,
+    initial?.notes,
+    initial?.dateTakenMs,
+  ]);
 
   useEffect(() => {
     void api.getPhotoAnalysis(photoId).then((detail) => {
@@ -49,7 +58,7 @@ export default function MetadataEditor({ photoId, initial, onSaved }: Props) {
       setSuggestedTags(suggested.filter((t) => !existing.has(t.toLowerCase())));
       setOllamaCaption(detail?.analysis?.ollamaCaption ?? null);
     });
-  }, [photoId, initial?.tags]);
+  }, [photoId, initial?.tags, analysisSummary?.analyzedAt, analysisSummary?.hasAiCaption]);
 
   useEffect(
     () => () => {
@@ -120,10 +129,19 @@ export default function MetadataEditor({ photoId, initial, onSaved }: Props) {
     onSaved?.();
   };
 
-  const useAiCaption = () => {
+  const useAiCaption = async () => {
     if (!ollamaCaption) return;
+    if (saveTimer.current) clearTimeout(saveTimer.current);
     setCaption(ollamaCaption);
-    scheduleSave();
+    setSaving(true);
+    setSaved(false);
+    try {
+      await api.updatePhotoMetadata(photoId, { ...buildPatch(), caption: ollamaCaption });
+      setSaved(true);
+      onSaved?.();
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -147,9 +165,16 @@ export default function MetadataEditor({ photoId, initial, onSaved }: Props) {
           }}
         />
         {ollamaCaption && (
-          <button type="button" className="button-secondary metadata-ai-caption" onClick={useAiCaption}>
-            Use AI caption
-          </button>
+          <div className="metadata-ai-caption-block">
+            <p className="metadata-ai-caption-preview">{ollamaCaption}</p>
+            <button
+              type="button"
+              className="button-secondary metadata-ai-caption"
+              onClick={() => void useAiCaption()}
+            >
+              Use AI caption
+            </button>
+          </div>
         )}
       </label>
 

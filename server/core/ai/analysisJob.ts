@@ -7,6 +7,8 @@ import { describePhotoWithCaptionProvider, shouldUseCaptions } from './visionCap
 import { getAnalysisStore, buildSuggestedTags } from './analysisStore';
 import { getFacesStore } from './facesStore';
 import { flushAiStores } from './aiStores';
+import { getFaceCrop } from './faceCrop';
+import { resolvePhotoDiskPath } from '../backups/resolve';
 import {
   buildPersonProfiles,
   findBestPersonMatchWithMargin,
@@ -22,6 +24,26 @@ const MAX_FILE_BYTES = 80 * 1024 * 1024;
 
 function yieldEventLoop(): Promise<void> {
   return new Promise((resolve) => setImmediate(resolve));
+}
+
+function photoNeedsAnalysis(
+  photoId: string,
+  mtimeMs: number,
+  force: boolean | undefined,
+  expectedEmbeddingVersion: number,
+  analysisStore: ReturnType<typeof getAnalysisStore>,
+  facesStore: ReturnType<typeof getFacesStore>,
+): boolean {
+  if (force === true) return true;
+  if (analysisStore.needsAnalysis(photoId, mtimeMs, false)) return true;
+
+  const entry = analysisStore.get(photoId);
+  if (entry?.status !== 'done') return false;
+
+  const faces = facesStore.getByPhoto(photoId);
+  if (faces.length === 0) return false;
+
+  return faces.some((face) => (face.embeddingVersion ?? 0) !== expectedEmbeddingVersion);
 }
 
 export async function runAnalysisJob(
@@ -42,7 +64,14 @@ export async function runAnalysisJob(
     if (p.kind !== 'photo') return false;
     if (p.size > MAX_FILE_BYTES) return false;
     if (options.photoIds && !options.photoIds.includes(p.id)) return false;
-    return analysisStore.needsAnalysis(p.id, p.mtimeMs, options.force);
+    return photoNeedsAnalysis(
+      p.id,
+      p.mtimeMs,
+      options.force,
+      embeddingVersion,
+      analysisStore,
+      facesStore,
+    );
   });
 
   const result: AnalyzeResult = { analyzed: 0, skipped: photos.length - candidates.length, failed: 0 };
@@ -121,6 +150,7 @@ export async function runAnalysisJob(
       done: i,
       total: candidates.length,
       label: `Analyzing ${photo.name}`,
+      photoId: photo.id,
     });
 
     let step = 'faces';
@@ -133,7 +163,14 @@ export async function runAnalysisJob(
       let llmCaption: string | undefined;
       let llmTags: string[] = [];
       if (useCaptions) {
-        const captionResult = await describePhotoWithCaptionProvider(photo.path, photo.id, ai);
+        const sceneHints = sceneTags
+          .slice()
+          .sort((a, b) => b.score - a.score)
+          .slice(0, 4)
+          .map((t) => t.tag);
+        const captionResult = await describePhotoWithCaptionProvider(photo.path, photo.id, ai, {
+          sceneHints,
+        });
         if (captionResult) {
           llmCaption = captionResult.caption;
           llmTags = captionResult.tags;
@@ -177,6 +214,16 @@ export async function runAnalysisJob(
         ...(llmCaption ? { ollamaCaption: llmCaption } : {}),
         status: 'done',
       });
+
+      try {
+        const location = settings.locations.find((l) => l.id === photo.locationId);
+        const diskPath = await resolvePhotoDiskPath(photo, location);
+        for (const face of faceRecords) {
+          await getFaceCrop(face.id, diskPath, face.box, photo.id);
+        }
+      } catch {
+        /* face thumbnails are also generated on first view */
+      }
 
       result.analyzed++;
     } catch (err) {

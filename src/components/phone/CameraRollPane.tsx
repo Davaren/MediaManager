@@ -15,7 +15,7 @@ import { loadViewMode, saveViewMode, type LibraryViewMode } from '../../shared/v
 import { resolveSlideshowScope } from '../../shared/slideshow';
 import { useResize } from '../../hooks/useResize';
 import PhotoGrid from '../PhotoGrid';
-import PreviewPane from '../PreviewPane';
+import PreviewPane, { type PreviewPaneHandlers } from '../PreviewPane';
 import ResizeHandle from '../ResizeHandle';
 import SelectionBanner from '../SelectionBanner';
 import LibraryToolbar from '../LibraryToolbar';
@@ -301,20 +301,21 @@ export default function CameraRollPane({ location, actions }: Props) {
                 index={previewNavIndex}
                 total={previewNavIds.length}
                 photoIds={previewNavIds}
-                onNavigate={setPreviewPhotoId}
-                onOpenFullscreen={() => onOpenLightbox(previewPhoto.id, visiblePhotoIds)}
-                onStartSlideshow={(seconds) =>
-                  onStartSlideshow(previewPhoto.id, previewNavIds, seconds)
-                }
-                onClose={closePreview}
-                onEdit={onEdit}
-                onShowSimilar={onShowSimilar}
                 similarLoading={similarLoading}
-                onMetadataSaved={() => void refresh()}
-                onFacesChanged={onFacesChanged}
-                onViewInMessages={onViewInMessages}
-                onRescanLocation={(id) => void api.rescanLocation(id)}
-                onDownload={(ids) => onDownloadBackup(ids)}
+                handlers={{
+                  onNavigate: setPreviewPhotoId,
+                  onOpenFullscreen: () => onOpenLightbox(previewPhoto.id, visiblePhotoIds),
+                  onClose: closePreview,
+                  onEdit,
+                  onShowSimilar,
+                  onMetadataSaved: () => void refresh(),
+                  onFacesChanged,
+                  onViewInMessages,
+                  onRescanLocation: (id) => void api.rescanLocation(id),
+                  onDownload: onDownloadBackup,
+                  onAiAnalyze: (id) => onAiAnalyze([id]),
+                  onSendToFolder,
+                } satisfies PreviewPaneHandlers}
               />
             ) : (
               <aside className="preview-pane preview-pane-empty">

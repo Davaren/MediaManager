@@ -24,6 +24,15 @@ export function faceCropPath(faceId: string): string {
   return path.join(getCropDir(), `${faceId}.jpg`);
 }
 
+function isValidCropFile(filePath: string): boolean {
+  try {
+    const stat = fs.statSync(filePath);
+    return stat.isFile() && stat.size > 64;
+  } catch {
+    return false;
+  }
+}
+
 export async function getFaceCrop(
   faceId: string,
   sourcePath: string,
@@ -31,7 +40,12 @@ export async function getFaceCrop(
   photoId: string,
 ): Promise<string> {
   const out = faceCropPath(faceId);
-  if (fs.existsSync(out)) return out;
+  if (isValidCropFile(out)) return out;
+  if (fs.existsSync(out)) {
+    try {
+      fs.unlinkSync(out);
+    } catch {}
+  }
 
   let input = sourcePath;
   let tempPath: string | null = null;

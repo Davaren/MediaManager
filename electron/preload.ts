@@ -52,6 +52,7 @@ const api: MediaManagerApi = {
   onRepairProgress: (cb) => subscribeEvent('repair:progress', cb),
   onPhotosChanged: (cb) => subscribeEvent('photos:changed', () => cb()),
   onReviewQueueReady: (cb) => subscribeEvent('ai:reviewQueueReady', cb),
+  onReviewDelta: (cb) => subscribeEvent('ai:reviewDelta', cb),
   onClusterProgress: (cb) => subscribeEvent('ai:clusterProgress', cb),
 };
 
