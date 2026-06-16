@@ -1,20 +1,56 @@
 import { mediaUrl } from '../mediaUrls';
 
-const cache = new Map<string, string>();
+const MAX_PREFETCH_BYTES = 32 * 1024 * 1024;
+
+interface CacheEntry {
+  url: string;
+  bytes: number;
+  lastUsed: number;
+}
+
+const cache = new Map<string, CacheEntry>();
 const inFlight = new Map<string, Promise<string>>();
 
 function cacheKey(photoId: string): string {
   return photoId;
 }
 
+function totalBytes(): number {
+  let total = 0;
+  for (const entry of cache.values()) total += entry.bytes;
+  return total;
+}
+
+function evictIfNeeded(): void {
+  let total = totalBytes();
+  if (total <= MAX_PREFETCH_BYTES) return;
+  const entries = [...cache.entries()].sort((a, b) => a[1].lastUsed - b[1].lastUsed);
+  for (const [key, entry] of entries) {
+    if (total <= MAX_PREFETCH_BYTES * 0.8) break;
+    if (entry.url.startsWith('blob:')) URL.revokeObjectURL(entry.url);
+    cache.delete(key);
+    total -= entry.bytes;
+  }
+}
+
+function touch(key: string): void {
+  const entry = cache.get(key);
+  if (entry) entry.lastUsed = Date.now();
+}
+
 export function getPrefetchedMediaUrl(photoId: string): string | undefined {
-  return cache.get(cacheKey(photoId));
+  const key = cacheKey(photoId);
+  touch(key);
+  return cache.get(key)?.url;
 }
 
 export async function prefetchMedia(photoId: string, priority: 'low' | 'high' = 'low'): Promise<string> {
   const key = cacheKey(photoId);
   const hit = cache.get(key);
-  if (hit) return hit;
+  if (hit) {
+    touch(key);
+    return hit.url;
+  }
 
   const pending = inFlight.get(key);
   if (pending) return pending;
@@ -28,8 +64,9 @@ export async function prefetchMedia(photoId: string, priority: 'low' | 'high' = 
     const blob = await response.blob();
     const objectUrl = URL.createObjectURL(blob);
     const prev = cache.get(key);
-    if (prev?.startsWith('blob:')) URL.revokeObjectURL(prev);
-    cache.set(key, objectUrl);
+    if (prev?.url.startsWith('blob:')) URL.revokeObjectURL(prev.url);
+    cache.set(key, { url: objectUrl, bytes: blob.size, lastUsed: Date.now() });
+    evictIfNeeded();
     inFlight.delete(key);
     return objectUrl;
   })();
@@ -51,13 +88,13 @@ export function prefetchMediaRange(photoIds: string[], centerIndex: number, radi
 }
 
 export function clearMediaPrefetchCache(): void {
-  for (const url of cache.values()) {
-    if (url.startsWith('blob:')) URL.revokeObjectURL(url);
+  for (const entry of cache.values()) {
+    if (entry.url.startsWith('blob:')) URL.revokeObjectURL(entry.url);
   }
   cache.clear();
   inFlight.clear();
 }
 
-export function getMediaPrefetchStats(): { entryCount: number } {
-  return { entryCount: cache.size };
+export function getMediaPrefetchStats(): { entryCount: number; bytes: number } {
+  return { entryCount: cache.size, bytes: totalBytes() };
 }

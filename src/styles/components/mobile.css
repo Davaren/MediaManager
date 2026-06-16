@@ -6,7 +6,7 @@
 }
 
 .toolbar,
-.lightbox-top,
+.lightbox-header,
 .phone-browser-header {
   padding-top: env(safe-area-inset-top, 0px);
 }
@@ -27,6 +27,21 @@
 .app-shell[data-layout='compact'] .library-body,
 .app-shell[data-layout='narrow'] .library-body {
   flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.app-shell[data-layout='compact'] .library-panel-body .grid-viewport-wrap,
+.app-shell[data-layout='narrow'] .library-panel-body .grid-viewport-wrap {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+
+.app-shell[data-layout='compact'] .library-panel .grid-viewport,
+.app-shell[data-layout='narrow'] .library-panel .grid-viewport {
+  min-height: 0;
+  touch-action: pan-y;
 }
 
 .app-shell[data-layout='compact'] .library-body .preview-pane-wrap,
@@ -131,6 +146,63 @@
   height: 100%;
 }
 
+/* Compact / narrow: use the full viewport for preview (not a partial bottom sheet) */
+.app-shell[data-layout='compact'] .preview-sheet,
+.app-shell[data-layout='narrow'] .preview-sheet {
+  height: 100dvh;
+}
+
+.app-shell[data-layout='compact'] .preview-sheet-backdrop,
+.app-shell[data-layout='narrow'] .preview-sheet-backdrop {
+  display: none;
+}
+
+.app-shell[data-layout='compact'] .preview-sheet-panel,
+.app-shell[data-layout='narrow'] .preview-sheet-panel {
+  flex: 1;
+  margin-top: 0;
+  max-height: none;
+  height: 100%;
+  border-radius: 0;
+  box-shadow: none;
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.app-shell[data-layout='compact'] .preview-sheet-panel::before,
+.app-shell[data-layout='narrow'] .preview-sheet-panel::before {
+  display: none;
+}
+
+.app-shell[data-layout='compact'] .preview-sheet .preview-stage-column,
+.app-shell[data-layout='narrow'] .preview-sheet .preview-stage-column {
+  flex: 1;
+  min-height: 0;
+}
+
+.app-shell[data-layout='compact'] .preview-sheet .preview-stage,
+.app-shell[data-layout='narrow'] .preview-sheet .preview-stage {
+  flex: 1 1 auto;
+  min-height: 120px;
+  height: auto;
+  max-height: none;
+  padding: var(--space-2);
+}
+
+.app-shell[data-layout='compact'] .preview-sheet .preview-pane--details-open .preview-stage,
+.app-shell[data-layout='narrow'] .preview-sheet .preview-pane--details-open .preview-stage {
+  flex: 1 1 55%;
+  min-height: 120px;
+  height: auto;
+  max-height: none;
+}
+
+.app-shell[data-layout='compact'] .preview-sheet .preview-details-panel,
+.app-shell[data-layout='narrow'] .preview-sheet .preview-details-panel {
+  flex: 1 1 45%;
+  min-height: 100px;
+  max-height: none;
+}
+
 /* Compact library toolbar */
 .library-toolbar-compact {
   display: flex;
@@ -164,7 +236,15 @@
 }
 
 .app-shell[data-layout='compact'] .library-toolbar__search,
-.app-shell[data-layout='narrow'] .library-toolbar__search {
+.app-shell[data-layout='narrow'] .library-toolbar__search,
+.app-shell[data-layout='compact'] .people-toolbar__search,
+.app-shell[data-layout='narrow'] .people-toolbar__search {
+  padding-left: var(--space-3);
+  padding-right: var(--space-3);
+}
+
+.app-shell[data-layout='compact'] .people-toolbar__controls,
+.app-shell[data-layout='narrow'] .people-toolbar__controls {
   padding-left: var(--space-3);
   padding-right: var(--space-3);
 }
@@ -430,4 +510,156 @@
 .app-shell[data-layout='compact'] .face-review-card-body,
 .app-shell[data-layout='narrow'] .face-review-card-body {
   grid-template-columns: 1fr;
+}
+
+/* ---------- Mobile bottom navigation ---------- */
+
+:root {
+  --mobile-bottom-nav-height: 56px;
+  --mobile-docked-search-height: 52px;
+}
+
+.mobile-shell-layout {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  width: 100%;
+}
+
+.mobile-shell-content {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* React Navigation stack wrapper inside mobile shell */
+.mobile-shell-content > div {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.mobile-bottom-nav {
+  flex-shrink: 0;
+  display: flex;
+  align-items: stretch;
+  min-height: var(--mobile-bottom-nav-height);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  border-top: 1px solid var(--border-subtle);
+  background: var(--surface);
+  z-index: 20;
+}
+
+.mobile-bottom-nav-item {
+  position: relative;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 0;
+  padding: 6px 4px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.mobile-bottom-nav-item.active {
+  color: var(--accent);
+}
+
+.mobile-bottom-nav-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+}
+
+.mobile-bottom-nav-icon svg {
+  width: 22px;
+  height: 22px;
+}
+
+.mobile-bottom-nav-label {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mobile-bottom-nav-badge {
+  position: absolute;
+  top: 4px;
+  right: calc(50% - 22px);
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 16px;
+  text-align: center;
+}
+
+.mobile-bottom-nav-badge--active {
+  min-width: 18px;
+  padding: 0 3px;
+  font-size: 11px;
+}
+
+/* iOS Safari auto-zooms focused inputs with font-size < 16px */
+.app-shell[data-layout='compact'] input[type='search'],
+.app-shell[data-layout='narrow'] input[type='search'] {
+  font-size: var(--font-md);
+}
+
+/* Search docked above bottom tab bar (Library, People) */
+.app-shell[data-layout='compact'] .mobile-docked-search,
+.app-shell[data-layout='narrow'] .mobile-docked-search {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: calc(var(--mobile-bottom-nav-height) + env(safe-area-inset-bottom, 0px));
+  z-index: 19;
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  padding-left: calc(var(--space-3) + env(safe-area-inset-left, 0px));
+  padding-right: calc(var(--space-3) + env(safe-area-inset-right, 0px));
+  border-top: 1px solid var(--border-subtle);
+  background: var(--surface);
+  box-shadow: 0 -2px 8px rgba(0, 0, 0, 0.06);
+}
+
+.app-shell[data-layout='compact'] .mobile-shell-layout:has(.mobile-docked-search) .library-panel .grid-viewport,
+.app-shell[data-layout='narrow'] .mobile-shell-layout:has(.mobile-docked-search) .library-panel .grid-viewport {
+  padding-bottom: var(--mobile-docked-search-height);
+}
+
+.app-shell[data-layout='compact'] .mobile-shell-layout:has(.mobile-docked-search) .people-list-pane .people-list-body,
+.app-shell[data-layout='narrow'] .mobile-shell-layout:has(.mobile-docked-search) .people-list-pane .people-list-body {
+  padding-bottom: calc(var(--mobile-docked-search-height) + var(--space-2));
+}
+
+.app-shell[data-layout='compact'] .mobile-shell-layout:has(.mobile-docked-search) .running-tasks-bar,
+.app-shell[data-layout='narrow'] .mobile-shell-layout:has(.mobile-docked-search) .running-tasks-bar {
+  bottom: calc(
+    var(--mobile-bottom-nav-height) + var(--mobile-docked-search-height) + env(safe-area-inset-bottom, 0px)
+  );
+}
+
+.app-shell[data-layout='compact'] .mobile-shell-layout .running-tasks-bar,
+.app-shell[data-layout='narrow'] .mobile-shell-layout .running-tasks-bar {
+  bottom: calc(var(--mobile-bottom-nav-height) + env(safe-area-inset-bottom, 0px));
 }

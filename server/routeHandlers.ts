@@ -14,6 +14,7 @@ import type {
   FaceBox,
   FindSimilarOptions,
   ImageRepairOptions,
+  ImageStraightenOptions,
   CleanupEmptyDirsOptions,
   OrganizeOptions,
   OrganizePlan,
@@ -297,6 +298,20 @@ export function createManifestHttpHandlers(): Record<string, HttpRouteHandler> {
       sendJson(200, { ok: true });
     },
 
+    straightenImages: async ({ ctx, readJsonBody, sendJson }) => {
+      const body = await readJsonBody<ImageStraightenOptions>();
+      sendJson(200, await ctx.straightenImages(body));
+    },
+
+    cancelImageStraighten: ({ ctx, sendJson }) => {
+      ctx.cancelImageStraighten();
+      sendJson(200, { ok: true });
+    },
+
+    straightenPhoto: async ({ ctx, params, sendJson }) => {
+      sendJson(200, await ctx.straightenPhoto(params.photoId));
+    },
+
     startAnalysis: async ({ ctx, readJsonBody, sendJson }) => {
       const body = await readJsonBody<AnalyzeOptions>();
       sendJson(200, await ctx.startAnalysis(body));
@@ -453,6 +468,15 @@ export function createManifestHttpHandlers(): Record<string, HttpRouteHandler> {
 
     revertEdits: ({ ctx, params, sendJson }) => {
       sendJson(200, { ok: ctx.revertEdits(params.photoId) });
+    },
+
+    rotatePhoto: async ({ ctx, params, readJsonBody, sendJson }) => {
+      const body = await readJsonBody<{ direction?: import('../../src/shared/types').RotateDirection }>();
+      if (body.direction !== 'cw' && body.direction !== 'ccw') {
+        sendJson(400, { error: 'direction must be "cw" or "ccw"' });
+        return;
+      }
+      sendJson(200, { ok: await ctx.rotatePhoto(params.photoId, body.direction) });
     },
 
     loadBaseImage: ({ params, sendJson }) => {

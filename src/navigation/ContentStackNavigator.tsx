@@ -20,7 +20,7 @@ export default function ContentStackNavigator() {
         animation: 'fade',
         contentStyle: styles.screen,
       }}
-      initialRouteName="Library"
+      initialRouteName="People"
     >
       <Stack.Screen name="Library" component={LibraryScreen} />
       <Stack.Screen name="People" component={PeopleScreen} />

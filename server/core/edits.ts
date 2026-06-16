@@ -42,7 +42,7 @@ export function layerFilePath(photoId: string, layerId: string): string {
   return path.join(projectDir(photoId), `layer-${layerId}.png`);
 }
 
-function readProject(photoId: string): EditorProject | null {
+export function readProject(photoId: string): EditorProject | null {
   const file = path.join(projectDir(photoId), 'project.json');
   if (!fs.existsSync(file)) return null;
   try {

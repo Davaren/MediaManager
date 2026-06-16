@@ -1,13 +1,7 @@
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useState,
-  type CSSProperties,
-  type ReactNode,
-} from 'react';
+import { useCallback, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import { api } from '../../api';
-import { confirmAsync } from '../../lib/globalFeedback';
+import { mediaDisplayUrl } from '../../mediaUrls';
+import { confirmAsync, toastError, toastSuccess, toastInfo } from '../../lib/globalFeedback';
 import { useImageZoomPan } from '../../hooks/useImageZoomPan';
 import { useSwipeNavigation } from '../../hooks/useSwipeNavigation';
 import { useOriginalCompare } from '../../hooks/useOriginalCompare';
@@ -18,7 +12,7 @@ import {
 } from '../../hooks/usePhotoViewerKeyboard';
 import { loadLayoutPrefs, updateLayoutPrefs, type PreviewDetailsTab } from '../../shared/layoutPrefs';
 import { effectiveMediaKind, isPlayableMedia } from '../../shared/mediaKind';
-import type { PhoneMessageLink, PhotoSummary } from '../../shared/types';
+import type { PhoneMessageLink, PhotoSummary, RotateDirection } from '../../shared/types';
 import type { PhotoActionHandlers } from '../../shared/photoActions';
 import type { PhotoActionBarSurface } from '../PhotoActionBar';
 import FaceOverlay from '../FaceOverlay';
@@ -38,6 +32,7 @@ export interface PhotoViewerShellCallbacks {
   onSendToFolder?: (photoIds: string[]) => void;
   onDelete?: (photoIds: string[]) => void;
   onRepair?: (photoId: string) => void;
+  onStraighten?: (photoIds: string[]) => void;
   onExport?: (photoId: string) => void;
   onFilterPersonByName?: (name: string) => void;
   onFilterSceneTag?: (tag: string) => void;
@@ -102,6 +97,12 @@ export interface PhotoViewerShellState {
   faceBoxesVisible: boolean;
   toggleFaceBoxes: (() => void) | undefined;
   showStageTools: boolean;
+  canRotate: boolean;
+  rotating: boolean;
+  handleRotate: (direction: RotateDirection) => Promise<void>;
+  handleStraighten: () => Promise<void>;
+  resolveMediaUrl: (photoId: string, overrideSrc?: string | null) => string;
+  mediaVersion: number;
 }
 
 export function usePhotoViewerShell({
@@ -126,6 +127,7 @@ export function usePhotoViewerShell({
     onSendToFolder,
     onDelete,
     onRepair,
+    onStraighten,
     onExport,
     onFilterPersonByName,
     onFilterSceneTag,
@@ -138,6 +140,8 @@ export function usePhotoViewerShell({
   const [showFaceBoxes, setShowFaceBoxes] = useState(
     () => faceBoxPreference === 'lightbox' && loadLayoutPrefs().lightboxShowFaceBoxes,
   );
+  const [rotating, setRotating] = useState(false);
+  const [mediaVersion, setMediaVersion] = useState(0);
 
   const {
     zoom,
@@ -163,6 +167,7 @@ export function usePhotoViewerShell({
   const isVideo = photo ? effectiveMediaKind(photo) === 'video' : false;
   const isAudio = photo ? effectiveMediaKind(photo) === 'audio' : false;
   const canAnalyze = isPhoto && !!onAiAnalyze && !!photo;
+  const canRotate = isPhoto && !isPlayable && !!photo;
   const edited = !!(photo && (trackEdits ? hasEdits || photo.hasEdits : photo.hasEdits));
   const displayPhoto = photo ? (trackEdits ? { ...photo, hasEdits: edited } : photo) : ({} as PhotoSummary);
 
@@ -194,6 +199,60 @@ export function usePhotoViewerShell({
     onAiAnalyze(photo.id);
   }, [onAiAnalyze, markAnalyzing, photo]);
 
+  const handleRotate = useCallback(
+    async (direction: RotateDirection) => {
+      if (!photo || !canRotate || rotating) return;
+      setRotating(true);
+      try {
+        const ok = await api.rotatePhoto(photo.id, direction);
+        if (!ok) return;
+        resetView();
+        setMediaVersion((v) => v + 1);
+        if (trackEdits) setHasEdits(true);
+        onFacesChanged?.();
+        onMetadataSaved?.();
+      } finally {
+        setRotating(false);
+      }
+    },
+    [photo, canRotate, rotating, resetView, trackEdits, onFacesChanged, onMetadataSaved],
+  );
+
+  const handleStraighten = useCallback(async () => {
+    if (!photo || !canRotate || rotating) return;
+    setRotating(true);
+    try {
+      const result = await api.straightenPhoto(photo.id);
+      if (result.ok) {
+        toastSuccess('Photo straightened');
+        resetView();
+        setMediaVersion((v) => v + 1);
+        if (trackEdits) setHasEdits(true);
+        onFacesChanged?.();
+        onMetadataSaved?.();
+      } else if (result.reason === 'already_upright') {
+        toastInfo('Already upright');
+      } else if (result.reason === 'ambiguous') {
+        toastInfo('Could not determine orientation');
+      } else if (result.reason) {
+        toastInfo(`Skipped: ${result.reason.replaceAll('_', ' ')}`);
+      }
+    } catch (err) {
+      toastError(String(err instanceof Error ? err.message : err));
+    } finally {
+      setRotating(false);
+    }
+  }, [photo, canRotate, rotating, resetView, trackEdits, onFacesChanged, onMetadataSaved]);
+
+  const resolveMediaUrl = useCallback(
+    (photoId: string, overrideSrc?: string | null) => {
+      if (overrideSrc) return overrideSrc;
+      const version = mediaVersion || photo?.editUpdatedAt || 0;
+      return mediaDisplayUrl(photoId, version);
+    },
+    [mediaVersion, photo?.editUpdatedAt],
+  );
+
   useEffect(() => {
     if (!photo) {
       setHasEdits(false);
@@ -218,6 +277,7 @@ export function usePhotoViewerShell({
     if (!photo) return;
     setPlaybackFailed(false);
     setTagMode(false);
+    setMediaVersion(0);
     if (resetViewOnPhotoChange) resetView();
   }, [photo?.id, resetView, resetViewOnPhotoChange, photo]);
 
@@ -245,11 +305,17 @@ export function usePhotoViewerShell({
     return {
       onEdit,
       onShowSimilar: onShowSimilar ? () => onShowSimilar(photo, { keepViewer: true }) : undefined,
-      onAiAnalyze: canAnalyze ? handleAnalyze : undefined,
+      onAiAnalyze: onAiAnalyze
+        ? () => {
+            markAnalyzing(photo.id);
+            onAiAnalyze(photo.id);
+          }
+        : undefined,
       onDownload: photo.fromBackup && onDownload ? () => onDownload([photo.id]) : undefined,
       onSendToFolder: onSendToFolder ? () => onSendToFolder([photo.id]) : undefined,
       onDelete: onDelete ? () => onDelete([photo.id]) : undefined,
       onRepair,
+      onStraighten: onStraighten ? () => onStraighten([photo.id]) : undefined,
       onRevert: (photoId) => {
         void (async () => {
           const ok = await confirmAsync({
@@ -267,12 +333,13 @@ export function usePhotoViewerShell({
     photo,
     onEdit,
     onShowSimilar,
-    canAnalyze,
-    handleAnalyze,
+    onAiAnalyze,
+    markAnalyzing,
     onDownload,
     onSendToFolder,
     onDelete,
     onRepair,
+    onStraighten,
     onMetadataSaved,
     trackEdits,
   ]);
@@ -348,6 +415,12 @@ export function usePhotoViewerShell({
     faceBoxesVisible,
     toggleFaceBoxes: faceBoxPreference === 'lightbox' ? toggleFaceBoxes : undefined,
     showStageTools: isPhoto && edited,
+    canRotate,
+    rotating,
+    handleRotate,
+    handleStraighten,
+    resolveMediaUrl,
+    mediaVersion,
   };
 }
 
@@ -413,7 +486,6 @@ export function PhotoViewerShellInfoPanel({
       onTabChange={onTabChange}
       canAnalyze={shell.canAnalyze}
       isAnalyzing={shell.isAnalyzing}
-      onAnalyze={shell.handleAnalyze}
       onPersonClick={onFilterPersonByName}
       onSceneClick={onFilterSceneTag}
       onMetadataSaved={onMetadataSaved}

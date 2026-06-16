@@ -9,6 +9,7 @@ export type ApiRouteName = Exclude<
   | 'onOrganizeProgress'
   | 'onAiProgress'
   | 'onRepairProgress'
+  | 'onStraightenProgress'
   | 'onPhotosChanged'
 >;
 
@@ -109,6 +110,10 @@ export const API_ROUTE_MANIFEST: readonly ApiRouteDefinition[] = [
   // Image repair
   { name: 'repairImages', httpMethod: 'POST', httpPath: '/images/repair', ipcChannel: 'images:repair' },
   { name: 'cancelImageRepair', httpMethod: 'POST', httpPath: '/images/repair/cancel', ipcChannel: 'images:repairCancel', clientCustom: true },
+  // Image straighten
+  { name: 'straightenImages', httpMethod: 'POST', httpPath: '/images/straighten', ipcChannel: 'images:straighten' },
+  { name: 'cancelImageStraighten', httpMethod: 'POST', httpPath: '/images/straighten/cancel', ipcChannel: 'images:straightenCancel', clientCustom: true },
+  { name: 'straightenPhoto', httpMethod: 'POST', httpPath: '/photos/:photoId/straighten', ipcChannel: 'photos:straighten', clientCustom: true },
 
   // AI
   { name: 'startAnalysis', httpMethod: 'POST', httpPath: '/ai/analyze', ipcChannel: 'ai:analyze' },
@@ -146,6 +151,7 @@ export const API_ROUTE_MANIFEST: readonly ApiRouteDefinition[] = [
   { name: 'getEditProject', httpMethod: 'GET', httpPath: '/edits/:photoId', ipcChannel: 'edits:get' },
   { name: 'saveEditProject', httpMethod: 'POST', httpPath: '/edits/save', ipcChannel: 'edits:save', clientCustom: true },
   { name: 'revertEdits', httpMethod: 'POST', httpPath: '/edits/:photoId/revert', ipcChannel: 'edits:revert', clientCustom: true },
+  { name: 'rotatePhoto', httpMethod: 'POST', httpPath: '/photos/:photoId/rotate', ipcChannel: 'photos:rotate', clientCustom: true },
   { name: 'loadBaseImage', httpMethod: 'GET', httpPath: '/edits/:photoId/load-base', ipcChannel: 'edits:loadBase', clientCustom: true },
   { name: 'readEditBaseImage', ipcChannel: 'edits:readBaseImage', httpCustom: true, clientCustom: true },
   { name: 'readMediaImage', ipcChannel: 'media:readImage', httpCustom: true, clientCustom: true },
@@ -177,6 +183,7 @@ export const IPC_EVENT_CHANNELS = [
   'organize:progress',
   'ai:progress',
   'repair:progress',
+  'straighten:progress',
   'photos:changed',
   'ai:reviewQueueReady',
   'ai:reviewDelta',

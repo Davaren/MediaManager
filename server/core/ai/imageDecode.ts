@@ -13,10 +13,10 @@ export interface DecodedImage {
   tempPath?: string;
 }
 
-export async function decodeImageForAnalysis(
+async function resolveDecodeInput(
   filePath: string,
   photoId: string,
-): Promise<DecodedImage | null> {
+): Promise<{ input: string; tempPath: string | null }> {
   let input = filePath;
   let tempPath: string | null = null;
 
@@ -26,6 +26,81 @@ export async function decodeImageForAnalysis(
     tempPath = await bmpToTempPng(filePath, photoId);
     input = tempPath;
   }
+
+  return { input, tempPath };
+}
+
+async function cleanupTempPath(tempPath: string | null): Promise<void> {
+  if (!tempPath) return;
+  try {
+    const fs = await import('fs');
+    fs.unlinkSync(tempPath);
+  } catch {}
+}
+
+/** Decode without applying EXIF orientation — for misorientation detection. */
+export async function decodeImageRaw(
+  filePath: string,
+  photoId: string,
+): Promise<DecodedImage | null> {
+  const { input, tempPath } = await resolveDecodeInput(filePath, photoId);
+
+  try {
+    return await decodeSemaphore.acquire(async () => {
+      const sharpOpts = { sequentialRead: true, failOn: 'none' as const, autoOrient: false };
+      const meta = await sharp(input, sharpOpts).metadata();
+      if (!meta.width || !meta.height) return null;
+
+      const maxDim = 1280;
+      const scale = Math.min(1, maxDim / Math.max(meta.width, meta.height));
+      const width = Math.max(1, Math.round(meta.width * scale));
+      const height = Math.max(1, Math.round(meta.height * scale));
+
+      const data = await sharp(input, sharpOpts)
+        .resize(width, height, { fit: 'inside', withoutEnlargement: true })
+        .ensureAlpha()
+        .raw()
+        .toBuffer();
+
+      return { width, height, data, ...(tempPath ? { tempPath } : {}) };
+    });
+  } catch {
+    return null;
+  } finally {
+    await cleanupTempPath(tempPath);
+  }
+}
+
+/** Decode a display/render bitmap (no HEIC/BMP conversion, no EXIF). */
+export async function decodeBitmapFile(filePath: string): Promise<DecodedImage | null> {
+  try {
+    return await decodeSemaphore.acquire(async () => {
+      const meta = await sharp(filePath, { sequentialRead: true, failOn: 'none' }).metadata();
+      if (!meta.width || !meta.height) return null;
+
+      const maxDim = 1280;
+      const scale = Math.min(1, maxDim / Math.max(meta.width, meta.height));
+      const width = Math.max(1, Math.round(meta.width * scale));
+      const height = Math.max(1, Math.round(meta.height * scale));
+
+      const data = await sharp(filePath, { sequentialRead: true, failOn: 'none' })
+        .resize(width, height, { fit: 'inside', withoutEnlargement: true })
+        .ensureAlpha()
+        .raw()
+        .toBuffer();
+
+      return { width, height, data };
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function decodeImageForAnalysis(
+  filePath: string,
+  photoId: string,
+): Promise<DecodedImage | null> {
+  const { input, tempPath } = await resolveDecodeInput(filePath, photoId);
 
   try {
     return await decodeSemaphore.acquire(async () => {
@@ -50,25 +125,12 @@ export async function decodeImageForAnalysis(
   } catch {
     return null;
   } finally {
-    if (tempPath) {
-      try {
-        const fs = await import('fs');
-        fs.unlinkSync(tempPath);
-      } catch {}
-    }
+    await cleanupTempPath(tempPath);
   }
 }
 
 export async function imagePathToJpegBytes(filePath: string, photoId: string): Promise<Buffer | null> {
-  let input = filePath;
-  let tempPath: string | null = null;
-
-  if (isHeicPath(filePath)) {
-    input = await getHeicDisplayPath(photoId, filePath);
-  } else if (isBmpPath(filePath)) {
-    tempPath = await bmpToTempPng(filePath, photoId);
-    input = tempPath;
-  }
+  const { input, tempPath } = await resolveDecodeInput(filePath, photoId);
 
   try {
     return await decodeSemaphore.acquire(async () => {
@@ -80,12 +142,7 @@ export async function imagePathToJpegBytes(filePath: string, photoId: string): P
   } catch {
     return null;
   } finally {
-    if (tempPath) {
-      try {
-        const fs = await import('fs');
-        fs.unlinkSync(tempPath);
-      } catch {}
-    }
+    await cleanupTempPath(tempPath);
   }
 }
 

@@ -21,6 +21,8 @@ import type {
   DupeScanOptions,
   ImageRepairOptions,
   ImageRepairResult,
+  ImageStraightenOptions,
+  ImageStraightenResult,
   ManagedLocation,
   OrganizePlan,
   OrganizeResult,
@@ -44,6 +46,7 @@ interface BackgroundTasksContextValue {
   ) => string;
   startAiAnalysis: (options?: AnalyzeOptions, onComplete?: () => void) => string;
   startImageRepair: (options: ImageRepairOptions, onComplete?: () => void) => string;
+  startImageStraighten: (options: ImageStraightenOptions, onComplete?: () => void) => string;
   cancelTask: (taskId: string) => void;
   dismissTask: (taskId: string) => void;
   getTask: (taskId: string) => BackgroundTask | undefined;
@@ -105,12 +108,21 @@ function updateTask(map: TaskMap, id: string, patch: Partial<BackgroundTask>): T
   return next;
 }
 
+function subscribeProgress<T>(
+  subscribe: ((cb: (payload: T) => void) => () => void) | undefined,
+  handler: (payload: T) => void,
+): () => void {
+  if (typeof subscribe !== 'function') return () => {};
+  return subscribe(handler);
+}
+
 export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
   const [tasks, setTasks] = useState<TaskMap>(new Map());
   const activeDupeScanId = useRef<string | null>(null);
   const activeOrganizeId = useRef<string | null>(null);
   const activeAiAnalysisId = useRef<string | null>(null);
   const activeImageRepairId = useRef<string | null>(null);
+  const activeImageStraightenId = useRef<string | null>(null);
   const activeSourceScanIds = useRef<Map<string, string>>(new Map());
   const scanLocationsRef = useRef<ManagedLocation[]>([]);
   const cancelledIds = useRef<Set<string>>(new Set());
@@ -124,7 +136,7 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    const unsubDupe = api.onDupeProgress((p) => {
+    const unsubDupe = subscribeProgress(api.onDupeProgress, (p) => {
       const id = activeDupeScanId.current;
       if (!id) return;
       const label =
@@ -150,7 +162,7 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
       });
     });
 
-    const unsubOrganize = api.onOrganizeProgress((p) => {
+    const unsubOrganize = subscribeProgress(api.onOrganizeProgress, (p) => {
       const id = activeOrganizeId.current;
       if (!id) return;
       patchTask(id, {
@@ -158,7 +170,7 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
       });
     });
 
-    const unsubAi = api.onAiProgress((p) => {
+    const unsubAi = subscribeProgress(api.onAiProgress, (p) => {
       const id = activeAiAnalysisId.current;
       if (!id) return;
       setTasks((prev) => {
@@ -173,8 +185,8 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
               : 'Analyzing');
         return updateTask(prev, id, {
           progress: {
-            done: p.done,
-            total: p.total,
+            done: p.done ?? 0,
+            total: p.total ?? 0,
             label,
             detail:
               p.phase === 'analyzing' || p.phase === 'photo-done' ? label : undefined,
@@ -183,7 +195,7 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
       });
     });
 
-    const unsubRepair = api.onRepairProgress((p) => {
+    const unsubRepair = subscribeProgress(api.onRepairProgress, (p) => {
       const id = activeImageRepairId.current;
       if (!id) return;
       setTasks((prev) => {
@@ -199,7 +211,23 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
       });
     });
 
-    const unsubScan = api.onScanProgress((p) => {
+    const unsubStraighten = subscribeProgress(api.onStraightenProgress, (p) => {
+      const id = activeImageStraightenId.current;
+      if (!id) return;
+      setTasks((prev) => {
+        const task = prev.get(id);
+        if (!task || task.status !== 'running') return prev;
+        return updateTask(prev, id, {
+          progress: {
+            done: p.done,
+            total: p.total,
+            label: p.label ?? 'Straightening photos',
+          },
+        });
+      });
+    });
+
+    const unsubScan = subscribeProgress(api.onScanProgress, (p) => {
       if (p.phase === 'error') {
         const taskId = activeSourceScanIds.current.get(p.locationId);
         if (!taskId) return;
@@ -293,6 +321,7 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
       unsubOrganize();
       unsubAi();
       unsubRepair();
+      unsubStraighten();
       unsubScan();
     };
   }, [patchTask]);
@@ -446,6 +475,7 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
       );
 
       void (async () => {
+        await Promise.resolve();
         try {
           const result = await api.startAnalysis(options);
           if (cancelledIds.current.has(task.id)) return;
@@ -514,6 +544,52 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
     [patchTask, tasks],
   );
 
+  const startImageStraighten = useCallback(
+    (options: ImageStraightenOptions, onComplete?: () => void): string => {
+      const existing = [...tasks.values()].find(
+        (t) => t.kind === 'image-straighten' && t.status === 'running',
+      );
+      if (existing) return existing.id;
+
+      const task = createTask('image-straighten', 'Straightening photos');
+      activeImageStraightenId.current = task.id;
+      setTasks((prev) =>
+        new Map(prev).set(task.id, {
+          ...task,
+          progress: { done: 0, total: 0, label: 'Starting straighten' },
+        }),
+      );
+
+      void (async () => {
+        try {
+          const result = await api.straightenImages?.(options);
+          if (!result) {
+            throw new Error('Image straighten is unavailable — restart the app after updating.');
+          }
+          if (cancelledIds.current.has(task.id)) return;
+          if (activeImageStraightenId.current === task.id) activeImageStraightenId.current = null;
+          patchTask(task.id, {
+            status: 'completed',
+            result,
+            progress: { done: 1, total: 1, label: 'Done' },
+          });
+          onComplete?.();
+        } catch (err) {
+          if (cancelledIds.current.has(task.id)) return;
+          patchTask(task.id, {
+            status: 'failed',
+            error: String(err instanceof Error ? err.message : err),
+          });
+        } finally {
+          if (activeImageStraightenId.current === task.id) activeImageStraightenId.current = null;
+        }
+      })();
+
+      return task.id;
+    },
+    [patchTask, tasks],
+  );
+
   const cancelTask = useCallback(
     (taskId: string) => {
       const task = tasks.get(taskId);
@@ -521,7 +597,8 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
       cancelledIds.current.add(taskId);
       if (task.kind === 'dupe-scan') void api.cancelDupes();
       if (task.kind === 'ai-analysis') void api.cancelAnalysis();
-      if (task.kind === 'image-repair') void api.cancelImageRepair();
+      if (task.kind === 'image-repair' && api.cancelImageRepair) void api.cancelImageRepair();
+      if (task.kind === 'image-straighten' && api.cancelImageStraighten) void api.cancelImageStraighten();
       if (task.kind === 'source-scan' && task.locationId) {
         void api.cancelLocationScan(task.locationId);
         activeSourceScanIds.current.delete(task.locationId);
@@ -568,6 +645,7 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
       startDupeTrash,
       startAiAnalysis,
       startImageRepair,
+      startImageStraighten,
       cancelTask,
       dismissTask,
       getTask,
@@ -583,6 +661,7 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
       startDupeTrash,
       startAiAnalysis,
       startImageRepair,
+      startImageStraighten,
       cancelTask,
       dismissTask,
       getTask,

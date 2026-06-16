@@ -225,7 +225,11 @@ export default function MetadataEditor({ photoId, initial, analysisSummary, onSa
           placeholder="vacation, family"
           onChange={(e) => {
             setTagsText(e.target.value);
-            scheduleSave();
+            setSaved(false);
+          }}
+          onBlur={() => {
+            if (saveTimer.current) clearTimeout(saveTimer.current);
+            void save();
           }}
         />
       </label>

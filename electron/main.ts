@@ -22,6 +22,7 @@ import type {
   PersonUpdatePatch,
   FindSimilarOptions,
   ImageRepairOptions,
+  ImageStraightenOptions,
   CleanupEmptyDirsOptions,
   OrganizeOptions,
   OrganizePlan,
@@ -140,6 +141,17 @@ function createWindow(): void {
 
   mainWindow.once('ready-to-show', () => mainWindow?.show());
   mainWindow.setMenuBarVisibility(false);
+
+  mainWindow.webContents.on('console-message', (_event, level, message, line, sourceId) => {
+    const tag = level === 3 ? 'error' : level === 2 ? 'warn' : 'log';
+    console[tag === 'log' ? 'log' : tag](`[renderer] ${message} (${sourceId}:${line})`);
+  });
+  mainWindow.webContents.on('did-fail-load', (_event, code, description, url) => {
+    console.error('[renderer] did-fail-load', code, description, url);
+  });
+  mainWindow.webContents.on('render-process-gone', (_event, details) => {
+    console.error('[renderer] render-process-gone', details.reason, details.exitCode);
+  });
 
   const devUrl = process.env.VITE_DEV_SERVER_URL;
   if (devUrl) {
@@ -266,6 +278,12 @@ function createIpcHandlerMap(): Record<string, (...args: unknown[]) => unknown> 
     'images:repairCancel': () => {
       ctx.cancelImageRepair();
     },
+    'images:straighten': (options) =>
+      ctx.straightenImages((options as ImageStraightenOptions | undefined) ?? {}),
+    'images:straightenCancel': () => {
+      ctx.cancelImageStraighten();
+    },
+    'photos:straighten': (photoId) => ctx.straightenPhoto(photoId as string),
     'ai:analyze': (options) => ctx.startAnalysis(options as AnalyzeOptions | undefined),
     'ai:reembed': () => ctx.startReembedFaces(),
     'ai:cancel': () => {
@@ -311,6 +329,8 @@ function createIpcHandlerMap(): Record<string, (...args: unknown[]) => unknown> 
     'edits:get': (photoId) => ctx.getEditProject(photoId as string),
     'edits:save': (payload) => ctx.saveEditProject(payload as EditorSavePayload),
     'edits:revert': (photoId) => ctx.revertEdits(photoId as string),
+    'photos:rotate': (photoId, direction) =>
+      ctx.rotatePhoto(photoId as string, direction as import('../src/shared/types').RotateDirection),
     'edits:loadBase': (photoId) => ctx.getEditBaseUrl(photoId as string),
     'edits:readBaseImage': (photoId) => ctx.readEditBaseImage(photoId as string),
     'media:readImage': (photoId) => ctx.readMediaImage(photoId as string),

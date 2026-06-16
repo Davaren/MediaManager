@@ -79,6 +79,30 @@ function toFaceBox(
   return { x, y, w, h };
 }
 
+export async function faceApiDetectScoresFromDecoded(
+  decoded: DecodedImage,
+): Promise<{ count: number; score: number; maxConfidence: number }> {
+  await ensureFaceApiModels();
+
+  const faceapi = requireMod('@vladmandic/face-api') as typeof import('@vladmandic/face-api');
+  const { Canvas } = requireMod('canvas') as typeof import('canvas');
+  const canvas = new Canvas(decoded.width, decoded.height);
+  const ctx = canvas.getContext('2d');
+  const imgData = ctx.createImageData(decoded.width, decoded.height);
+  imgData.data.set(decoded.data);
+  ctx.putImageData(imgData, 0, 0);
+
+  const detections = await faceapi.detectAllFaces(
+    canvas as unknown as HTMLCanvasElement,
+    new faceapi.SsdMobilenetv1Options({ minConfidence: 0.3 }),
+  );
+
+  if (detections.length === 0) return { count: 0, score: 0, maxConfidence: 0 };
+  const avg = detections.reduce((sum, d) => sum + d.score, 0) / detections.length;
+  const maxConfidence = Math.max(...detections.map((d) => d.score));
+  return { count: detections.length, score: detections.length * avg, maxConfidence };
+}
+
 export async function faceApiDetectAndEmbedFromDecoded(
   decoded: DecodedImage,
 ): Promise<{ box: FaceBox; embedding: number[]; confidence: number }[]> {

@@ -314,7 +314,7 @@ export class ScanService {
     if (sinceRevision === 0 && delta.added.length === 0 && delta.updated.length === 0) {
       return {
         revision: index.getRevision(),
-        added: index.allSummaries().map(enrichSummary),
+        added: [],
         updated: [],
         removed: [],
       };

@@ -18,6 +18,7 @@ export {
   isMobile,
   supportsAiAnalysis,
   supportsImageRepair,
+  supportsImageStraighten,
   supportsOpenExternal,
   supportsOrganizeFiles,
   supportsRecycleBin,

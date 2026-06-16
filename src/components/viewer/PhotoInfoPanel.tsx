@@ -21,7 +21,6 @@ interface Props {
   onTabChange: (tab: PreviewDetailsTab) => void;
   canAnalyze?: boolean;
   isAnalyzing?: boolean;
-  onAnalyze?: () => void;
   onPersonClick?: (name: string) => void;
   onSceneClick?: (tag: string) => void;
   onMetadataSaved?: () => void;
@@ -39,7 +38,6 @@ export default function PhotoInfoPanel({
   onTabChange,
   canAnalyze,
   isAnalyzing,
-  onAnalyze,
   onPersonClick,
   onSceneClick,
   onMetadataSaved,
@@ -107,7 +105,6 @@ export default function PhotoInfoPanel({
                 <PhotoAiSection
                   analysis={photo.analysis}
                   isAnalyzing={isAnalyzing}
-                  onAnalyze={onAnalyze}
                   onPersonClick={onPersonClick}
                   onSceneClick={onSceneClick}
                   compact={compact}

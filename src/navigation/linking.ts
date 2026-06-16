@@ -20,9 +20,9 @@ export function getWebLinking(): LinkingOptions<MobileStackParamList> | undefine
       },
     },
     getPathFromState(state, _options) {
-      if (!state?.routes?.length) return '/';
-      const route = state.routes[state.index];
-      if (!route) return '/';
+      if (!state?.routes?.length) return '/people';
+      const route = state.routes[state.index ?? 0];
+      if (!route) return '/people';
 
       const menuPath =
         route.name === 'NavMenu'
@@ -56,9 +56,7 @@ export function getWebLinking(): LinkingOptions<MobileStackParamList> | undefine
     },
     getStateFromPath(path, _options) {
       const parsed = parseAppPath(path);
-      const routes: { name: keyof MobileStackParamList; params?: object }[] = [
-        { name: 'NavMenu', params: { path: [] } },
-      ];
+      const routes: { name: keyof MobileStackParamList; params?: object }[] = [];
 
       if (parsed.menuPath.length > 0) {
         routes.push({ name: 'NavMenu', params: { path: parsed.menuPath } });
@@ -94,6 +92,10 @@ export function getWebLinking(): LinkingOptions<MobileStackParamList> | undefine
             });
             break;
         }
+      }
+
+      if (routes.length === 0) {
+        routes.push({ name: 'People', params: { tab: 'people' } });
       }
 
       return {

@@ -1,10 +1,16 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useBackgroundTasks } from '../context/BackgroundTasks';
 import { useResumeBackgroundTask } from '../hooks/useResumeBackgroundTask';
 import { isBackupLocationKind } from '../backupPhotos';
 import { locationDisplayName } from '../format';
-import { formatTaskProgressLabel, hasProgressCounts, progressPercent } from '../shared/progressLabel';
+import {
+  formatProgressCount,
+  hasProgressCounts,
+  progressPercent,
+  resolveProgressCounts,
+} from '../shared/progressLabel';
 import type {
+  AiProgress,
   AnalyzeOptions,
   AnalyzeResult,
   CaptionProviderStatus,
@@ -13,8 +19,11 @@ import type {
 } from '../shared/types';
 import { DEFAULT_AI_SETTINGS } from '../shared/types';
 import { api } from '../api';
+import WizardSteps from './ui/WizardSteps';
 
 type Step = 'configure' | 'scanning' | 'done';
+
+const STEP_ORDER: Step[] = ['configure', 'scanning', 'done'];
 
 interface Props {
   locations: ManagedLocation[];
@@ -37,9 +46,11 @@ export default function AnalyzeWizard({
   resumeTaskId,
   onResumeConsumed,
 }: Props) {
-  const { startAiAnalysis, getTask, cancelTask } = useBackgroundTasks();
+  const { startAiAnalysis, getTask, cancelTask, findTask, tasks } = useBackgroundTasks();
   const [step, setStep] = useState<Step>('configure');
+  const [liveProgress, setLiveProgress] = useState<AiProgress | null>(null);
   const [scopeIds, setScopeIds] = useState<Set<string>>(() => new Set(locations.map((l) => l.id)));
+  const knownLocationIdsRef = useRef<Set<string> | null>(null);
   const [useCaptions, setUseCaptions] = useState(true);
   const [faceTier, setFaceTier] = useState(DEFAULT_AI_SETTINGS.faceTier);
   const [captionProvider, setCaptionProvider] = useState(DEFAULT_AI_SETTINGS.captionProvider);
@@ -50,7 +61,25 @@ export default function AnalyzeWizard({
   const [installStatus, setInstallStatus] = useState<ModelInstallStatus | null>(null);
   const [reviewPending, setReviewPending] = useState(false);
 
-  const scanTask = scanTaskId ? getTask(scanTaskId) : undefined;
+  const scanTask = useMemo(() => {
+    if (scanTaskId) {
+      return tasks.find((t) => t.id === scanTaskId) ?? getTask(scanTaskId);
+    }
+    if (step === 'scanning') {
+      return findTask('ai-analysis', 'running');
+    }
+    return undefined;
+  }, [tasks, scanTaskId, step, getTask, findTask]);
+
+  useEffect(() => {
+    if (step !== 'scanning') {
+      setLiveProgress(null);
+      return;
+    }
+    return api.onAiProgress((p) => {
+      setLiveProgress(p);
+    });
+  }, [step]);
 
   const backupInScope = useMemo(
     () =>
@@ -73,6 +102,25 @@ export default function AnalyzeWizard({
     void api.getModelInstallStatus().then(setInstallStatus);
   }, []);
 
+  // Auto-select newly added locations; keep user unchecked choices.
+  useEffect(() => {
+    const currentIds = new Set(locations.map((l) => l.id));
+    const knownIds = knownLocationIdsRef.current;
+    if (knownIds === null) {
+      knownLocationIdsRef.current = currentIds;
+      return;
+    }
+
+    setScopeIds((prev) => {
+      const next = new Set([...prev].filter((id) => currentIds.has(id)));
+      for (const loc of locations) {
+        if (!knownIds.has(loc.id)) next.add(loc.id);
+      }
+      return next;
+    });
+    knownLocationIdsRef.current = currentIds;
+  }, [locations]);
+
   useResumeBackgroundTask(
     'ai-analysis',
     resumeTaskId,
@@ -92,7 +140,7 @@ export default function AnalyzeWizard({
   );
 
   useEffect(() => {
-    if (!scanTask) return;
+    if (!scanTask || step !== 'scanning') return;
     if (scanTask.status === 'completed') {
       setResult(scanTask.result as AnalyzeResult);
       setLastError(null);
@@ -103,11 +151,19 @@ export default function AnalyzeWizard({
       });
     } else if (scanTask.status === 'failed') {
       setLastError(scanTask.error ?? 'Analysis failed');
+      setScanTaskId(null);
       setStep('configure');
     } else if (scanTask.status === 'cancelled') {
+      setScanTaskId(null);
       setStep('configure');
     }
-  }, [scanTask?.status, scanTask?.result, scanTask?.error, onPhotosChanged]);
+  }, [scanTask?.status, scanTask?.result, scanTask?.error, onPhotosChanged, step]);
+
+  const returnToConfigure = () => {
+    setScanTaskId(null);
+    setResult(null);
+    setStep('configure');
+  };
 
   const toggleScope = (id: string) => {
     setScopeIds((prev) => {
@@ -136,22 +192,48 @@ export default function AnalyzeWizard({
     setLastError(null);
   };
 
-  const progressPct = progressPercent(scanTask?.progress, scanTask?.status === 'completed');
+  const scanningProgress = useMemo(() => {
+    const taskProgress = scanTask?.progress;
+    if (liveProgress) {
+      return {
+        done: liveProgress.done,
+        total: liveProgress.total,
+        label: liveProgress.label,
+        detail: liveProgress.label,
+      };
+    }
+    return taskProgress ?? null;
+  }, [liveProgress, scanTask?.progress]);
+
+  const progressPct = progressPercent(scanningProgress, scanTask?.status === 'completed');
   const progressIndeterminate =
-    scanTask?.status === 'running' && !hasProgressCounts(scanTask?.progress);
+    scanTask?.status === 'running' && !hasProgressCounts(scanningProgress);
 
   const allSkipped = result != null && result.analyzed === 0 && result.failed === 0 && result.skipped > 0;
   const enhancedBlocked = faceTier === 'enhanced' && installStatus && !installStatus.enhancedReady;
+  const scopeDisabled =
+    enhancedBlocked ||
+    (!selectedPhotoIds?.length && scopeIds.size === 0) ||
+    locations.length === 0;
 
-  return (
-    <div className="wizard analyze-wizard">
-      {step === 'configure' && (
-        <div className="wizard-panel">
+  const stepIndex = STEP_ORDER.indexOf(step);
+  const steps = <WizardSteps stepCount={STEP_ORDER.length} activeIndex={stepIndex} />;
+
+  const profileSummary =
+    captionProvider !== 'none'
+      ? `${faceTier} faces, remote LLM captions`
+      : `${faceTier} faces`;
+
+  if (step === 'configure') {
+    return (
+      <div className="wizard">
+        {steps}
+        <div className="wizard-card">
           <h2>Analyze photos with AI</h2>
-          <p className="wizard-lead">
-            Detect faces, suggest scene tags, and optionally generate captions using your configured AI
-            profile ({faceTier} faces
-            {captionProvider !== 'none' ? ', remote LLM captions' : ''}).
+          <p className="subtitle">
+            Detect faces, suggest scene tags, and optionally generate captions using your configured
+            AI profile ({profileSummary}). Analysis runs in the background — you can browse the
+            library while it completes.
           </p>
 
           {enhancedBlocked && (
@@ -166,78 +248,83 @@ export default function AnalyzeWizard({
             </p>
           )}
 
-          {selectedPhotoIds && selectedPhotoIds.length > 0 ? (
-            <p className="wizard-scope-note">Scope: {selectedPhotoIds.length} selected photo(s)</p>
-          ) : (
-            <div className="wizard-scope">
-              <span className="wizard-label">Locations to analyze</span>
-              {backupInScope && (
-                <p className="wizard-warning" role="alert">
-                  Phone backup locations are included. Analysis runs on backup media only — changes
-                  are stored in the app, not in the backup files.
-                </p>
-              )}
-              {locations.map((loc) => (
-                <label key={loc.id} className="wizard-check">
+          <div className="field-group">
+            <label className="title">Scope</label>
+            {selectedPhotoIds && selectedPhotoIds.length > 0 ? (
+              <p className="wizard-warning" role="status">
+                {selectedPhotoIds.length} selected photo(s) from the library will be analyzed.
+              </p>
+            ) : locations.length === 0 ? (
+              <p className="subtitle">Add a folder location first from the sidebar.</p>
+            ) : (
+              <>
+                {backupInScope && (
+                  <p className="wizard-warning" role="alert">
+                    Phone backup locations are included. Analysis runs on backup media only — changes
+                    are stored in the app, not in the backup files.
+                  </p>
+                )}
+                {locations.map((loc) => (
+                  <label key={loc.id} className="check-row">
+                    <input
+                      type="checkbox"
+                      checked={scopeIds.has(loc.id)}
+                      onChange={() => toggleScope(loc.id)}
+                    />
+                    <span>{locationDisplayName(loc)}</span>
+                    <span className="path">{loc.path}</span>
+                  </label>
+                ))}
+              </>
+            )}
+          </div>
+
+          <div className="field-group">
+            <label className="title">Analysis options</label>
+            {captionProvider !== 'none' && (
+              <>
+                <label className="check-row" style={{ paddingLeft: 0 }}>
                   <input
                     type="checkbox"
-                    checked={scopeIds.has(loc.id)}
-                    onChange={() => toggleScope(loc.id)}
+                    checked={useCaptions}
+                    onChange={(e) => setUseCaptions(e.target.checked)}
                   />
-                  {locationDisplayName(loc)}
+                  <span>Include AI captions</span>
                 </label>
-              ))}
-            </div>
-          )}
-
-          {captionProvider !== 'none' && (
-            <>
-              <label className="wizard-check">
-                <input
-                  type="checkbox"
-                  checked={useCaptions}
-                  onChange={(e) => setUseCaptions(e.target.checked)}
-                />
-                Include AI captions
-              </label>
-              {useCaptions && captionStatus && (
-                <p className={`ollama-status ollama-status--${captionStatus.available ? 'ok' : 'off'}`}>
-                  {captionStatus.available
-                    ? `Caption provider connected (${captionStatus.model ?? captionStatus.provider})`
-                    : captionStatus.error ?? 'Caption provider not available'}
-                </p>
-              )}
-            </>
-          )}
-
-          <label className="wizard-check">
-            <input
-              type="checkbox"
-              checked={forceReanalyze}
-              onChange={(e) => onForceReanalyzeChange(e.target.checked)}
-            />
-            Re-analyze already processed photos
-          </label>
+                {useCaptions && captionStatus && (
+                  <p
+                    className={`ollama-status ollama-status--${captionStatus.available ? 'ok' : 'off'}`}
+                  >
+                    {captionStatus.available
+                      ? `Caption provider connected (${captionStatus.model ?? captionStatus.provider})`
+                      : captionStatus.error ?? 'Caption provider not available'}
+                  </p>
+                )}
+              </>
+            )}
+            <label className="check-row" style={{ paddingLeft: 0 }}>
+              <input
+                type="checkbox"
+                checked={forceReanalyze}
+                onChange={(e) => onForceReanalyzeChange(e.target.checked)}
+              />
+              <span>Re-analyze already processed photos</span>
+            </label>
+          </div>
 
           <div className="wizard-actions">
             <button
+              type="button"
               className="button-primary"
-              disabled={
-                enhancedBlocked ||
-                (!selectedPhotoIds?.length && scopeIds.size === 0) ||
-                locations.length === 0
-              }
+              disabled={scopeDisabled}
               onClick={() => startScan(forceReanalyze)}
             >
               Start analysis
             </button>
             <button
+              type="button"
               className="button-secondary"
-              disabled={
-                enhancedBlocked ||
-                (!selectedPhotoIds?.length && scopeIds.size === 0) ||
-                locations.length === 0
-              }
+              disabled={scopeDisabled}
               onClick={() => {
                 onForceReanalyzeChange(true);
                 startScan(true);
@@ -247,10 +334,21 @@ export default function AnalyzeWizard({
             </button>
           </div>
         </div>
-      )}
+      </div>
+    );
+  }
 
-      {step === 'scanning' && (
-        <div className="wizard-panel">
+  if (step === 'scanning') {
+    const counts = resolveProgressCounts(scanningProgress);
+    const countLabel = counts
+      ? formatProgressCount(counts.done, counts.total)
+      : null;
+    const detailLabel = scanningProgress?.detail ?? scanningProgress?.label;
+
+    return (
+      <div className="wizard">
+        {steps}
+        <div className="wizard-card">
           <h2>Analyzing photos…</h2>
           <div
             className={`progress-track${progressIndeterminate ? ' progress-track--indeterminate' : ''}`}
@@ -260,28 +358,63 @@ export default function AnalyzeWizard({
               style={progressIndeterminate ? undefined : { width: `${progressPct}%` }}
             />
           </div>
-          <p className="wizard-progress-text">
-            {formatTaskProgressLabel(scanTask?.progress, 'Loading models…')}
+          <p className="progress-label">
+            {countLabel ?? detailLabel ?? 'Loading models…'}
           </p>
-          {scanTask?.status === 'running' && (
-            <button className="button-secondary" onClick={() => scanTaskId && cancelTask(scanTaskId)}>
-              Cancel
-            </button>
+          {countLabel && detailLabel && (
+            <p className="subtitle" style={{ marginTop: 4 }}>
+              {detailLabel}
+            </p>
           )}
+          <p className="subtitle" style={{ marginTop: 12 }}>
+            You can switch to Library or another view — progress appears in the sidebar at the
+            bottom left.
+          </p>
           {scanTask?.status === 'failed' && (
-            <p className="wizard-error">{scanTask.error}</p>
+            <p className="wizard-error" role="alert">
+              {scanTask.error}
+            </p>
           )}
+          <div className="wizard-actions">
+            {scanTask?.status === 'running' && (
+              <button
+                type="button"
+                className="button-secondary"
+                onClick={() => scanTaskId && cancelTask(scanTaskId)}
+              >
+                Cancel
+              </button>
+            )}
+          </div>
         </div>
-      )}
+      </div>
+    );
+  }
 
-      {step === 'done' && result && (
-        <div className="wizard-panel">
+  if (step === 'done' && result) {
+    return (
+      <div className="wizard">
+        {steps}
+        <div className="wizard-card">
           <h2>Analysis complete</h2>
-          <ul className="analyze-result-list">
-            <li>{result.analyzed} photo(s) analyzed</li>
-            <li>{result.skipped} skipped (unchanged or non-image)</li>
-            {result.failed > 0 && <li>{result.failed} failed</li>}
-          </ul>
+          <div className="analyze-result-stats">
+            <div className="analyze-result-stat">
+              <span className="analyze-result-stat-value">{result.analyzed}</span>
+              <span className="analyze-result-stat-label">Analyzed</span>
+            </div>
+            <div className="analyze-result-stat">
+              <span className="analyze-result-stat-value">{result.skipped}</span>
+              <span className="analyze-result-stat-label">Skipped</span>
+            </div>
+            <div className="analyze-result-stat">
+              <span className="analyze-result-stat-value">{result.failed}</span>
+              <span className="analyze-result-stat-label">Failed</span>
+            </div>
+          </div>
+          <p className="subtitle">
+            {result.analyzed} photo(s) analyzed, {result.skipped} skipped (unchanged or non-image)
+            {result.failed > 0 ? `, ${result.failed} failed` : ''}.
+          </p>
           {allSkipped && (
             <p className="wizard-error">
               No photos were analyzed because they are already up to date. Use{' '}
@@ -290,11 +423,12 @@ export default function AnalyzeWizard({
           )}
           <div className="wizard-actions">
             {reviewPending && onReviewFaces && (
-              <button className="button-primary" onClick={onReviewFaces}>
+              <button type="button" className="button-primary" onClick={onReviewFaces}>
                 Review faces
               </button>
             )}
             <button
+              type="button"
               className={reviewPending && onReviewFaces ? 'button-secondary' : 'button-primary'}
               onClick={() => {
                 onForceReanalyzeChange(true);
@@ -303,12 +437,14 @@ export default function AnalyzeWizard({
             >
               Re-analyze all
             </button>
-            <button className="button-secondary" onClick={() => setStep('configure')}>
+            <button type="button" className="button-secondary" onClick={returnToConfigure}>
               Change options
             </button>
           </div>
         </div>
-      )}
-    </div>
-  );
+      </div>
+    );
+  }
+
+  return null;
 }

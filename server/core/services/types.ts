@@ -4,6 +4,7 @@ export type EventChannel =
   | 'organize:progress'
   | 'ai:progress'
   | 'repair:progress'
+  | 'straighten:progress'
   | 'photos:changed'
   | 'ai:reviewQueueReady'
   | 'ai:reviewDelta'

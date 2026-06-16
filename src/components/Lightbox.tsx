@@ -1,20 +1,26 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { mediaUrl } from '../mediaUrls';
-import { supportsOpenExternal } from '../platform';
+import { supportsImageStraighten, supportsOpenExternal } from '../platform';
 import { loadLayoutPrefs, type PreviewDetailsTab } from '../shared/layoutPrefs';
 import type { PhoneMessageLink, PhotoSummary } from '../shared/types';
 import {
   PhotoViewerShellActionBar,
   PhotoViewerShellFaceOverlay,
-  PhotoViewerShellHeader,
   PhotoViewerShellInfoPanel,
   PhotoViewerShellStageTools,
   usePhotoViewerShell,
   type PhotoViewerShellCallbacks,
 } from './viewer/PhotoViewerShell';
 import { useSlideshowAdvance } from '../hooks/useSlideshowAdvance';
+import { useChromeAutoHide } from '../hooks/useChromeAutoHide';
 import { DEFAULT_SLIDESHOW_SECONDS, SLIDESHOW_INTERVALS } from '../shared/slideshow';
+import SlideshowChrome from './lightbox/SlideshowChrome';
+import ViewerNavButton from './viewer/ViewerNavButton';
+import ViewerAnalyzeButton from './viewer/ViewerAnalyzeButton';
+import ViewerRotateButtons from './viewer/ViewerRotateButtons';
+import { IconClose, IconFaces, IconInfo, IconPause, IconPlay } from './viewer/ViewerIcons';
+import { PhotoViewerRating } from './viewer/PhotoMetaDetails';
 
 export interface LightboxHandlers {
   onNavigate: (photoId: string) => void;
@@ -29,11 +35,11 @@ export interface LightboxHandlers {
   onSendToFolder?: (photoIds: string[]) => void;
   onDelete?: (photoIds: string[]) => void;
   onRepair?: (photoId: string) => void;
+  onStraighten?: (photoIds: string[]) => void;
   onMetadataSaved?: () => void;
   onFilterPersonByName?: (name: string) => void;
   onFilterSceneTag?: (tag: string) => void;
   onExport?: (photoId: string) => void;
-  /** Called when navigating near the end of the loaded photo list. */
   onRequestPrefetch?: () => void;
 }
 
@@ -41,6 +47,7 @@ interface Props {
   photoIds: string[];
   photoId: string;
   photosById: ReadonlyMap<string, PhotoSummary>;
+  getPhoto?: (id: string) => PhotoSummary | undefined;
   scopeLabel?: string;
   similarLoading?: boolean;
   similarDistance?: number;
@@ -55,6 +62,7 @@ export default function Lightbox({
   photoIds,
   photoId,
   photosById,
+  getPhoto,
   scopeLabel,
   similarLoading,
   similarDistance,
@@ -77,6 +85,7 @@ export default function Lightbox({
     onSendToFolder,
     onDelete,
     onRepair,
+    onStraighten,
     onMetadataSaved,
     onFilterPersonByName,
     onFilterSceneTag,
@@ -84,7 +93,8 @@ export default function Lightbox({
     onRequestPrefetch,
   } = handlers;
 
-  const photo = photosById.get(photoId);
+  const resolvePhoto = getPhoto ?? ((id: string) => photosById.get(id));
+  const photo = resolvePhoto(photoId);
   const index = photoIds.indexOf(photoId);
   const canSlideshow = photoIds.length > 1;
   const [showInfo, setShowInfo] = useState(false);
@@ -95,6 +105,8 @@ export default function Lightbox({
   const prevPhotoIdRef = useRef(photoId);
   const goToRef = useRef<(i: number, manual?: boolean) => void>(() => {});
   const lightboxRef = useRef<HTMLDivElement>(null);
+
+  const { chromeVisible, revealChrome } = useChromeAutoHide(slideshowActive);
 
   const shellCallbacks: PhotoViewerShellCallbacks = {
     onEdit,
@@ -107,6 +119,7 @@ export default function Lightbox({
     onSendToFolder,
     onDelete,
     onRepair,
+    onStraighten,
     onMetadataSaved,
     onFilterPersonByName,
     onFilterSceneTag,
@@ -143,7 +156,6 @@ export default function Lightbox({
   const goTo = useCallback(
     (i: number, manual = false) => {
       if (manual) {
-        // Manual prev/next during slideshow should not pause auto-advance.
         autoAdvanceRef.current = true;
         if (i > index && i >= photoIds.length - 3) {
           onRequestPrefetch?.();
@@ -240,195 +252,287 @@ export default function Lightbox({
 
   if (!photo) return null;
 
+  const title = photo.metadata?.caption ?? photo.name;
+  const navVariant = slideshowActive ? 'slideshow' : 'default';
+
   return (
-    <div ref={lightboxRef} className={`lightbox${slideshowActive ? ' lightbox--slideshow' : ''}`}>
-      <PhotoViewerShellHeader
-        shell={shell}
-        similarDistance={similarDistance}
-        useCaption
-        position={
-          <>
+    <div
+      ref={lightboxRef}
+      className={`lightbox${slideshowActive ? ' lightbox--slideshow' : ''}${showInfo ? ' lightbox--info-open' : ''}`}
+      role="dialog"
+      aria-modal="true"
+      aria-label={slideshowActive ? 'Slideshow' : 'Photo viewer'}
+    >
+      {!slideshowActive && (
+        <header className="lightbox-header">
+          <div className="lightbox-header-main">
+            <h2 className="lightbox-title" title={title}>
+              {title}
+              {photo.hasEdits && <span className="edited-badge">Edited</span>}
+              {similarDistance !== undefined && (
+                <span className="viewer-similar-badge">~{similarDistance.toFixed(3)}</span>
+              )}
+            </h2>
+            <PhotoViewerRating rating={photo.metadata?.rating} />
+          </div>
+
+          <div className="lightbox-header-center">
             {scopeLabel && <span className="lightbox-scope-label">{scopeLabel}</span>}
-            {index + 1} / {photoIds.length}
-            {slideshowActive && <span className="preview-slideshow-badge">Slideshow</span>}
-            {shell.zoom > 1 && !slideshowActive ? ` · ${Math.round(shell.zoom * 100)}%` : ''}
-          </>
-        }
-        actions={
-          <>
+            <span className="lightbox-counter">
+              {index + 1}
+              <span className="lightbox-counter-sep">/</span>
+              {photoIds.length}
+            </span>
+            {shell.zoom > 1 && (
+              <span className="lightbox-zoom-badge">{Math.round(shell.zoom * 100)}%</span>
+            )}
+          </div>
+
+          <div className="lightbox-header-actions">
+            {shell.canRotate && !slideshowActive && !shell.showOriginal && (
+              <ViewerRotateButtons
+                disabled={shell.rotating || shell.tagMode}
+                onRotate={(direction) => void shell.handleRotate(direction)}
+                onStraighten={
+                  supportsImageStraighten() ? () => void shell.handleStraighten() : undefined
+                }
+              />
+            )}
+            {shell.canAnalyze && (
+              <ViewerAnalyzeButton
+                analyzing={shell.isAnalyzing}
+                onClick={shell.handleAnalyze}
+              />
+            )}
             {shell.isPhoto && (
               <button
-                className={`icon-button${shell.faceBoxesVisible ? ' active' : ''}`}
+                type="button"
+                className={`viewer-icon-btn${shell.faceBoxesVisible ? ' active' : ''}`}
                 title={shell.faceBoxesVisible ? 'Hide face boxes (B)' : 'Show face boxes (B)'}
                 aria-label={shell.faceBoxesVisible ? 'Hide face boxes' : 'Show face boxes'}
                 aria-pressed={shell.faceBoxesVisible}
                 onClick={shell.toggleFaceBoxes}
               >
-                ◎
+                <IconFaces size={18} />
               </button>
             )}
             <button
-              className={`icon-button${showInfo ? ' active' : ''}`}
+              type="button"
+              className={`viewer-icon-btn${showInfo ? ' active' : ''}`}
               title="Info (I)"
               aria-label="Toggle info panel"
               aria-pressed={showInfo}
               onClick={() => setShowInfo((v) => !v)}
             >
-              ℹ
+              <IconInfo size={18} />
             </button>
-            <button className="icon-button" title="Close (Esc)" aria-label="Close" onClick={onClose}>
-              ✕
+            <button
+              type="button"
+              className="viewer-icon-btn"
+              title="Close (Esc)"
+              aria-label="Close"
+              onClick={onClose}
+            >
+              <IconClose size={18} />
             </button>
-          </>
-        }
-      />
+          </div>
+        </header>
+      )}
 
       <div
         className={`lightbox-stage${shell.isAnalyzing ? ' preview-stage--analyzing' : ''}${shell.tagMode ? ' preview-stage--tagging' : ''}`}
         {...shell.zoomPanHandlers}
         style={{ cursor: shell.zoomPanEnabled ? shell.stageCursor : 'default' }}
+        onClick={slideshowActive ? revealChrome : undefined}
       >
         {shell.isAnalyzing && (
           <div className="preview-stage-overlay" aria-live="polite">
             Analyzing…
           </div>
         )}
+
         {index > 0 && (
-          <button
-            type="button"
-            className="lightbox-nav prev"
-            onMouseDown={(e) => e.stopPropagation()}
+          <ViewerNavButton
+            direction="prev"
+            variant={navVariant}
+            label="Previous"
             onClick={() => goTo(index - 1, true)}
-            aria-label="Previous"
-          >
-            ‹
-          </button>
-        )}
-        {shell.isVideo ? (
-          shell.playbackFailed ? (
-            <div className="video-fallback">
-              <h3>This video can't be played here</h3>
-              <p>The codec isn't supported by the built-in player.</p>
-              {supportsOpenExternal() && (
-                <button className="button-primary" onClick={() => api.openPhotoExternal(photo.id)}>
-                  Open in default player
-                </button>
-              )}
-            </div>
-          ) : (
-            <video
-              ref={mediaRef as React.RefObject<HTMLVideoElement>}
-              key={photo.id}
-              src={mediaUrl(photo.id)}
-              controls={!slideshowActive}
-              playsInline
-              preload="metadata"
-              autoPlay
-              onError={() => shell.setPlaybackFailed(true)}
-            />
-          )
-        ) : shell.isAudio ? (
-          shell.playbackFailed ? (
-            <div className="video-fallback">
-              <h3>This track can't be played here</h3>
-              <p>The format isn't supported by the built-in player.</p>
-              {supportsOpenExternal() && (
-                <button className="button-primary" onClick={() => api.openPhotoExternal(photo.id)}>
-                  Open in default player
-                </button>
-              )}
-            </div>
-          ) : (
-            <audio
-              ref={mediaRef as React.RefObject<HTMLAudioElement>}
-              key={photo.id}
-              className="lightbox-audio"
-              src={mediaUrl(photo.id)}
-              controls={!slideshowActive}
-              preload="metadata"
-              autoPlay
-              onError={() => shell.setPlaybackFailed(true)}
-            />
-          )
-        ) : (
-          <div className="lightbox-image-wrap" style={slideshowActive ? undefined : shell.transformStyle}>
-            <img
-              src={shell.showOriginal && shell.originalSrc ? shell.originalSrc : mediaUrl(photo.id)}
-              alt={photo.name}
-              draggable={false}
-            />
-            <PhotoViewerShellFaceOverlay
-              shell={shell}
-              callbacks={shellCallbacks}
-              highlightFaceIds={highlightFaceIds}
-              hidden={slideshowActive}
-              showBoxes={shell.faceBoxesVisible}
-            />
-          </div>
-        )}
-        {index < photoIds.length - 1 && (
-          <button
-            type="button"
-            className="lightbox-nav next"
-            onMouseDown={(e) => e.stopPropagation()}
-            onClick={() => goTo(index + 1, true)}
-            aria-label="Next"
-          >
-            ›
-          </button>
+          />
         )}
 
-        {showInfo && (
-          <div className="lightbox-info lightbox-info--expanded" onMouseDown={(e) => e.stopPropagation()}>
-            <PhotoViewerShellInfoPanel
-              shell={shell}
-              callbacks={shellCallbacks}
-              similarDistance={similarDistance}
-              tab={infoTab}
-              onTabChange={setInfoTab}
-              compact
+        <div className={`lightbox-media${slideshowActive ? ' lightbox-media--slideshow' : ''}`}>
+          {shell.isVideo ? (
+            shell.playbackFailed ? (
+              <div className="lightbox-fallback">
+                <h3>This video can&apos;t be played here</h3>
+                <p>The codec isn&apos;t supported by the built-in player.</p>
+                {supportsOpenExternal() && (
+                  <button className="button-primary" onClick={() => api.openPhotoExternal(photo.id)}>
+                    Open in default player
+                  </button>
+                )}
+              </div>
+            ) : (
+              <video
+                ref={mediaRef as React.RefObject<HTMLVideoElement>}
+                key={photo.id}
+                className="lightbox-media-element"
+                src={shell.resolveMediaUrl(photo.id)}
+                controls={!slideshowActive}
+                playsInline
+                preload="metadata"
+                autoPlay
+                onError={() => shell.setPlaybackFailed(true)}
+              />
+            )
+          ) : shell.isAudio ? (
+            shell.playbackFailed ? (
+              <div className="lightbox-fallback">
+                <h3>This track can&apos;t be played here</h3>
+                <p>The format isn&apos;t supported by the built-in player.</p>
+                {supportsOpenExternal() && (
+                  <button className="button-primary" onClick={() => api.openPhotoExternal(photo.id)}>
+                    Open in default player
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="lightbox-audio-wrap">
+                <audio
+                  ref={mediaRef as React.RefObject<HTMLAudioElement>}
+                  key={photo.id}
+                  className="lightbox-media-element lightbox-audio"
+                  src={shell.resolveMediaUrl(photo.id)}
+                  controls={!slideshowActive}
+                  preload="metadata"
+                  autoPlay
+                  onError={() => shell.setPlaybackFailed(true)}
+                />
+              </div>
+            )
+          ) : (
+            <div
+              className="lightbox-image-wrap"
+              key={`${photo.id}-${shell.mediaVersion}`}
+              style={slideshowActive ? undefined : shell.transformStyle}
+            >
+              <img
+                src={shell.showOriginal && shell.originalSrc ? shell.originalSrc : shell.resolveMediaUrl(photo.id)}
+                alt={photo.name}
+                draggable={false}
+                className="lightbox-media-element"
+              />
+              <PhotoViewerShellFaceOverlay
+                key={`${photo.id}-${shell.mediaVersion}`}
+                shell={shell}
+                callbacks={shellCallbacks}
+                highlightFaceIds={highlightFaceIds}
+                hidden={slideshowActive}
+                showBoxes={shell.faceBoxesVisible}
+              />
+            </div>
+          )}
+        </div>
+
+        {index < photoIds.length - 1 && (
+          <ViewerNavButton
+            direction="next"
+            variant={navVariant}
+            label="Next"
+            onClick={() => goTo(index + 1, true)}
+          />
+        )}
+
+        {showInfo && !slideshowActive && (
+          <>
+            <button
+              type="button"
+              className="lightbox-info-backdrop"
+              aria-label="Close info panel"
+              onClick={() => setShowInfo(false)}
             />
-          </div>
+            <aside className="lightbox-info-panel" onMouseDown={(e) => e.stopPropagation()}>
+              <div className="lightbox-info-panel-header">
+                <span>Details</span>
+                <button
+                  type="button"
+                  className="viewer-icon-btn"
+                  aria-label="Close info panel"
+                  onClick={() => setShowInfo(false)}
+                >
+                  <IconClose size={16} />
+                </button>
+              </div>
+              <PhotoViewerShellInfoPanel
+                shell={shell}
+                callbacks={shellCallbacks}
+                similarDistance={similarDistance}
+                tab={infoTab}
+                onTabChange={setInfoTab}
+                compact
+              />
+            </aside>
+          </>
         )}
       </div>
 
-      {shell.showStageTools && (
+      {slideshowActive && (
+        <SlideshowChrome
+          index={index}
+          total={photoIds.length}
+          title={title}
+          scopeLabel={scopeLabel}
+          intervalSeconds={slideshowSeconds}
+          slideKey={photoId}
+          chromeVisible={chromeVisible}
+          onReveal={revealChrome}
+          onPause={() => setSlideshowActive(false)}
+          onExit={() => {
+            setSlideshowActive(false);
+            onClose();
+          }}
+        />
+      )}
+
+      {!slideshowActive && shell.showStageTools && (
         <div className="lightbox-stage-tools">
           <PhotoViewerShellStageTools shell={shell} onExport={onExport} />
         </div>
       )}
 
-      <footer className="lightbox-bottom">
-        {canSlideshow && (
-          <div className="lightbox-bottom-slideshow">
-            <button
-              type="button"
-              className={`preview-nav-btn preview-slideshow-toggle${slideshowActive ? ' active' : ''}`}
-              title={slideshowActive ? 'Pause slideshow (Space)' : 'Start slideshow (Space)'}
-              aria-label={slideshowActive ? 'Pause slideshow' : 'Start slideshow'}
-              onClick={() => setSlideshowActive((v) => !v)}
-            >
-              {slideshowActive ? '⏸' : '▶'}
-            </button>
-            <label className="preview-slideshow-interval">
-              <span>Every</span>
-              <select
-                value={slideshowSeconds}
-                onChange={(e) => setSlideshowSeconds(Number(e.target.value))}
-                aria-label="Slideshow interval"
-                disabled={slideshowActive}
+      {!slideshowActive && (
+        <footer className="lightbox-footer">
+          {canSlideshow && (
+            <div className="lightbox-slideshow-controls">
+              <button
+                type="button"
+                className={`lightbox-slideshow-btn${slideshowActive ? ' active' : ''}`}
+                title={slideshowActive ? 'Pause slideshow (Space)' : 'Start slideshow (Space)'}
+                aria-label={slideshowActive ? 'Pause slideshow' : 'Start slideshow'}
+                onClick={() => setSlideshowActive((v) => !v)}
               >
+                {slideshowActive ? <IconPause size={16} /> : <IconPlay size={16} />}
+                <span>{slideshowActive ? 'Pause' : 'Slideshow'}</span>
+              </button>
+              <div className="lightbox-interval-picker" role="group" aria-label="Slideshow interval">
                 {SLIDESHOW_INTERVALS.map((seconds) => (
-                  <option key={seconds} value={seconds}>
+                  <button
+                    key={seconds}
+                    type="button"
+                    className={`lightbox-interval-btn${slideshowSeconds === seconds ? ' active' : ''}`}
+                    disabled={slideshowActive}
+                    aria-pressed={slideshowSeconds === seconds}
+                    onClick={() => setSlideshowSeconds(seconds)}
+                  >
                     {seconds}s
-                  </option>
+                  </button>
                 ))}
-              </select>
-            </label>
-          </div>
-        )}
-        <PhotoViewerShellActionBar shell={shell} surface="lightbox" similarLoading={similarLoading} />
-      </footer>
+              </div>
+            </div>
+          )}
+          <PhotoViewerShellActionBar shell={shell} surface="lightbox" similarLoading={similarLoading} />
+        </footer>
+      )}
     </div>
   );
 }

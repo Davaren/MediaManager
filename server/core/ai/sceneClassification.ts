@@ -117,3 +117,23 @@ export function resetSceneClassifier(): void {
   classifier = null;
   loadPromise = null;
 }
+
+const ORIENTATION_LABELS = ['upright photo', 'sideways photo', 'upside down photo'];
+
+/** CLIP score for how upright a decoded image appears (higher = more upright). */
+export async function uprightScoreFromDecoded(decoded: DecodedImage): Promise<number> {
+  const clf = await ensureSceneClassifier();
+  const image = new RawImage(
+    new Uint8ClampedArray(decoded.data),
+    decoded.width,
+    decoded.height,
+    4,
+  );
+
+  const raw = await clipInferenceSemaphore.acquire(() =>
+    clf(image, ORIENTATION_LABELS, { hypothesis_template: 'a {}' }),
+  );
+  const results = (Array.isArray(raw) ? raw : [raw]) as Array<{ label: string; score: number }>;
+  const upright = results.find((r) => r.label === 'upright photo');
+  return upright ? Number(upright.score) : 0;
+}

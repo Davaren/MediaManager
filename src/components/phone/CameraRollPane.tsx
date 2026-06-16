@@ -22,7 +22,6 @@ export default function CameraRollPane({ location, actions }: Props) {
       backupSource="camera"
       ariaLabel="Camera roll controls"
       showKindFilter
-      enableAiAnalyze
       enablePreviewSendToFolder
       previewEmptyMessage="Select a photo to preview"
       renderCountLabel={({ total }) =>

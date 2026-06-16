@@ -5,8 +5,7 @@ import { useLocationCounts } from '../hooks/useLocationCounts';
 import { useLongPress } from '../hooks/useLongPress';
 import { useBackgroundTasks } from '../context/BackgroundTasks';
 import { useViewport } from '../hooks/useViewport';
-import { supportsAiAnalysis } from '../platform';
-import { BROWSE_ALL, BROWSE_PEOPLE } from '../app/nav/descriptions';
+import { BROWSE_ALL } from '../app/nav/descriptions';
 import { NavIcon, locationNavIconId } from '../navigation/NavIcon';
 import type { ManagedLocation } from '../shared/types';
 
@@ -37,9 +36,7 @@ export interface LocationScopePanelProps {
   locationClickTimerRef: React.MutableRefObject<ReturnType<typeof setTimeout> | null>;
   onLocationSelect: (loc: ManagedLocation) => void;
   onSelectAllLocations?: () => void;
-  onPeopleSelect?: () => void;
   activeLeafId?: string | null;
-  peopleReviewBadge?: number;
   handleLocationContextMenu: (e: React.MouseEvent, loc: ManagedLocation) => void;
   handleLocationLongPress?: (loc: ManagedLocation) => void;
   startLocationRename: (loc: ManagedLocation) => void;
@@ -67,9 +64,7 @@ export default function LocationScopePanel({
   locationClickTimerRef,
   onLocationSelect,
   onSelectAllLocations,
-  onPeopleSelect,
   activeLeafId,
-  peopleReviewBadge = 0,
   handleLocationContextMenu,
   handleLocationLongPress,
   startLocationRename,
@@ -80,7 +75,6 @@ export default function LocationScopePanel({
   className,
 }: LocationScopePanelProps) {
   const { tasks, findTask } = useBackgroundTasks();
-  const analysisRunning = findTask('ai-analysis', 'running') != null;
   const locationCounts = useLocationCounts();
   const { touchPrimary } = useViewport();
   const locationLongPressTargetRef = useRef<ManagedLocation | null>(null);
@@ -224,8 +218,6 @@ export default function LocationScopePanel({
     );
   };
 
-  const showPeople = supportsAiAnalysis();
-
   return (
     <div
       className={['location-scope-panel', className].filter(Boolean).join(' ')}
@@ -242,34 +234,6 @@ export default function LocationScopePanel({
         className={`location-scope-body${!compactLayout && locationDropActive ? ' location-drop-active' : ''}`}
       >
         <div className="location-list">
-          {showPeople && (
-            <button
-              type="button"
-              className={`nav-menu-btn${activeLeafId === 'people' ? ' active' : ''}`}
-              onClick={() => onPeopleSelect?.()}
-            >
-              <span className="nav-menu-icon" aria-hidden>
-                <NavIcon id="people" />
-              </span>
-              <span className="nav-menu-text">
-                <span className="nav-menu-label">
-                  {BROWSE_PEOPLE.label}
-                  {analysisRunning && (
-                    <span className="location-scanning" aria-label="Analysis running">
-                      {' '}
-                      ⟳
-                    </span>
-                  )}
-                </span>
-                <span className="nav-menu-desc">{BROWSE_PEOPLE.description}</span>
-              </span>
-              {peopleReviewBadge > 0 ? (
-                <span className="nav-menu-badge" aria-label={`${peopleReviewBadge} pending`}>
-                  {peopleReviewBadge}
-                </span>
-              ) : null}
-            </button>
-          )}
           <button
             type="button"
             className={`nav-menu-btn${activeLeafId === 'all' ? ' active' : ''}`}

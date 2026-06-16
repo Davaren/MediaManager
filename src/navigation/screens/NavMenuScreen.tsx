@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
 import { StyleSheet, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { buildNavTree } from '../../app/nav/buildNavTree';
@@ -46,6 +46,16 @@ export default function NavMenuScreen({ navigation, route }: Props) {
 
   const showLocationsPanel = path[0] === 'browse' && path.length === 1;
 
+  useEffect(() => {
+    if (path.length === 0) {
+      navigation.replace('People', { tab: 'people' });
+    }
+  }, [path.length, navigation]);
+
+  if (path.length === 0) {
+    return <View style={styles.screen} />;
+  }
+
   return (
     <View style={styles.screen}>
       <NavMenuList
@@ -54,7 +64,7 @@ export default function NavMenuScreen({ navigation, route }: Props) {
         locations={locations}
         onBranch={handleBranch}
         onLeaf={handleLeaf}
-        onBack={path.length > 0 ? handleBack : undefined}
+        onBack={path.length > 1 ? handleBack : undefined}
         activeLeafId={activeNavLeafId}
         locationsPanel={showLocationsPanel ? <BrowseLocationsSection /> : undefined}
       />

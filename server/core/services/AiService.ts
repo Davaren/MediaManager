@@ -3,6 +3,7 @@ import type {
   AcceptTagsBatchPayload,
   AnalyzeOptions,
   AnalyzeResult,
+  AiProgress,
   AiSyncResult,
   FaceAssignPatch,
   FaceAssignBatchPayload,
@@ -29,10 +30,13 @@ import type {
   DismissTagsBatchPayload,
   ClearPlaceholdersResult,
   PersonExportResult,
+  RotateDirection,
 } from '../../../src/shared/types';
 import { DEFAULT_AI_SETTINGS, CURRENT_EMBEDDING_VERSION } from '../../../src/shared/types';
 import { normalizeAiSettings, getExpectedEmbeddingVersion } from '../ai/aiSettingsMigration';
-import { listEditedPhotoIds } from '../edits';
+import { listEditedPhotoIds, renderPath } from '../edits';
+import { resolvePhotoDiskPath } from '../backups/resolve';
+import { rotateFaceBox } from '../../../src/faceBoxGeometry';
 import { getAnalysisStore } from '../ai/analysisStore';
 import { getFacesStore } from '../ai/facesStore';
 import { getPeopleStore } from '../ai/peopleStore';
@@ -72,6 +76,8 @@ import type { ScanService } from './ScanService';
 export class AiService {
   private aiAnalysisCancelled = false;
   private aiAnalysisChain: Promise<unknown> = Promise.resolve();
+  /** Bumped on cancel and each new analysis so stale in-flight jobs cannot emit progress. */
+  private analysisRunId = 0;
   private faceReviewCache: UnifiedReviewQueue | null = null;
   private faceReviewCacheKey: string | null = null;
   private faceReviewBuildPromise: Promise<UnifiedReviewQueue> | null = null;
@@ -128,14 +134,22 @@ export class AiService {
     };
   }
 
+  private emitAnalysisProgress(runId: number, progress: AiProgress): void {
+    if (runId === this.analysisRunId) {
+      this.deps.emit('ai:progress', progress);
+    }
+  }
+
   async startAnalysis(options: AnalyzeOptions = {}): Promise<AnalyzeResult> {
     const { index, settings, emit } = this.deps;
     this.invalidateFaceReviewCache();
     const providerCtx = this.faceProviderContext();
+    const runId = ++this.analysisRunId;
+    this.aiAnalysisCancelled = false;
+    const onProgress = (p: AiProgress) => this.emitAnalysisProgress(runId, p);
     const run = async () => {
-      const cancelledBeforeStart = this.aiAnalysisCancelled;
-      this.aiAnalysisCancelled = false;
-      if (cancelledBeforeStart) {
+      if (runId !== this.analysisRunId) {
+        onProgress({ phase: 'done', done: 0, total: 0, label: 'Cancelled' });
         return { analyzed: 0, skipped: 0, failed: 0 };
       }
       let photos;
@@ -151,7 +165,7 @@ export class AiService {
         photos,
         settings.get(),
         options,
-        (p) => emit('ai:progress', p),
+        onProgress,
         () => this.aiAnalysisCancelled,
         providerCtx,
       );
@@ -180,22 +194,32 @@ export class AiService {
 
   cancelAnalysis(): void {
     this.aiAnalysisCancelled = true;
+    this.aiAnalysisChain = Promise.resolve();
+    this.analysisRunId++;
+    this.emitAnalysisProgress(this.analysisRunId, {
+      phase: 'done',
+      done: 0,
+      total: 0,
+      label: 'Cancelled',
+    });
   }
 
   async startReembedFaces(): Promise<AnalyzeResult> {
     const { index, settings, emit } = this.deps;
     this.invalidateFaceReviewCache();
+    const runId = ++this.analysisRunId;
+    this.aiAnalysisCancelled = false;
+    const onProgress = (p: AiProgress) => this.emitAnalysisProgress(runId, p);
     const run = async () => {
-      const cancelledBeforeStart = this.aiAnalysisCancelled;
-      this.aiAnalysisCancelled = false;
-      if (cancelledBeforeStart) {
+      if (runId !== this.analysisRunId) {
+        onProgress({ phase: 'done', done: 0, total: 0, label: 'Cancelled' });
         return { analyzed: 0, skipped: 0, failed: 0 };
       }
       const photos = index.all();
       return (await import('../ai/analysisJob')).runReembedJob(
         photos,
         settings.get(),
-        (p) => emit('ai:progress', p),
+        onProgress,
         () => this.aiAnalysisCancelled,
         this.faceProviderContext(),
       );
@@ -1190,6 +1214,65 @@ export class AiService {
   }
 
   invalidateCaches(): void {
+    this.invalidateFaceReviewCache();
+  }
+
+  async reorientFacesForPhoto(photoId: string, direction: RotateDirection): Promise<void> {
+    const { index } = this.deps;
+    const photo = index.get(photoId);
+    if (!photo) return;
+
+    const facesStore = getFacesStore();
+    const faces = facesStore.getByPhoto(photoId);
+    if (faces.length === 0) return;
+
+    const location = this.deps.settings.get().locations.find((l) => l.id === photo.locationId);
+    const sourcePath = renderPath(photoId) ?? (await resolvePhotoDiskPath(photo, location));
+
+    const ai = normalizeAiSettings(this.deps.settings.get().ai);
+    const peopleStore = getPeopleStore();
+
+    for (const face of faces) {
+      const normalized = rotateFaceBox(face.box, direction);
+
+      if (face.personId) {
+        facesStore.assignPerson(face.id, undefined);
+      }
+
+      let embedding = face.embedding;
+      let confidence = face.confidence;
+      let embeddingVersion = face.embeddingVersion;
+      try {
+        const embedded = await embedFaceRegion(sourcePath, photoId, normalized, ai);
+        embedding = embedded.embedding;
+        confidence = embedded.confidence;
+        embeddingVersion = embedded.embeddingVersion;
+      } catch {
+        // Keep previous embedding when re-detect fails.
+      }
+
+      deleteFaceCrop(face.id);
+      facesStore.updateFace(face.id, {
+        box: normalizeFaceBox(normalized),
+        embedding,
+        confidence,
+        ...(embeddingVersion !== undefined ? { embeddingVersion } : {}),
+      });
+
+      if (ai.faceAutoAssignEnabled && ai.faceTier !== 'cloud' && embedding.length > 0) {
+        const matchedPersonId = matchKnownPersonForAutoAssign(
+          embedding,
+          ai,
+          peopleStore,
+          facesStore,
+          { forEmbeddingVersion: getExpectedEmbeddingVersion(ai) },
+        );
+        if (matchedPersonId) {
+          facesStore.assignPerson(face.id, matchedPersonId);
+        }
+      }
+    }
+
     this.invalidateFaceReviewCache();
   }
 

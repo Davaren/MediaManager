@@ -1,8 +1,13 @@
 import { api } from '../api';
 import { confirmAsync } from '../lib/globalFeedback';
-import { supportsImageRepair, supportsOpenExternal, supportsRevealInExplorer } from '../platform';
+import { supportsImageRepair, supportsImageStraighten, supportsOpenExternal, supportsRevealInExplorer } from '../platform';
+import { effectiveMediaKind } from './mediaKind';
 import { isRepairablePhoto } from './imageRepair';
 import type { PhoneMessageLink, PhotoSummary } from './types';
+
+function isAnalyzablePhoto(photo: PhotoSummary): boolean {
+  return effectiveMediaKind(photo) === 'photo';
+}
 
 export type PhotoActionId =
   | 'open'
@@ -18,6 +23,7 @@ export type PhotoActionId =
   | 'download'
   | 'sendToFolder'
   | 'repair'
+  | 'straighten'
   | 'delete'
   | 'reveal'
   | 'openExternal';
@@ -37,6 +43,7 @@ export interface PhotoActionHandlers {
   onAiAnalyze?: () => void;
   onRevert?: (photoId: string) => void;
   onRepair?: (photoId: string) => void;
+  onStraighten?: () => void;
   onEditMetadata?: (photoId: string) => void;
 }
 
@@ -49,6 +56,7 @@ export interface PhotoActionOptions {
   downloadSelectionCount?: number;
   aiAnalyzeSelectionCount?: number;
   slideshowSelectionCount?: number;
+  straightenSelectionCount?: number;
   handlers: PhotoActionHandlers;
 }
 
@@ -82,6 +90,7 @@ export function buildContextMenuActions(opts: PhotoActionOptions): ResolvedPhoto
     downloadSelectionCount,
     aiAnalyzeSelectionCount,
     slideshowSelectionCount,
+    straightenSelectionCount,
     handlers,
   } = opts;
 
@@ -156,7 +165,7 @@ export function buildContextMenuActions(opts: PhotoActionOptions): ResolvedPhoto
       },
     });
   }
-  if (handlers.onAiAnalyze) {
+  if (handlers.onAiAnalyze && isAnalyzablePhoto(photo)) {
     actions.push({
       id: 'aiAnalyze',
       label: `AI analyze${countSuffix(aiAnalyzeSelectionCount)}`,
@@ -202,6 +211,17 @@ export function buildContextMenuActions(opts: PhotoActionOptions): ResolvedPhoto
       label: 'Repair photo',
       group: 'organize',
       run: () => handlers.onRepair!(photo.id),
+    });
+  }
+  if (supportsImageStraighten() && isRepairablePhoto(photo) && handlers.onStraighten) {
+    actions.push({
+      id: 'straighten',
+      label:
+        straightenSelectionCount && straightenSelectionCount > 1
+          ? `Auto straighten (${straightenSelectionCount})`
+          : 'Auto straighten',
+      group: 'organize',
+      run: handlers.onStraighten,
     });
   }
   if (supportsRevealInExplorer()) {
@@ -257,7 +277,7 @@ export function buildToolbarActions(opts: PhotoActionOptions): ResolvedPhotoActi
       run: () => handlers.onShowSimilar!(photo),
     });
   }
-  if (handlers.onAiAnalyze) {
+  if (handlers.onAiAnalyze && isAnalyzablePhoto(photo)) {
     actions.push({
       id: 'aiAnalyze',
       label: 'AI analyze',
@@ -337,17 +357,6 @@ export function buildToolbarActions(opts: PhotoActionOptions): ResolvedPhotoActi
   }
 
   return actions;
-}
-
-export const PREVIEW_PRIMARY_ACTION_IDS: PhotoActionId[] = ['tag', 'edit', 'similar', 'aiAnalyze'];
-
-export function splitPreviewActions(actions: ResolvedPhotoAction[]): {
-  primary: ResolvedPhotoAction[];
-  overflow: ResolvedPhotoAction[];
-} {
-  const primary = actions.filter((a) => PREVIEW_PRIMARY_ACTION_IDS.includes(a.id));
-  const overflow = actions.filter((a) => !PREVIEW_PRIMARY_ACTION_IDS.includes(a.id));
-  return { primary, overflow };
 }
 
 export function buildPreviewActions(

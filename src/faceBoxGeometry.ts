@@ -115,6 +115,26 @@ export function boxesEqual(a: FaceBox, b: FaceBox, epsilon = 0.001): boolean {
   );
 }
 
+export type RotateDirection = 'cw' | 'ccw';
+
+/** Transform a normalized face box when the image is rotated 90° in place. */
+export function rotateFaceBox(box: FaceBox, direction: RotateDirection): FaceBox {
+  if (direction === 'cw') {
+    return normalizeFaceBox({
+      x: box.y,
+      y: 1 - box.x - box.w,
+      w: box.h,
+      h: box.w,
+    });
+  }
+  return normalizeFaceBox({
+    x: 1 - box.y - box.h,
+    y: box.x,
+    w: box.h,
+    h: box.w,
+  });
+}
+
 export interface OverlayBoxStyle {
   left: string;
   top: string;

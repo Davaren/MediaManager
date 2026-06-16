@@ -16,6 +16,13 @@ export function mediaUrl(photoId: string): string {
   return isElectron() ? `media://photo/${photoId}` : `${API_BASE}/media/full/${photoId}`;
 }
 
+export function mediaDisplayUrl(photoId: string, cacheVersion?: number): string {
+  const base = mediaUrl(photoId);
+  if (cacheVersion === undefined || cacheVersion <= 0) return base;
+  const sep = base.includes('?') ? '&' : '?';
+  return `${base}${sep}v=${cacheVersion}`;
+}
+
 export function downloadMediaUrl(photoId: string): string {
   if (isMobile()) return getMobileMediaUrl(photoId);
   return isElectron()

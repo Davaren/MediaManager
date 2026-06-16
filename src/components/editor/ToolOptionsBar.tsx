@@ -1,6 +1,17 @@
 import type { ToolId } from '../../editor/tools/types';
 import { IconChevronDown, IconChevronUp } from './icons/EditorIcons';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+
+export function toolHasOptions(tool: ToolId): boolean {
+  if (tool === 'brush' || tool === 'eraser' || tool === 'clone' || tool === 'recolor' || tool === 'fill-paint') {
+    return true;
+  }
+  if (tool === 'magic-wand' || tool === 'bucket') return true;
+  if (tool.includes('select') || tool === 'lasso') return true;
+  if (tool.includes('shape') || tool === 'freeform') return true;
+  if (tool === 'gradient' || tool === 'crop' || tool === 'text') return true;
+  return false;
+}
 
 interface Props {
   tool: ToolId;
@@ -19,9 +30,15 @@ export default function ToolOptionsBar({
   onApplyCrop,
   touchPrimary = false,
 }: Props) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(variant === 'mobile');
   const set = (key: string, value: number | boolean | string) =>
     onChange({ ...options, [key]: value });
+
+  useEffect(() => {
+    if (variant === 'mobile' && toolHasOptions(tool)) {
+      setExpanded(true);
+    }
+  }, [tool, variant]);
 
   const content = (
     <>
@@ -82,6 +99,7 @@ export default function ToolOptionsBar({
               value={Number(options.tolerance)}
               onChange={(e) => set('tolerance', Number(e.target.value))}
             />
+            <span>{options.tolerance}</span>
           </label>
           <label>
             <input
@@ -177,8 +195,10 @@ export default function ToolOptionsBar({
   );
 
   if (variant === 'mobile') {
+    if (!toolHasOptions(tool)) return null;
+
     return (
-      <div className={`editor-options-bar editor-options-bar--mobile${expanded ? ' expanded' : ''}`}>
+      <div className="editor-options-bar editor-options-bar--mobile">
         <button
           type="button"
           className="editor-options-expand"
@@ -187,7 +207,7 @@ export default function ToolOptionsBar({
         >
           Tool options {expanded ? <IconChevronDown size={16} /> : <IconChevronUp size={16} />}
         </button>
-        <div className="editor-options-mobile-body">{content}</div>
+        <div className={`editor-options-mobile-body${expanded ? ' expanded' : ''}`}>{content}</div>
       </div>
     );
   }

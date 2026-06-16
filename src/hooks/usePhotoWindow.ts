@@ -4,7 +4,7 @@ import { api } from '../api';
 import { photosFilterKey } from '../shared/filterKey';
 import { LIBRARY_PAGE_SIZE } from '../shared/photoPagination';
 import type { PhotoSection, PhotosQueryOptions, PhotoSummary, SectionBoundary } from '../shared/types';
-import { seedPhotos } from './photoCache';
+import { PHOTO_QUERY_GC_TIME_MS, seedPhotos, evictPhotos } from './photoCache';
 
 export const WINDOW_BUFFER_PAGES = 3;
 
@@ -104,6 +104,8 @@ export interface UsePhotoWindowResult {
   loadingWindow: boolean;
   error: string | null;
   refresh: () => Promise<void>;
+  refreshInPlace: () => Promise<void>;
+  patchSparsePhotos: (updates: PhotoSummary[]) => void;
   ensureRange: (start: number, end: number) => Promise<void>;
   ensureLoadedIndex: (flatIndex: number) => Promise<void>;
   evictOutside: (anchor: number) => void;
@@ -139,7 +141,7 @@ export function usePhotoWindow(
   sortedIdsRef.current = sortedIds;
   loadedRangesRef.current = loadedRanges;
 
-  const loadSnapshot = useCallback(async () => {
+  const loadSnapshot = useCallback(async (options?: { preserveScroll?: boolean }) => {
     const gen = ++fetchGenRef.current;
     setLoading(true);
     setError(null);
@@ -149,9 +151,21 @@ export function usePhotoWindow(
       setSortedIds(snapshot.sortedIds);
       setTotal(snapshot.total);
       setSectionBoundaries(snapshot.sectionBoundaries);
-      setSparse(new Map());
-      setLoadedRanges([]);
-      setResetScrollKey((k) => k + 1);
+      if (options?.preserveScroll) {
+        setSparse((prev) => {
+          const idToIndex = new Map(snapshot.sortedIds.map((id, index) => [id, index]));
+          const next = new Map<number, PhotoSummary>();
+          for (const [idx, photo] of prev) {
+            const newIdx = idToIndex.get(photo.id);
+            if (newIdx !== undefined) next.set(newIdx, photo);
+          }
+          return next;
+        });
+      } else {
+        setSparse(new Map());
+        setLoadedRanges([]);
+        setResetScrollKey((k) => k + 1);
+      }
     } catch (e) {
       if (gen !== fetchGenRef.current) return;
       setError(e instanceof Error ? e.message : String(e));
@@ -248,13 +262,17 @@ export function usePhotoWindow(
     const keepStart = Math.max(0, anchor - buffer);
     const keepEnd = anchor + buffer;
 
+    const evictedIds: string[] = [];
     setSparse((prev) => {
       const next = new Map<number, PhotoSummary>();
       for (const [idx, photo] of prev) {
         if (idx >= keepStart && idx <= keepEnd) next.set(idx, photo);
+        else evictedIds.push(photo.id);
       }
       return next;
     });
+    if (evictedIds.length > 0) evictPhotos(queryClient, evictedIds);
+
     setLoadedRanges((prev) =>
       mergeRanges(prev)
         .map((r) => ({
@@ -263,12 +281,33 @@ export function usePhotoWindow(
         }))
         .filter((r) => r.end > r.start),
     );
+  }, [queryClient]);
+
+  const patchSparsePhotos = useCallback((updates: PhotoSummary[]) => {
+    if (updates.length === 0) return;
+    const byId = new Map(updates.map((photo) => [photo.id, photo]));
+    setSparse((prev) => {
+      let changed = false;
+      const next = new Map(prev);
+      for (const [idx, photo] of prev) {
+        const patch = byId.get(photo.id);
+        if (patch) {
+          next.set(idx, patch);
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
   }, []);
 
   const refresh = useCallback(async () => {
     await loadSnapshot();
     await ensureRange(0, LIBRARY_PAGE_SIZE);
   }, [loadSnapshot, ensureRange]);
+
+  const refreshInPlace = useCallback(async () => {
+    await loadSnapshot({ preserveScroll: true });
+  }, [loadSnapshot]);
 
   useEffect(() => {
     if (!enabled || loading || total === 0) return;
@@ -299,6 +338,8 @@ export function usePhotoWindow(
     loadingWindow,
     error,
     refresh,
+    refreshInPlace,
+    patchSparsePhotos,
     ensureRange,
     ensureLoadedIndex,
     evictOutside,

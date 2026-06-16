@@ -49,6 +49,7 @@ import {
   navigateToPhoneBrowser,
 } from '../navigation/navigateFromAction';
 import { contentNavigationRef, mobileNavigationRef } from '../navigation/navigationRef';
+import { isMobileFirstLevelNavigation } from '../navigation/isMobileFirstLevelNavigation';
 import { toolTitle } from '../app/nav/descriptions';
 import type { AiHubTab } from '../components/AiHubPanel';
 import type { SettingsTab } from '../components/SettingsView';
@@ -63,6 +64,7 @@ const DuplicateWizard = lazy(() => import('../components/DuplicateWizard'));
 const OrganizeWizard = lazy(() => import('../components/OrganizeWizard'));
 const AiHubPanel = lazy(() => import('../components/AiHubPanel'));
 const ImageRepairWizard = lazy(() => import('../components/ImageRepairWizard'));
+const StraightenWizard = lazy(() => import('../components/StraightenWizard'));
 const SettingsView = lazy(() => import('../components/SettingsView'));
 const PhoneBrowserView = lazy(() => import('../components/phone/PhoneBrowserView'));
 
@@ -77,7 +79,7 @@ export default function AppContent() {
   useGlobalFeedbackBridge();
   const queryClient = useQueryClient();
   const { showError, showSuccess, showToast } = useToast();
-  const { startAiAnalysis, startImageRepair, syncScanLocations, findTask, visibleTasks } = useBackgroundTasks();
+  const { startAiAnalysis, startImageRepair, startImageStraighten, syncScanLocations, findTask, visibleTasks } = useBackgroundTasks();
   const invalidateReviewStats = useInvalidateReviewStatsQuery();
 
   const [apiConnected, setApiConnected] = useState(!isBrowser());
@@ -129,7 +131,28 @@ export default function AppContent() {
     return () => window.clearTimeout(timer);
   }, [searchQuery]);
 
-  const { syncPhotos } = usePhotoCacheSync();
+  const removedFromLibraryRef = useRef<Set<string>>(new Set());
+  const libraryDeltaTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingLibraryDeltaRef = useRef<import('../shared/types').PhotosSyncResult | null>(null);
+  const applyLibrarySyncDeltaRef = useRef<(delta: import('../shared/types').PhotosSyncResult) => void>(
+    () => {},
+  );
+
+  const queueLibrarySyncDelta = useCallback((delta: import('../shared/types').PhotosSyncResult) => {
+    pendingLibraryDeltaRef.current = delta;
+    if (libraryDeltaTimerRef.current) clearTimeout(libraryDeltaTimerRef.current);
+    libraryDeltaTimerRef.current = setTimeout(() => {
+      libraryDeltaTimerRef.current = null;
+      const pending = pendingLibraryDeltaRef.current;
+      pendingLibraryDeltaRef.current = null;
+      if (!pending) return;
+      startTransition(() => {
+        applyLibrarySyncDeltaRef.current(pending);
+      });
+    }, 1500);
+  }, []);
+
+  const { syncPhotos } = usePhotoCacheSync(queueLibrarySyncDelta);
 
   const [phoneBrowser, setPhoneBrowser] = useState<PhoneBrowserState | null>(null);
   const [previewPhotoId, setPreviewPhotoId] = useState<string | null>(null);
@@ -198,6 +221,8 @@ export default function AppContent() {
         action = { type: 'people', tab: 'analyze' };
       } else if (task.kind === 'image-repair') {
         action = { type: 'tool', tool: 'repair' };
+      } else if (task.kind === 'image-straighten') {
+        action = { type: 'tool', tool: 'straighten' };
       }
       if (!action) return;
       if (stackNavLayout && mobileNavigationRef.isReady()) {
@@ -327,7 +352,12 @@ export default function AppContent() {
       }
       return;
     }
-    if (stackNavLayout && mobileNavigationRef.isReady() && mobileNavigationRef.canGoBack()) {
+    if (
+      stackNavLayout &&
+      mobileNavigationRef.isReady() &&
+      mobileNavigationRef.canGoBack() &&
+      !isMobileFirstLevelNavigation()
+    ) {
       mobileNavigationRef.goBack();
       return;
     }
@@ -348,7 +378,10 @@ export default function AppContent() {
     phoneBrowserDrilledIn ||
     !!phoneBrowser ||
     personDrilledIn ||
-    (stackNavLayout && mobileNavigationRef.isReady() && mobileNavigationRef.canGoBack()) ||
+    (stackNavLayout &&
+      mobileNavigationRef.isReady() &&
+      mobileNavigationRef.canGoBack() &&
+      !isMobileFirstLevelNavigation()) ||
     (!stackNavLayout && contentNavigationRef.isReady() && contentNavigationRef.canGoBack());
 
   const libraryQueryOptions = useMemo(() => {
@@ -396,12 +429,37 @@ export default function AppContent() {
     loading: libraryLoading,
     loadingWindow: libraryLoadingMore,
     refresh: refreshLibrary,
+    refreshInPlace: refreshLibraryInPlace,
+    patchSparsePhotos,
     ensureRange: ensureLibraryRange,
     ensureLoadedIndex: ensureLibraryLoadedIndex,
     evictOutside: evictLibraryOutside,
     getPhotoAt: getLibraryPhotoAt,
     resetScrollKey: libraryResetScrollKey,
   } = usePhotoWindow(libraryQueryOptions, libraryQueryEnabled);
+
+  const applyLibrarySyncDelta = useCallback(
+    (delta: import('../shared/types').PhotosSyncResult) => {
+      for (const id of delta.removed) removedFromLibraryRef.current.add(id);
+
+      if (delta.removed.length > 0 || tagFilter != null) {
+        void refreshLibrary();
+        return;
+      }
+
+      if (delta.added.length > 0) {
+        void refreshLibraryInPlace();
+      }
+
+      const patches = [...delta.updated, ...delta.added];
+      if (patches.length > 0) {
+        patchSparsePhotos(patches);
+      }
+    },
+    [tagFilter, refreshLibrary, refreshLibraryInPlace, patchSparsePhotos],
+  );
+
+  applyLibrarySyncDeltaRef.current = applyLibrarySyncDelta;
 
   const sections = useMemo(() => {
     if (!similarFilter || rawSections.length === 0) return rawSections;
@@ -443,7 +501,6 @@ export default function AppContent() {
 
   useEffect(() => {
     const reviewStatsTimer = { current: null as ReturnType<typeof setTimeout> | null };
-    const libraryRefreshTimer = { current: null as ReturnType<typeof setTimeout> | null };
 
     const scheduleReviewStatsInvalidation = () => {
       if (reviewStatsTimer.current) clearTimeout(reviewStatsTimer.current);
@@ -453,19 +510,7 @@ export default function AppContent() {
       }, 500);
     };
 
-    const scheduleLibraryRefresh = () => {
-      if (findTask('source-scan', 'running')) return;
-      if (libraryRefreshTimer.current) clearTimeout(libraryRefreshTimer.current);
-      libraryRefreshTimer.current = setTimeout(() => {
-        libraryRefreshTimer.current = null;
-        startTransition(() => {
-          void refreshLibrary();
-        });
-      }, 1500);
-    };
-
     const unsubChanged = api.onPhotosChanged(() => {
-      scheduleLibraryRefresh();
       scheduleReviewStatsInvalidation();
     });
     const unsubReviewReady = api.onReviewQueueReady(() => {
@@ -483,9 +528,9 @@ export default function AppContent() {
       unsubReviewDelta();
       unsubClusterProgress();
       if (reviewStatsTimer.current) clearTimeout(reviewStatsTimer.current);
-      if (libraryRefreshTimer.current) clearTimeout(libraryRefreshTimer.current);
+      if (libraryDeltaTimerRef.current) clearTimeout(libraryDeltaTimerRef.current);
     };
-  }, [refreshLibrary, invalidateReviewStats, findTask]);
+  }, [invalidateReviewStats]);
 
   const sourceScanRunning = !!findTask('source-scan', 'running');
   const prevSourceScanRunningRef = useRef(sourceScanRunning);
@@ -518,7 +563,7 @@ export default function AppContent() {
   );
 
   const lookupPhotoIds = useMemo(() => {
-    const ids = new Set<string>(browsePhotoIds);
+    const ids = new Set<string>();
     for (const id of selectedIds) ids.add(id);
     if (previewPhotoId) ids.add(previewPhotoId);
     if (lightboxPhotoId) ids.add(lightboxPhotoId);
@@ -526,9 +571,20 @@ export default function AppContent() {
       for (const id of sendToFolderIds) ids.add(id);
     }
     return [...ids];
-  }, [browsePhotoIds, selectedIds, previewPhotoId, lightboxPhotoId, sendToFolderIds]);
+  }, [selectedIds, previewPhotoId, lightboxPhotoId, sendToFolderIds]);
 
   const { photosById: lookupPhotosById, loading: lookupLoading } = usePhotoLookup(lookupPhotoIds);
+
+  const resolvePhotoById = useCallback(
+    (id: string): PhotoSummary | undefined => {
+      const cached = lookupPhotosById.get(id);
+      if (cached) return cached;
+      const idx = librarySortedIds.indexOf(id);
+      if (idx >= 0) return getLibraryPhotoAt(idx);
+      return undefined;
+    },
+    [lookupPhotosById, librarySortedIds, getLibraryPhotoAt],
+  );
 
   const orderPhotoIds = useCallback(
     (ids: string[]) => {
@@ -634,14 +690,16 @@ export default function AppContent() {
 
   useEffect(() => {
     if (lookupLoading) return;
-    if (previewPhotoId && !lookupPhotosById.has(previewPhotoId)) setPreviewPhotoId(null);
-    if (lightboxPhotoId && !lookupPhotosById.has(lightboxPhotoId)) setLightboxPhotoId(null);
-  }, [previewPhotoId, lightboxPhotoId, lookupPhotosById, lookupLoading]);
+    if (previewPhotoId && !resolvePhotoById(previewPhotoId)) setPreviewPhotoId(null);
+    if (lightboxPhotoId && !resolvePhotoById(lightboxPhotoId)) setLightboxPhotoId(null);
+  }, [previewPhotoId, lightboxPhotoId, resolvePhotoById, lookupLoading]);
 
   useEffect(() => {
     if (lookupLoading) return;
+    const removed = removedFromLibraryRef.current;
+    if (removed.size === 0) return;
     setSelectedIds((prev) => {
-      const next = new Set([...prev].filter((id) => lookupPhotosById.has(id)));
+      const next = new Set([...prev].filter((id) => !removed.has(id)));
       return next.size === prev.size ? prev : next;
     });
   }, [lookupPhotosById, lookupLoading]);
@@ -661,28 +719,28 @@ export default function AppContent() {
 
   const selectedReadOnly = useMemo(() => {
     for (const id of selectedIds) {
-      const photo = lookupPhotosById.get(id);
+      const photo = resolvePhotoById(id);
       if (!photo) continue;
       if (isBackupPhoto(photo, locations)) return true;
     }
     return false;
-  }, [selectedIds, lookupPhotosById, locations]);
+  }, [selectedIds, resolvePhotoById, locations]);
 
   const selectedAllBackup = useMemo(() => {
     if (selectedIds.size === 0) return false;
     for (const id of selectedIds) {
-      const photo = lookupPhotosById.get(id);
+      const photo = resolvePhotoById(id);
       if (!photo || !isBackupPhoto(photo, locations)) return false;
     }
     return true;
-  }, [selectedIds, lookupPhotosById, locations]);
+  }, [selectedIds, resolvePhotoById, locations]);
 
   const selectedHasDeletable = useMemo(() => {
     for (const id of selectedIds) {
-      if (!isBackupPhoto(lookupPhotosById.get(id), locations)) return true;
+      if (!isBackupPhoto(resolvePhotoById(id), locations)) return true;
     }
     return false;
-  }, [selectedIds, lookupPhotosById, locations]);
+  }, [selectedIds, resolvePhotoById, locations]);
 
   const clearSimilarFilter = useCallback(() => setSimilarFilter(null), []);
 
@@ -700,7 +758,7 @@ export default function AppContent() {
           locationIds,
           excludeExact: true,
         });
-        const anchor = lookupPhotosById.get(result.anchorId);
+        const anchor = resolvePhotoById(result.anchorId);
         const similarIds = [result.anchorId, ...result.matches.map((m) => m.id)];
         setSimilarFilter({
           anchorId: result.anchorId,
@@ -717,7 +775,7 @@ export default function AppContent() {
         setSimilarLoading(false);
       }
     },
-    [locationFilter, settings?.locations, similarLoading, lookupPhotosById, goToLibrary],
+    [locationFilter, settings?.locations, similarLoading, resolvePhotoById, goToLibrary],
   );
 
   const filterByPersonName = useCallback(
@@ -756,7 +814,7 @@ export default function AppContent() {
   const downloadBackupPhotos = useCallback(
     async (photoIds: string[]) => {
       const ids = photoIds.filter((id) =>
-        isDownloadableBackupPhoto(lookupPhotosById.get(id), locations),
+        isDownloadableBackupPhoto(resolvePhotoById(id), locations),
       );
       if (ids.length === 0) return;
       try {
@@ -773,7 +831,7 @@ export default function AppContent() {
         showError(err instanceof Error ? err.message : String(err));
       }
     },
-    [lookupPhotosById, locations, showToast, showSuccess, showError],
+    [resolvePhotoById, locations, showToast, showSuccess, showError],
   );
 
   const exportPhoneBackup = useCallback(
@@ -863,9 +921,12 @@ export default function AppContent() {
   const analyzePhotos = useCallback(
     (ids: string[]) => {
       if (ids.length === 0) return;
-      startAiAnalysis({ photoIds: ids, useCaptions: true, force: true });
+      startAiAnalysis({ photoIds: ids, useCaptions: true, force: true }, () => {
+        void syncPhotos();
+        invalidateReviewStats();
+      });
     },
-    [startAiAnalysis],
+    [startAiAnalysis, syncPhotos, invalidateReviewStats],
   );
 
   const repairPhoto = useCallback(
@@ -875,6 +936,33 @@ export default function AppContent() {
       });
     },
     [startImageRepair, syncPhotos],
+  );
+
+  const straightenPhotos = useCallback(
+    (photoIds: string[]) => {
+      if (photoIds.length === 0) return;
+      if (photoIds.length === 1) {
+        void api.straightenPhoto(photoIds[0]!).then((result) => {
+          if (result.ok) {
+            showSuccess('Photo straightened');
+            void syncPhotos();
+          } else if (result.reason === 'already_upright') {
+            showToast('Already upright');
+          } else if (result.reason === 'ambiguous') {
+            showToast('Could not determine orientation');
+          } else if (result.reason) {
+            showToast(`Skipped: ${result.reason.replaceAll('_', ' ')}`);
+          }
+        }).catch((err) => {
+          showError(String(err instanceof Error ? err.message : err));
+        });
+        return;
+      }
+      startImageStraighten({ photoIds }, () => {
+        void syncPhotos();
+      });
+    },
+    [startImageStraighten, syncPhotos, showSuccess, showToast, showError],
   );
 
   const deletePhotos = useDeletePhotos((ids) => {
@@ -899,13 +987,13 @@ export default function AppContent() {
 
   const deleteSelectedPhotos = useCallback(
     (ids: string[]) => {
-      const deletable = ids.filter((id) => !isBackupPhoto(lookupPhotosById.get(id), locations));
+      const deletable = ids.filter((id) => !isBackupPhoto(resolvePhotoById(id), locations));
       const photos = deletable
-        .map((id) => lookupPhotosById.get(id))
+        .map((id) => resolvePhotoById(id))
         .filter((photo): photo is PhotoSummary => !!photo);
       if (deletable.length > 0) deletePhotos(deletable, photos);
     },
-    [lookupPhotosById, locations, deletePhotos],
+    [resolvePhotoById, locations, deletePhotos],
   );
 
   const hasLibraryContent = visibleTotal > 0;
@@ -913,11 +1001,11 @@ export default function AppContent() {
   const sendToFolderPhotos = useMemo(() => {
     if (!sendToFolderIds) return [];
     return sendToFolderIds
-      .map((id) => lookupPhotosById.get(id))
+      .map((id) => resolvePhotoById(id))
       .filter((p): p is PhotoSummary => !!p);
-  }, [lookupPhotosById, sendToFolderIds]);
+  }, [resolvePhotoById, sendToFolderIds]);
 
-  const previewPhoto = previewPhotoId ? lookupPhotosById.get(previewPhotoId) : undefined;
+  const previewPhoto = previewPhotoId ? resolvePhotoById(previewPhotoId) : undefined;
   const previewIndex = previewPhotoId ? browsePhotoIds.indexOf(previewPhotoId) : -1;
   const previewNavIds =
     previewIndex >= 0 ? browsePhotoIds : previewPhotoId ? [previewPhotoId] : [];
@@ -942,17 +1030,17 @@ export default function AppContent() {
 
   const exportToEditor = useCallback(
     (id: string) => {
-      const p = lookupPhotosById.get(id);
+      const p = resolvePhotoById(id);
       if (p) void openEditor(p);
     },
-    [lookupPhotosById, openEditor],
+    [resolvePhotoById, openEditor],
   );
 
   const personPhotoPreviewHandlers = useMemo(
     () => ({
       onEdit: openEditor,
       onShowSimilar: showSimilar,
-      onMetadataSaved: () => void syncPhotos(),
+      onMetadataSaved: undefined,
       onFacesChanged: () => void syncPhotos(),
       onViewInMessages: openMessageFromPhoto,
       onRescanLocation: (id: string) => void api.rescanLocation(id),
@@ -961,6 +1049,7 @@ export default function AppContent() {
       onSendToFolder: openSendToFolder,
       onDelete: deleteSelectedPhotos,
       onRepair: repairPhoto,
+      onStraighten: (ids: string[]) => straightenPhotos(ids),
       onFilterPersonByName: filterByPersonName,
       onFilterSceneTag: filterBySceneTag,
       onExport: exportToEditor,
@@ -975,6 +1064,7 @@ export default function AppContent() {
       openSendToFolder,
       deleteSelectedPhotos,
       repairPhoto,
+      straightenPhotos,
       filterByPersonName,
       filterBySceneTag,
       exportToEditor,
@@ -1098,9 +1188,7 @@ export default function AppContent() {
     locationClickTimerRef: locationMgmt.locationClickTimerRef,
     onLocationSelect: handleLocationSelect,
     onSelectAllLocations: handleSelectAllLocations,
-    onPeopleSelect: () => goToPeople('people'),
     activeLeafId: activeNavLeafId,
-    peopleReviewBadge: reviewBadgeCount,
     handleLocationContextMenu: locationMgmt.handleLocationContextMenu,
     handleLocationLongPress: locationMgmt.handleLocationLongPress,
     startLocationRename: locationMgmt.startLocationRename,
@@ -1189,6 +1277,7 @@ export default function AppContent() {
           onAnalyzePhotos={analyzePhotos}
           onSendToFolderSingle={openSendToFolder}
           onRepairPhoto={repairPhoto}
+          onStraightenPhotos={straightenPhotos}
           onFilterByPersonName={filterByPersonName}
           onFilterSceneTag={filterBySceneTag}
           onPhotoSelect={handlePhotoSelect}
@@ -1273,6 +1362,7 @@ export default function AppContent() {
       openMessageFromPhoto,
       analyzePhotos,
       repairPhoto,
+      straightenPhotos,
       filterByPersonName,
       filterBySceneTag,
       handlePhotoSelect,
@@ -1331,7 +1421,9 @@ export default function AppContent() {
               />
             </Suspense>
           </AppErrorBoundary>
-        ) : null,
+        ) : (
+          <ViewLoading />
+        ),
       renderTool: (tool: string) => {
         if (tool === 'edit') {
           return (
@@ -1352,6 +1444,14 @@ export default function AppContent() {
                 )}
                 {tool === 'repair' && (
                   <ImageRepairWizard
+                    locations={locations}
+                    onPhotosChanged={() => void syncPhotos()}
+                    resumeTaskId={resumeTaskId}
+                    onResumeConsumed={clearResumeTask}
+                  />
+                )}
+                {tool === 'straighten' && (
+                  <StraightenWizard
                     locations={locations}
                     onPhotosChanged={() => void syncPhotos()}
                     resumeTaskId={resumeTaskId}
@@ -1391,7 +1491,9 @@ export default function AppContent() {
               />
             </Suspense>
           </AppErrorBoundary>
-        ) : null,
+        ) : (
+          <ViewLoading />
+        ),
       renderTasks: () => <BackgroundTasksPanel onViewTask={handleViewTask} />,
       renderPhoneBrowser: (params: Record<string, unknown>) => {
         const loc = locations.find((l) => l.id === params.locationId);
@@ -1550,6 +1652,7 @@ export default function AppContent() {
             photoIds={browsePhotoIds}
             photoId={lightboxPhotoId}
             photosById={lookupPhotosById}
+            getPhoto={resolvePhotoById}
             scopeLabel={lightboxScopeLabel}
             similarLoading={similarLoading}
             similarDistance={similarDistances?.get(lightboxPhotoId)}
@@ -1578,7 +1681,8 @@ export default function AppContent() {
               onSendToFolder: openSendToFolder,
               onDelete: deleteSelectedPhotos,
               onRepair: repairPhoto,
-              onMetadataSaved: () => void syncPhotos(),
+              onStraighten: (ids: string[]) => straightenPhotos(ids),
+              onMetadataSaved: undefined,
               onFilterPersonByName: filterByPersonName,
               onFilterSceneTag: filterBySceneTag,
               onExport: exportToEditor,

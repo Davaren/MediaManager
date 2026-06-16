@@ -1,4 +1,4 @@
-import { supportsImageRepair, supportsOrganizeFiles } from '../../platform';
+import { supportsImageRepair, supportsImageStraighten, supportsOrganizeFiles } from '../../platform';
 import { locationDisplayName } from '../../format';
 import { buildLocationTree } from '../../locations';
 import type { ManagedLocation } from '../../shared/types';
@@ -83,6 +83,7 @@ function toolNodes(): NavNode[] {
   return TOOL_ITEMS.filter((tool) => {
     if (tool.id === 'organize') return supportsOrganizeFiles();
     if (tool.id === 'repair') return supportsImageRepair();
+    if (tool.id === 'straighten') return supportsImageStraighten();
     return true;
   }).map((tool) => ({
     kind: 'leaf' as const,
@@ -110,6 +111,16 @@ export function buildNavTree(
 ): NavNode[] {
   if (path.length === 0) {
     return ROOT_NAV_ITEMS.map((item) => {
+      if (item.id === 'people') {
+        return {
+          kind: 'leaf' as const,
+          id: 'people',
+          label: item.label,
+          description: item.description,
+          action: { type: 'people' as const, tab: 'people' as const },
+          badge: badges?.review,
+        };
+      }
       if (item.id === 'tasks') {
         return {
           kind: 'leaf' as const,
@@ -152,5 +163,6 @@ export function navTitleForPath(path: NavPath, locations: ManagedLocation[]): st
   }
   if (root === 'tools') return 'Tools';
   if (root === 'settings') return 'Settings';
+  if (root === 'people') return 'People';
   return 'Media Manager';
 }

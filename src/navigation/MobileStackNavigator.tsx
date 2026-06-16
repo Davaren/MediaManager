@@ -21,7 +21,7 @@ export default function MobileStackNavigator() {
         animation: 'slide_from_right',
         contentStyle: styles.screen,
       }}
-      initialRouteName="NavMenu"
+      initialRouteName="People"
     >
       <Stack.Screen name="NavMenu" component={NavMenuScreen} initialParams={{ path: [] }} />
       <Stack.Screen name="Library" component={LibraryScreen} />

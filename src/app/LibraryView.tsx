@@ -97,6 +97,7 @@ export interface LibraryViewProps {
   onAnalyzePhotos: (ids: string[]) => void;
   onSendToFolderSingle: (ids: string[]) => void;
   onRepairPhoto: (photoId: string) => void;
+  onStraightenPhotos: (photoIds: string[]) => void;
   onFilterByPersonName: (name: string) => void;
   onFilterSceneTag: (tag: string) => void;
   onPhotoSelect: (
@@ -180,6 +181,7 @@ export default function LibraryView({
   onAnalyzePhotos,
   onSendToFolderSingle,
   onRepairPhoto,
+  onStraightenPhotos,
   onFilterByPersonName,
   onFilterSceneTag,
   onPhotoSelect,
@@ -368,6 +370,7 @@ export default function LibraryView({
               onSendToFolder={onSendToFolderSingle}
               onAiAnalyze={onAnalyzePhotos}
               onRepair={onRepairPhoto}
+              onStraighten={onStraightenPhotos}
               onDeleteSelected={onDeleteSelected}
               onSlideshow={onStartSlideshowFromContext}
               onViewInMessages={onOpenMessageFromPhoto}
@@ -410,6 +413,7 @@ export default function LibraryView({
                     onSendToFolder: onSendToFolderSingle,
                     onDelete: onDeleteSelected,
                     onRepair: onRepairPhoto,
+                    onStraighten: onStraightenPhotos,
                     onFilterPersonByName: onFilterByPersonName,
                     onFilterSceneTag: onFilterSceneTag,
                     onExport: onExportToEditor,
@@ -452,6 +456,7 @@ export default function LibraryView({
                 onSendToFolder: onSendToFolderSingle,
                 onDelete: onDeleteSelected,
                 onRepair: onRepairPhoto,
+                onStraighten: onStraightenPhotos,
                 onFilterPersonByName: onFilterByPersonName,
                 onFilterSceneTag: onFilterSceneTag,
                 onExport: onExportToEditor,

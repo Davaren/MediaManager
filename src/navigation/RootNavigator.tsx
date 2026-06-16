@@ -2,6 +2,7 @@ import { StyleSheet, View } from 'react-native';
 import { useViewport } from '../hooks/useViewport';
 import { usesStackNavigation } from '../platform';
 import ShellScreen from './ShellScreen';
+import MobileShellLayout from './MobileShellLayout';
 import MobileStackNavigator from './MobileStackNavigator';
 
 export default function RootNavigator() {
@@ -14,7 +15,9 @@ export default function RootNavigator() {
 
   return (
     <View style={styles.root}>
-      <MobileStackNavigator />
+      <MobileShellLayout>
+        <MobileStackNavigator />
+      </MobileShellLayout>
     </View>
   );
 }

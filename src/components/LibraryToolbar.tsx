@@ -289,7 +289,7 @@ export default function LibraryToolbar({
   const showSearchResults = searchResultCount !== undefined && Boolean(searchQuery?.trim());
 
   const searchRow = hasSearch ? (
-    <div className="library-toolbar__search">
+    <div className={`library-toolbar__search${compact ? ' mobile-docked-search' : ''}`}>
       <label className="library-toolbar-search-field">
         <SearchIcon />
         <input

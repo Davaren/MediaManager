@@ -401,6 +401,9 @@ export function createMobileApi(): MediaManagerApi {
 
     repairImages: () => unsupported('Image repair'),
     cancelImageRepair: async () => undefined,
+    straightenImages: () => unsupported('Image straighten'),
+    cancelImageStraighten: async () => undefined,
+    straightenPhoto: async () => ({ ok: false, status: 'failed' as const, reason: 'unsupported' }),
 
     startAnalysis: (_options?: AnalyzeOptions) => unsupported('AI analysis'),
     reembedFaces: () => unsupported('AI analysis'),
@@ -495,6 +498,7 @@ export function createMobileApi(): MediaManagerApi {
       emitMobileEvent('photos:changed', undefined);
       return ok;
     },
+    rotatePhoto: async () => unsupported('Rotate photo'),
     loadBaseImage: async (photoId) => {
       await ensureGalleryIndexed();
       const photo = getMobileStoreSync().index.photos[photoId];
@@ -515,6 +519,7 @@ export function createMobileApi(): MediaManagerApi {
     onDupeProgress: (cb) => subscribeMobileEvent('dupes:progress', cb),
     onOrganizeProgress: (cb) => subscribeMobileEvent('organize:progress', cb),
     onAiProgress: (cb) => subscribeMobileEvent('ai:progress', cb),
+    onStraightenProgress: (cb) => subscribeMobileEvent('straighten:progress', cb),
     onRepairProgress: (cb) => subscribeMobileEvent('repair:progress', cb),
     onPhotosChanged: (cb) => subscribeMobileEvent('photos:changed', () => cb()),
     onReviewQueueReady: () => () => undefined,

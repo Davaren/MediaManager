@@ -20,7 +20,7 @@ export type ParseAppPathContext = {
 };
 
 const PEOPLE_TABS = new Set<AiHubTab>(['people', 'analyze', 'review']);
-const TOOL_IDS = new Set<ToolId>(['edit', 'duplicates', 'organize', 'repair']);
+const TOOL_IDS = new Set<ToolId>(['edit', 'duplicates', 'organize', 'repair', 'straighten']);
 const SETTINGS_SECTIONS = new Set<SettingsSection>(['general', 'ai']);
 
 function normalizePathname(pathname: string): string {
@@ -35,7 +35,7 @@ export function parseAppPath(
 ): ParsedAppPath {
   const normalized = normalizePathname(pathname);
   if (normalized === '/') {
-    return { menuPath: [] };
+    return { menuPath: [], content: { screen: 'People' } };
   }
 
   const segments = normalized.replace(/^\//, '').split('/').filter(Boolean);
@@ -148,7 +148,7 @@ export function buildAppPath(parsed: ParsedAppPath): string {
     }
   }
 
-  if (menuPath.length === 0) return '/';
+  if (menuPath.length === 0) return '/people';
   if (menuPath.length === 1) return `/${menuPath[0]}`;
 
   if (menuPath[0] === 'browse') {
@@ -179,6 +179,6 @@ export function contentRouteToNavAction(
     case 'Tasks':
       return { type: 'tasks' };
     default:
-      return { type: 'library', locationId: 'all' };
+      return { type: 'people', tab: 'people' };
   }
 }

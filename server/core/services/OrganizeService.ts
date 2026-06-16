@@ -6,9 +6,12 @@ import type {
   DupeScanOptions,
   ImageRepairOptions,
   ImageRepairResult,
+  ImageStraightenOptions,
+  ImageStraightenResult,
   OrganizeOptions,
   OrganizePlan,
   PhotoRecord,
+  StraightenPhotoResult,
 } from '../../../src/shared/types';
 import { findDuplicates } from '../duplicates';
 import {
@@ -20,7 +23,11 @@ import { applyOrganize, isManagedPath, planMoveToFolder, planOrganize } from '..
 import { isBackupLocation, isReadOnlyLocation } from '../backups/detect';
 import { removeEmptyDirs } from '../emptyDirs';
 import { resolvePhotoDiskPath } from '../backups/resolve';
-import { deleteThumbnail } from '../thumbnails';
+import {
+  postFileContentUpdate,
+  scanAndStraightenImages,
+  straightenSinglePhoto,
+} from '../imageStraighten';
 import type { MediaManagerDeps } from './deps';
 import type { ScanService } from './ScanService';
 
@@ -29,6 +36,8 @@ export class OrganizeService {
   private dupeScanChain: Promise<unknown> = Promise.resolve();
   private imageRepairCancelled = false;
   private imageRepairChain: Promise<unknown> = Promise.resolve();
+  private imageStraightenCancelled = false;
+  private imageStraightenChain: Promise<unknown> = Promise.resolve();
 
   constructor(
     private deps: MediaManagerDeps,
@@ -191,15 +200,75 @@ export class OrganizeService {
   }
 
   postRepairUpdate(photo: PhotoRecord, diskPath: string): void {
-    const { index, hashStore } = this.deps;
-    try {
-      const stat = fs.statSync(diskPath);
-      index.upsert({ ...photo, size: stat.size, mtimeMs: stat.mtimeMs });
-      hashStore.clearHashesForPhoto(photo.id);
-      deleteThumbnail(photo.id);
-    } catch {
-      // index update is best-effort
+    postFileContentUpdate(this.deps, photo, diskPath);
+  }
+
+  async straightenPhoto(photoId: string): Promise<StraightenPhotoResult> {
+    const entry = await straightenSinglePhoto(this.deps, this.scan, photoId, {
+      allowEdits: true,
+    });
+    if (entry.status === 'straightened') {
+      this.deps.emit('photos:changed', null);
+      return {
+        ok: true,
+        status: entry.status,
+        degreesCw: entry.degreesCw,
+        method: entry.method,
+      };
     }
+    return {
+      ok: false,
+      status: entry.status,
+      reason: entry.reason,
+    };
+  }
+
+  async straightenImages(options: ImageStraightenOptions = {}): Promise<ImageStraightenResult> {
+    const { index, settings, emit } = this.deps;
+    const run = async () => {
+      this.imageStraightenCancelled = false;
+      let photos: PhotoRecord[];
+      if (options.photoIds && options.photoIds.length > 0) {
+        const idSet = new Set(options.photoIds);
+        photos = index.all().filter((p) => idSet.has(p.id) && p.kind === 'photo');
+      } else {
+        photos = this.getRepairCandidates(options.locationIds ?? []);
+      }
+
+      const items: { id: string; name: string; path: string }[] = [];
+      for (const photo of photos) {
+        if (!isRepairablePath(photo.path, photo.kind)) continue;
+        const location = settings.get().locations.find((l) => l.id === photo.locationId);
+        try {
+          const diskPath = await resolvePhotoDiskPath(photo, location);
+          items.push({ id: photo.id, name: photo.name, path: diskPath });
+        } catch {
+          // unreadable path: skip
+        }
+      }
+
+      const result = await scanAndStraightenImages(
+        items,
+        this.deps,
+        this.scan,
+        (p) => emit('straighten:progress', p),
+        () => this.imageStraightenCancelled,
+        { force: options.force },
+      );
+
+      if (result.straightened > 0) emit('photos:changed', null);
+      return result;
+    };
+    const result = this.imageStraightenChain.then(run, run);
+    this.imageStraightenChain = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
+  }
+
+  cancelImageStraighten(): void {
+    this.imageStraightenCancelled = true;
   }
 
   private getDupesCandidates(locationIds: string[]): PhotoRecord[] {

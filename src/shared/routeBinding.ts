@@ -102,6 +102,9 @@ function buildRequestBody(route: ApiRouteDefinition, args: unknown[]): string | 
   if (route.name === 'createManualFace') {
     return JSON.stringify({ photoId: args[0], box: args[1] });
   }
+  if (route.name === 'rotatePhoto') {
+    return JSON.stringify({ direction: args[1] });
+  }
   if (route.name === 'updateFaceBox') {
     return JSON.stringify({ box: args[1] });
   }

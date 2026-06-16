@@ -223,6 +223,8 @@ export function createHttpApi(): MediaManagerApi {
     cancelDupes: () => request('/dupes/cancel', { method: 'POST', body: '{}' }).then(() => undefined),
     cancelImageRepair: () =>
       request('/images/repair/cancel', { method: 'POST', body: '{}' }).then(() => undefined),
+    cancelImageStraighten: () =>
+      request('/images/straighten/cancel', { method: 'POST', body: '{}' }).then(() => undefined),
     cancelAnalysis: () => request('/ai/cancel', { method: 'POST', body: '{}' }).then(() => undefined),
     deletePerson: (personId) =>
       request(`/ai/people/${encodeURIComponent(personId)}`, { method: 'DELETE' }).then(() => undefined),
@@ -261,6 +263,18 @@ export function createHttpApi(): MediaManagerApi {
       );
       return result.ok;
     },
+    rotatePhoto: async (photoId, direction) => {
+      const result = await request<{ ok: boolean }>(
+        `/photos/${encodeURIComponent(photoId)}/rotate`,
+        { method: 'POST', body: JSON.stringify({ direction }) },
+      );
+      return result.ok;
+    },
+    straightenPhoto: (photoId) =>
+      request(`/photos/${encodeURIComponent(photoId)}/straighten`, {
+        method: 'POST',
+        body: '{}',
+      }),
     loadBaseImage: async (photoId) => editBaseUrl(photoId),
     readEditBaseImage: (photoId) => fetchImageBase64(editBaseUrl(photoId)),
     readMediaImage: async (photoId) => {
@@ -277,6 +291,7 @@ export function createHttpApi(): MediaManagerApi {
     onOrganizeProgress: (cb) => subscribeEvent('organize:progress', cb),
     onAiProgress: (cb) => subscribeEvent('ai:progress', cb),
     onRepairProgress: (cb) => subscribeEvent('repair:progress', cb),
+    onStraightenProgress: (cb) => subscribeEvent('straighten:progress', cb),
     onPhotosChanged: (cb) => subscribeEvent('photos:changed', () => cb()),
   onReviewQueueReady: (cb) => subscribeEvent('ai:reviewQueueReady', cb),
   onReviewDelta: (cb) => subscribeEvent('ai:reviewDelta', cb),

@@ -37,6 +37,10 @@ import type {
   ImageRepairOptions,
   ImageRepairProgress,
   ImageRepairResult,
+  ImageStraightenOptions,
+  ImageStraightenProgress,
+  ImageStraightenResult,
+  StraightenPhotoResult,
   OrganizeOptions,
   OrganizePlan,
   OrganizeProgress,
@@ -138,6 +142,10 @@ export interface MediaManagerApi {
   repairImages(options?: ImageRepairOptions): Promise<ImageRepairResult>;
   cancelImageRepair(): Promise<void>;
 
+  straightenImages(options?: ImageStraightenOptions): Promise<ImageStraightenResult>;
+  cancelImageStraighten(): Promise<void>;
+  straightenPhoto(photoId: string): Promise<StraightenPhotoResult>;
+
   startAnalysis(options?: AnalyzeOptions): Promise<AnalyzeResult>;
   reembedFaces(): Promise<AnalyzeResult>;
   cancelAnalysis(): Promise<void>;
@@ -174,6 +182,7 @@ export interface MediaManagerApi {
   getEditProject(photoId: string): Promise<EditorLoadResult | null>;
   saveEditProject(payload: EditorSavePayload): Promise<boolean>;
   revertEdits(photoId: string): Promise<boolean>;
+  rotatePhoto(photoId: string, direction: import('./types').RotateDirection): Promise<boolean>;
   loadBaseImage(photoId: string): Promise<string>;
   readEditBaseImage(photoId: string): Promise<string | null>;
   readMediaImage(photoId: string): Promise<{ base64: string; contentType: string } | null>;
@@ -184,6 +193,7 @@ export interface MediaManagerApi {
   onOrganizeProgress(cb: (p: OrganizeProgress) => void): () => void;
   onAiProgress(cb: (p: AiProgress) => void): () => void;
   onRepairProgress(cb: (p: ImageRepairProgress) => void): () => void;
+  onStraightenProgress(cb: (p: ImageStraightenProgress) => void): () => void;
   onPhotosChanged(cb: () => void): () => void;
   onReviewQueueReady(cb: (payload: ReviewQueueReadyEvent) => void): () => void;
   onReviewDelta(cb: (payload: ReviewDeltaEvent) => void): () => void;

@@ -6,7 +6,7 @@ import {
   hasProgressCounts,
   progressPercent,
 } from '../shared/progressLabel';
-import type { BackgroundTask, BackgroundTaskKind, ImageRepairResult, SourceScanResult } from '../shared/types';
+import type { BackgroundTask, BackgroundTaskKind, ImageRepairResult, ImageStraightenResult, SourceScanResult } from '../shared/types';
 
 interface Props {
   onViewTask?: (task: BackgroundTask) => void;
@@ -46,6 +46,12 @@ function statusLabel(task: BackgroundTask): string {
       if (r.repaired === 0) return `${r.corrupt} corrupt, none recovered`;
       return `Repaired ${r.repaired} photo${r.repaired === 1 ? '' : 's'}`;
     }
+    if (task.kind === 'image-straighten') {
+      const r = task.result as ImageStraightenResult | null;
+      if (!r) return 'Complete';
+      if (r.straightened === 0) return 'No photos needed rotation';
+      return `Straightened ${r.straightened} photo${r.straightened === 1 ? '' : 's'}`;
+    }
     return 'Complete';
   }
   if (task.status === 'cancelled') {
@@ -60,7 +66,7 @@ function statusLabel(task: BackgroundTask): string {
 }
 
 function canCancel(kind: BackgroundTaskKind): boolean {
-  return kind === 'dupe-scan' || kind === 'ai-analysis' || kind === 'image-repair' || kind === 'source-scan';
+  return kind === 'dupe-scan' || kind === 'ai-analysis' || kind === 'image-repair' || kind === 'image-straighten' || kind === 'source-scan';
 }
 
 function canView(task: BackgroundTask): boolean {
@@ -69,7 +75,8 @@ function canView(task: BackgroundTask): boolean {
     (task.kind === 'dupe-scan' ||
       task.kind === 'organize-apply' ||
       task.kind === 'ai-analysis' ||
-      task.kind === 'image-repair')
+      task.kind === 'image-repair' ||
+      task.kind === 'image-straighten')
   );
 }
 

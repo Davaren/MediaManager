@@ -243,6 +243,7 @@ export interface EditorLoadResult {
 
 export type ExportFormat = 'jpg' | 'png' | 'webp';
 export type ExportMode = 'copy' | 'overwrite';
+export type RotateDirection = 'cw' | 'ccw';
 
 export interface ExportOptions {
   photoId: string;
@@ -610,6 +611,49 @@ export interface ImageRepairOptions {
   photoIds?: string[];
   /** When true, skip corruption checks and attempt re-encode (user-initiated repair). */
   force?: boolean;
+}
+
+export type ImageStraightenPhase = 'detecting' | 'straightening' | 'done';
+
+export interface ImageStraightenProgress {
+  phase: ImageStraightenPhase;
+  done: number;
+  total: number;
+  label?: string;
+  photoId?: string;
+}
+
+export type ImageStraightenItemStatus = 'straightened' | 'failed' | 'skipped';
+
+export interface ImageStraightenItem {
+  id: string;
+  name: string;
+  status: ImageStraightenItemStatus;
+  reason?: string;
+  degreesCw?: 90 | 180 | 270;
+  method?: 'face' | 'clip';
+}
+
+export interface ImageStraightenResult {
+  scanned: number;
+  straightened: number;
+  skipped: number;
+  failed: number;
+  items: ImageStraightenItem[];
+}
+
+export interface ImageStraightenOptions {
+  locationIds?: string[];
+  photoIds?: string[];
+  force?: boolean;
+}
+
+export interface StraightenPhotoResult {
+  ok: boolean;
+  status: ImageStraightenItemStatus;
+  degreesCw?: 90 | 180 | 270;
+  method?: 'face' | 'clip';
+  reason?: string;
 }
 
 /** Default max Hamming distance for perceptual similarity (dHash). */
@@ -1178,7 +1222,8 @@ export type BackgroundTaskKind =
   | 'organize-apply'
   | 'dupe-trash'
   | 'ai-analysis'
-  | 'image-repair';
+  | 'image-repair'
+  | 'image-straighten';
 
 export type BackgroundTaskStatus = 'running' | 'completed' | 'failed' | 'cancelled';
 

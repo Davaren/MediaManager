@@ -279,6 +279,7 @@ async function describeImageWithOllamaVision(
   ai: AiSettings,
   options?: CaptionOptions,
 ): Promise<string | null> {
+  console.info(`[ollama] POST ${nativeBaseUrl}/api/chat model=${visionModel} (vision)`);
   const res = await fetch(`${nativeBaseUrl}/api/chat`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -310,6 +311,7 @@ async function formatCaptionWithChatCompletion(
   headers: Record<string, string>,
   options?: CaptionOptions,
 ): Promise<string | null> {
+  console.info(`[ollama] POST ${openAiBaseUrl}/chat/completions model=${textModel} (caption format)`);
   const res = await fetch(`${openAiBaseUrl}/chat/completions`, {
     method: 'POST',
     headers,

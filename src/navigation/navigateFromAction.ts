@@ -1,9 +1,13 @@
 import type { NavigationProp } from '@react-navigation/native';
+import { CommonActions } from '@react-navigation/native';
 import type { NavAction } from '../app/nav/types';
+import type { ToolId } from '../app/nav/descriptions';
 import type { ContentStackParamList, MobileStackParamList } from '../app/nav/types';
-import { contentNavigationRef } from './navigationRef';
+import { contentNavigationRef, mobileNavigationRef } from './navigationRef';
 
 type AnyNav = NavigationProp<MobileStackParamList & ContentStackParamList>;
+
+export type RootNavSection = 'people' | 'browse' | 'tools' | 'settings' | 'tasks';
 
 export function navigateFromAction(
   navigation: AnyNav,
@@ -71,12 +75,81 @@ export function navigateToLibrary(
 }
 
 export function navigateToPeople(tab: 'people' | 'analyze' | 'review' = 'people'): void {
+  if (mobileNavigationRef.isReady()) {
+    mobileNavigationRef.navigate('People', { tab });
+    return;
+  }
   if (contentNavigationRef.isReady()) {
     contentNavigationRef.navigate('People', { tab });
   }
 }
 
-export function navigateToTool(tool: 'edit' | 'duplicates' | 'organize' | 'repair'): void {
+function rootSectionRoute(section: RootNavSection): {
+  name: keyof MobileStackParamList;
+  params?: object;
+} {
+  switch (section) {
+    case 'people':
+      return { name: 'People', params: { tab: 'people' } };
+    case 'browse':
+      return { name: 'NavMenu', params: { path: ['browse'] } };
+    case 'tools':
+      return { name: 'NavMenu', params: { path: ['tools'] } };
+    case 'settings':
+      return { name: 'NavMenu', params: { path: ['settings'] } };
+    case 'tasks':
+      return { name: 'Tasks' };
+  }
+}
+
+export function navigateToRootSection(
+  section: RootNavSection,
+  navigation?: NavigationProp<MobileStackParamList>,
+): void {
+  const route = rootSectionRoute(section);
+
+  if (navigation) {
+    navigation.dispatch(
+      CommonActions.reset({
+        index: 0,
+        routes: [route as never],
+      }),
+    );
+    return;
+  }
+
+  if (mobileNavigationRef.isReady()) {
+    mobileNavigationRef.dispatch(
+      CommonActions.reset({
+        index: 0,
+        routes: [route as never],
+      }),
+    );
+    return;
+  }
+
+  if (!contentNavigationRef.isReady()) return;
+
+  switch (section) {
+    case 'people':
+      contentNavigationRef.navigate('People', { tab: 'people' });
+      break;
+    case 'browse':
+      contentNavigationRef.navigate('Library', { locationId: 'all', title: 'All' });
+      break;
+    case 'tools':
+      contentNavigationRef.navigate('Tool', { tool: 'duplicates' });
+      break;
+    case 'settings':
+      contentNavigationRef.navigate('Settings', { section: 'general' });
+      break;
+    case 'tasks':
+      contentNavigationRef.navigate('Tasks');
+      break;
+  }
+}
+
+export function navigateToTool(tool: ToolId): void {
   if (contentNavigationRef.isReady()) {
     contentNavigationRef.navigate('Tool', { tool });
   }

@@ -17,6 +17,9 @@ import type {
   FindSimilarOptions,
   ImageRepairOptions,
   ImageRepairResult,
+  ImageStraightenOptions,
+  ImageStraightenResult,
+  StraightenPhotoResult,
   LocationStatus,
   LocationCounts,
   CleanupEmptyDirsOptions,
@@ -56,6 +59,7 @@ import type {
   ClearCacheResult,
 } from '../../src/shared/types';
 import { hasEdits } from './edits';
+import { rotatePhoto as rotatePhotoCore } from './rotatePhoto';
 import { getMetadataStore } from './metadata';
 import { HashStore } from './hashStore';
 import { PhotoIndex, SettingsStore } from './store';
@@ -330,6 +334,18 @@ export class MediaManagerContext {
     this.organizeService.cancelImageRepair();
   }
 
+  async straightenImages(options: ImageStraightenOptions = {}): Promise<ImageStraightenResult> {
+    return this.organizeService.straightenImages(options);
+  }
+
+  cancelImageStraighten(): void {
+    this.organizeService.cancelImageStraighten();
+  }
+
+  async straightenPhoto(photoId: string): Promise<StraightenPhotoResult> {
+    return this.organizeService.straightenPhoto(photoId);
+  }
+
   async startAnalysis(options: AnalyzeOptions = {}): Promise<AnalyzeResult> {
     return this.aiService.startAnalysis(options);
   }
@@ -448,6 +464,10 @@ export class MediaManagerContext {
 
   revertEdits(photoId: string): boolean {
     return this.mediaService.revertEdits(photoId);
+  }
+
+  async rotatePhoto(photoId: string, direction: import('../../src/shared/types').RotateDirection): Promise<boolean> {
+    return rotatePhotoCore(this.deps, this.scanService, this.aiService, photoId, direction);
   }
 
   getEditBaseUrl(photoId: string): string {

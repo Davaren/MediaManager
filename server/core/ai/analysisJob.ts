@@ -104,38 +104,34 @@ async function computePhotoAnalysis(
     step = 'faces';
     const facesStart = Date.now();
     const sceneStart = Date.now();
-    const [detected, sceneTags] = await Promise.all([
-      detectFaces(photo.path, photo.id, ai, providerCtx, decoded).then((r) => {
-        timings.facesMs = Date.now() - facesStart;
-        return r;
-      }),
-      classifySceneFromDecoded(decoded, ai.minSceneTagConfidence).then((r) => {
-        timings.sceneMs = Date.now() - sceneStart;
-        return r;
-      }),
+    const captionsStart = Date.now();
+
+    const facesPromise = detectFaces(photo.path, photo.id, ai, providerCtx, decoded).then((r) => {
+      timings.facesMs = Date.now() - facesStart;
+      return r;
+    });
+    const scenePromise = classifySceneFromDecoded(decoded, ai.minSceneTagConfidence).then((r) => {
+      timings.sceneMs = Date.now() - sceneStart;
+      return r;
+    });
+    // Run captions in parallel with local face/scene work so Ollama is not blocked behind them.
+    const captionPromise = useCaptions
+      ? captionSemaphore.acquire(() => describePhotoWithCaptionFromDecoded(decoded, ai))
+      : Promise.resolve(null);
+
+    const [detected, sceneTags, captionResult] = await Promise.all([
+      facesPromise,
+      scenePromise,
+      captionPromise,
     ]);
 
     step = 'captions';
     let llmCaption: string | undefined;
     let llmTags: string[] = [];
-    if (useCaptions) {
-      const captionStart = Date.now();
-      const sceneHints = sceneTags
-        .slice()
-        .sort((a, b) => b.score - a.score)
-        .slice(0, 4)
-        .map((t) => t.tag);
-      const captionResult = await captionSemaphore.acquire(() =>
-        describePhotoWithCaptionFromDecoded(decoded, ai, {
-          sceneHints,
-          faceCount: detected.length,
-        }),
-      );
-      timings.captionsMs = Date.now() - captionStart;
-      if (captionResult) {
-        llmCaption = captionResult.caption;
-        llmTags = captionResult.tags;
-      }
+    if (captionResult) {
+      timings.captionsMs = Date.now() - captionsStart;
+      llmCaption = captionResult.caption;
+      llmTags = captionResult.tags;
     }
 
     return {
@@ -209,7 +205,10 @@ export async function runAnalysisJob(
   }
 
   onProgress({ phase: 'loading-models', done: 0, total: candidates.length, label: 'Loading AI models' });
-  if (isCancelled()) return result;
+  if (isCancelled()) {
+    onProgress({ phase: 'done', done: 0, total: candidates.length, label: 'Cancelled' });
+    return result;
+  }
 
   try {
     await Promise.all([
@@ -232,9 +231,15 @@ export async function runAnalysisJob(
     onProgress({ phase: 'done', done: 0, total: candidates.length, label: `Failed: ${message}` });
     throw new Error(`AI model loading failed: ${message}`);
   }
-  if (isCancelled()) return result;
+  if (isCancelled()) {
+    onProgress({ phase: 'done', done: 0, total: candidates.length, label: 'Cancelled' });
+    return result;
+  }
 
-  const useCaptions = shouldUseCaptions(ai, options);
+  let useCaptions = shouldUseCaptions(ai, options);
+  if (useCaptions) {
+    console.info('[analyze] Captions enabled — remote LLM will run in parallel with face/scene detection');
+  }
   const retagKnownPeople = options.force === true && ai.faceAutoAssignEnabled;
   const confirmedPeople = peopleStore.getAll().filter((p) => !p.isPlaceholder);
   const confirmedPersonIds = new Set(confirmedPeople.map((p) => p.id));

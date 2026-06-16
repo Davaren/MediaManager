@@ -45,6 +45,15 @@
   min-height: 0;
 }
 
+/* Mobile stack shell — must fill the RN navigation container on compact/narrow layouts */
+.navigation-host .mobile-shell-layout,
+[class*="css-view"] .mobile-shell-layout {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  width: 100%;
+}
+
 .shell-content {
   flex: 1;
   min-width: 0;

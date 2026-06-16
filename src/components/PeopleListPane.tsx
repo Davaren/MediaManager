@@ -4,16 +4,35 @@ import FaceThumb from './FaceThumb';
 import EmptyState from './ui/EmptyState';
 import { useLongPress } from '../hooks/useLongPress';
 import { useViewport } from '../hooks/useViewport';
+import { isCompactLayout } from '../platform';
 import {
   Toolbar,
   ToolbarGroup,
   ToolbarGroups,
   ToolbarSelect,
-  ToolbarStart,
 } from './ui/Toolbar';
 import type { PersonWithStats } from '../shared/types';
 
 export type PeopleSort = 'name' | 'photos' | 'faces' | 'recent';
+
+function SearchIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width="18"
+      height="18"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      <circle cx="11" cy="11" r="7" />
+      <path d="m20 20-3.5-3.5" />
+    </svg>
+  );
+}
 
 interface Props {
   people: PersonWithStats[];
@@ -42,7 +61,9 @@ export default function PeopleListPane({
   const [sort, setSort] = useState<PeopleSort>('photos');
   const [showAdd, setShowAdd] = useState(false);
   const [addName, setAddName] = useState('');
-  const { touchPrimary } = useViewport();
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const { touchPrimary, layout } = useViewport();
+  const compact = isCompactLayout(layout);
   const longPressTargetRef = useRef<PersonWithStats | null>(null);
   const { longPressHandlers } = useLongPress({
     onLongPress: () => {
@@ -83,39 +104,61 @@ export default function PeopleListPane({
 
   return (
     <div className="people-list-pane">
-      <Toolbar aria-label="People list" className="people-list-toolbar">
-        <ToolbarStart>
-          <span className="count-pill">{filtered.length}</span>
-          <input
-            type="search"
-            className="toolbar-search people-list-search"
-            placeholder="Search people…"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            aria-label="Search people"
-          />
-        </ToolbarStart>
-        <ToolbarGroups>
-          <ToolbarGroup label="Sort">
-            <ToolbarSelect value={sort} aria-label="Sort people" onChange={(v) => setSort(v)}>
-              <option value="photos">Photo count</option>
-              <option value="faces">Face count</option>
-              <option value="name">Name</option>
-              <option value="recent">Recently added</option>
-            </ToolbarSelect>
-          </ToolbarGroup>
-          <ToolbarGroup label="Actions">
-            <button
-              type="button"
-              className="toolbar-group-btn"
-              onClick={() => setShowAdd((v) => !v)}
-            >
-              Add
-            </button>
-          </ToolbarGroup>
-        </ToolbarGroups>
-      </Toolbar>
+      <div className="people-toolbar" role="region" aria-label="People list">
+        <div
+          className={`library-toolbar__search people-toolbar__search${compact ? ' mobile-docked-search' : ''}`}
+        >
+          <label className="library-toolbar-search-field">
+            <SearchIcon />
+            <input
+              ref={searchInputRef}
+              type="search"
+              className="toolbar-search"
+              placeholder="Search people…"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              aria-label="Search people"
+            />
+            {search ? (
+              <button
+                type="button"
+                className="library-toolbar-search-clear icon-button"
+                aria-label="Clear search"
+                onClick={() => {
+                  setSearch('');
+                  searchInputRef.current?.focus();
+                }}
+              >
+                ✕
+              </button>
+            ) : null}
+          </label>
+        </div>
 
+        <Toolbar aria-label="People list controls" className="library-toolbar__controls people-toolbar__controls">
+          <ToolbarGroups>
+            <ToolbarGroup label="Sort">
+              <ToolbarSelect value={sort} aria-label="Sort people" onChange={(v) => setSort(v)}>
+                <option value="photos">Photo count</option>
+                <option value="faces">Face count</option>
+                <option value="name">Name</option>
+                <option value="recent">Recently added</option>
+              </ToolbarSelect>
+            </ToolbarGroup>
+            <ToolbarGroup label="Actions">
+              <button
+                type="button"
+                className="toolbar-group-btn"
+                onClick={() => setShowAdd((v) => !v)}
+              >
+                Add
+              </button>
+            </ToolbarGroup>
+          </ToolbarGroups>
+        </Toolbar>
+      </div>
+
+      <div className="people-list-body">
       {showAdd && (
         <div className="people-add-row">
           <input
@@ -186,6 +229,7 @@ export default function PeopleListPane({
           {reviewPendingCount} item{reviewPendingCount === 1 ? '' : 's'} need review
         </button>
       )}
+      </div>
     </div>
   );
 }

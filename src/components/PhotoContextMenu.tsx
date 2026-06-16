@@ -35,6 +35,7 @@ interface Props {
   onDelete?: () => void;
   onSlideshow?: () => void;
   onRepair?: (photoId: string) => void;
+  onStraighten?: () => void;
   onViewInMessages?: (link: PhoneMessageLink) => void;
   onDownload?: () => void;
   downloadSelectionCount?: number;
@@ -44,6 +45,7 @@ interface Props {
   aiAnalyzeSelectionCount?: number;
   /** When > 1, shown in the menu label as the scoped selection count. */
   slideshowSelectionCount?: number;
+  straightenSelectionCount?: number;
 }
 
 export default function PhotoContextMenu({
@@ -60,12 +62,14 @@ export default function PhotoContextMenu({
   onDelete,
   onSlideshow,
   onRepair,
+  onStraighten,
   onViewInMessages,
   onDownload,
   downloadSelectionCount,
   copyOnly,
   slideshowSelectionCount,
   aiAnalyzeSelectionCount,
+  straightenSelectionCount,
 }: Props) {
   const { photo, x, y, touch } = state;
   const isPlayable = isPlayableMedia(photo);
@@ -83,6 +87,7 @@ export default function PhotoContextMenu({
     onSendToFolder,
     onDelete,
     onRepair,
+    onStraighten,
   };
 
   const actions = buildContextMenuActions({
@@ -93,6 +98,7 @@ export default function PhotoContextMenu({
     downloadSelectionCount,
     aiAnalyzeSelectionCount,
     slideshowSelectionCount,
+    straightenSelectionCount,
     handlers,
   });
 

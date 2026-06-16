@@ -20,12 +20,22 @@ const nestedBackup: ManagedLocation = {
 };
 
 describe('buildNavTree', () => {
-  it('returns root nav branches at empty path', () => {
+  it('returns root nav with People first at empty path', () => {
     const nodes = buildNavTree([], []);
-    expect(nodes.map((n) => n.label)).toEqual(['Browse', 'Tools', 'Settings', 'Tasks']);
+    expect(nodes.map((n) => n.label)).toEqual(['People', 'Browse', 'Tools', 'Settings', 'Tasks']);
   });
 
-  it('lists People and all-media scope in the browse locations panel, not the nav menu', () => {
+  it('exposes People as a root leaf with review badge', () => {
+    const nodes = buildNavTree([], [], { review: 3 });
+    const people = nodes.find((n) => n.id === 'people');
+    expect(people?.kind).toBe('leaf');
+    if (people?.kind === 'leaf') {
+      expect(people.action).toEqual({ type: 'people', tab: 'people' });
+      expect(people.badge).toBe(3);
+    }
+  });
+
+  it('lists all-media scope in the browse locations panel, not the nav menu', () => {
     const nodes = buildNavTree([], ['browse']);
     expect(nodes).toHaveLength(0);
   });

@@ -47,6 +47,9 @@ const api: MediaManagerApi = {
   openPhotoExternal: (id) => invoke('photos:openExternal', id).then(() => undefined),
   pickFolder: (defaultPath) => invoke('photos:pickFolder', defaultPath) as Promise<string | null>,
   pickExportFolder: () => invoke('photos:pickExportFolder') as Promise<string | null>,
+  cancelImageRepair: () => invoke('images:repairCancel').then(() => undefined),
+  cancelImageStraighten: () => invoke('images:straightenCancel').then(() => undefined),
+  straightenPhoto: (photoId) => invoke('photos:straighten', photoId),
   deleteFace: (faceId) => invoke('ai:deleteFace', faceId).then(() => undefined),
   deletePerson: (personId) => invoke('ai:deletePerson', personId).then(() => undefined),
 
@@ -55,6 +58,7 @@ const api: MediaManagerApi = {
   onOrganizeProgress: (cb) => subscribeEvent('organize:progress', cb),
   onAiProgress: (cb) => subscribeEvent('ai:progress', cb),
   onRepairProgress: (cb) => subscribeEvent('repair:progress', cb),
+  onStraightenProgress: (cb) => subscribeEvent('straighten:progress', cb),
   onPhotosChanged: (cb) => subscribeEvent('photos:changed', () => cb()),
   onReviewQueueReady: (cb) => subscribeEvent('ai:reviewQueueReady', cb),
   onReviewDelta: (cb) => subscribeEvent('ai:reviewDelta', cb),

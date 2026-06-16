@@ -47,7 +47,6 @@ export interface PhoneMediaPaneProps {
   error?: string | null;
   ariaLabel: string;
   showKindFilter?: boolean;
-  enableAiAnalyze?: boolean;
   enablePreviewSendToFolder?: boolean;
   previewEmptyMessage: string;
   renderCountLabel: (ctx: {
@@ -75,7 +74,6 @@ export default function PhoneMediaPane({
   error,
   ariaLabel,
   showKindFilter = false,
-  enableAiAnalyze = false,
   enablePreviewSendToFolder = false,
   previewEmptyMessage,
   renderCountLabel,
@@ -310,7 +308,7 @@ export default function PhoneMediaPane({
     onViewInMessages,
     onRescanLocation: (id) => void api.rescanLocation(id),
     onDownload: onDownloadBackup,
-    ...(enableAiAnalyze ? { onAiAnalyze: (id) => onAiAnalyze([id]) } : {}),
+    onAiAnalyze: (id) => onAiAnalyze([id]),
     ...(enablePreviewSendToFolder ? { onSendToFolder } : {}),
   } satisfies PreviewPaneHandlers;
 
@@ -368,7 +366,7 @@ export default function PhoneMediaPane({
             onEdit={onEdit}
             onShowSimilar={onShowSimilar}
             onSendToFolder={onSendToFolder}
-            {...(enableAiAnalyze ? { onAiAnalyze } : {})}
+            onAiAnalyze={onAiAnalyze}
             onSlideshow={total > 1 || selectedIds.size > 1 ? startSlideshowFromContext : undefined}
             onViewInMessages={onViewInMessages}
             onDownloadBackup={onDownloadBackup}

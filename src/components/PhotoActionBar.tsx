@@ -1,18 +1,19 @@
 import { useMemo } from 'react';
 import type { ReactNode } from 'react';
 import type { PhotoSummary } from '../shared/types';
-import { useMenuTrigger } from '../hooks/useMenuTrigger';
+import { useAdaptiveToolbarOverflow } from '../hooks/useAdaptiveToolbarOverflow';
 import {
   actionTitle,
   ACTION_GROUP_LABELS,
   buildPreviewActions,
   buildToolbarActions,
   groupPhotoActions,
-  splitPreviewActions,
   type PhotoActionHandlers,
+  type ResolvedPhotoAction,
 } from '../shared/photoActions';
-import { Menu, MenuItem, MenuSeparator } from './ui/Menu';
+import { MenuItem, MenuSeparator } from './ui/Menu';
 import { ToolbarSeparator } from './ui/Toolbar';
+import ToolbarOverflowButton from './ui/ToolbarOverflowButton';
 
 export type PhotoActionBarSurface = 'preview' | 'preview-compact' | 'lightbox';
 
@@ -54,6 +55,26 @@ function renderActionButton(
   );
 }
 
+function renderOverflowMenuItems(actions: ResolvedPhotoAction[]) {
+  return actions.map((action, index) => {
+    const prev = actions[index - 1];
+    const showSep = prev && prev.group !== action.group;
+    return (
+      <span key={action.id}>
+        {showSep && <MenuSeparator />}
+        <MenuItem
+          variant={action.variant === 'danger' ? 'danger' : 'default'}
+          onSelect={action.run}
+          disabled={action.disabled}
+          shortcut={action.shortcut}
+        >
+          {action.label}
+        </MenuItem>
+      </span>
+    );
+  });
+}
+
 export default function PhotoActionBar({
   photo,
   isPlayable,
@@ -65,8 +86,6 @@ export default function PhotoActionBar({
   copyOnly,
   trailing,
 }: Props) {
-  const { triggerProps, menuProps, close: closeOverflow } = useMenuTrigger({ align: 'right' });
-
   const usePreviewActions =
     surface === 'preview' || surface === 'preview-compact' || surface === 'lightbox';
   const actions = usePreviewActions
@@ -88,7 +107,14 @@ export default function PhotoActionBar({
       });
 
   const groups = groupPhotoActions(actions);
-  const { primary, overflow } = useMemo(() => splitPreviewActions(actions), [actions]);
+  const measureKey = useMemo(
+    () => actions.map((a) => `${a.id}:${a.label}:${a.disabled ?? false}`).join('|'),
+    [actions],
+  );
+  const { containerRef, measureRef, visibleCount } = useAdaptiveToolbarOverflow(
+    surface === 'preview-compact' ? actions.length : 0,
+    measureKey,
+  );
 
   if (groups.length === 0 && !trailing) return null;
 
@@ -96,46 +122,48 @@ export default function PhotoActionBar({
   const activeClass = ' active';
 
   if (surface === 'preview-compact') {
+    const visibleActions = actions.slice(0, visibleCount);
+    const overflowActions = actions.slice(visibleCount);
+
     return (
-      <div className="photo-action-bar photo-action-bar--compact">
-        <div className="toolbar-group">
-          {primary.map((action) => renderActionButton(action, btnClass, activeClass, surface, tagMode))}
-        </div>
-        {overflow.length > 0 && (
+      <div ref={containerRef} className="photo-action-bar photo-action-bar--compact">
+        {visibleActions.length > 0 && (
+          <div className="toolbar-group">
+            {visibleActions.map((action) =>
+              renderActionButton(action, btnClass, activeClass, surface, tagMode),
+            )}
+          </div>
+        )}
+        {overflowActions.length > 0 && (
           <>
-            <ToolbarSeparator />
-            <button
-              {...triggerProps}
-              className="toolbar-group-btn"
-              title="More actions"
-              aria-label="More actions"
-            >
-              ⋯
-            </button>
-            <Menu {...menuProps} variant="dropdown" align="right" dismissOnScroll={false}>
-              {overflow.map((action, index) => {
-                const prev = overflow[index - 1];
-                const showSep = prev && prev.group !== action.group;
-                return (
-                  <span key={action.id}>
-                    {showSep && <MenuSeparator />}
-                    <MenuItem
-                      variant={action.variant === 'danger' ? 'danger' : 'default'}
-                      onSelect={() => {
-                        action.run();
-                        closeOverflow();
-                      }}
-                      disabled={action.disabled}
-                      shortcut={action.shortcut}
-                    >
-                      {action.label}
-                    </MenuItem>
-                  </span>
-                );
-              })}
-            </Menu>
+            {visibleActions.length > 0 && <ToolbarSeparator />}
+            <ToolbarOverflowButton label="More actions">{renderOverflowMenuItems(overflowActions)}</ToolbarOverflowButton>
           </>
         )}
+
+        <div ref={measureRef} className="photo-action-bar-measure" aria-hidden>
+          <div data-measure-count={0} />
+          {actions.map((_, count) => (
+            <div key={count} data-measure-count={count + 1}>
+              <div className="toolbar-group">
+                {actions.slice(0, count + 1).map((action) =>
+                  renderActionButton(action, btnClass, activeClass, surface, tagMode),
+                )}
+              </div>
+            </div>
+          ))}
+          <div data-measure-overflow-button>
+            <button type="button" className="toolbar-group-btn" tabIndex={-1}>
+              ⋯
+            </button>
+          </div>
+          <div data-measure-overflow>
+            <ToolbarSeparator />
+            <button type="button" className="toolbar-group-btn" tabIndex={-1}>
+              ⋯
+            </button>
+          </div>
+        </div>
       </div>
     );
   }

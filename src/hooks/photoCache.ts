@@ -31,6 +31,15 @@ export function seedPhotos(client: QueryClient, photos: PhotoSummary[]): void {
   }
 }
 
+/** Default gc for batched photo lookup queries — sparse-window eviction is primary. */
+export const PHOTO_QUERY_GC_TIME_MS = 5 * 60_000;
+
+export function evictPhotos(client: QueryClient, ids: string[]): void {
+  for (const id of ids) {
+    client.removeQueries({ queryKey: photoQueryKey(id) });
+  }
+}
+
 export function applySyncDelta(client: QueryClient, delta: PhotosSyncResult): boolean {
   if (delta.removed.length === 0 && delta.updated.length === 0 && delta.added.length === 0) {
     return false;

@@ -120,6 +120,10 @@ export function supportsImageRepair(): boolean {
   return !isMobile();
 }
 
+export function supportsImageStraighten(): boolean {
+  return !isMobile();
+}
+
 export function trashDestinationLabel(): string {
   if (!supportsRecycleBin()) return 'delete';
   return isMacOS() ? 'Trash' : 'Recycle Bin';

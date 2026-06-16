@@ -265,6 +265,17 @@ export interface AuraFaceDetected {
   landmarks: FaceLandmarks5;
 }
 
+export async function auraFaceDetectScores(
+  decoded: DecodedImage,
+): Promise<{ count: number; score: number; maxConfidence: number }> {
+  await ensureAuraFaceModels();
+  const dets = await runScrfd(decoded);
+  if (dets.length === 0) return { count: 0, score: 0, maxConfidence: 0 };
+  const avg = dets.reduce((sum, d) => sum + d.score, 0) / dets.length;
+  const maxConfidence = Math.max(...dets.map((d) => d.score));
+  return { count: dets.length, score: dets.length * avg, maxConfidence };
+}
+
 export async function auraFaceDetectAndEmbed(decoded: DecodedImage): Promise<AuraFaceDetected[]> {
   await ensureAuraFaceModels();
   const dets = await runScrfd(decoded);

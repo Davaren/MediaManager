@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api';
+import { supportsImageStraighten, supportsOpenExternal } from '../platform';
 import { mediaUrl } from '../mediaUrls';
-import { supportsOpenExternal } from '../platform';
 import {
   loadLayoutPrefs,
   PREVIEW_DETAILS_EVENT,
@@ -13,12 +13,16 @@ import PhotoSummaryStrip from './viewer/PhotoSummaryStrip';
 import {
   PhotoViewerShellActionBar,
   PhotoViewerShellFaceOverlay,
-  PhotoViewerShellHeader,
   PhotoViewerShellInfoPanel,
   PhotoViewerShellStageTools,
   usePhotoViewerShell,
   type PhotoViewerShellCallbacks,
 } from './viewer/PhotoViewerShell';
+import ViewerNavButton from './viewer/ViewerNavButton';
+import ViewerAnalyzeButton from './viewer/ViewerAnalyzeButton';
+import ViewerRotateButtons from './viewer/ViewerRotateButtons';
+import { IconClose, IconInfo, IconMaximize } from './viewer/ViewerIcons';
+import { PhotoViewerRating } from './viewer/PhotoMetaDetails';
 
 export interface PreviewPaneHandlers {
   onNavigate: (photoId: string) => void;
@@ -35,6 +39,7 @@ export interface PreviewPaneHandlers {
   onSendToFolder?: (photoIds: string[]) => void;
   onDelete?: (photoIds: string[]) => void;
   onRepair?: (photoId: string) => void;
+  onStraighten?: (photoIds: string[]) => void;
   onFilterPersonByName?: (name: string) => void;
   onFilterSceneTag?: (tag: string) => void;
   onExport?: (photoId: string) => void;
@@ -78,6 +83,7 @@ export default function PreviewPane({
     onSendToFolder,
     onDelete,
     onRepair,
+    onStraighten,
     onFilterPersonByName,
     onFilterSceneTag,
     onExport,
@@ -102,6 +108,7 @@ export default function PreviewPane({
     onSendToFolder,
     onDelete,
     onRepair,
+    onStraighten,
     onFilterPersonByName,
     onFilterSceneTag,
     onExport,
@@ -164,44 +171,80 @@ export default function PreviewPane({
     },
   });
 
+  const title = photo.metadata?.caption ?? photo.name;
+
   return (
     <aside className={`preview-pane${detailsExpanded ? ' preview-pane--details-open' : ''}`}>
-      <PhotoViewerShellHeader
-        shell={shell}
-        similarDistance={similarDistance}
-        position={
-          <>
-            {index + 1} / {total}
+      <header className="preview-pane-header">
+        <h2 className="preview-pane-title" title={title}>
+          {title}
+          {photo.hasEdits && <span className="edited-badge">Edited</span>}
+          {similarDistance !== undefined && (
+            <span className="viewer-similar-badge">~{similarDistance.toFixed(3)}</span>
+          )}
+        </h2>
+
+        <div className="preview-pane-header-toolbar">
+          <PhotoViewerRating rating={photo.metadata?.rating} />
+
+          <div className="preview-pane-header-meta">
+            <span className="preview-counter">
+              {index + 1}
+              <span className="preview-counter-sep">/</span>
+              {total}
+            </span>
             {!shell.isPlayable && shell.zoom > 1 && (
-              <span className="preview-zoom-hint">{Math.round(shell.zoom * 100)}%</span>
+              <span className="preview-zoom-badge">{Math.round(shell.zoom * 100)}%</span>
             )}
-          </>
-        }
-        actions={
-          <>
+          </div>
+
+          <div className="preview-pane-header-actions">
+            {shell.canRotate && !shell.showOriginal && (
+              <ViewerRotateButtons
+                disabled={shell.rotating || shell.tagMode}
+                onRotate={(direction) => void shell.handleRotate(direction)}
+                onStraighten={
+                  supportsImageStraighten() ? () => void shell.handleStraighten() : undefined
+                }
+              />
+            )}
+            {shell.canAnalyze && (
+              <ViewerAnalyzeButton
+                analyzing={shell.isAnalyzing}
+                onClick={shell.handleAnalyze}
+              />
+            )}
             <button
-              className={`icon-button${detailsExpanded ? ' active' : ''}`}
+              type="button"
+              className={`viewer-icon-btn${detailsExpanded ? ' active' : ''}`}
               title="Details (I)"
               aria-label="Toggle details panel"
               aria-pressed={detailsExpanded}
               onClick={toggleDetails}
             >
-              ℹ
+              <IconInfo size={18} />
             </button>
             <button
-              className="icon-button"
+              type="button"
+              className="viewer-icon-btn"
               title="Full screen (F)"
               aria-label="Full screen"
               onClick={onOpenFullscreen}
             >
-              ⛶
+              <IconMaximize size={18} />
             </button>
-            <button className="icon-button" title="Close preview" aria-label="Close preview" onClick={onClose}>
-              ✕
+            <button
+              type="button"
+              className="viewer-icon-btn"
+              title="Close preview"
+              aria-label="Close preview"
+              onClick={onClose}
+            >
+              <IconClose size={18} />
             </button>
-          </>
-        }
-      />
+          </div>
+        </div>
+      </header>
 
       <div className="preview-toolbar">
         <PhotoViewerShellActionBar shell={shell} surface="preview-compact" similarLoading={similarLoading} />
@@ -227,20 +270,16 @@ export default function PreviewPane({
               </div>
             )}
             {index > 0 && (
-              <button
-                type="button"
-                className="lightbox-nav prev"
-                aria-label="Previous photo"
-                onMouseDown={(e) => e.stopPropagation()}
+              <ViewerNavButton
+                direction="prev"
+                label="Previous photo"
                 onClick={() => onNavigate(photoIds[index - 1])}
-              >
-                ‹
-              </button>
+              />
             )}
             {shell.isVideo ? (
               shell.playbackFailed ? (
                 <div className="preview-video-fallback">
-                  <p>Can't play this video here.</p>
+                  <p>Can&apos;t play this video here.</p>
                   {supportsOpenExternal() && (
                     <button className="button-secondary" onClick={() => api.openPhotoExternal(photo.id)}>
                       Open in default player
@@ -262,7 +301,7 @@ export default function PreviewPane({
             ) : shell.isAudio ? (
               shell.playbackFailed ? (
                 <div className="preview-video-fallback">
-                  <p>Can't play this track here.</p>
+                  <p>Can&apos;t play this track here.</p>
                   {supportsOpenExternal() && (
                     <button className="button-secondary" onClick={() => api.openPhotoExternal(photo.id)}>
                       Open in default player
@@ -281,14 +320,14 @@ export default function PreviewPane({
                 </div>
               )
             ) : (
-              <div className="preview-image-wrap" style={shell.transformStyle}>
+              <div className="preview-image-wrap" key={`${photo.id}-${shell.mediaVersion}`} style={shell.transformStyle}>
                 <img
-                  key={shell.showOriginal && shell.originalSrc ? 'original' : photo.id}
-                  src={shell.showOriginal && shell.originalSrc ? shell.originalSrc : mediaUrl(photo.id)}
+                  src={shell.showOriginal && shell.originalSrc ? shell.originalSrc : shell.resolveMediaUrl(photo.id)}
                   alt={photo.name}
                   draggable={false}
                 />
                 <PhotoViewerShellFaceOverlay
+                  key={`${photo.id}-${shell.mediaVersion}`}
                   shell={shell}
                   callbacks={shellCallbacks}
                   highlightFaceIds={highlightFaceIds}
@@ -296,15 +335,11 @@ export default function PreviewPane({
               </div>
             )}
             {index < total - 1 && (
-              <button
-                type="button"
-                className="lightbox-nav next"
-                aria-label="Next photo"
-                onMouseDown={(e) => e.stopPropagation()}
+              <ViewerNavButton
+                direction="next"
+                label="Next photo"
                 onClick={() => onNavigate(photoIds[index + 1])}
-              >
-                ›
-              </button>
+              />
             )}
           </div>
 

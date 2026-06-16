@@ -4,7 +4,6 @@ import type { PhotoAnalysisSummary } from '../../shared/types';
 interface Props {
   analysis?: PhotoAnalysisSummary;
   isAnalyzing?: boolean;
-  onAnalyze?: () => void;
   onPersonClick?: (name: string) => void;
   onSceneClick?: (tag: string) => void;
   compact?: boolean;
@@ -23,7 +22,6 @@ function analysisStatusLabel(analysis: PhotoAnalysisSummary | undefined, isAnaly
 export default function PhotoAiSection({
   analysis,
   isAnalyzing,
-  onAnalyze,
   onPersonClick,
   onSceneClick,
   compact,
@@ -31,7 +29,6 @@ export default function PhotoAiSection({
   const hasChips =
     (analysis?.personNames.length ?? 0) > 0 || (analysis?.sceneTags.length ?? 0) > 0;
   const faceCount = analysis?.faceCount ?? 0;
-  const analyzeLabel = analysis?.analyzedAt ? 'Re-analyze' : 'Analyze';
 
   return (
     <div className={`preview-ai-section${compact ? ' preview-ai-section--compact' : ''}`}>
@@ -39,16 +36,6 @@ export default function PhotoAiSection({
         <span className={`preview-ai-status${isAnalyzing ? ' preview-ai-status--active' : ''}`}>
           {analysisStatusLabel(analysis, !!isAnalyzing)}
         </span>
-        {onAnalyze && (
-          <button
-            type="button"
-            className="button-secondary preview-ai-analyze-btn"
-            disabled={isAnalyzing}
-            onClick={onAnalyze}
-          >
-            {isAnalyzing ? 'Analyzing…' : analyzeLabel}
-          </button>
-        )}
       </div>
       {hasChips ? (
         <div className="preview-ai-chips">

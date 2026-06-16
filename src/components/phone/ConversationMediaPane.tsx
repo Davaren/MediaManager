@@ -30,7 +30,6 @@ export default function ConversationMediaPane({
       error={error}
       ariaLabel="Conversation media controls"
       showKindFilter
-      enableAiAnalyze
       enablePreviewSendToFolder
       previewEmptyMessage="Select media to preview"
       renderCountLabel={({ total, isLoading, loadingPhotoIds: loadingIds }) => {
