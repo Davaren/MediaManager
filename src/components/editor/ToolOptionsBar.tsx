@@ -1,17 +1,30 @@
 import type { ToolId } from '../../editor/tools/types';
+import { IconChevronDown, IconChevronUp } from './icons/EditorIcons';
+import { useState } from 'react';
 
 interface Props {
   tool: ToolId;
   options: Record<string, number | boolean | string>;
   onChange: (options: Record<string, number | boolean | string>) => void;
+  variant?: 'desktop' | 'mobile';
+  onApplyCrop?: () => void;
+  touchPrimary?: boolean;
 }
 
-export default function ToolOptionsBar({ tool, options, onChange }: Props) {
+export default function ToolOptionsBar({
+  tool,
+  options,
+  onChange,
+  variant = 'desktop',
+  onApplyCrop,
+  touchPrimary = false,
+}: Props) {
+  const [expanded, setExpanded] = useState(false);
   const set = (key: string, value: number | boolean | string) =>
     onChange({ ...options, [key]: value });
 
-  return (
-    <div className="editor-options-bar">
+  const content = (
+    <>
       {(tool === 'brush' || tool === 'eraser' || tool === 'clone' || tool === 'recolor' || tool === 'fill-paint') && (
         <>
           <label>
@@ -26,18 +39,16 @@ export default function ToolOptionsBar({ tool, options, onChange }: Props) {
             <span>{options.brushSize}px</span>
           </label>
           {tool !== 'eraser' && tool !== 'fill-paint' && (
-            <>
-              <label>
-                Hardness
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  value={Number(options.brushHardness)}
-                  onChange={(e) => set('brushHardness', Number(e.target.value))}
-                />
-              </label>
-            </>
+            <label>
+              Hardness
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={Number(options.brushHardness)}
+                onChange={(e) => set('brushHardness', Number(e.target.value))}
+              />
+            </label>
           )}
           {tool !== 'eraser' && (
             <label>
@@ -52,6 +63,12 @@ export default function ToolOptionsBar({ tool, options, onChange }: Props) {
             </label>
           )}
         </>
+      )}
+
+      {tool === 'clone' && (
+        <span className="editor-options-hint">
+          {touchPrimary ? 'Long-press canvas to set source' : 'Alt+click to set clone source'}
+        </span>
       )}
 
       {(tool === 'magic-wand' || tool === 'bucket' || tool === 'fill-paint' || tool === 'recolor') && (
@@ -126,6 +143,29 @@ export default function ToolOptionsBar({ tool, options, onChange }: Props) {
         </label>
       )}
 
+      {tool === 'crop' && (
+        <>
+          <label>
+            Aspect
+            <select
+              value={String(options.cropAspect)}
+              onChange={(e) => set('cropAspect', e.target.value)}
+            >
+              <option value="free">Free</option>
+              <option value="1:1">1:1</option>
+              <option value="4:3">4:3</option>
+              <option value="16:9">16:9</option>
+              <option value="3:2">3:2</option>
+            </select>
+          </label>
+          {onApplyCrop && (
+            <button type="button" className="button-primary editor-options-apply" onClick={onApplyCrop}>
+              Apply crop
+            </button>
+          )}
+        </>
+      )}
+
       {tool === 'fill-paint' && (
         <span className="editor-options-hint">Click to fill · drag to paint</span>
       )}
@@ -133,6 +173,24 @@ export default function ToolOptionsBar({ tool, options, onChange }: Props) {
       {tool === 'text' && (
         <span className="editor-options-hint">Drag a box on the canvas to add text</span>
       )}
-    </div>
+    </>
   );
+
+  if (variant === 'mobile') {
+    return (
+      <div className={`editor-options-bar editor-options-bar--mobile${expanded ? ' expanded' : ''}`}>
+        <button
+          type="button"
+          className="editor-options-expand"
+          onClick={() => setExpanded((v) => !v)}
+          aria-expanded={expanded}
+        >
+          Tool options {expanded ? <IconChevronDown size={16} /> : <IconChevronUp size={16} />}
+        </button>
+        <div className="editor-options-mobile-body">{content}</div>
+      </div>
+    );
+  }
+
+  return <div className="editor-options-bar">{content}</div>;
 }

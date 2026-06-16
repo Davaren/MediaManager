@@ -18,10 +18,13 @@ export function queryPhotos(
   all: PhotoSummary[],
   options: Pick<
     PhotosQueryOptions,
-    'locationIds' | 'kind' | 'sort' | 'groupBy' | 'photoIds' | 'backupSource'
+    'locationIds' | 'kind' | 'sort' | 'groupBy' | 'photoIds' | 'backupSource' | 'hideLivePhotoCompanions'
   >,
 ): PhotoSummary[] | PhotoSection[] {
   let filtered = all;
+  if (options.hideLivePhotoCompanions !== false) {
+    filtered = filtered.filter((p) => p.livePhotoRole !== 'companion');
+  }
   if (options.locationIds && options.locationIds.length > 0) {
     const scope = new Set(options.locationIds);
     filtered = filtered.filter((p) => scope.has(p.locationId));

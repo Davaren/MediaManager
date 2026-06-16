@@ -1,4 +1,5 @@
 import type { BlendMode, LayerMeta } from '../shared/types';
+import { randomId } from '../shared/randomId';
 
 export interface EditorLayer {
   meta: LayerMeta;
@@ -36,7 +37,7 @@ export function putLayerData(layer: EditorLayer, data: ImageData, x = 0, y = 0):
 }
 
 export function newLayerId(): string {
-  return crypto.randomUUID();
+  return randomId();
 }
 
 export function defaultLayerName(index: number): string {

@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
+import { useInvalidatePeopleQuery, usePeopleQuery } from '../hooks/useDataQueries';
+import { confirmAsync } from '../lib/globalFeedback';
 import FaceReviewCard, { type FaceReviewFilter } from './FaceReviewCard';
 import TagReviewCard from './TagReviewCard';
-import LikenessTuningPanel from './LikenessTuningPanel';
+import LikenessTuningPanel, { type ReviewStatsSnapshot } from './LikenessTuningPanel';
+import SegmentedControl from './ui/SegmentedControl';
 import type {
   AiSettings,
   ClusterProgress,
   FaceReviewItem,
-  PersonWithStats,
   ReviewDeltaEvent,
   UnifiedReviewQueue,
 } from '../shared/types';
@@ -47,12 +49,16 @@ export default function ReviewPanel({
 }: Props) {
   const [tab, setTab] = useState<ReviewTab>('faces');
   const [queue, setQueue] = useState<UnifiedReviewQueue | null>(null);
-  const [people, setPeople] = useState<PersonWithStats[]>([]);
+  const { data: people = [] } = usePeopleQuery();
+  const invalidatePeople = useInvalidatePeopleQuery();
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [clearError, setClearError] = useState<string | null>(null);
   const [queueBuilding, setQueueBuilding] = useState(false);
   const [clusterProgress, setClusterProgress] = useState<ClusterProgress | null>(null);
   const [faceFilter, setFaceFilter] = useState<FaceReviewFilter>('all');
   const [showTuning, setShowTuning] = useState(false);
+  const [tuningBaseline, setTuningBaseline] = useState<ReviewStatsSnapshot | null>(null);
   const [clearing, setClearing] = useState(false);
   const skipPhotosChangedLoadUntilRef = useRef(0);
   const photosChangedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -90,6 +96,7 @@ export default function ReviewPanel({
     setLoading(true);
     setQueueBuilding(true);
     setClusterProgress(null);
+    setLoadError(null);
     try {
       const stats = await api.getReviewQueueStats();
       setQueueBuilding(!stats.queueReady);
@@ -102,13 +109,13 @@ export default function ReviewPanel({
         });
       }
 
-      void api.listPeople().then(setPeople);
-
       const reviewQueue = await api.getFaceReviewQueue();
       applyQueueUpdate(reviewQueue, !!reviewQueue.partial);
       if (!reviewQueue.partial) {
         setClusterProgress(null);
       }
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : String(err));
     } finally {
       setLoading(false);
     }
@@ -194,20 +201,29 @@ export default function ReviewPanel({
   );
 
   const handleChanged = () => {
-    void api.listPeople().then(setPeople);
+    invalidatePeople();
     onPhotosChanged?.();
   };
 
+  const refreshQueue = useCallback(() => {
+    void load();
+  }, [load]);
+
   const clearPlaceholders = async () => {
     if (!queue?.stats.placeholderCount) return;
-    const ok = window.confirm(
-      `Clear ${queue.stats.placeholderCount} auto-created placeholder people? Their faces will become unassigned.`,
-    );
+    const ok = await confirmAsync({
+      message: `Clear ${queue.stats.placeholderCount} auto-created placeholder people? Their faces will become unassigned.`,
+      destructive: true,
+    });
     if (!ok) return;
     setClearing(true);
+    setClearError(null);
     try {
       await api.clearAllPlaceholders();
-      await handleChanged();
+      handleChanged();
+      await load();
+    } catch (err) {
+      setClearError(err instanceof Error ? err.message : String(err));
     } finally {
       setClearing(false);
     }
@@ -216,11 +232,49 @@ export default function ReviewPanel({
   const applySettings = async (ai: AiSettings) => {
     const updated = await api.updateAiSettings(ai);
     onSettingsUpdated?.({ ...DEFAULT_AI_SETTINGS, ...updated.ai });
-    await load();
+    const reviewQueue = await api.getFaceReviewQueue();
+    applyQueueUpdate(reviewQueue, !!reviewQueue.partial);
+    setTuningBaseline({
+      stats: reviewQueue.stats,
+      faceGroups: reviewQueue.faces.length,
+    });
+    setLoading(false);
+    setQueueBuilding(!!reviewQueue.partial);
+    if (!reviewQueue.partial) {
+      setClusterProgress(null);
+    }
+  };
+
+  const openTuning = () => {
+    if (queue) {
+      setTuningBaseline({
+        stats: queue.stats,
+        faceGroups: queue.faces.length,
+      });
+    }
+    setShowTuning(true);
+  };
+
+  const closeTuning = () => {
+    setShowTuning(false);
+    void load();
   };
 
   const pendingTotal = (queue?.faces.length ?? 0) + (queue?.tags.length ?? 0);
   const progressPct = progressPercent(clusterProgress);
+
+  if (loadError && !queue) {
+    return (
+      <div className="review-panel">
+        <div className="phone-error" role="alert">
+          {loadError}
+        </div>
+        <button type="button" className="button-secondary" onClick={() => void load()}>
+          Retry
+        </button>
+      </div>
+    );
+  }
 
   if (loading && !queue) {
     return (
@@ -250,6 +304,12 @@ export default function ReviewPanel({
         </div>
       )}
 
+      {clearError && (
+        <div className="phone-error" role="alert">
+          {clearError}
+        </div>
+      )}
+
       {queue && queue.stats.placeholderCount > 0 && (
         <div className="review-banner">
           <p>
@@ -276,31 +336,21 @@ export default function ReviewPanel({
             </span>
           )}
         </div>
-        <div className="review-view-toggle" role="tablist">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'faces'}
-            className={tab === 'faces' ? 'active' : ''}
-            onClick={() => setTab('faces')}
-          >
-            Faces ({queue?.faces.length ?? 0})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'tags'}
-            className={tab === 'tags' ? 'active' : ''}
-            onClick={() => setTab('tags')}
-          >
-            Tags ({queue?.tags.length ?? 0})
-          </button>
-        </div>
+        <SegmentedControl
+          value={tab}
+          options={[
+            { value: 'faces' as const, label: `Faces (${queue?.faces.length ?? 0})` },
+            { value: 'tags' as const, label: `Tags (${queue?.tags.length ?? 0})` },
+          ]}
+          onChange={setTab}
+          aria-label="Review type"
+          className="review-view-toggle"
+        />
         {tab === 'faces' && (
           <button
             type="button"
             className="button-secondary review-tuning-toggle"
-            onClick={() => setShowTuning((v) => !v)}
+            onClick={() => (showTuning ? closeTuning() : openTuning())}
           >
             {showTuning ? 'Hide likeness' : 'Likeness settings'}
           </button>
@@ -310,9 +360,10 @@ export default function ReviewPanel({
       {showTuning && tab === 'faces' && (
         <LikenessTuningPanel
           settings={aiSettings}
-          onApply={(ai) => void applySettings(ai)}
+          savedStats={tuningBaseline}
+          onApply={applySettings}
           onPreviewChange={setQueue}
-          onClose={() => setShowTuning(false)}
+          onClose={closeTuning}
         />
       )}
 
@@ -320,31 +371,30 @@ export default function ReviewPanel({
         <p className="review-empty">Nothing to review. Run AI analysis first.</p>
       ) : tab === 'faces' ? (
         <>
-          <div className="face-review-filters">
-            {(
+          <SegmentedControl
+            value={faceFilter}
+            options={(
               [
                 ['all', 'All'],
                 ['unassigned', 'Unassigned'],
-                ['suggested', 'Suggested matches'],
+                ['suggested', 'Suggested'],
                 ['uncertain', 'Uncertain'],
               ] as const
-            ).map(([value, label]) => (
-              <button
-                key={value}
-                type="button"
-                className={faceFilter === value ? 'active' : ''}
-                onClick={() => setFaceFilter(value)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+            ).map(([value, label]) => ({ value, label }))}
+            onChange={setFaceFilter}
+            aria-label="Face review filter"
+            className="face-review-filters"
+          />
           {queue && queue.faces.length > 0 ? (
             <FaceReviewCard
               items={queue.faces}
               people={people}
               filter={faceFilter}
-              onAssigned={() => void handleChanged()}
+              onAssigned={(reviewDelta) => {
+                if (reviewDelta) applyReviewDelta(reviewDelta);
+                else refreshQueue();
+                handleChanged();
+              }}
               onOpenPhoto={onOpenPhoto}
             />
           ) : queueBuilding ? (
@@ -355,7 +405,10 @@ export default function ReviewPanel({
         queue && (
           <TagReviewCard
             groups={queue.tags}
-            onChanged={() => void handleChanged()}
+            onChanged={() => {
+              handleChanged();
+              refreshQueue();
+            }}
             onOpenPhoto={onOpenPhoto}
           />
         )

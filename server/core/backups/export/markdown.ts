@@ -1,5 +1,6 @@
 import type {
   ManagedLocation,
+  PhoneBrowserHistoryEntry,
   PhoneCalendarEvent,
   PhoneChatSummary,
   PhoneContact,
@@ -202,6 +203,24 @@ export function formatMailMd(emails: PhoneEmail[]): string {
     if (email.dateMs) lines.push(`**Date:** ${formatDate(email.dateMs)}`);
     if (email.preview) {
       lines.push('', email.preview);
+    }
+    lines.push('');
+  }
+
+  return lines.join('\n');
+}
+
+export function formatBrowserHistoryMd(entries: PhoneBrowserHistoryEntry[]): string {
+  const lines: string[] = ['# Browser history', '', `*${entries.length} visit(s)*`, ''];
+
+  for (const entry of entries) {
+    const title = entry.title?.trim() || entry.url;
+    lines.push(`## ${escapeMd(title)}`, '');
+    lines.push(`**URL:** ${entry.url}`);
+    lines.push(`**Visited:** ${formatDate(entry.visitedMs)}`);
+    lines.push(`**Browser:** ${entry.sourceLabel}`);
+    if (entry.visitCount !== undefined) {
+      lines.push(`**Visit count:** ${entry.visitCount}`);
     }
     lines.push('');
   }

@@ -8,6 +8,8 @@ import type {
 import {
   CURRENT_EMBEDDING_VERSION,
   CLOUD_FACE_EMBEDDING_VERSION,
+  DEFAULT_FACE_AUTO_ASSIGN_MIN_MARGIN,
+  DEFAULT_FACE_AUTO_ASSIGN_MIN_SCORE,
   DEFAULT_FACE_MATCH_MIN_MARGIN,
   DEFAULT_FACE_MATCH_MIN_SCORE,
   DEFAULT_CLUSTER_THRESHOLD,
@@ -22,15 +24,33 @@ export const PLACEHOLDER_CLUSTER_MIN_SIZE = 5;
 export { LOW_CLUSTER_COHESION_THRESHOLD } from '../../../src/shared/types';
 
 const MIN_REFERENCE_CONFIDENCE = 0.6;
-const PROFILE_OUTLIER_THRESHOLD = 0.45;
-const TOP_MATCH_LIMIT = 3;
-const MIN_MATCH_RATIO = 1.08;
+export const PROFILE_OUTLIER_THRESHOLD = 0.5;
+/** Diverse subset size for cohesion / UI warnings only — scoring uses all references. */
+const GALLERY_MAX_SIZE = 8;
+export const MIN_MATCH_RATIO_REVIEW = 1.08;
+export const MIN_MATCH_RATIO_AUTO_ASSIGN = 1.18;
+export const COHESION_GATE_FACTOR = 0.75;
+/** Max person name suggestions shown on the face review screen. */
+export const REVIEW_TOP_MATCH_LIMIT = 5;
+/** How far below faceMatchMinScore review may still list name suggestions. */
+export const REVIEW_SUGGESTION_SCORE_RELAXATION = 0.15;
+export const REVIEW_SUGGESTION_MIN_SCORE_FLOOR = 0.28;
+
+function getReviewSuggestionMinScore(matchOptions: MatchOptions): number {
+  const minScore = matchOptions.minScore ?? DEFAULT_FACE_MATCH_MIN_SCORE;
+  return Math.max(
+    REVIEW_SUGGESTION_MIN_SCORE_FLOOR,
+    minScore - REVIEW_SUGGESTION_SCORE_RELAXATION,
+  );
+}
 const ESTIMATED_DECODE_MAX_PX = 1280;
 const MIN_FACE_PX = 40;
 
 export interface MatchOptions {
   minScore?: number;
   minMargin?: number;
+  minMatchRatio?: number;
+  requireCohesionGate?: boolean;
 }
 
 export interface PersonProfile {
@@ -38,6 +58,13 @@ export interface PersonProfile {
   personName: string;
   embedding: number[];
   referenceEmbeddings: number[][];
+  /** Average pairwise similarity within the reference gallery. */
+  cohesion?: number;
+}
+
+interface WeightedFace {
+  face: FaceRecord;
+  weight: number;
 }
 
 export function cosineSimilarity(a: number[], b: number[]): number {
@@ -64,7 +91,8 @@ export function isUsableReferenceFace(face: FaceRecord, forEmbeddingVersion?: nu
   const version = face.embeddingVersion ?? CURRENT_EMBEDDING_VERSION;
   if (version === CLOUD_FACE_EMBEDDING_VERSION) return false;
   if (forEmbeddingVersion !== undefined && version !== forEmbeddingVersion) return false;
-  if ((face.confidence ?? 0) < MIN_REFERENCE_CONFIDENCE) return false;
+  // Confirmed person tags are user-validated; only gate unknown faces on detector confidence.
+  if (!face.personId && (face.confidence ?? 0) < MIN_REFERENCE_CONFIDENCE) return false;
   if (embeddingNorm(face.embedding) < 1e-6) return false;
   const minSide = Math.min(face.box.w, face.box.h) * ESTIMATED_DECODE_MAX_PX;
   if (minSide < MIN_FACE_PX) return false;
@@ -86,6 +114,91 @@ export function meanEmbedding(embeddings: number[][]): number[] {
   }
   for (let i = 0; i < dim; i++) mean[i] /= embeddings.length;
   return l2Normalize(mean);
+}
+
+function faceReferenceWeight(face: FaceRecord): number {
+  const area = Math.max(face.box.w * face.box.h, 1e-6);
+  return (face.confidence ?? 0.7) * Math.sqrt(area);
+}
+
+function weightedMedoidEmbedding(weighted: WeightedFace[]): number[] {
+  if (weighted.length === 0) return [];
+  if (weighted.length === 1) return weighted[0].face.embedding;
+
+  let best = weighted[0];
+  let bestScore = -1;
+  for (const candidate of weighted) {
+    let weightedSum = 0;
+    let totalWeight = 0;
+    for (const other of weighted) {
+      weightedSum +=
+        cosineSimilarity(candidate.face.embedding, other.face.embedding) * other.weight;
+      totalWeight += other.weight;
+    }
+    const score = totalWeight > 0 ? weightedSum / totalWeight : 0;
+    if (score > bestScore) {
+      bestScore = score;
+      best = candidate;
+    }
+  }
+  return best.face.embedding;
+}
+
+export function computePersonCohesion(embeddings: number[][]): number | undefined {
+  if (embeddings.length < 2) return undefined;
+  let sum = 0;
+  let pairs = 0;
+  for (let i = 0; i < embeddings.length; i++) {
+    for (let j = i + 1; j < embeddings.length; j++) {
+      sum += cosineSimilarity(embeddings[i], embeddings[j]);
+      pairs++;
+    }
+  }
+  return pairs > 0 ? sum / pairs : undefined;
+}
+
+function selectDiverseGallery(
+  weighted: WeightedFace[],
+  representativeFaceId: string | undefined,
+  maxSize: number,
+): FaceRecord[] {
+  if (weighted.length <= maxSize) return weighted.map((w) => w.face);
+
+  const byId = new Map(weighted.map((w) => [w.face.id, w]));
+  const selected: WeightedFace[] = [];
+  const rep = representativeFaceId ? byId.get(representativeFaceId) : undefined;
+  if (rep) {
+    selected.push(rep);
+  } else {
+    const top = [...weighted].sort((a, b) => b.weight - a.weight)[0];
+    if (top) selected.push(top);
+  }
+
+  const remaining = weighted.filter((w) => !selected.some((s) => s.face.id === w.face.id));
+  while (selected.length < maxSize && remaining.length > 0) {
+    let bestIdx = 0;
+    let bestDiversity = -1;
+    let bestWeight = -1;
+    for (let i = 0; i < remaining.length; i++) {
+      const candidate = remaining[i]!;
+      let maxSim = 0;
+      for (const picked of selected) {
+        maxSim = Math.max(
+          maxSim,
+          cosineSimilarity(candidate.face.embedding, picked.face.embedding),
+        );
+      }
+      const diversity = 1 - maxSim;
+      if (diversity > bestDiversity || (diversity === bestDiversity && candidate.weight > bestWeight)) {
+        bestDiversity = diversity;
+        bestWeight = candidate.weight;
+        bestIdx = i;
+      }
+    }
+    selected.push(remaining.splice(bestIdx, 1)[0]!);
+  }
+
+  return selected.map((w) => w.face);
 }
 
 export function buildPersonProfiles(
@@ -110,44 +223,59 @@ export function buildPersonProfiles(
     const personFaces = byPerson.get(person.id);
     if (!personFaces?.length) continue;
 
-    let embeddings = personFaces.map((f) => f.embedding);
-    if (embeddings.length >= 2) {
-      const mean = meanEmbedding(embeddings);
-      const filteredFaces = personFaces.filter(
-        (f) => cosineSimilarity(f.embedding, mean) >= PROFILE_OUTLIER_THRESHOLD,
+    const weighted = personFaces.map((face) => ({ face, weight: faceReferenceWeight(face) }));
+    let galleryWeighted = weighted;
+
+    if (weighted.length >= 2) {
+      const medoid = weightedMedoidEmbedding(weighted);
+      galleryWeighted = weighted.filter(
+        (w) => cosineSimilarity(w.face.embedding, medoid) >= PROFILE_OUTLIER_THRESHOLD,
       );
-      if (filteredFaces.length > 0) {
-        embeddings = filteredFaces.map((f) => f.embedding);
+      if (galleryWeighted.length === 0) galleryWeighted = weighted;
+    }
+
+    const repId = person.representativeFaceId;
+    if (repId) {
+      const rep = weighted.find((w) => w.face.id === repId);
+      if (rep && !galleryWeighted.some((w) => w.face.id === repId)) {
+        galleryWeighted = [...galleryWeighted, rep];
       }
     }
 
+    const scoringEmbeddings = galleryWeighted.map((w) => w.face.embedding);
+    const diverseFaces = selectDiverseGallery(galleryWeighted, repId, GALLERY_MAX_SIZE);
+    const diverseEmbeddings = diverseFaces.map((f) => f.embedding);
     profiles.push({
       personId: person.id,
       personName: person.name,
-      embedding: meanEmbedding(embeddings),
-      referenceEmbeddings: embeddings,
+      embedding: meanEmbedding(scoringEmbeddings),
+      referenceEmbeddings: scoringEmbeddings,
+      cohesion: computePersonCohesion(diverseEmbeddings),
     });
   }
   return profiles;
 }
 
-function scoreAgainstProfile(query: number[], profile: PersonProfile): number {
+/** Best-of-gallery cosine similarity — standard 1:N face identification. */
+export function scoreAgainstProfile(query: number[], profile: PersonProfile): number {
   if (profile.referenceEmbeddings.length === 0) {
     return cosineSimilarity(query, profile.embedding);
   }
-  if (profile.referenceEmbeddings.length === 1) {
-    return cosineSimilarity(query, profile.referenceEmbeddings[0]);
-  }
-  let maxScore = 0;
+  let best = -1;
   for (const ref of profile.referenceEmbeddings) {
-    maxScore = Math.max(maxScore, cosineSimilarity(query, ref));
+    const score = cosineSimilarity(query, ref);
+    if (score > best) best = score;
   }
-  return maxScore;
+  return best;
 }
 
-function passesMatchRatio(best: PersonMatchResult, runnerUp?: PersonMatchResult): boolean {
+function passesMatchRatio(
+  best: PersonMatchResult,
+  runnerUp: PersonMatchResult | undefined,
+  minRatio: number,
+): boolean {
   if (!runnerUp || runnerUp.score <= 0) return true;
-  return best.score / runnerUp.score >= MIN_MATCH_RATIO;
+  return best.score / runnerUp.score >= minRatio;
 }
 
 export interface PersonMatchResult {
@@ -176,12 +304,12 @@ export function rankPersonMatches(
   }
   ranked.sort((a, b) => b.score - a.score);
   if (ranked.length >= 2) {
-    ranked[0].margin = ranked[0].score - ranked[1].score;
-    ranked[0].runnerUpPersonId = ranked[1].personId;
-    ranked[0].runnerUpPersonName = ranked[1].personName;
-    ranked[0].runnerUpScore = ranked[1].score;
+    ranked[0]!.margin = ranked[0]!.score - ranked[1]!.score;
+    ranked[0]!.runnerUpPersonId = ranked[1]!.personId;
+    ranked[0]!.runnerUpPersonName = ranked[1]!.personName;
+    ranked[0]!.runnerUpScore = ranked[1]!.score;
   } else if (ranked.length === 1) {
-    ranked[0].margin = ranked[0].score;
+    ranked[0]!.margin = ranked[0]!.score;
   }
   return ranked;
 }
@@ -193,12 +321,24 @@ export function findBestPersonMatchWithMargin(
 ): PersonMatchResult | null {
   const minScore = options.minScore ?? DEFAULT_FACE_MATCH_MIN_SCORE;
   const minMargin = options.minMargin ?? DEFAULT_FACE_MATCH_MIN_MARGIN;
+  const minMatchRatio = options.minMatchRatio ?? MIN_MATCH_RATIO_REVIEW;
   const ranked = rankPersonMatches(embedding, profiles);
   if (ranked.length === 0) return null;
-  const best = ranked[0];
+  const best = ranked[0]!;
   if (best.score < minScore) return null;
   if (best.margin < minMargin) return null;
-  if (!passesMatchRatio(best, ranked[1])) return null;
+  if (!passesMatchRatio(best, ranked[1], minMatchRatio)) return null;
+
+  if (options.requireCohesionGate) {
+    const profile = profiles.find((p) => p.personId === best.personId);
+    if (
+      profile?.cohesion !== undefined &&
+      best.score < profile.cohesion * COHESION_GATE_FACTOR
+    ) {
+      return null;
+    }
+  }
+
   return best;
 }
 
@@ -284,7 +424,7 @@ export async function clusterUnknownFaces(
   };
 
   for (let i = 0; i < unknown.length; i++) {
-    const face = unknown[i];
+    const face = unknown[i]!;
     if (!isUsableReferenceFace(face)) {
       clusters.push({
         clusterId: face.id,
@@ -348,9 +488,9 @@ export function computeClusterQueryEmbedding(cluster: ClusterWithCentroid): numb
     (f) => isUsableReferenceFace(f) && f.embedding.length > 0,
   );
   if (usable.length === 0) return cluster.centroid;
-  if (usable.length === 1) return usable[0].embedding;
+  if (usable.length === 1) return usable[0]!.embedding;
 
-  let bestFace = usable[0];
+  let bestFace = usable[0]!;
   let bestAvg = -1;
   for (const candidate of usable) {
     let sum = 0;
@@ -386,11 +526,9 @@ function classifyReviewKind(
   topMatches: PersonMatchCandidate[],
   matchOptions: MatchOptions,
 ): FaceReviewKind {
-  const minScore = matchOptions.minScore ?? DEFAULT_FACE_MATCH_MIN_SCORE;
-  const minMargin = matchOptions.minMargin ?? DEFAULT_FACE_MATCH_MIN_MARGIN;
+  const suggestionMinScore = getReviewSuggestionMinScore(matchOptions);
   const best = topMatches[0];
-  if (!best || best.score < minScore) return 'unassigned';
-  if ((best.margin ?? 0) < minMargin * 0.5) return 'unassigned';
+  if (!best || best.score < suggestionMinScore) return 'unassigned';
   return 'suggested_match';
 }
 
@@ -401,11 +539,13 @@ export function buildTopMatches(
 ): PersonMatchCandidate[] {
   const minScore = matchOptions.minScore ?? DEFAULT_FACE_MATCH_MIN_SCORE;
   const minMargin = matchOptions.minMargin ?? DEFAULT_FACE_MATCH_MIN_MARGIN;
+  const minMatchRatio = matchOptions.minMatchRatio ?? MIN_MATCH_RATIO_REVIEW;
+  const suggestionMinScore = getReviewSuggestionMinScore(matchOptions);
   const ranked = rankPersonMatches(embedding, profiles);
   const runnerUp = ranked[1];
   return ranked
-    .filter((m) => m.score >= minScore)
-    .slice(0, TOP_MATCH_LIMIT)
+    .filter((m) => m.score >= suggestionMinScore)
+    .slice(0, REVIEW_TOP_MATCH_LIMIT)
     .map((m, i) => ({
       personId: m.personId,
       personName: m.personName,
@@ -415,7 +555,7 @@ export function buildTopMatches(
         i === 0 &&
         m.score >= minScore &&
         m.margin >= minMargin &&
-        passesMatchRatio(m, runnerUp),
+        passesMatchRatio(m, runnerUp, minMatchRatio),
     }));
 }
 
@@ -504,6 +644,7 @@ export async function assignPlaceholderPersonsForUnknownClusters(
         personName: person.name,
         embedding: meanEmbedding(embeddings),
         referenceEmbeddings: embeddings,
+        cohesion: computePersonCohesion(embeddings),
       });
     }
 
@@ -534,6 +675,69 @@ export async function assignPlaceholderPersonsForUnknownClusters(
   return { placeholdersCreated, facesAssigned };
 }
 
+export function buildAutoAssignProfiles(
+  peopleStore: PeopleStore,
+  options?: {
+    forEmbeddingVersion?: number;
+    queryEmbeddingLength?: number;
+    referenceFaces?: FaceRecord[];
+  },
+  facesStore?: FacesStore,
+): PersonProfile[] {
+  const confirmedPeople = peopleStore.getAll().filter((p) => !p.isPlaceholder);
+  const confirmedIds = new Set(confirmedPeople.map((p) => p.id));
+  const referenceFaces =
+    options?.referenceFaces ??
+    (facesStore ? facesStore.getAll() : []).filter(
+      (f) => f.personId && confirmedIds.has(f.personId),
+    );
+  const filtered = referenceFaces.filter((f) => {
+    if (
+      options?.queryEmbeddingLength !== undefined &&
+      f.embedding.length !== options.queryEmbeddingLength
+    ) {
+      return false;
+    }
+    return true;
+  });
+
+  let profiles = buildPersonProfiles(
+    filtered,
+    confirmedPeople,
+    options?.forEmbeddingVersion,
+  );
+  if (profiles.length === 0 && options?.forEmbeddingVersion !== undefined) {
+    profiles = buildPersonProfiles(filtered, confirmedPeople, undefined);
+  }
+  return profiles;
+}
+
+export function matchKnownPersonForAutoAssign(
+  embedding: number[],
+  ai: {
+    faceAutoAssignMinScore?: number;
+    faceAutoAssignMinMargin?: number;
+  },
+  peopleStore: PeopleStore,
+  facesStore: FacesStore,
+  options?: { forEmbeddingVersion?: number },
+): string | undefined {
+  if (embedding.length === 0) return undefined;
+  const profiles = buildAutoAssignProfiles(
+    peopleStore,
+    {
+      forEmbeddingVersion: options?.forEmbeddingVersion,
+      queryEmbeddingLength: embedding.length,
+    },
+    facesStore,
+  );
+  return findBestPersonMatchWithMargin(
+    embedding,
+    profiles,
+    getAutoAssignMatchOptionsFromSettings(ai),
+  )?.personId;
+}
+
 export function getMatchOptionsFromSettings(ai: {
   faceMatchMinScore?: number;
   faceMatchMinMargin?: number;
@@ -541,6 +745,19 @@ export function getMatchOptionsFromSettings(ai: {
   return {
     minScore: ai.faceMatchMinScore ?? DEFAULT_FACE_MATCH_MIN_SCORE,
     minMargin: ai.faceMatchMinMargin ?? DEFAULT_FACE_MATCH_MIN_MARGIN,
+    minMatchRatio: MIN_MATCH_RATIO_REVIEW,
+  };
+}
+
+export function getAutoAssignMatchOptionsFromSettings(ai: {
+  faceAutoAssignMinScore?: number;
+  faceAutoAssignMinMargin?: number;
+}): MatchOptions {
+  return {
+    minScore: ai.faceAutoAssignMinScore ?? DEFAULT_FACE_AUTO_ASSIGN_MIN_SCORE,
+    minMargin: ai.faceAutoAssignMinMargin ?? DEFAULT_FACE_AUTO_ASSIGN_MIN_MARGIN,
+    minMatchRatio: MIN_MATCH_RATIO_AUTO_ASSIGN,
+    requireCohesionGate: true,
   };
 }
 

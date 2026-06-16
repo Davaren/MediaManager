@@ -1,4 +1,5 @@
 import { api } from '../api';
+import { confirmAsync } from '../lib/globalFeedback';
 import { supportsImageRepair, supportsOpenExternal, supportsRevealInExplorer } from '../platform';
 import { isRepairablePhoto } from './imageRepair';
 import type { PhoneMessageLink, PhotoSummary } from './types';
@@ -185,9 +186,13 @@ export function buildContextMenuActions(opts: PhotoActionOptions): ResolvedPhoto
       label: 'Revert edits',
       group: 'organize',
       run: () => {
-        if (window.confirm('Revert to the original? All edits will be lost.')) {
-          void api.revertEdits(photo.id);
-        }
+        void (async () => {
+          const ok = await confirmAsync({
+            message: 'Revert to the original? All edits will be lost.',
+            destructive: true,
+          });
+          if (ok) void api.revertEdits(photo.id);
+        })();
       },
     });
   }
@@ -277,8 +282,14 @@ export function buildToolbarActions(opts: PhotoActionOptions): ResolvedPhotoActi
       run: () => {
         if (handlers.onRevert) {
           handlers.onRevert(photo.id);
-        } else if (window.confirm('Revert to the original? All edits will be lost.')) {
-          void api.revertEdits(photo.id);
+        } else {
+          void (async () => {
+            const ok = await confirmAsync({
+              message: 'Revert to the original? All edits will be lost.',
+              destructive: true,
+            });
+            if (ok) void api.revertEdits(photo.id);
+          })();
         }
       },
     });

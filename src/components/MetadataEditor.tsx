@@ -31,6 +31,7 @@ export default function MetadataEditor({ photoId, initial, analysisSummary, onSa
   const [dateTaken, setDateTaken] = useState(toDateInputValue(initial?.dateTakenMs));
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [suggestedTags, setSuggestedTags] = useState<string[]>([]);
   const [ollamaCaption, setOllamaCaption] = useState<string | null>(null);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -83,10 +84,13 @@ export default function MetadataEditor({ photoId, initial, analysisSummary, onSa
 
   const save = useCallback(async () => {
     setSaving(true);
+    setSaveError(null);
     try {
       await api.updatePhotoMetadata(photoId, buildPatch());
       setSaved(true);
       onSaved?.();
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : String(err));
     } finally {
       setSaving(false);
     }
@@ -104,29 +108,39 @@ export default function MetadataEditor({ photoId, initial, analysisSummary, onSa
   };
 
   const acceptTag = async (tag: string) => {
-    await api.acceptSuggestedTags({ photoId, tags: [tag] });
-    setSuggestedTags((prev) => prev.filter((t) => t !== tag));
-    const current = tagsText
-      .split(',')
-      .map((t) => t.trim())
-      .filter(Boolean);
-    if (!current.includes(tag)) {
-      setTagsText([...current, tag].join(', '));
+    setSaveError(null);
+    try {
+      await api.acceptSuggestedTags({ photoId, tags: [tag] });
+      setSuggestedTags((prev) => prev.filter((t) => t !== tag));
+      const current = tagsText
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean);
+      if (!current.includes(tag)) {
+        setTagsText([...current, tag].join(', '));
+      }
+      onSaved?.();
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : String(err));
     }
-    onSaved?.();
   };
 
   const acceptAllTags = async () => {
     if (suggestedTags.length === 0) return;
-    await api.acceptSuggestedTags({ photoId, tags: suggestedTags });
-    const current = tagsText
-      .split(',')
-      .map((t) => t.trim())
-      .filter(Boolean);
-    const merged = [...new Set([...current, ...suggestedTags])];
-    setTagsText(merged.join(', '));
-    setSuggestedTags([]);
-    onSaved?.();
+    setSaveError(null);
+    try {
+      await api.acceptSuggestedTags({ photoId, tags: suggestedTags });
+      const current = tagsText
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean);
+      const merged = [...new Set([...current, ...suggestedTags])];
+      setTagsText(merged.join(', '));
+      setSuggestedTags([]);
+      onSaved?.();
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : String(err));
+    }
   };
 
   const useAiCaption = async () => {
@@ -135,10 +149,13 @@ export default function MetadataEditor({ photoId, initial, analysisSummary, onSa
     setCaption(ollamaCaption);
     setSaving(true);
     setSaved(false);
+    setSaveError(null);
     try {
       await api.updatePhotoMetadata(photoId, { ...buildPatch(), caption: ollamaCaption });
       setSaved(true);
       onSaved?.();
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : String(err));
     } finally {
       setSaving(false);
     }
@@ -152,6 +169,12 @@ export default function MetadataEditor({ photoId, initial, analysisSummary, onSa
           {saving ? 'Saving…' : saved ? 'Saved' : ''}
         </span>
       </div>
+
+      {saveError && (
+        <p className="metadata-error" role="alert">
+          {saveError}
+        </p>
+      )}
 
       <label className="metadata-field">
         <span>Caption</span>

@@ -4,6 +4,7 @@ import type {
   AnalyzeOptions,
   AnalyzeResult,
   LocationStatus,
+  LocationCounts,
   ManagedLocation,
   PhotoMetadata,
   PhotoMetadataUpdate,
@@ -38,14 +39,13 @@ import {
   getBackupHandler,
   getHandlerForKindAndPath,
 } from '../backups/handlers/registry';
-import { agentLog } from '../ai/debugLog';
 import type { MediaManagerDeps } from './deps';
 
 export type StartAnalysisFn = (options?: AnalyzeOptions) => Promise<AnalyzeResult>;
 
 export class ScanService {
-  private scanChain: Promise<void> = Promise.resolve();
-  private lastLibrarySyncProcessed = new Map<string, number>();
+  private scanChains = new Map<string, Promise<void>>();
+  private scanCancelIds = new Set<string>();
   private startAnalysis: StartAnalysisFn = async () => ({
     analyzed: 0,
     skipped: 0,
@@ -211,6 +211,10 @@ export class ScanService {
     };
   }
 
+  getLocationCounts(): LocationCounts {
+    return this.deps.index.getLocationCounts();
+  }
+
   isReadOnlyLocationId(id: string): boolean {
     const location = this.deps.settings.get().locations.find((l) => l.id === id);
     return isReadOnlyLocation(location?.kind);
@@ -254,14 +258,8 @@ export class ScanService {
     const updated = settings.update({
       locations: current.locations.filter((l) => !idsToRemove.has(l.id)),
     });
-    const purged = this.purgeOrphanedPhotos();
+    this.purgeOrphanedPhotos();
     index.flush();
-    agentLog(
-      'context.ts:removeLocation',
-      'location removed',
-      { id, removedByLocation: beforeCount, purgedOrphans: purged, purgeArtifacts: !!options?.purgeArtifacts },
-      'H-remove',
-    );
     emit('photos:changed', null);
     return updated;
   }
@@ -269,6 +267,10 @@ export class ScanService {
   rescanLocation(id: string): void {
     const location = this.deps.settings.get().locations.find((l) => l.id === id);
     if (location) this.enqueueScan(location);
+  }
+
+  cancelLocationScan(id: string): void {
+    this.scanCancelIds.add(id);
   }
 
   rescanAllLocations(): void {
@@ -488,24 +490,15 @@ export class ScanService {
   }
 
   private forwardScanProgress(p: ScanProgress): void {
-    const { emit } = this.deps;
-    emit('scan:progress', p);
-    if (p.phase === 'indexing' && p.processed > 0) {
-      const prev = this.lastLibrarySyncProcessed.get(p.locationId) ?? 0;
-      if (p.processed > prev) {
-        this.lastLibrarySyncProcessed.set(p.locationId, p.processed);
-        emit('photos:changed', null);
-      }
-    }
-    if (p.phase === 'done' || p.phase === 'error') {
-      this.lastLibrarySyncProcessed.delete(p.locationId);
-    }
+    this.deps.emit('scan:progress', p);
   }
 
   private async runScan(location: ManagedLocation): Promise<void> {
     if (location.backupMeta?.locked) return;
 
     const { index, settings, emit } = this.deps;
+    this.scanCancelIds.delete(location.id);
+    const shouldCancel = () => this.scanCancelIds.has(location.id);
     const onProgress = (p: ScanProgress) => this.forwardScanProgress(p);
     onProgress({
       locationId: location.id,
@@ -516,12 +509,13 @@ export class ScanService {
     });
     const kind = location.kind ?? 'folder';
     const handler = getHandlerForKindAndPath(kind, location.path);
+    const scanOptions = { shouldCancel };
     if (handler) {
       if (kind === 'android-backup' && !getBackupSession(location.id)) {
         const session = await handler.initSession(location.path, location.id);
         setBackupSession(location.id, session);
       }
-      await handler.scan(location, index, onProgress);
+      await handler.scan(location, index, onProgress, scanOptions);
     } else {
       const locationRoot = normalizePathForCompare(path.resolve(location.path));
       const skipPrefixes = settings
@@ -531,18 +525,27 @@ export class ScanService {
         .filter((p) => normalizePathForCompare(p).startsWith(locationRoot + path.sep));
       await scanLocation(location, index, onProgress, {
         skipPrefixes,
+        shouldCancel,
       });
     }
 
+    const cancelled = shouldCancel();
+    this.scanCancelIds.delete(location.id);
+
+    this.deps.metadataStore.flush();
+    index.flush();
     emit('photos:changed', null);
-    const ai = normalizeAiSettings(settings.get().ai);
-    if (ai.autoAnalyzeOnScan) {
-      void this.startAnalysis({ locationIds: [location.id] });
+    if (!cancelled) {
+      const ai = normalizeAiSettings(settings.get().ai);
+      if (ai.autoAnalyzeOnScan) {
+        void this.startAnalysis({ locationIds: [location.id] });
+      }
     }
   }
 
   enqueueScan(location: ManagedLocation): void {
-    this.scanChain = this.scanChain
+    const prior = this.scanChains.get(location.id) ?? Promise.resolve();
+    const next = prior
       .then(() => this.runScan(location))
       .catch((err) => {
         const message = err instanceof Error ? err.message : String(err);
@@ -554,6 +557,12 @@ export class ScanService {
           processed: 0,
           error: message,
         });
+      })
+      .finally(() => {
+        if (this.scanChains.get(location.id) === next) {
+          this.scanChains.delete(location.id);
+        }
       });
+    this.scanChains.set(location.id, next);
   }
 }

@@ -1,5 +1,7 @@
 import type {
   ManagedLocation,
+  PhoneBrowserHistoryEntry,
+  PhoneBrowserSource,
   PhoneCalendarEvent,
   PhoneCalendarQuery,
   PhoneCategory,
@@ -14,6 +16,7 @@ import type {
   ScanProgress,
 } from '../../../../src/shared/types';
 import type { PhotoIndex } from '../../store';
+import type { ScanLocationOptions } from '../../scanner';
 import type { BackupSession, DetectedLocation } from '../types';
 
 export type BackupHandlerId =
@@ -21,7 +24,7 @@ export type BackupHandlerId =
   | 'ios-manifest-mbdb'
   | 'android-ab';
 
-export type PhoneDbKey = 'sms' | 'contacts' | 'calendar' | 'notes' | 'mail';
+export type PhoneDbKey = 'sms' | 'contacts' | 'calendar' | 'notes' | 'mail' | 'browser-history';
 
 export type PhoneDbPaths = Partial<Record<PhoneDbKey, string | null>>;
 
@@ -36,7 +39,12 @@ export interface BackupHandler {
   unlockSession(path: string, locationId: string, password: string): Promise<BackupSession>;
   ensureSession(location: ManagedLocation): Promise<BackupSession>;
 
-  scan(location: ManagedLocation, index: PhotoIndex, onProgress: ScanProgressFn): Promise<void>;
+  scan(
+    location: ManagedLocation,
+    index: PhotoIndex,
+    onProgress: ScanProgressFn,
+    options?: ScanLocationOptions,
+  ): Promise<void>;
   resolvePhotoPath(
     photo: PhotoRecord,
     location: ManagedLocation,
@@ -44,13 +52,29 @@ export interface BackupHandler {
   ): Promise<string>;
 
   resolvePhoneDb(location: ManagedLocation, key: PhoneDbKey): Promise<string | null>;
-  availablePhoneCategories(resolvedPaths: PhoneDbPaths): PhoneCategory[];
+  availablePhoneCategories(
+    resolvedPaths: PhoneDbPaths,
+    manifestKeys?: Partial<Record<PhoneDbKey, boolean>>,
+  ): PhoneCategory[];
   readChats(dbPath: string, search?: string): PhoneChatSummary[];
   readMessages(dbPath: string, query: PhoneMessagesQuery): PhoneMessagesResult;
   readContacts(dbPath: string, search?: string): PhoneContact[];
   readCalendar(dbPath: string, query: PhoneCalendarQuery): PhoneCalendarEvent[];
   readNotes(dbPath: string, search?: string): PhoneNote[];
   readMail(dbPath: string, search?: string): PhoneEmail[];
+  readBrowserHistory(
+    dbPath: string,
+    relativePath: string,
+    search?: string,
+  ): PhoneBrowserHistoryEntry[];
+  discoverBrowserHistoryDbs(location: ManagedLocation): Promise<BrowserHistoryDbRef[]>;
+}
+
+export interface BrowserHistoryDbRef {
+  dbPath: string;
+  source: PhoneBrowserSource;
+  sourceLabel: string;
+  relativePath: string;
 }
 
 export interface MediaEntry {
@@ -77,6 +101,7 @@ export interface ManifestFileRef {
 export interface ManifestAdapter {
   queryMedia(): MediaEntry[];
   findFile(relativePath: string, domain?: string): ManifestFileRef | null;
+  findFileLike(pathPattern: string, domain?: string): ManifestFileRef | null;
   findMailDb(): ManifestFileRef | null;
   resolveBlobPath(fileID: string): string | null;
   close(): void;

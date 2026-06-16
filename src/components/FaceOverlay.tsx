@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
+import { useInvalidatePeopleQuery, usePeopleQuery } from '../hooks/useDataQueries';
+import { confirmAsync, toastError } from '../lib/globalFeedback';
 import FaceAssignDialog from './FaceAssignDialog';
 import {
   boxFromPoints,
@@ -13,7 +15,7 @@ import {
   resizeFaceBox,
   type ResizeHandle,
 } from '../faceBoxGeometry';
-import type { FaceBox, FaceRecord, PersonWithStats, PhotoAnalysisDetail } from '../shared/types';
+import type { FaceBox, FaceRecord, PhotoAnalysisDetail } from '../shared/types';
 
 interface Props {
   photoId: string;
@@ -60,7 +62,8 @@ export default function FaceOverlay({
   showBoxes = true,
 }: Props) {
   const [detail, setDetail] = useState<PhotoAnalysisDetail | null>(null);
-  const [allPeople, setAllPeople] = useState<PersonWithStats[]>([]);
+  const { data: allPeople = [] } = usePeopleQuery();
+  const invalidatePeople = useInvalidatePeopleQuery();
   const [editingFace, setEditingFace] = useState<FaceRecord | null>(null);
   const [selectedFaceId, setSelectedFaceId] = useState<string | null>(null);
   const [internalTagMode, setInternalTagMode] = useState(false);
@@ -86,19 +89,13 @@ export default function FaceOverlay({
   const busy = creating || savingGeometry;
 
   const load = useCallback(async () => {
-    const [data, people] = await Promise.all([api.getPhotoAnalysis(photoId), api.listPeople()]);
+    const data = await api.getPhotoAnalysis(photoId);
     setDetail(data);
-    setAllPeople(people);
   }, [photoId]);
 
   useEffect(() => {
     void load();
   }, [load]);
-
-  useEffect(() => {
-    if (!editingFace) return;
-    void api.listPeople().then(setAllPeople);
-  }, [editingFace?.id]);
 
   useEffect(() => api.onPhotosChanged(() => void load()), [load]);
 
@@ -143,6 +140,7 @@ export default function FaceOverlay({
 
   const handleAssigned = async () => {
     setEditingFace(null);
+    invalidatePeople();
     await load();
     onNamed?.();
   };
@@ -167,7 +165,7 @@ export default function FaceOverlay({
       setSelectedFaceId(face.id);
       setTagMode(false);
     } catch (err) {
-      window.alert(err instanceof Error ? err.message : String(err));
+      toastError(err instanceof Error ? err.message : String(err));
     } finally {
       setCreating(false);
       setDraftBox(null);
@@ -190,7 +188,7 @@ export default function FaceOverlay({
       await load();
       onNamed?.();
     } catch (err) {
-      window.alert(err instanceof Error ? err.message : String(err));
+      toastError(err instanceof Error ? err.message : String(err));
     } finally {
       setSavingGeometry(false);
       setPreviewBoxes((prev) => {
@@ -202,7 +200,10 @@ export default function FaceOverlay({
   };
 
   const deleteFace = async (faceId: string) => {
-    const ok = window.confirm('Remove this face tag from the photo?');
+    const ok = await confirmAsync({
+      message: 'Remove this face tag from the photo?',
+      destructive: true,
+    });
     if (!ok) return;
     setSavingGeometry(true);
     try {
@@ -212,7 +213,7 @@ export default function FaceOverlay({
       await load();
       onNamed?.();
     } catch (err) {
-      window.alert(err instanceof Error ? err.message : String(err));
+      toastError(err instanceof Error ? err.message : String(err));
     } finally {
       setSavingGeometry(false);
     }
@@ -368,6 +369,7 @@ export default function FaceOverlay({
               onClick={(e) => {
                 e.stopPropagation();
                 setSelectedFaceId(face.id);
+                invalidatePeople();
                 setEditingFace(face);
               }}
               onPointerDown={(e) => e.stopPropagation()}

@@ -101,32 +101,39 @@ export function decodedToCanvasImage(decoded: DecodedImage): Image {
   return img;
 }
 
-export async function imagePathToBase64Jpeg(filePath: string, photoId: string): Promise<string | null> {
-  let input = filePath;
-  let tempPath: string | null = null;
-
-  if (isHeicPath(filePath)) {
-    input = await getHeicDisplayPath(photoId, filePath);
-  } else if (isBmpPath(filePath)) {
-    tempPath = await bmpToTempPng(filePath, photoId);
-    input = tempPath;
-  }
-
+export async function decodedToJpegBytes(decoded: DecodedImage, maxDim = 1280): Promise<Buffer | null> {
   try {
-    const buf = await sharp(input, { sequentialRead: true, failOn: 'none' })
-      .rotate()
-      .resize(768, 768, { fit: 'inside', withoutEnlargement: true })
-      .jpeg({ quality: 85 })
-      .toBuffer();
-    return buf.toString('base64');
+    return await decodeSemaphore.acquire(async () => {
+      return sharp(decoded.data, {
+        raw: { width: decoded.width, height: decoded.height, channels: 4 },
+      })
+        .resize(maxDim, maxDim, { fit: 'inside', withoutEnlargement: true })
+        .jpeg({ quality: 90 })
+        .toBuffer();
+    });
   } catch {
     return null;
-  } finally {
-    if (tempPath) {
-      try {
-        const fs = await import('fs');
-        fs.unlinkSync(tempPath);
-      } catch {}
-    }
   }
+}
+
+export async function decodedToBase64Jpeg(decoded: DecodedImage): Promise<string | null> {
+  try {
+    return await decodeSemaphore.acquire(async () => {
+      const buf = await sharp(decoded.data, {
+        raw: { width: decoded.width, height: decoded.height, channels: 4 },
+      })
+        .resize(1024, 1024, { fit: 'inside', withoutEnlargement: true })
+        .jpeg({ quality: 88 })
+        .toBuffer();
+      return buf.toString('base64');
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function imagePathToBase64Jpeg(filePath: string, photoId: string): Promise<string | null> {
+  const decoded = await decodeImageForAnalysis(filePath, photoId);
+  if (!decoded) return null;
+  return decodedToBase64Jpeg(decoded);
 }

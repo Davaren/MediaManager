@@ -1,4 +1,5 @@
 import type { PhotoRecord } from '../shared/types';
+import { randomId } from '../shared/randomId';
 import { EditorDocument } from './document';
 
 export const BLANK_EDITOR_ID_PREFIX = '__editor-blank__';
@@ -11,7 +12,7 @@ export function isBlankEditorPhoto(photo: Pick<PhotoRecord, 'id'>): boolean {
 
 export function createBlankEditorPhoto(name = 'Untitled'): PhotoRecord {
   return {
-    id: `${BLANK_EDITOR_ID_PREFIX}${crypto.randomUUID()}`,
+    id: `${BLANK_EDITOR_ID_PREFIX}${randomId()}`,
     path: '',
     locationId: '',
     name,

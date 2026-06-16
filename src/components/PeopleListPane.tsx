@@ -1,6 +1,16 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import VirtualList from './ui/VirtualList';
 import FaceThumb from './FaceThumb';
+import EmptyState from './ui/EmptyState';
+import { useLongPress } from '../hooks/useLongPress';
+import { useViewport } from '../hooks/useViewport';
+import {
+  Toolbar,
+  ToolbarGroup,
+  ToolbarGroups,
+  ToolbarSelect,
+  ToolbarStart,
+} from './ui/Toolbar';
 import type { PersonWithStats } from '../shared/types';
 
 export type PeopleSort = 'name' | 'photos' | 'faces' | 'recent';
@@ -13,6 +23,8 @@ interface Props {
   onFilterPerson?: (personId: string) => void;
   onAddPerson: (name: string) => void;
   onNavigateReview?: () => void;
+  onContextMenu?: (person: PersonWithStats, e: React.MouseEvent) => void;
+  onLongPress?: (person: PersonWithStats) => void;
 }
 
 export default function PeopleListPane({
@@ -23,11 +35,22 @@ export default function PeopleListPane({
   onFilterPerson,
   onAddPerson,
   onNavigateReview,
+  onContextMenu,
+  onLongPress,
 }: Props) {
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState<PeopleSort>('photos');
   const [showAdd, setShowAdd] = useState(false);
   const [addName, setAddName] = useState('');
+  const { touchPrimary } = useViewport();
+  const longPressTargetRef = useRef<PersonWithStats | null>(null);
+  const { longPressHandlers } = useLongPress({
+    onLongPress: () => {
+      const person = longPressTargetRef.current;
+      if (person) onLongPress?.(person);
+    },
+    disabled: !touchPrimary || !onLongPress,
+  });
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -60,12 +83,38 @@ export default function PeopleListPane({
 
   return (
     <div className="people-list-pane">
-      <div className="people-list-toolbar">
-        <h3>People ({filtered.length})</h3>
-        <button type="button" className="button-secondary" onClick={() => setShowAdd((v) => !v)}>
-          + Add
-        </button>
-      </div>
+      <Toolbar aria-label="People list" className="people-list-toolbar">
+        <ToolbarStart>
+          <span className="count-pill">{filtered.length}</span>
+          <input
+            type="search"
+            className="toolbar-search people-list-search"
+            placeholder="Search people…"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            aria-label="Search people"
+          />
+        </ToolbarStart>
+        <ToolbarGroups>
+          <ToolbarGroup label="Sort">
+            <ToolbarSelect value={sort} aria-label="Sort people" onChange={(v) => setSort(v)}>
+              <option value="photos">Photo count</option>
+              <option value="faces">Face count</option>
+              <option value="name">Name</option>
+              <option value="recent">Recently added</option>
+            </ToolbarSelect>
+          </ToolbarGroup>
+          <ToolbarGroup label="Actions">
+            <button
+              type="button"
+              className="toolbar-group-btn"
+              onClick={() => setShowAdd((v) => !v)}
+            >
+              Add
+            </button>
+          </ToolbarGroup>
+        </ToolbarGroups>
+      </Toolbar>
 
       {showAdd && (
         <div className="people-add-row">
@@ -86,31 +135,17 @@ export default function PeopleListPane({
         </div>
       )}
 
-      <input
-        type="search"
-        className="people-search"
-        placeholder="Search people…"
-        value={search}
-        onChange={(e) => setSearch(e.target.value)}
-      />
-
-      <label className="people-sort">
-        Sort
-        <select value={sort} onChange={(e) => setSort(e.target.value as PeopleSort)}>
-          <option value="photos">Photo count</option>
-          <option value="faces">Face count</option>
-          <option value="name">Name</option>
-          <option value="recent">Recently added</option>
-        </select>
-      </label>
-
       {filtered.length === 0 ? (
-        <p className="people-empty">No people yet. Add someone or run AI analysis.</p>
+        <EmptyState
+          className="people-empty-state"
+          title="No people yet"
+          description="Add someone manually or run AI analysis to detect faces."
+        />
       ) : (
         <VirtualList
           className="people-virtual-list"
           items={filtered}
-          estimateSize={56}
+          estimateSize={64}
           getKey={(p) => p.id}
           renderItem={(person) => (
             <button
@@ -118,12 +153,27 @@ export default function PeopleListPane({
               className={`people-item people-list-row${selectedId === person.id ? ' active' : ''}`}
               onClick={() => onSelect(person.id)}
               onDoubleClick={() => onFilterPerson?.(person.id)}
+              onContextMenu={(e) => onContextMenu?.(person, e)}
+              {...(touchPrimary && onLongPress
+                ? {
+                    onPointerDown: (e: React.PointerEvent) => {
+                      longPressTargetRef.current = person;
+                      longPressHandlers.onPointerDown(e);
+                    },
+                    onPointerMove: longPressHandlers.onPointerMove,
+                    onPointerUp: longPressHandlers.onPointerUp,
+                    onPointerCancel: longPressHandlers.onPointerCancel,
+                  }
+                : {})}
             >
               <FaceThumb faceId={person.thumbnailFaceId} fallback={person.name} size="md" />
               <div className="people-item-body">
                 <span className="people-name">{person.name}</span>
                 <span className="people-count">
                   {person.photoCount} photo{person.photoCount === 1 ? '' : 's'}
+                  {person.faceCount > 0
+                    ? ` · ${person.faceCount} face${person.faceCount === 1 ? '' : 's'}`
+                    : ''}
                 </span>
               </div>
             </button>
@@ -133,7 +183,7 @@ export default function PeopleListPane({
 
       {reviewPendingCount > 0 && onNavigateReview && (
         <button type="button" className="people-review-cta" onClick={onNavigateReview}>
-          {reviewPendingCount} item{reviewPendingCount === 1 ? '' : 's'} need review →
+          {reviewPendingCount} item{reviewPendingCount === 1 ? '' : 's'} need review
         </button>
       )}
     </div>

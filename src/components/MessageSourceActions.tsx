@@ -16,16 +16,36 @@ export default function MessageSourceActions({
   compact,
 }: Props) {
   const [link, setLink] = useState<PhoneMessageLink | null>(null);
+  const [loading, setLoading] = useState(false);
 
   useEffect(() => {
     if (photo.backupSource !== 'messages') {
       setLink(null);
+      setLoading(false);
       return;
     }
-    void api.getPhotoMessageLink(photo.id).then(setLink);
+    setLoading(true);
+    void api
+      .getPhotoMessageLink(photo.id)
+      .then(setLink)
+      .finally(() => setLoading(false));
   }, [photo.id, photo.backupSource]);
 
-  if (photo.backupSource !== 'messages' || !link) return null;
+  if (photo.backupSource !== 'messages') return null;
+
+  if (loading) {
+    return (
+      <div
+        className={`message-source message-source--loading${compact ? ' message-source--compact' : ''}`}
+        role="status"
+      >
+        <div className="view-loading-spinner" aria-hidden />
+        <span className="phone-list-meta">Loading message link…</span>
+      </div>
+    );
+  }
+
+  if (!link) return null;
 
   const direction = link.isFromMe ? 'Sent' : 'Received';
   const handle = link.handle ?? 'Unknown';

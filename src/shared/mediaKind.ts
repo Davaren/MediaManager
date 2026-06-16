@@ -15,7 +15,7 @@ export const IMAGE_EXTENSIONS = new Set([
   '.heif',
 ]);
 
-export const VIDEO_EXTENSIONS = new Set(['.mp4', '.mov', '.m4v', '.webm', '.mkv', '.avi']);
+export const VIDEO_EXTENSIONS = new Set(['.mp4', '.mov', '.m4v', '.webm', '.mkv', '.avi', '.3gp']);
 
 export const AUDIO_EXTENSIONS = new Set([
   '.mp3',

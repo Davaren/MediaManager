@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { ManagedLocation } from '../shared/types';
 import { locationDisplayName } from '../format';
+import Dialog from './ui/Dialog';
 
 interface Props {
   location: ManagedLocation;
@@ -13,6 +14,10 @@ export default function RemoveLocationDialog({ location, nestedBackups = [], onC
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const label = locationDisplayName(location);
+
+  const handleClose = () => {
+    if (!busy) onClose();
+  };
 
   const submit = async (purgeArtifacts: boolean) => {
     setBusy(true);
@@ -28,52 +33,43 @@ export default function RemoveLocationDialog({ location, nestedBackups = [], onC
   };
 
   return (
-    <div className="editor-dialog-backdrop" onClick={busy ? undefined : onClose}>
-      <div
-        className="editor-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="remove-location-title"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <h3 id="remove-location-title">Remove source?</h3>
+    <Dialog open onClose={handleClose} title="Remove source?">
+      <p>
+        Remove <strong>{label}</strong> from Media Manager? Your files on disk are not deleted.
+      </p>
+      {nestedBackups.length > 0 && (
         <p>
-          Remove <strong>{label}</strong> from Media Manager? Your files on disk are not deleted.
+          This will also remove {nestedBackups.length} nested backup
+          {nestedBackups.length === 1 ? '' : 's'} found inside this folder:{' '}
+          {nestedBackups.map((backup) => locationDisplayName(backup)).join(', ')}.
         </p>
-        {nestedBackups.length > 0 && (
-          <p>
-            This will also remove {nestedBackups.length} nested backup
-            {nestedBackups.length === 1 ? '' : 's'} found inside this folder:{' '}
-            {nestedBackups.map((backup) => locationDisplayName(backup)).join(', ')}.
-          </p>
-        )}
-        <p>
-          Media Manager may have cached thumbnails, face detections, edits, captions, and other
-          derived data for this source. Do you want to keep that data?
-        </p>
-        {error && <p className="send-to-folder-error">{error}</p>}
-        <div className="editor-dialog-actions">
-          <button type="button" className="button-secondary" disabled={busy} onClick={onClose}>
-            Cancel
-          </button>
-          <button
-            type="button"
-            className="button-secondary"
-            disabled={busy}
-            onClick={() => void submit(false)}
-          >
-            Keep caches
-          </button>
-          <button
-            type="button"
-            className="button-primary"
-            disabled={busy}
-            onClick={() => void submit(true)}
-          >
-            {busy ? 'Removing…' : 'Remove everything'}
-          </button>
-        </div>
+      )}
+      <p>
+        Media Manager may have cached thumbnails, face detections, edits, captions, and other
+        derived data for this source. Do you want to keep that data?
+      </p>
+      {error && <p className="send-to-folder-error">{error}</p>}
+      <div className="editor-dialog-actions">
+        <button type="button" className="button-secondary" disabled={busy} onClick={handleClose}>
+          Cancel
+        </button>
+        <button
+          type="button"
+          className="button-secondary"
+          disabled={busy}
+          onClick={() => void submit(false)}
+        >
+          Keep caches
+        </button>
+        <button
+          type="button"
+          className="button-primary"
+          disabled={busy}
+          onClick={() => void submit(true)}
+        >
+          {busy ? 'Removing…' : 'Remove everything'}
+        </button>
       </div>
-    </div>
+    </Dialog>
   );
 }

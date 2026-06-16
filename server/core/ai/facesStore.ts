@@ -114,11 +114,18 @@ export class FacesStore {
     return record;
   }
 
-  replaceForPhoto(photoId: string, faces: Omit<FaceRecord, 'id' | 'photoId'>[]): FaceRecord[] {
+  replaceForPhoto(
+    photoId: string,
+    faces: Omit<FaceRecord, 'id' | 'photoId'>[],
+    options?: { preservePriorAssignments?: boolean },
+  ): FaceRecord[] {
+    const preservePriorAssignments = options?.preservePriorAssignments !== false;
     const existing = this.getByPhoto(photoId);
-    const priorAssignments = existing
-      .filter((f) => f.personId)
-      .map((f) => ({ box: f.box, personId: f.personId! }));
+    const priorAssignments = preservePriorAssignments
+      ? existing
+          .filter((f) => f.personId)
+          .map((f) => ({ box: f.box, personId: f.personId! }))
+      : [];
 
     for (const id of existing.map((f) => f.id)) {
       const prev = this.data.faces[id];

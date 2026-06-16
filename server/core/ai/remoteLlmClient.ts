@@ -1,11 +1,16 @@
 import type { AiSettings } from '../../../src/shared/types';
-import { DEFAULT_CAPTION_PROMPT, REMOTE_LLM_PRESETS } from '../../../src/shared/types';
+import {
+  buildCaptionPrompt,
+  CAPTION_OUTPUT_FORMAT_SUFFIX,
+  DEFAULT_CAPTION_PROMPT,
+  REMOTE_LLM_PRESETS,
+  stripCaptionOutputFormatSuffix,
+} from '../../../src/shared/types';
 import { normalizeAiSettings, toOpenAiCompatibleBaseUrl } from './aiSettingsMigration';
 import { imagePathToBase64Jpeg } from './imageDecode';
 
 function resolveCaptionPrompt(ai: AiSettings): string {
-  const trimmed = ai.captionPrompt?.trim();
-  return trimmed || DEFAULT_CAPTION_PROMPT;
+  return buildCaptionPrompt(ai.captionPrompt);
 }
 
 const VISION_DESCRIBE_PROMPT =
@@ -28,6 +33,8 @@ const FAMILY_SCENE_HINTS = new Set([
 export interface CaptionOptions {
   /** Top scene-classifier labels passed as context to reduce misreads (e.g. baby vs urn). */
   sceneHints?: string[];
+  /** Faces detected locally; helps the model get people count right. */
+  faceCount?: number;
 }
 
 const DEFAULT_OLLAMA_VISION_MODEL = 'llava';
@@ -45,9 +52,23 @@ export function parseCaptionResponse(text: string): { caption: string; tags: str
   return { caption, tags };
 }
 
-function sceneHintsPromptSuffix(sceneHints?: string[]): string {
-  if (!sceneHints?.length) return '';
-  return `\n\nScene hints from image classifier (trust these over ambiguous visual guesses): ${sceneHints.join(', ')}`;
+function resolveVisionDescribePrompt(ai: AiSettings): string {
+  const editable =
+    stripCaptionOutputFormatSuffix(ai.captionPrompt ?? DEFAULT_CAPTION_PROMPT) ||
+    DEFAULT_CAPTION_PROMPT;
+  return `${VISION_DESCRIBE_PROMPT}\n\n${editable}`;
+}
+
+function captionContextSuffix(options?: CaptionOptions): string {
+  const lines: string[] = [];
+  if (options?.faceCount !== undefined && options.faceCount > 0) {
+    lines.push(`${options.faceCount} face(s) detected in this photo`);
+  }
+  if (options?.sceneHints?.length) {
+    lines.push(`scene classifier hints: ${options.sceneHints.join(', ')}`);
+  }
+  if (!lines.length) return '';
+  return `\n\nContext (trust these over ambiguous visual guesses):\n${lines.map((l) => `- ${l}`).join('\n')}`;
 }
 
 export function sanitizeCaptionResult(
@@ -89,6 +110,21 @@ function resolveOllamaNativeBaseUrl(openAiBaseUrl: string): string {
   const trimmed = openAiBaseUrl.replace(/\/$/, '');
   if (trimmed.endsWith('/v1')) return trimmed.slice(0, -3);
   return trimmed;
+}
+
+function resolveXaiNativeBaseUrl(openAiBaseUrl: string): string {
+  return resolveOllamaNativeBaseUrl(openAiBaseUrl);
+}
+
+function isGrokBuildFamilyModel(model: string): boolean {
+  const base = model.split(':')[0]?.toLowerCase() ?? '';
+  return base.startsWith('grok-build') || base.startsWith('grok-code');
+}
+
+function usesXaiResponsesApi(ai: AiSettings, model: string): boolean {
+  if (!isGrokBuildFamilyModel(model)) return false;
+  if (ai.remoteLlmPreset === 'grok') return true;
+  return ai.remoteLlmBaseUrl.includes('api.x.ai');
 }
 
 function modelMatches(available: string, configured: string): boolean {
@@ -156,7 +192,7 @@ function buildMultimodalChatBody(
   model: string,
   base64: string,
   captionPrompt: string,
-  sceneHints?: string[],
+  options?: CaptionOptions,
 ): Record<string, unknown> {
   return {
     model,
@@ -164,7 +200,7 @@ function buildMultimodalChatBody(
       {
         role: 'user',
         content: [
-          { type: 'text', text: captionPrompt + sceneHintsPromptSuffix(sceneHints) },
+          { type: 'text', text: captionPrompt + captionContextSuffix(options) },
           {
             type: 'image_url',
             image_url: { url: `data:image/jpeg;base64,${base64}` },
@@ -176,12 +212,61 @@ function buildMultimodalChatBody(
   };
 }
 
-function buildCompletionFormatPrompt(
+function buildXaiResponsesBody(
+  model: string,
+  base64: string,
   captionPrompt: string,
-  description: string,
-  sceneHints?: string[],
-): string {
-  return `${captionPrompt}${sceneHintsPromptSuffix(sceneHints)}
+  options?: CaptionOptions,
+): Record<string, unknown> {
+  return {
+    model,
+    store: false,
+    max_output_tokens: 512,
+    input: [
+      {
+        role: 'user',
+        content: [
+          {
+            type: 'input_text',
+            text: captionPrompt + captionContextSuffix(options),
+          },
+          {
+            type: 'input_image',
+            image_url: `data:image/jpeg;base64,${base64}`,
+            detail: 'high',
+          },
+        ],
+      },
+    ],
+  };
+}
+
+function parseXaiResponsesText(data: unknown): string {
+  const response = data as {
+    output?: Array<{
+      type?: string;
+      content?: Array<{ type?: string; text?: string }>;
+    }>;
+  };
+  const parts: string[] = [];
+  for (const item of response.output ?? []) {
+    if (item.type !== 'message') continue;
+    for (const block of item.content ?? []) {
+      if (block.type === 'output_text' && block.text) parts.push(block.text);
+    }
+  }
+  return parts.join('\n').trim();
+}
+
+function buildCompletionFormatPrompt(description: string, options?: CaptionOptions): string {
+  return `Convert the photo description below into a library caption and tags.
+
+Rules:
+- Use ONLY facts from the photo description. Do not add, omit, or reinterpret details.
+- If context hints conflict with the description, trust the context hints.
+- Do not speculate about identity, relationships, or unstated emotions.
+
+${CAPTION_OUTPUT_FORMAT_SUFFIX}${captionContextSuffix(options)}
 
 Photo description:
 ${description}`;
@@ -191,7 +276,8 @@ async function describeImageWithOllamaVision(
   nativeBaseUrl: string,
   visionModel: string,
   base64: string,
-  sceneHints?: string[],
+  ai: AiSettings,
+  options?: CaptionOptions,
 ): Promise<string | null> {
   const res = await fetch(`${nativeBaseUrl}/api/chat`, {
     method: 'POST',
@@ -202,7 +288,7 @@ async function describeImageWithOllamaVision(
       messages: [
         {
           role: 'user',
-          content: VISION_DESCRIBE_PROMPT + sceneHintsPromptSuffix(sceneHints),
+          content: resolveVisionDescribePrompt(ai) + captionContextSuffix(options),
           images: [base64],
         },
       ],
@@ -220,19 +306,16 @@ async function describeImageWithOllamaVision(
 async function formatCaptionWithChatCompletion(
   openAiBaseUrl: string,
   textModel: string,
-  captionPrompt: string,
   description: string,
   headers: Record<string, string>,
-  sceneHints?: string[],
+  options?: CaptionOptions,
 ): Promise<string | null> {
   const res = await fetch(`${openAiBaseUrl}/chat/completions`, {
     method: 'POST',
     headers,
     body: JSON.stringify({
       model: textModel,
-      messages: [
-        { role: 'user', content: buildCompletionFormatPrompt(captionPrompt, description, sceneHints) },
-      ],
+      messages: [{ role: 'user', content: buildCompletionFormatPrompt(description, options) }],
       max_tokens: 512,
     }),
     signal: AbortSignal.timeout(60_000),
@@ -250,39 +333,44 @@ async function formatCaptionWithChatCompletion(
 async function describePhotoWithOllamaPipeline(
   ai: AiSettings,
   base64: string,
-  sceneHints?: string[],
+  options?: CaptionOptions,
 ): Promise<{ caption: string; tags: string[] } | null> {
   const openAiBaseUrl = resolveOpenAiBaseUrl(ai);
   const nativeBaseUrl = resolveOllamaNativeBaseUrl(openAiBaseUrl);
   const visionModel = ai.remoteLlmVisionModel ?? DEFAULT_OLLAMA_VISION_MODEL;
   const textModel = ai.remoteLlmModel;
   const headers = buildRequestHeaders(ai);
+  const sceneHints = options?.sceneHints ?? [];
 
   const description = await describeImageWithOllamaVision(
     nativeBaseUrl,
     visionModel,
     base64,
-    sceneHints,
+    ai,
+    options,
   );
   if (!description) return null;
+
+  const directParse = parseCaptionResponse(description);
+  if (directParse.caption && directParse.tags.length > 0) {
+    return sanitizeCaptionResult(directParse, sceneHints);
+  }
 
   const formatted = await formatCaptionWithChatCompletion(
     openAiBaseUrl,
     textModel,
-    resolveCaptionPrompt(ai),
     description,
     headers,
-    sceneHints,
+    options,
   );
   if (!formatted) {
-    return sanitizeCaptionResult(parseCaptionResponse(description), sceneHints ?? []);
+    return sanitizeCaptionResult(parseCaptionResponse(description), sceneHints);
   }
-  return sanitizeCaptionResult(parseCaptionResponse(formatted), sceneHints ?? []);
+  return sanitizeCaptionResult(parseCaptionResponse(formatted), sceneHints);
 }
 
-export async function describePhotoWithRemoteLlm(
-  filePath: string,
-  photoId: string,
+export async function describePhotoWithRemoteLlmFromBase64(
+  base64: string,
   settings: AiSettings,
   options?: CaptionOptions,
 ): Promise<{ caption: string; tags: string[] } | null> {
@@ -291,22 +379,38 @@ export async function describePhotoWithRemoteLlm(
   const model = ai.remoteLlmModel;
   if (!baseUrl || !model) return null;
 
-  const sceneHints = options?.sceneHints;
-  const base64 = await imagePathToBase64Jpeg(filePath, photoId);
-  if (!base64) return null;
-
   if (ai.remoteLlmPreset === 'ollama') {
-    return describePhotoWithOllamaPipeline(ai, base64, sceneHints);
+    return describePhotoWithOllamaPipeline(ai, base64, options);
   }
 
   const headers = buildRequestHeaders(ai);
   const captionPrompt = resolveCaptionPrompt(ai);
 
+  if (usesXaiResponsesApi(ai, model)) {
+    try {
+      const nativeBaseUrl = resolveXaiNativeBaseUrl(baseUrl);
+      const res = await fetch(`${nativeBaseUrl}/responses`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(buildXaiResponsesBody(model, base64, captionPrompt, options)),
+        signal: AbortSignal.timeout(120_000),
+      });
+
+      if (!res.ok) return null;
+      const data = await res.json();
+      const text = parseXaiResponsesText(data);
+      if (!text) return null;
+      return sanitizeCaptionResult(parseCaptionResponse(text), options?.sceneHints ?? []);
+    } catch {
+      return null;
+    }
+  }
+
   try {
     const res = await fetch(`${baseUrl}/chat/completions`, {
       method: 'POST',
       headers,
-      body: JSON.stringify(buildMultimodalChatBody(model, base64, captionPrompt, sceneHints)),
+      body: JSON.stringify(buildMultimodalChatBody(model, base64, captionPrompt, options)),
       signal: AbortSignal.timeout(120_000),
     });
 
@@ -316,10 +420,21 @@ export async function describePhotoWithRemoteLlm(
     };
     const text = data.choices?.[0]?.message?.content?.trim() ?? '';
     if (!text) return null;
-    return sanitizeCaptionResult(parseCaptionResponse(text), sceneHints ?? []);
+    return sanitizeCaptionResult(parseCaptionResponse(text), options?.sceneHints ?? []);
   } catch {
     return null;
   }
+}
+
+export async function describePhotoWithRemoteLlm(
+  filePath: string,
+  photoId: string,
+  settings: AiSettings,
+  options?: CaptionOptions,
+): Promise<{ caption: string; tags: string[] } | null> {
+  const base64 = await imagePathToBase64Jpeg(filePath, photoId);
+  if (!base64) return null;
+  return describePhotoWithRemoteLlmFromBase64(base64, settings, options);
 }
 
 export async function checkRemoteLlmStatus(settings: AiSettings): Promise<{

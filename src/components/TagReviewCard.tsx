@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
+import { confirmAsync } from '../lib/globalFeedback';
 import { thumbUrl } from '../mediaUrls';
 import type { TagReviewGroup } from '../shared/types';
 
@@ -72,7 +73,7 @@ export default function TagReviewCard({ groups, onChanged, onOpenPhoto }: Props)
     const label = photoIds
       ? `Dismiss "${current.tag}" for ${photoIds.length} selected photo(s)?`
       : `Dismiss "${current.tag}" for all ${current.photoCount} photos?`;
-    if (!window.confirm(label)) return;
+    if (!(await confirmAsync({ message: label }))) return;
     setSaving(true);
     try {
       await api.dismissSuggestedTagsBatch({ tag: current.tag, photoIds });

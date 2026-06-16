@@ -1,10 +1,16 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../api';
+import { useInvalidatePeopleQuery, usePeopleQuery, useReviewStatsQuery } from '../hooks/useDataQueries';
+import { confirmAsync, toastError, toastInfo, toastSuccess } from '../lib/globalFeedback';
 import PeopleListPane from './PeopleListPane';
 import PersonDetailPane from './PersonDetailPane';
 import PersonContextMenu, { type PersonContextMenuState } from './PersonContextMenu';
+import EmptyState from './ui/EmptyState';
 import FaceThumb from './FaceThumb';
+import type { PreviewPaneHandlers } from './PreviewPane';
 import type { PersonWithStats } from '../shared/types';
+
+type PersonPhotoPreviewHandlers = Omit<PreviewPaneHandlers, 'onNavigate' | 'onClose' | 'onOpenFullscreen'>;
 
 interface Props {
   personFilter?: string | null;
@@ -15,6 +21,11 @@ interface Props {
     photoId: string,
     opts?: { highlightFaceIds?: string[]; scopePhotoIds?: string[] },
   ) => void;
+  photoPreviewHandlers?: PersonPhotoPreviewHandlers;
+  selectedPersonId?: string;
+  onSelectPerson?: (personId: string) => void;
+  drillIn?: boolean;
+  onPersonDeleted?: () => void;
 }
 
 export default function PeoplePanel({
@@ -23,73 +34,77 @@ export default function PeoplePanel({
   onPhotosChanged,
   onNavigateReview,
   onOpenPhoto,
+  photoPreviewHandlers,
+  selectedPersonId,
+  onSelectPerson,
+  drillIn = false,
+  onPersonDeleted,
 }: Props) {
-  const [people, setPeople] = useState<PersonWithStats[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [reviewCount, setReviewCount] = useState(0);
+  const {
+    data: people = [],
+    isLoading,
+    isError,
+    error,
+    refetch,
+  } = usePeopleQuery();
+  const { data: reviewStats } = useReviewStatsQuery();
+  const invalidatePeople = useInvalidatePeopleQuery();
+  const [desktopSelectedId, setDesktopSelectedId] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<PersonContextMenuState | null>(null);
   const [mergingPerson, setMergingPerson] = useState<PersonWithStats | null>(null);
+  const [exporting, setExporting] = useState(false);
 
-  const loadPeople = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [list, stats] = await Promise.all([api.listPeople(), api.getReviewQueueStats()]);
-      setPeople(list);
-      setReviewCount(stats.badgeCount);
-      if (selectedId && !list.some((p) => p.id === selectedId)) {
-        setSelectedId(null);
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, [selectedId]);
+  const reviewCount = reviewStats?.badgeCount ?? 0;
 
-  useEffect(() => {
-    void loadPeople();
-  }, [loadPeople]);
-
-  useEffect(
-    () =>
-      api.onReviewQueueReady((payload) => {
-        setReviewCount(payload.badgeCount);
-      }),
-    [],
-  );
+  const effectiveSelectedId = drillIn ? (selectedPersonId ?? null) : desktopSelectedId;
 
   useEffect(
     () =>
       api.onPhotosChanged(() => {
-        void loadPeople();
+        invalidatePeople();
       }),
-    [loadPeople],
+    [invalidatePeople],
   );
 
   const handleChanged = async () => {
-    await loadPeople();
+    invalidatePeople();
     onPhotosChanged?.();
   };
 
-  const selectedPerson = people.find((p) => p.id === selectedId) ?? null;
+  const selectedPerson = effectiveSelectedId
+    ? people.find((p) => p.id === effectiveSelectedId) ?? null
+    : null;
+
+  const handleSelectPerson = (personId: string) => {
+    if (drillIn && onSelectPerson) {
+      onSelectPerson(personId);
+    } else {
+      setDesktopSelectedId(personId);
+    }
+  };
 
   const addPerson = async (name: string) => {
     const created = await api.createPerson(name);
     await handleChanged();
-    setSelectedId(created.id);
+    handleSelectPerson(created.id);
   };
 
   const deletePerson = async (person: PersonWithStats) => {
-    const ok = window.confirm(
-      `Delete "${person.name}"? Their ${person.faceCount} face${person.faceCount === 1 ? '' : 's'} across ${person.photoCount} photo${person.photoCount === 1 ? '' : 's'} will become unknown again.`,
-    );
+    const ok = await confirmAsync({
+      message: `Delete "${person.name}"? Their ${person.faceCount} face${person.faceCount === 1 ? '' : 's'} across ${person.photoCount} photo${person.photoCount === 1 ? '' : 's'} will become unknown again.`,
+      destructive: true,
+    });
     if (!ok) return;
     try {
       await api.deletePerson(person.id);
-      if (selectedId === person.id) setSelectedId(null);
+      if (effectiveSelectedId === person.id) {
+        if (drillIn) onPersonDeleted?.();
+        else setDesktopSelectedId(null);
+      }
       if (personFilter === person.id) onFilterPerson?.(null);
       await handleChanged();
     } catch (err) {
-      window.alert(err instanceof Error ? err.message : String(err));
+      toastError(err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -97,29 +112,90 @@ export default function PeoplePanel({
     try {
       await api.mergePeople(source.id, targetId);
       setMergingPerson(null);
-      if (selectedId === source.id) setSelectedId(targetId);
+      if (effectiveSelectedId === source.id) {
+        if (drillIn && onSelectPerson) onSelectPerson(targetId);
+        else setDesktopSelectedId(targetId);
+      }
       if (personFilter === source.id) onFilterPerson?.(targetId);
       await handleChanged();
     } catch (err) {
-      window.alert(err instanceof Error ? err.message : String(err));
+      toastError(err instanceof Error ? err.message : String(err));
     }
   };
 
-  if (loading && people.length === 0) {
+  const exportPerson = async (person: PersonWithStats) => {
+    if (person.photoCount === 0 || exporting) return;
+    if (typeof api.exportPerson !== 'function') {
+      toastError('Export is unavailable. Restart the app to load the latest version.');
+      return;
+    }
+    setExporting(true);
+    toastInfo(`Exporting ${person.name}…`);
+    try {
+      const result = await api.exportPerson(person.id);
+      if (!result.rootDir) {
+        toastInfo('Export cancelled.');
+        return;
+      }
+      const errorLine =
+        result.errors.length > 0
+          ? ` ${result.errors.length} photo(s) failed.`
+          : '';
+      if (result.photos.failed > 0) {
+        toastError(
+          `Exported ${result.photos.saved} photo(s) to ${result.rootDir}.${errorLine}`,
+        );
+      } else {
+        toastSuccess(
+          `Exported ${result.photos.saved} photo(s) to ${result.rootDir}. Open index.html to browse offline.`,
+        );
+      }
+    } catch (err) {
+      toastError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  if (isError && people.length === 0) {
+    return (
+      <div className="people-panel">
+        <div className="phone-error" role="alert">
+          {error instanceof Error ? error.message : 'Failed to load people'}
+        </div>
+        <button type="button" className="button-secondary" onClick={() => void refetch()}>
+          Retry
+        </button>
+      </div>
+    );
+  }
+
+  if (isLoading && people.length === 0) {
     return <div className="people-panel loading">Loading people…</div>;
   }
 
   const mergeTargets = mergingPerson ? people.filter((p) => p.id !== mergingPerson.id && !p.isPlaceholder) : [];
+  const showList = !drillIn || !effectiveSelectedId;
+  const showDetail = !drillIn || !!effectiveSelectedId;
 
   return (
-    <div className="people-panel people-layout">
+    <div
+      className={[
+        'people-panel',
+        'people-layout',
+        drillIn && effectiveSelectedId ? 'people-layout--detail-open' : '',
+      ]
+        .filter(Boolean)
+        .join(' ')}
+    >
       {contextMenu && (
         <PersonContextMenu
           state={contextMenu}
           onClose={() => setContextMenu(null)}
           onViewPhotos={(p) => onFilterPerson?.(p.id)}
-          onRename={(p) => setSelectedId(p.id)}
-          onChooseThumbnail={() => setSelectedId(contextMenu.person.id)}
+          onExport={(p) => void exportPerson(p)}
+          onRename={(p) => handleSelectPerson(p.id)}
+          onChooseThumbnail={() => handleSelectPerson(contextMenu.person.id)}
           onMerge={setMergingPerson}
           onDelete={(p) => void deletePerson(p)}
         />
@@ -171,33 +247,50 @@ export default function PeoplePanel({
         </div>
       )}
 
-      <PeopleListPane
-        people={people}
-        selectedId={selectedId}
-        reviewPendingCount={reviewCount}
-        onSelect={setSelectedId}
-        onFilterPerson={(id) => onFilterPerson?.(id)}
-        onAddPerson={(name) => void addPerson(name)}
-        onNavigateReview={onNavigateReview}
-      />
+      {showList && (
+        <PeopleListPane
+          people={people}
+          selectedId={effectiveSelectedId}
+          reviewPendingCount={reviewCount}
+          onSelect={handleSelectPerson}
+          onFilterPerson={(id) => onFilterPerson?.(id)}
+          onAddPerson={(name) => void addPerson(name)}
+          onNavigateReview={onNavigateReview}
+          onContextMenu={(person, e) => {
+            e.preventDefault();
+            setContextMenu({ person, x: e.clientX, y: e.clientY });
+          }}
+          onLongPress={(person) => {
+            setContextMenu({ person, x: 0, y: 0, touch: true });
+          }}
+        />
+      )}
 
-      <div className="people-detail-pane-wrap">
-        {selectedPerson ? (
-          <PersonDetailPane
-            person={selectedPerson}
-            onChanged={() => void handleChanged()}
-            onFilterPerson={onFilterPerson}
-            onNavigateReview={onNavigateReview}
-            onOpenPhoto={onOpenPhoto}
-            onMerge={setMergingPerson}
-            onDelete={(p) => void deletePerson(p)}
-          />
-        ) : (
-          <div className="people-detail-empty-state">
-            <p>Select a person to view their photos and faces, or add someone new.</p>
-          </div>
-        )}
-      </div>
+      {showDetail && (
+        <div className="people-detail-pane-wrap">
+          {selectedPerson ? (
+            <PersonDetailPane
+              person={selectedPerson}
+              onChanged={() => void handleChanged()}
+              onFilterPerson={onFilterPerson}
+              onNavigateReview={onNavigateReview}
+              onOpenPhoto={onOpenPhoto}
+              photoPreviewHandlers={photoPreviewHandlers}
+              onMerge={setMergingPerson}
+              onDelete={(p) => void deletePerson(p)}
+              onExport={(p) => void exportPerson(p)}
+            />
+          ) : (
+            !drillIn && (
+              <EmptyState
+                className="people-detail-empty-state"
+                title="Select a person"
+                description="Choose someone from the list to view their photos and faces, or add someone new."
+              />
+            )
+          )}
+        </div>
+      )}
 
       {personFilter && (
         <button className="button-secondary people-clear-filter" onClick={() => onFilterPerson?.(null)}>

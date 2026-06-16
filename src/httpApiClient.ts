@@ -7,6 +7,12 @@ import { editBaseUrl, mediaUrl } from './mediaUrls';
 import { isElectron } from './platform';
 
 const API_BASE = import.meta.env.VITE_API_BASE ?? '/api';
+const API_TOKEN = import.meta.env.VITE_API_TOKEN as string | undefined;
+
+function authHeaders(): Record<string, string> {
+  if (!API_TOKEN) return {};
+  return { Authorization: `Bearer ${API_TOKEN}` };
+}
 
 async function bytesToBase64(bytes: Uint8Array): Promise<string> {
   const chunkSize = 8192;
@@ -27,7 +33,7 @@ async function fetchImageBase64(url: string): Promise<string | null> {
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
-    headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
+    headers: { 'Content-Type': 'application/json', ...authHeaders(), ...(init?.headers ?? {}) },
     ...init,
   });
   const body = await res.json().catch(() => ({}));
@@ -37,6 +43,17 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
+async function pickExportDestinationFolder(): Promise<string | undefined> {
+  if (isElectron()) {
+    return (await window.api.pickExportFolder()) ?? undefined;
+  }
+  const result = await request<{ path: string | null }>('/photos/pick-export-folder', {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+  return result.path ?? undefined;
+}
+
 type EventPayload = { channel: string; payload: unknown };
 
 let eventSource: EventSource | null = null;
@@ -44,7 +61,10 @@ const eventHandlers = new Map<string, Set<(payload: unknown) => void>>();
 
 function ensureEventSource(): EventSource {
   if (eventSource) return eventSource;
-  eventSource = new EventSource(`${API_BASE}/events`);
+  const eventsUrl = API_TOKEN
+    ? `${API_BASE}/events?token=${encodeURIComponent(API_TOKEN)}`
+    : `${API_BASE}/events`;
+  eventSource = new EventSource(eventsUrl);
   eventSource.onmessage = (event) => {
     try {
       const data = JSON.parse(event.data) as EventPayload;
@@ -105,8 +125,17 @@ export function createHttpApi(): MediaManagerApi {
       request<{ path: string | null }>('/locations/pick-backup', { method: 'POST', body: '{}' }).then(
         (r) => r.path,
       ),
+    pickExportFolder: () =>
+      request<{ path: string | null }>('/photos/pick-export-folder', {
+        method: 'POST',
+        body: '{}',
+      }).then((r) => r.path),
     rescanLocation: (id) =>
       request(`/locations/${encodeURIComponent(id)}/rescan`, { method: 'POST', body: '{}' }).then(() => undefined),
+    cancelLocationScan: (id) =>
+      request(`/locations/${encodeURIComponent(id)}/scan/cancel`, { method: 'POST', body: '{}' }).then(
+        () => undefined,
+      ),
     getPhoneMessages: (locationId, query) => {
       const params = new URLSearchParams();
       if (query.beforeId !== undefined) params.set('beforeId', String(query.beforeId));
@@ -149,20 +178,33 @@ export function createHttpApi(): MediaManagerApi {
       });
     },
     exportPhoneBackup: async (locationId, destDir) => {
-      if (isElectron()) {
+      if (isElectron() && typeof window.api.exportPhoneBackup === 'function') {
         return window.api.exportPhoneBackup(locationId, destDir);
       }
       let folder = destDir;
       if (!folder) {
-        folder = (await request<{ path: string | null }>('/photos/pick-folder', {
-          method: 'POST',
-          body: JSON.stringify({}),
-        })).path ?? undefined;
+        folder = await pickExportDestinationFolder();
         if (!folder) {
           return { rootDir: '', exported: [], media: { saved: 0, failed: 0 }, errors: [] };
         }
       }
       return request(`/locations/${encodeURIComponent(locationId)}/phone/export`, {
+        method: 'POST',
+        body: JSON.stringify({ destDir: folder }),
+      });
+    },
+    exportPerson: async (personId, destDir) => {
+      if (isElectron() && typeof window.api.exportPerson === 'function') {
+        return window.api.exportPerson(personId, destDir);
+      }
+      let folder = destDir;
+      if (!folder) {
+        folder = await pickExportDestinationFolder();
+        if (!folder) {
+          return { rootDir: '', personName: '', photos: { saved: 0, failed: 0 }, errors: [] };
+        }
+      }
+      return request(`/ai/people/${encodeURIComponent(personId)}/export`, {
         method: 'POST',
         body: JSON.stringify({ destDir: folder }),
       });

@@ -2,9 +2,8 @@ import { createRequire } from 'module';
 import { pipeline, env, RawImage, type ZeroShotImageClassificationPipeline } from '@huggingface/transformers';
 import type { SceneTagScore } from '../../../src/shared/types';
 import { modelsDir } from '../paths';
-import { decodeImageForAnalysis } from './imageDecode';
-import { agentLog } from './debugLog';
-
+import { clipInferenceSemaphore } from '../semaphore';
+import { decodeImageForAnalysis, type DecodedImage } from './imageDecode';
 export const SCENE_LABELS = [
   'portrait',
   'group photo',
@@ -51,10 +50,6 @@ function patchRawImageToSharp(): void {
       },
     }).pipelineColourspace('srgb');
   };
-
-  // #region agent log
-  agentLog('sceneClassification.ts:patch', 'RawImage.toSharp patched', {}, 'H-patch');
-  // #endregion
 }
 
 export async function ensureSceneClassifier(): Promise<ZeroShotImageClassificationPipeline> {
@@ -78,16 +73,23 @@ export async function ensureSceneClassifier(): Promise<ZeroShotImageClassificati
   return loadPromise;
 }
 
-export async function classifyScene(
-  filePath: string,
-  photoId: string,
+function sceneTagsFromClassifierOutput(
+  raw: unknown,
+  minConfidence: number,
+): SceneTagScore[] {
+  const results = (Array.isArray(raw) ? raw : [raw]) as Array<{ label: string; score: number }>;
+  return results
+    .map((r) => ({ tag: String(r.label), score: Number(r.score) }))
+    .filter((r) => r.score >= minConfidence * 0.5)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 8);
+}
+
+export async function classifySceneFromDecoded(
+  decoded: DecodedImage,
   minConfidence: number,
 ): Promise<SceneTagScore[]> {
   const clf = await ensureSceneClassifier();
-
-  const decoded = await decodeImageForAnalysis(filePath, photoId);
-  if (!decoded) return [];
-
   const image = new RawImage(
     new Uint8ClampedArray(decoded.data),
     decoded.width,
@@ -95,26 +97,20 @@ export async function classifyScene(
     4,
   );
 
-  try {
-    const raw = await clf(image, SCENE_LABELS, { hypothesis_template: 'a photo of {}' });
-    const results = (Array.isArray(raw) ? raw : [raw]) as Array<{ label: string; score: number }>;
+  const raw = await clipInferenceSemaphore.acquire(() =>
+    clf(image, SCENE_LABELS, { hypothesis_template: 'a photo of {}' }),
+  );
+  return sceneTagsFromClassifierOutput(raw, minConfidence);
+}
 
-    return results
-      .map((r) => ({ tag: String(r.label), score: Number(r.score) }))
-      .filter((r) => r.score >= minConfidence * 0.5)
-      .sort((a, b) => b.score - a.score)
-      .slice(0, 8);
-  } catch (err) {
-    // #region agent log
-    agentLog(
-      'sceneClassification.ts:classify',
-      'classifyScene failed',
-      { message: String((err as Error)?.message ?? err), w: decoded.width, h: decoded.height },
-      'H-B2',
-    );
-    // #endregion
-    throw err;
-  }
+export async function classifyScene(
+  filePath: string,
+  photoId: string,
+  minConfidence: number,
+): Promise<SceneTagScore[]> {
+  const decoded = await decodeImageForAnalysis(filePath, photoId);
+  if (!decoded) return [];
+  return classifySceneFromDecoded(decoded, minConfidence);
 }
 
 export function resetSceneClassifier(): void {

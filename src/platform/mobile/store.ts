@@ -1,6 +1,7 @@
 import type { PhotoMetadata, PhotoRecord, PhotoSummary, Settings } from '../../shared/types';
 import { DEFAULT_AI_SETTINGS } from '../../shared/types';
 import { defaultDateTakenMs, shouldPopulateDateTaken } from '../../shared/photoDate';
+import { getMobileEditUpdatedAt } from './edits';
 
 export interface MobilePhotoRecord extends PhotoRecord {
   /** Resolvable URI for the device gallery asset. */
@@ -103,7 +104,7 @@ export async function saveEditFlags(editFlags: Record<string, boolean>): Promise
 
 export function toPhotoSummary(
   photo: MobilePhotoRecord,
-  options: { hasEdits?: boolean; metadata?: PhotoMetadata } = {},
+  options: { hasEdits?: boolean; editUpdatedAt?: number; metadata?: PhotoMetadata } = {},
 ): PhotoSummary {
   const summary: PhotoSummary = {
     id: photo.id,
@@ -119,6 +120,7 @@ export function toPhotoSummary(
     durationMs: photo.durationMs,
   };
   if (options.hasEdits) summary.hasEdits = true;
+  if (options.editUpdatedAt !== undefined) summary.editUpdatedAt = options.editUpdatedAt;
   if (options.metadata) summary.metadata = options.metadata;
   return summary;
 }
@@ -138,10 +140,12 @@ export function backfillMobileDateTaken(store: MobileStoreData): boolean {
 }
 
 export function allSummaries(store: MobileStoreData): PhotoSummary[] {
-  return Object.values(store.index.photos).map((photo) =>
-    toPhotoSummary(photo, {
-      hasEdits: !!store.editFlags[photo.id],
+  return Object.values(store.index.photos).map((photo) => {
+    const hasEdits = !!store.editFlags[photo.id];
+    return toPhotoSummary(photo, {
+      hasEdits,
+      editUpdatedAt: hasEdits ? getMobileEditUpdatedAt(photo.id) : undefined,
       metadata: store.metadata[photo.id],
-    }),
-  );
+    });
+  });
 }

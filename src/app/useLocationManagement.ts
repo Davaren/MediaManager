@@ -1,0 +1,258 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { api } from '../api';
+import { isBackupLocation } from '../backupPhotos';
+import { locationDisplayName } from '../format';
+import { collectChildLocationIds } from '../locations';
+import { extractDroppedPaths, hasFileDrop } from '../dropPaths';
+import { isElectron } from '../platform';
+import type { ManagedLocation, Settings } from '../shared/types';
+import type { LocationContextMenuState } from '../components/LocationContextMenu';
+
+interface UseLocationManagementOptions {
+  locations: ManagedLocation[];
+  locationFilter: string;
+  setLocationFilter: (id: string) => void;
+  onNavigateLibrary: () => void;
+  syncPhotos: () => Promise<boolean | void>;
+  setSettings: (settings: Settings) => void;
+}
+
+export function useLocationManagement({
+  locations,
+  locationFilter,
+  setLocationFilter,
+  onNavigateLibrary,
+  syncPhotos,
+  setSettings,
+}: UseLocationManagementOptions) {
+  const [unlockQueue, setUnlockQueue] = useState<ManagedLocation[]>([]);
+  const unlockTarget = unlockQueue[0] ?? null;
+  const [removeLocationTarget, setRemoveLocationTarget] = useState<ManagedLocation | null>(null);
+  const [locationDropActive, setLocationDropActive] = useState(false);
+  const [locationDropError, setLocationDropError] = useState<string | null>(null);
+  const [renamingLocationId, setRenamingLocationId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+  const [locationContextMenu, setLocationContextMenu] = useState<LocationContextMenuState | null>(
+    null,
+  );
+  const renameInputRef = useRef<HTMLInputElement>(null);
+  const locationClickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    if (!locationDropError) return;
+    const timer = setTimeout(() => setLocationDropError(null), 4000);
+    return () => clearTimeout(timer);
+  }, [locationDropError]);
+
+  useEffect(() => {
+    if (!renamingLocationId) return;
+    renameInputRef.current?.focus();
+    renameInputRef.current?.select();
+  }, [renamingLocationId]);
+
+  const enqueueLockedBackups = useCallback((before: ManagedLocation[], after: ManagedLocation[]) => {
+    const beforeIds = new Set(before.map((l) => l.id));
+    const newLocked = after.filter((l) => !beforeIds.has(l.id) && l.backupMeta?.locked);
+    if (newLocked.length === 0) return;
+    setUnlockQueue((prev) => {
+      const seen = new Set(prev.map((l) => l.id));
+      const toAdd = newLocked.filter((l) => !seen.has(l.id));
+      return toAdd.length > 0 ? [...prev, ...toAdd] : prev;
+    });
+  }, []);
+
+  const advanceUnlockQueue = useCallback(() => {
+    setUnlockQueue((prev) => prev.slice(1));
+  }, []);
+
+  const openUnlockDialogInternal = useCallback((loc: ManagedLocation) => {
+    setUnlockQueue((prev) => {
+      if (prev.some((l) => l.id === loc.id)) return prev;
+      return [...prev, loc];
+    });
+  }, []);
+
+  const addLocation = useCallback(
+    (path?: string) => {
+      const before = locations;
+      api
+        .addLocation(path)
+        .then((s) => {
+          setSettings(s);
+          enqueueLockedBackups(before, s.locations);
+          void syncPhotos();
+        })
+        .catch((err) => {
+          setLocationDropError(err instanceof Error ? err.message : String(err));
+        });
+    },
+    [locations, setSettings, enqueueLockedBackups, syncPhotos],
+  );
+
+  const addLocationPaths = useCallback(
+    async (paths: string[]) => {
+      if (paths.length === 0) {
+        setLocationDropError(
+          isElectron()
+            ? 'Drop a folder or phone backup to add it.'
+            : 'Folder drag and drop is available in the desktop app.',
+        );
+        return;
+      }
+      setLocationDropError(null);
+      let latest: Settings | null = null;
+      let beforeLocations = locations;
+      for (const p of paths) {
+        try {
+          const beforeCount = latest?.locations.length ?? beforeLocations.length;
+          latest = await api.addLocation(p);
+          setSettings(latest);
+          enqueueLockedBackups(beforeLocations, latest.locations);
+          beforeLocations = latest.locations;
+          if (
+            latest.locations.length <= beforeCount &&
+            latest.locations.some((loc) => loc.path.toLowerCase() === p.toLowerCase())
+          ) {
+            setLocationDropError('That location is already added.');
+          }
+        } catch (err) {
+          setLocationDropError(err instanceof Error ? err.message : String(err));
+        }
+      }
+      void syncPhotos();
+    },
+    [locations, syncPhotos, enqueueLockedBackups, setSettings],
+  );
+
+  const handleLocationDragEnter = useCallback((e: React.DragEvent) => {
+    if (!hasFileDrop(e.dataTransfer)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setLocationDropActive(true);
+  }, []);
+
+  const handleLocationDragOver = useCallback((e: React.DragEvent) => {
+    if (!hasFileDrop(e.dataTransfer)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.dataTransfer.dropEffect = 'copy';
+    setLocationDropActive(true);
+  }, []);
+
+  const handleLocationDragLeave = useCallback((e: React.DragEvent) => {
+    e.stopPropagation();
+    if (e.currentTarget.contains(e.relatedTarget as Node)) return;
+    setLocationDropActive(false);
+  }, []);
+
+  const handleLocationDrop = useCallback(
+    (e: React.DragEvent) => {
+      if (!hasFileDrop(e.dataTransfer)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setLocationDropActive(false);
+      void addLocationPaths(extractDroppedPaths(e.dataTransfer));
+    },
+    [addLocationPaths],
+  );
+
+  const handleUnlockBackup = useCallback(
+    async (password: string, rememberPassword: boolean) => {
+      if (!unlockTarget) return;
+      const updated = await api.unlockLocation(unlockTarget.id, password, rememberPassword);
+      setSettings(updated);
+      advanceUnlockQueue();
+      void syncPhotos();
+    },
+    [unlockTarget, setSettings, advanceUnlockQueue, syncPhotos],
+  );
+
+  const confirmRemoveLocation = useCallback(
+    async (purgeArtifacts: boolean) => {
+      if (!removeLocationTarget) return;
+      const id = removeLocationTarget.id;
+      const removedIds = new Set([id, ...collectChildLocationIds(locations, id)]);
+      const s = await api.removeLocation(id, { purgeArtifacts });
+      setSettings(s);
+      if (removedIds.has(locationFilter)) setLocationFilter('all');
+      void syncPhotos();
+    },
+    [removeLocationTarget, locations, locationFilter, setLocationFilter, setSettings, syncPhotos],
+  );
+
+  const startLocationRename = useCallback((loc: ManagedLocation) => {
+    setRenamingLocationId(loc.id);
+    setRenameDraft(locationDisplayName(loc));
+  }, []);
+
+  const cancelLocationRename = useCallback(() => {
+    setRenamingLocationId(null);
+    setRenameDraft('');
+  }, []);
+
+  const commitLocationRename = useCallback(() => {
+    if (!renamingLocationId) return;
+    const id = renamingLocationId;
+    const label = renameDraft;
+    setRenamingLocationId(null);
+    setRenameDraft('');
+    void api.renameLocation(id, label).then(setSettings);
+  }, [renamingLocationId, renameDraft, setSettings]);
+
+  const handleLocationContextMenu = useCallback((e: React.MouseEvent, loc: ManagedLocation) => {
+    e.preventDefault();
+    setLocationContextMenu({ location: loc, x: e.clientX, y: e.clientY });
+  }, []);
+
+  const handleLocationLongPress = useCallback((loc: ManagedLocation) => {
+    setLocationContextMenu({ location: loc, x: 0, y: 0, touch: true });
+  }, []);
+
+  const handleLocationClick = useCallback(
+    (loc: ManagedLocation) => {
+      if (renamingLocationId === loc.id) return;
+      if (locationClickTimerRef.current) clearTimeout(locationClickTimerRef.current);
+      locationClickTimerRef.current = setTimeout(() => {
+        if (isBackupLocation(loc) && loc.backupMeta?.locked) {
+          openUnlockDialogInternal(loc);
+        } else {
+          onNavigateLibrary();
+          setLocationFilter(loc.id);
+        }
+        locationClickTimerRef.current = null;
+      }, 250);
+    },
+    [renamingLocationId, onNavigateLibrary, setLocationFilter],
+  );
+
+  return {
+    unlockTarget,
+    removeLocationTarget,
+    setRemoveLocationTarget,
+    locationDropActive,
+    locationDropError,
+    renamingLocationId,
+    renameDraft,
+    setRenameDraft,
+    renameInputRef,
+    locationClickTimerRef,
+    locationContextMenu,
+    setLocationContextMenu,
+    addLocation,
+    addLocationPaths,
+    handleLocationDragEnter,
+    handleLocationDragOver,
+    handleLocationDragLeave,
+    handleLocationDrop,
+    handleUnlockBackup,
+    advanceUnlockQueue,
+    openUnlockDialog: openUnlockDialogInternal,
+    confirmRemoveLocation,
+    startLocationRename,
+    cancelLocationRename,
+    commitLocationRename,
+    handleLocationContextMenu,
+    handleLocationLongPress,
+    handleLocationClick,
+  };
+}

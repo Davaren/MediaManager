@@ -763,13 +763,15 @@ export function readIosMail(dbPath: string, search?: string): PhoneEmail[] {
 }
 
 export function iosAvailableCategories(
-  dbPaths: Partial<Record<'sms' | 'contacts' | 'calendar' | 'notes' | 'mail', string | null>>,
+  dbPaths: Partial<Record<'sms' | 'contacts' | 'calendar' | 'notes' | 'mail' | 'browser-history', string | null>>,
+  manifestKeys?: Partial<Record<'sms' | 'contacts' | 'calendar' | 'notes' | 'mail' | 'browser-history', boolean>>,
 ): PhoneCategory[] {
   const cats: PhoneCategory[] = [];
-  if (dbPaths.sms) cats.push('messages');
-  if (dbPaths.contacts) cats.push('contacts');
-  if (dbPaths.calendar) cats.push('calendar');
-  if (dbPaths.notes) cats.push('notes');
+  if (dbPaths.sms || manifestKeys?.sms) cats.push('messages');
+  if (dbPaths.contacts || manifestKeys?.contacts) cats.push('contacts');
+  if (dbPaths.calendar || manifestKeys?.calendar) cats.push('calendar');
+  if (dbPaths.notes || manifestKeys?.notes) cats.push('notes');
+  if (dbPaths['browser-history'] || manifestKeys?.['browser-history']) cats.push('browser-history');
   cats.push('mail');
   cats.push('music');
   cats.push('camera-roll');

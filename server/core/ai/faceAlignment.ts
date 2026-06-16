@@ -58,20 +58,33 @@ export function estimateSimilarityTransform(
   return { a, b, tx, ty };
 }
 
+/** Map aligned 112×112 pixel coords back to source image space (inverse similarity). */
+export function mapAlignedToSource(
+  x: number,
+  y: number,
+  transform: { a: number; b: number; tx: number; ty: number },
+): [number, number] {
+  const { a, b, tx, ty } = transform;
+  const det = a * a + b * b;
+  if (det < 1e-12) return [x, y];
+  const dx = x - tx;
+  const dy = y - ty;
+  return [(a * dx + b * dy) / det, (-b * dx + a * dy) / det];
+}
+
 /** Warp face to 112×112 using 5 landmarks; returns RGB float32 NCHW-ready buffer [3×112×112]. */
 export function alignFaceToNchw(
   decoded: DecodedImage,
   landmarks: FaceLandmarks5,
 ): Float32Array {
-  const { a, b, tx, ty } = estimateSimilarityTransform(landmarks, ARCFACE_REFERENCE_POINTS);
+  const transform = estimateSimilarityTransform(landmarks, ARCFACE_REFERENCE_POINTS);
   const size = ALIGNED_FACE_SIZE;
   const out = new Float32Array(3 * size * size);
   const { width, height, data } = decoded;
 
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
-      const srcX = a * x + b * y + tx;
-      const srcY = -b * x + a * y + ty;
+      const [srcX, srcY] = mapAlignedToSource(x, y, transform);
       const ix = Math.floor(srcX);
       const iy = Math.floor(srcY);
       let r = 0;

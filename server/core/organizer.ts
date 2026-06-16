@@ -19,6 +19,10 @@ import { rekeyMetadata } from './metadata';
 import { rekeyFaces } from './ai/facesStore';
 import { rekeyAnalysis } from './ai/analysisStore';
 import { rekeyThumbnail } from './thumbnails';
+import { rekeyLivePhotoReferences } from './livePhotoLink';
+import { removeEmptyDirs } from './emptyDirs';
+import { runPool } from './workPool';
+import { getPerformanceLimits } from './ai/hardwareProfile';
 
 const MONTH_NAMES = [
   'January',
@@ -201,26 +205,6 @@ function entryIsCopyOnly(plan: OrganizePlan, move: OrganizePlanEntry): boolean {
   return plan.copyOnly === true || move.copyOnly === true;
 }
 
-/** Removes empty directories under root (bottom-up), never root itself. */
-async function removeEmptyDirs(root: string): Promise<void> {
-  let entries: fs.Dirent[];
-  try {
-    entries = await fs.promises.readdir(root, { withFileTypes: true });
-  } catch {
-    return;
-  }
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
-    const full = path.join(root, entry.name);
-    await removeEmptyDirs(full);
-    try {
-      if ((await fs.promises.readdir(full)).length === 0) {
-        await fs.promises.rmdir(full);
-      }
-    } catch {}
-  }
-}
-
 export async function applyOrganize(
   plan: OrganizePlan,
   index: PhotoIndex,
@@ -231,65 +215,100 @@ export async function applyOrganize(
   const result: OrganizeResult = { moved: 0, failed: [] };
   let done = 0;
   const resolveFrom = resolveSourcePath ?? (async (photo) => photo.path);
+  const limits = getPerformanceLimits();
+  const organizeConcurrency = Math.min(4, limits.dupeConcurrency);
 
-  for (const move of plan.moves) {
+  const applyMove = async (
+    move: OrganizePlanEntry,
+  ): Promise<{ moved: boolean; failed?: OrganizeResult['failed'][number] }> => {
     const record = index.get(move.photoId);
-    if (record) {
-      try {
-        const sourceLocation = locations.find((l) => l.id === record.locationId);
-        const copyOnly = entryIsCopyOnly(plan, move);
-        if (isReadOnlyLocation(sourceLocation?.kind) && !copyOnly) {
-          throw new Error('Cannot move media from a read-only phone backup.');
-        }
-
-        if (copyOnly) {
-          const from = await resolveFrom(record);
-          await copyFile(from, move.to);
-          const newId = makePhotoId(move.to);
-          const destLocation = resolveLocationForPath(move.to, locations);
-          const stat = fs.statSync(move.to);
-          index.upsert({
-            id: newId,
-            path: move.to,
-            locationId: destLocation?.id ?? record.locationId,
-            name: path.basename(move.to),
-            ext: path.extname(move.to).toLowerCase(),
-            kind: record.kind,
-            size: stat.size,
-            mtimeMs: stat.mtimeMs,
-          });
-        } else {
-          await moveFile(move.from, move.to);
-          // Ids are derived from the path, so a move re-keys the record while
-          // preserving computed hashes and the cached thumbnail.
-          const newId = makePhotoId(move.to);
-          index.remove(record.id);
-          const location = resolveLocationForPath(move.to, locations);
-          index.upsert({
-            ...record,
-            id: newId,
-            path: move.to,
-            name: path.basename(move.to),
-            locationId: location?.id ?? record.locationId,
-          });
-          rekeyThumbnail(record.id, newId);
-          rekeyHeicCache(record.id, newId);
-          rekeyEdits(record.id, newId);
-          rekeyMetadata(record.id, newId);
-          rekeyFaces(record.id, newId);
-          rekeyAnalysis(record.id, newId);
-          index.hashStore.rekey(record.id, newId);
-        }
-        result.moved++;
-      } catch (err: any) {
-        result.failed.push({ photoId: move.photoId, from: move.from, error: String(err?.message ?? err) });
+    if (!record) return { moved: false };
+    try {
+      const sourceLocation = locations.find((l) => l.id === record.locationId);
+      const copyOnly = entryIsCopyOnly(plan, move);
+      if (isReadOnlyLocation(sourceLocation?.kind) && !copyOnly) {
+        throw new Error('Cannot move media from a read-only phone backup.');
       }
+
+      if (copyOnly) {
+        const from = await resolveFrom(record);
+        await copyFile(from, move.to);
+        const newId = makePhotoId(move.to);
+        const destLocation = resolveLocationForPath(move.to, locations);
+        const stat = fs.statSync(move.to);
+        index.upsert({
+          id: newId,
+          path: move.to,
+          locationId: destLocation?.id ?? record.locationId,
+          name: path.basename(move.to),
+          ext: path.extname(move.to).toLowerCase(),
+          kind: record.kind,
+          size: stat.size,
+          mtimeMs: stat.mtimeMs,
+        });
+      } else {
+        await moveFile(move.from, move.to);
+        const newId = makePhotoId(move.to);
+        index.remove(record.id);
+        const location = resolveLocationForPath(move.to, locations);
+        index.upsert({
+          ...record,
+          id: newId,
+          path: move.to,
+          name: path.basename(move.to),
+          locationId: location?.id ?? record.locationId,
+        });
+        rekeyThumbnail(record.id, newId);
+        rekeyHeicCache(record.id, newId);
+        rekeyEdits(record.id, newId);
+        rekeyMetadata(record.id, newId);
+        rekeyFaces(record.id, newId);
+        rekeyAnalysis(record.id, newId);
+        index.hashStore.rekey(record.id, newId);
+        rekeyLivePhotoReferences(index, record.id, newId);
+      }
+      return { moved: true };
+    } catch (err: unknown) {
+      return {
+        moved: false,
+        failed: {
+          photoId: move.photoId,
+          from: move.from,
+          error: String((err as Error)?.message ?? err),
+        },
+      };
     }
-    done++;
-    if (done % 10 === 0 || done === plan.moves.length) {
-      onProgress({ done, total: plan.moves.length });
-    }
+  };
+
+  const byDestDir = new Map<string, OrganizePlanEntry[]>();
+  for (const move of plan.moves) {
+    const dir = path.dirname(move.to);
+    const list = byDestDir.get(dir) ?? [];
+    list.push(move);
+    byDestDir.set(dir, list);
   }
+
+  const dirResults = await runPool(
+    [...byDestDir.values()],
+    organizeConcurrency,
+    async (movesInDir) => {
+      let localMoved = 0;
+      const localFailed: OrganizeResult['failed'] = [];
+      for (const move of movesInDir) {
+        const outcome = await applyMove(move);
+        if (outcome.moved) localMoved++;
+        else if (outcome.failed) localFailed.push(outcome.failed);
+      }
+      return { moved: localMoved, failed: localFailed };
+    },
+  );
+
+  for (const batch of dirResults) {
+    result.moved += batch.moved;
+    result.failed.push(...batch.failed);
+  }
+  done = plan.moves.length;
+  onProgress({ done, total: plan.moves.length });
 
   index.flush();
 
@@ -300,11 +319,11 @@ export async function applyOrganize(
         return photo?.locationId;
       }),
     );
-    for (const location of locations) {
-      if (involved.has(location.id)) {
-        await removeEmptyDirs(location.path);
-      }
-    }
+    await Promise.all(
+      locations
+        .filter((location) => involved.has(location.id))
+        .map((location) => removeEmptyDirs(location.path)),
+    );
   }
 
   return result;

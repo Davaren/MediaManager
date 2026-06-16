@@ -729,6 +729,73 @@ export function placeTextOnDocument(
   ctx.onRequestRender();
 }
 
+type CropAspect = 'free' | '1:1' | '4:3' | '16:9' | '3:2';
+
+function constrainCropRect(rect: SelectionRect, aspect: CropAspect): SelectionRect {
+  if (aspect === 'free' || rect.w <= 0 || rect.h <= 0) return rect;
+  const ratio = aspect === '1:1' ? 1 : aspect === '4:3' ? 4 / 3 : aspect === '16:9' ? 16 / 9 : 3 / 2;
+  let { w, h } = rect;
+  if (w / h > ratio) w = h * ratio;
+  else h = w / ratio;
+  return { x: rect.x, y: rect.y, w, h };
+}
+
+let pendingCropRect: SelectionRect | null = null;
+
+export function getPendingCropRect(): SelectionRect | null {
+  return pendingCropRect;
+}
+
+export function clearPendingCropRect(): void {
+  pendingCropRect = null;
+  state.overlayRect = null;
+}
+
+const cropTool: Tool = {
+  id: 'crop',
+  cursor: 'crosshair',
+  onPointerDown(ctx, x, y) {
+    state.startX = x;
+    state.startY = y;
+    state.dragging = true;
+    pendingCropRect = null;
+    state.overlayRect = { x, y, w: 0, h: 0 };
+  },
+  onPointerMove(ctx, x, y) {
+    if (!state.dragging) return;
+    const aspect = (ctx.options.cropAspect as CropAspect) ?? 'free';
+    let rect = normalizeRect(state.startX, state.startY, x, y);
+    rect = constrainCropRect(rect, aspect);
+    state.overlayRect = rect;
+    ctx.onRequestRender();
+  },
+  onPointerUp(ctx, x, y) {
+    if (!state.dragging) return;
+    state.dragging = false;
+    const aspect = (ctx.options.cropAspect as CropAspect) ?? 'free';
+    let rect = normalizeRect(state.startX, state.startY, x, y);
+    rect = clampSelectionRect(constrainCropRect(rect, aspect), ctx.doc.width, ctx.doc.height);
+    state.overlayRect = rect.w > 2 && rect.h > 2 ? rect : null;
+    pendingCropRect = state.overlayRect;
+    ctx.onRequestRender();
+  },
+  drawOverlay(ctx2d, vt) {
+    const r = state.overlayRect ?? pendingCropRect;
+    if (!r) return;
+    ctx2d.save();
+    ctx2d.strokeStyle = '#fff';
+    ctx2d.lineWidth = 2 / vt.zoom;
+    ctx2d.setLineDash([6 / vt.zoom, 4 / vt.zoom]);
+    ctx2d.strokeRect(r.x, r.y, r.w, r.h);
+    ctx2d.fillStyle = 'rgba(0,0,0,0.35)';
+    const dw = ctx2d.canvas.width;
+    const dh = ctx2d.canvas.height;
+    ctx2d.restore();
+    void dw;
+    void dh;
+  },
+};
+
 const panTool: Tool = {
   id: 'pan',
   cursor: 'grab',
@@ -760,6 +827,7 @@ export const TOOLS: Record<ToolId, Tool> = {
   'ellipse-shape': shapeTool('ellipse-shape'),
   'line-shape': shapeTool('line-shape'),
   freeform: freeformTool,
+  crop: cropTool,
   pan: panTool,
   zoom: zoomTool,
 };
@@ -785,6 +853,7 @@ export const TOOL_LABELS: Record<ToolId, string> = {
   'line-shape': 'Line',
   freeform: 'Freeform',
   text: 'Text',
+  crop: 'Crop',
   pan: 'Pan',
   zoom: 'Zoom',
 };
@@ -793,6 +862,7 @@ export const TOOL_GROUPS: { label: string; tools: ToolId[] }[] = [
   { label: 'Selection', tools: ['rect-select', 'ellipse-select', 'lasso', 'magic-wand', 'move', 'move-pixels'] },
   { label: 'Paint', tools: ['pencil', 'brush', 'eraser', 'fill-paint', 'bucket', 'gradient', 'clone', 'recolor', 'picker'] },
   { label: 'Shapes', tools: ['rect-shape', 'ellipse-shape', 'line-shape', 'freeform', 'text'] },
+  { label: 'Image', tools: ['crop'] },
   { label: 'View', tools: ['pan', 'zoom'] },
 ];
 

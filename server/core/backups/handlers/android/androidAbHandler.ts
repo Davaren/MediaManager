@@ -21,6 +21,10 @@ import type { DetectedLocation, BackupSession } from '../../types';
 import { getBackupSession } from '../../session';
 import { readAbHeader } from '../../android/abHeader';
 import { isAndroidAbFile } from '../../detect';
+import {
+  discoverBrowserHistoryDbs,
+} from '../../phone/browserHistory/discovery';
+import { readBrowserHistoryFromDb } from '../../phone/browserHistory/readers';
 
 function isAbPath(resolved: string): boolean {
   try {
@@ -82,8 +86,8 @@ export const androidAbHandler: BackupHandler = {
     throw new Error('Backup session not initialized. Scan this backup first.');
   },
 
-  scan(location, index, onProgress) {
-    return scanAndroidBackup(location, index, onProgress);
+  scan(location, index, onProgress, options) {
+    return scanAndroidBackup(location, index, onProgress, options);
   },
 
   async resolvePhotoPath(photo, _location, _session) {
@@ -97,7 +101,7 @@ export const androidAbHandler: BackupHandler = {
     return Promise.resolve(findAndroidPhoneDb(session.extractDir, key));
   },
 
-  availablePhoneCategories(resolvedPaths) {
+  availablePhoneCategories(resolvedPaths, _manifestKeys?) {
     return androidAvailableCategories(resolvedPaths);
   },
 
@@ -107,6 +111,14 @@ export const androidAbHandler: BackupHandler = {
   readCalendar: readAndroidCalendar,
   readNotes: readAndroidNotes,
   readMail: readAndroidMail,
+
+  discoverBrowserHistoryDbs(location) {
+    return discoverBrowserHistoryDbs(location);
+  },
+
+  readBrowserHistory(dbPath, relativePath, search) {
+    return readBrowserHistoryFromDb(dbPath, relativePath, search);
+  },
 };
 
 export { prepareAndroidSession, findAndroidPhoneDb };

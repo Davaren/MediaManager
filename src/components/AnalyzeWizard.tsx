@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useBackgroundTasks } from '../context/BackgroundTasks';
+import { useResumeBackgroundTask } from '../hooks/useResumeBackgroundTask';
+import { isBackupLocationKind } from '../backupPhotos';
 import { locationDisplayName } from '../format';
-import { formatTaskProgressLabel, progressPercent } from '../shared/progressLabel';
+import { formatTaskProgressLabel, hasProgressCounts, progressPercent } from '../shared/progressLabel';
 import type {
   AnalyzeOptions,
   AnalyzeResult,
@@ -35,7 +37,7 @@ export default function AnalyzeWizard({
   resumeTaskId,
   onResumeConsumed,
 }: Props) {
-  const { startAiAnalysis, getTask, findTask, cancelTask } = useBackgroundTasks();
+  const { startAiAnalysis, getTask, cancelTask } = useBackgroundTasks();
   const [step, setStep] = useState<Step>('configure');
   const [scopeIds, setScopeIds] = useState<Set<string>>(() => new Set(locations.map((l) => l.id)));
   const [useCaptions, setUseCaptions] = useState(true);
@@ -50,6 +52,16 @@ export default function AnalyzeWizard({
 
   const scanTask = scanTaskId ? getTask(scanTaskId) : undefined;
 
+  const backupInScope = useMemo(
+    () =>
+      !selectedPhotoIds?.length &&
+      [...scopeIds].some((id) => {
+        const loc = locations.find((l) => l.id === id);
+        return loc && isBackupLocationKind(loc.kind);
+      }),
+    [scopeIds, locations, selectedPhotoIds],
+  );
+
   useEffect(() => {
     void api.getSettings().then((s) => {
       const ai = { ...DEFAULT_AI_SETTINGS, ...s.ai };
@@ -61,23 +73,23 @@ export default function AnalyzeWizard({
     void api.getModelInstallStatus().then(setInstallStatus);
   }, []);
 
-  // Resume when returning to this view or from the task panel.
-  useEffect(() => {
-    const id = resumeTaskId ?? findTask('ai-analysis', 'running')?.id;
-    if (!id) return;
-    setScanTaskId(id);
-    const task = getTask(id);
-    if (!task || task.kind !== 'ai-analysis') return;
-    if (task.status === 'running') setStep('scanning');
-    else if (task.status === 'completed') {
-      setResult(task.result as AnalyzeResult);
-      setStep('done');
-    } else if (task.status === 'failed') {
-      setLastError(task.error ?? 'Analysis failed');
-      setStep('configure');
-    }
-    if (resumeTaskId) onResumeConsumed?.();
-  }, [resumeTaskId, findTask, getTask, onResumeConsumed]);
+  useResumeBackgroundTask(
+    'ai-analysis',
+    resumeTaskId,
+    onResumeConsumed,
+    (taskId) => {
+      setScanTaskId(taskId);
+      const task = getTask(taskId);
+      if (task?.result) {
+        setResult(task.result as AnalyzeResult);
+        setStep('done');
+      }
+    },
+    (taskId) => {
+      setScanTaskId(taskId);
+      setStep('scanning');
+    },
+  );
 
   useEffect(() => {
     if (!scanTask) return;
@@ -125,6 +137,8 @@ export default function AnalyzeWizard({
   };
 
   const progressPct = progressPercent(scanTask?.progress, scanTask?.status === 'completed');
+  const progressIndeterminate =
+    scanTask?.status === 'running' && !hasProgressCounts(scanTask?.progress);
 
   const allSkipped = result != null && result.analyzed === 0 && result.failed === 0 && result.skipped > 0;
   const enhancedBlocked = faceTier === 'enhanced' && installStatus && !installStatus.enhancedReady;
@@ -157,6 +171,12 @@ export default function AnalyzeWizard({
           ) : (
             <div className="wizard-scope">
               <span className="wizard-label">Locations to analyze</span>
+              {backupInScope && (
+                <p className="wizard-warning" role="alert">
+                  Phone backup locations are included. Analysis runs on backup media only — changes
+                  are stored in the app, not in the backup files.
+                </p>
+              )}
               {locations.map((loc) => (
                 <label key={loc.id} className="wizard-check">
                   <input
@@ -232,8 +252,13 @@ export default function AnalyzeWizard({
       {step === 'scanning' && (
         <div className="wizard-panel">
           <h2>Analyzing photos…</h2>
-          <div className="progress-track">
-            <div className="progress-fill" style={{ width: `${progressPct}%` }} />
+          <div
+            className={`progress-track${progressIndeterminate ? ' progress-track--indeterminate' : ''}`}
+          >
+            <div
+              className="progress-fill"
+              style={progressIndeterminate ? undefined : { width: `${progressPct}%` }}
+            />
           </div>
           <p className="wizard-progress-text">
             {formatTaskProgressLabel(scanTask?.progress, 'Loading models…')}

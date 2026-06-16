@@ -5,6 +5,7 @@ import { userDataFile } from './paths';
 import { mediaKind } from './scanner';
 import { HashStore } from './hashStore';
 import { toSummary } from './photosQuery';
+import { getEditUpdatedAt } from './edits';
 
 import { readJson, writeJsonAtomic } from '../../src/shared/jsonStore';
 import { normalizeAiSettings } from './ai/aiSettingsMigration';
@@ -47,6 +48,8 @@ interface ChangeLogEntry {
   id: string;
   summary?: PhotoSummary;
 }
+
+export type IndexChangeEntry = ChangeLogEntry;
 
 export type HasEditsFn = (id: string) => boolean;
 export type GetMetadataFn = (id: string) => PhotoMetadata | undefined;
@@ -97,10 +100,13 @@ export class PhotoIndex {
     this._getMetadata = fn;
   }
 
-  private summaryExtras(id: string): { hasEdits: boolean; metadata?: PhotoMetadata } {
+  private summaryExtras(id: string): { hasEdits: boolean; editUpdatedAt?: number; metadata?: PhotoMetadata } {
     const metadata = this._getMetadata(id);
+    const hasEdits = this._hasEdits(id);
+    const editUpdatedAt = hasEdits ? getEditUpdatedAt(id) : undefined;
     return {
-      hasEdits: this._hasEdits(id),
+      hasEdits,
+      ...(editUpdatedAt !== undefined ? { editUpdatedAt } : {}),
       ...(metadata ? { metadata } : {}),
     };
   }
@@ -159,6 +165,14 @@ export class PhotoIndex {
     return [...(this.byLocation.get(locationId) ?? [])];
   }
 
+  getLocationCounts(): { total: number; byLocation: Record<string, number> } {
+    const byLocation: Record<string, number> = {};
+    for (const [locationId, ids] of this.byLocation) {
+      byLocation[locationId] = ids.size;
+    }
+    return { total: Object.keys(this.data.photos).length, byLocation };
+  }
+
   get(id: string): PhotoRecord | undefined {
     return this.data.photos[id];
   }
@@ -209,6 +223,10 @@ export class PhotoIndex {
       else if (c.type === 'remove') removed.push(c.id);
     }
     return { revision: this.revision, added, updated, removed };
+  }
+
+  getChangesSince(sinceRevision: number): ReadonlyArray<ChangeLogEntry> {
+    return this.changelog.filter((e) => e.revision > sinceRevision);
   }
 
   /** Debounced save so bulk scans don't rewrite the file per photo. */

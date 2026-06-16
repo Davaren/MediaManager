@@ -6,6 +6,7 @@ import type { PhoneCategory, PhoneChatSummary, PhoneMessage, ManagedLocation } f
 import ConversationMediaPane from './ConversationMediaPane';
 import type { CameraRollMediaActions } from './CameraRollPane';
 import { collectConversationMedia } from '../../shared/messageAttachments';
+import NavBackButton from '../ui/NavBackButton';
 
 type ConversationTab = 'messages' | 'media';
 
@@ -15,6 +16,9 @@ interface Props {
   highlightMessageId?: number;
   onOpenPhoto?: (photoId: string) => void;
   mediaActions?: CameraRollMediaActions;
+  unavailableReason?: string;
+  shellDrillIn?: boolean;
+  onOpenChat?: (chatId: number, title: string) => void;
 }
 
 export default function MessagesPane({
@@ -23,6 +27,9 @@ export default function MessagesPane({
   highlightMessageId,
   onOpenPhoto,
   mediaActions,
+  unavailableReason,
+  shellDrillIn = false,
+  onOpenChat,
 }: Props) {
   const [chats, setChats] = useState<PhoneChatSummary[]>([]);
   const [search, setSearch] = useState('');
@@ -43,6 +50,10 @@ export default function MessagesPane({
   const scrollRestoreRef = useRef<{ scrollHeight: number; scrollTop: number } | null>(null);
   const shouldScrollToBottomRef = useRef(false);
   const allMessagesGenerationRef = useRef(0);
+
+  useEffect(() => {
+    setSelectedChatId(initialChatId ?? null);
+  }, [initialChatId]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedSearch(search), 250);
@@ -130,8 +141,14 @@ export default function MessagesPane({
   );
 
   useEffect(() => {
+    if (unavailableReason) {
+      setLoadingChats(false);
+      setChats([]);
+      setChatError(unavailableReason);
+      return;
+    }
     void loadChats();
-  }, [loadChats]);
+  }, [loadChats, unavailableReason]);
 
   useEffect(() => {
     if (initialChatId !== undefined) setSelectedChatId(initialChatId);
@@ -222,7 +239,14 @@ export default function MessagesPane({
               key={chat.id}
               type="button"
               className="phone-list-item"
-              onClick={() => setSelectedChatId(chat.id)}
+              onClick={() => {
+                const title = chat.title || 'Conversation';
+                if (shellDrillIn && onOpenChat) {
+                  onOpenChat(chat.id, title);
+                } else {
+                  setSelectedChatId(chat.id);
+                }
+              }}
             >
               <div className="phone-list-title">{chat.title}</div>
               {chat.preview && <div className="phone-list-preview">{chat.preview}</div>}
@@ -251,9 +275,9 @@ export default function MessagesPane({
   return (
     <div className="phone-pane phone-messages">
       <div className="phone-pane-toolbar">
-        <button type="button" className="button-secondary" onClick={() => setSelectedChatId(null)}>
-          ← Conversations
-        </button>
+        {!shellDrillIn && selectedChatId != null ? (
+          <NavBackButton onClick={() => setSelectedChatId(null)} label="Back to conversations" />
+        ) : null}
         <span className="phone-thread-title">{chatTitle}</span>
       </div>
       <div className="phone-thread-tabs" role="tablist" aria-label="Conversation view">

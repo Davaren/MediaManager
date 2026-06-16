@@ -1,3 +1,4 @@
+import * as fs from 'fs';
 import * as path from 'path';
 import type { BackupMediaSource } from '../../../../src/shared/types';
 import { isBackupMediaExtension, isBackupMusicPath } from '../mediaPaths';
@@ -28,9 +29,62 @@ const PHONE_DB_PATTERNS = [
   /messages\.db$/i,
 ];
 
+const BROWSER_HISTORY_PATTERNS = [
+  /[/\\]history$/i,
+  /history\.db$/i,
+  /browser2?\.db$/i,
+  /chrome.*[/\\]default[/\\]history$/i,
+  /samsungbrowser.*history/i,
+  /firefox.*browser\.db$/i,
+  /org\.mozilla.*browser\.db$/i,
+  /com\.android\.browser/i,
+];
+
+export function isAndroidBrowserHistoryPath(entryPath: string): boolean {
+  const n = entryPath.replace(/\\/g, '/').toLowerCase();
+  if (n.includes('favicon') || n.includes('web data') || n.includes('cookies')) return false;
+  return BROWSER_HISTORY_PATTERNS.some((p) => p.test(n));
+}
+
+export function findAllAndroidBrowserHistoryDbs(
+  extractDir: string,
+): { dbPath: string; relativePath: string }[] {
+  const dbDir = path.join(extractDir, 'phone-db');
+  if (!fs.existsSync(dbDir)) return [];
+
+  const found: { dbPath: string; relativePath: string }[] = [];
+  const seen = new Set<string>();
+
+  const walk = (dir: string): void => {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.isFile()) {
+        const rel = path.relative(dbDir, full).replace(/\\/g, '/');
+        if (!isAndroidBrowserHistoryPath(rel)) continue;
+        if (seen.has(full)) continue;
+        seen.add(full);
+        found.push({ dbPath: full, relativePath: rel });
+      }
+    }
+  };
+
+  walk(dbDir);
+  return found;
+}
+
 export function shouldExtractPhoneDbEntry(entryPath: string): boolean {
   const normalized = entryPath.replace(/\\/g, '/').toLowerCase();
-  if (!normalized.endsWith('.db') && !normalized.includes('bugle_db')) return false;
+  if (!normalized.endsWith('.db') && !normalized.includes('bugle_db') && !normalized.endsWith('/history')) {
+    return false;
+  }
+  if (isAndroidBrowserHistoryPath(normalized)) return true;
   return PHONE_DB_PATTERNS.some((p) => p.test(normalized));
 }
 

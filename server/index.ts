@@ -19,29 +19,59 @@ import {
 } from './routeHandlers';
 
 const PORT = Number(process.env.MEDIA_MANAGER_PORT ?? 8787);
-const HOST = process.env.MEDIA_MANAGER_HOST ?? '127.0.0.1';
+const HOST = process.env.MEDIA_MANAGER_HOST ?? '0.0.0.0';
+const AUTH_TOKEN = process.env.MEDIA_MANAGER_TOKEN?.trim() || undefined;
+const MAX_BODY_BYTES = 1024 * 1024;
 const DIST_DIR = path.join(__dirname, '..', 'dist');
 
 const CORS_ORIGINS = new Set([
-  'http://127.0.0.1:5173',
-  'http://localhost:5173',
-  `http://${HOST}:${PORT}`,
+  'http://127.0.0.1:2958',
+  'http://localhost:2958',
   `http://127.0.0.1:${PORT}`,
 ]);
 
-let ctx: MediaManagerContext;
-const sseClients = new Set<ServerResponse>();
 const manifestHttpHandlers = createManifestHttpHandlers();
 const customHttpHandlers = createCustomHttpHandlers();
 
+function isPrivateLanHost(hostname: string): boolean {
+  if (hostname === 'localhost' || hostname === '127.0.0.1') return true;
+  return /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(hostname);
+}
+
+function isDavarenHost(hostname: string): boolean {
+  return hostname === 'davaren.com' || hostname.endsWith('.davaren.com');
+}
+
+function isAllowedCorsOrigin(origin: string): boolean {
+  if (CORS_ORIGINS.has(origin)) return true;
+  try {
+    const url = new URL(origin);
+    if (isDavarenHost(url.hostname)) return true;
+    return isPrivateLanHost(url.hostname);
+  } catch {
+    return false;
+  }
+}
+
 function setCors(req: IncomingMessage, res: ServerResponse): void {
   const origin = req.headers.origin;
-  if (origin && CORS_ORIGINS.has(origin)) {
+  if (origin && isAllowedCorsOrigin(origin)) {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
   }
   res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PATCH,DELETE,OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+}
+
+function isApiPath(pathname: string): boolean {
+  return pathname === '/api' || pathname.startsWith('/api/');
+}
+
+function isAuthorized(req: IncomingMessage, url?: URL): boolean {
+  if (!AUTH_TOKEN) return true;
+  if (req.headers.authorization === `Bearer ${AUTH_TOKEN}`) return true;
+  if (url?.searchParams.get('token') === AUTH_TOKEN) return true;
+  return false;
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
@@ -52,7 +82,12 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
 
 async function readJsonBody<T>(req: IncomingMessage): Promise<T> {
   const chunks: Buffer[] = [];
+  let totalBytes = 0;
   for await (const chunk of req) {
+    totalBytes += (chunk as Buffer).length;
+    if (totalBytes > MAX_BODY_BYTES) {
+      throw new Error('Request body too large');
+    }
     chunks.push(chunk as Buffer);
   }
   const text = Buffer.concat(chunks).toString('utf8');
@@ -60,20 +95,26 @@ async function readJsonBody<T>(req: IncomingMessage): Promise<T> {
   return JSON.parse(text) as T;
 }
 
-function broadcastEvent(channel: EventChannel, payload: unknown): void {
+function broadcastEvent(
+  channel: EventChannel,
+  payload: unknown,
+  sseClients: Set<ServerResponse>,
+): void {
   const message = `data: ${JSON.stringify({ channel, payload })}\n\n`;
   for (const client of sseClients) {
     client.write(message);
   }
 }
 
-function wireEvents(): void {
+function wireEvents(context: MediaManagerContext, sseClients: Set<ServerResponse>): void {
   for (const channel of IPC_EVENT_CHANNELS) {
-    ctx.on(channel, (payload) => broadcastEvent(channel, payload));
+    context.on(channel, (payload) => broadcastEvent(channel, payload, sseClients));
   }
 }
 
 async function handleApi(
+  context: MediaManagerContext,
+  sseClients: Set<ServerResponse>,
   req: IncomingMessage,
   res: ServerResponse,
   url: URL,
@@ -84,7 +125,7 @@ async function handleApi(
     const httpOnlyMatch = matchHttpOnlyRoute(method, url.pathname);
     if (httpOnlyMatch) {
       return handleHttpOnlyRoute(httpOnlyMatch.route, {
-        ctx,
+        ctx: context,
         req,
         res,
         url,
@@ -98,7 +139,7 @@ async function handleApi(
     const mediaMatch = matchMediaRoute(method, url.pathname);
     if (mediaMatch) {
       return handleMediaRoute(mediaMatch.route, {
-        ctx,
+        ctx: context,
         req,
         res,
         url,
@@ -113,7 +154,7 @@ async function handleApi(
       return dispatchManifestRoute(
         manifestMatch.route,
         {
-          ctx,
+          ctx: context,
           req,
           res,
           url,
@@ -134,7 +175,8 @@ async function handleApi(
 
     return false;
   } catch (err) {
-    sendJson(res, 500, { error: String((err as Error)?.message ?? err) });
+    console.error('[PhotoManager] API error:', err);
+    sendJson(res, 500, { error: 'Internal server error' });
     return true;
   }
 }
@@ -172,7 +214,12 @@ function serveStatic(_req: IncomingMessage, res: ServerResponse, urlPath: string
   return true;
 }
 
-function createServer(): http.Server {
+function createServer(
+  context: MediaManagerContext,
+  sseClients: Set<ServerResponse>,
+  options: { serveStatic?: boolean } = {},
+): http.Server {
+  const serveStaticFiles = options.serveStatic ?? true;
   return http.createServer(async (req, res) => {
     setCors(req, res);
 
@@ -184,28 +231,48 @@ function createServer(): http.Server {
 
     const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
 
-    if (await handleApi(req, res, url)) return;
+    if (isApiPath(url.pathname) && !isAuthorized(req, url)) {
+      sendJson(res, 401, { error: 'Unauthorized' });
+      return;
+    }
 
-    if (req.method === 'GET' && serveStatic(req, res, url.pathname)) return;
+    if (await handleApi(context, sseClients, req, res, url)) return;
+
+    if (serveStaticFiles && req.method === 'GET' && serveStatic(req, res, url.pathname)) return;
 
     sendJson(res, 404, { error: 'Not found' });
   });
 }
 
+export async function listenHttpApi(
+  context: MediaManagerContext,
+  options: { port?: number; host?: string; serveStatic?: boolean } = {},
+): Promise<http.Server> {
+  const port = options.port ?? PORT;
+  const host = options.host ?? HOST;
+  const sseClients = new Set<ServerResponse>();
+  wireEvents(context, sseClients);
+
+  const server = createServer(context, sseClients, { serveStatic: options.serveStatic });
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(port, host, () => {
+      server.off('error', reject);
+      resolve();
+    });
+  });
+  console.log(
+    `[PhotoManager] Server http://${host}:${port} — ${context.getIndexedCount().toLocaleString()} photos indexed`,
+  );
+  return server;
+}
+
 export async function startServer(): Promise<http.Server> {
   configurePaths({ userDataDir: getDefaultUserDataDir() });
 
-  ctx = new MediaManagerContext();
-  await ctx.autoUnlockSavedBackups();
-  wireEvents();
-
-  const server = createServer();
-  server.listen(PORT, HOST, () => {
-    console.log(
-      `[PhotoManager] Server http://${HOST}:${PORT} — ${ctx.getIndexedCount().toLocaleString()} photos indexed`,
-    );
-  });
-  return server;
+  const context = new MediaManagerContext();
+  await context.autoUnlockSavedBackups();
+  return listenHttpApi(context);
 }
 
 if (require.main === module) {

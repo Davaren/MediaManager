@@ -1,6 +1,104 @@
 # Media Manager
 
-A cross-platform media manager and viewer built with Electron, React, Vite, and TypeScript. Browse managed folders, edit photos, find duplicates, and run local AI analysis on desktop and server mode. A Capacitor mobile shell provides gallery browsing on Android and iPhone.
+Media Manager is a cross-platform desktop app for organizing, browsing, and editing your photo and video library. Add folders on your computer as managed locations—the app indexes them in place (no copying required) and keeps the index up to date with incremental rescans. Browse thousands of items in a fast virtualized grid, open a full-screen lightbox, edit photos non-destructively, find and remove duplicates, and optionally run local AI analysis for faces, people grouping, scene tags, and vision captions.
+
+Phone backup browsing (iOS and Android) lets you explore photos, messages, and other media from device backups without restoring to a phone. A companion mobile app (Android and iPhone) provides a lighter gallery experience on the go; full library management and AI features are available on desktop.
+
+Built with **Electron**, **React**, **Vite**, and **TypeScript**. The same UI can also run in a browser against a local Node server, and a **Capacitor** shell provides mobile gallery access.
+
+## What you can do
+
+- **Managed locations** — Add folders to your library; indexed in place and rescanned incrementally.
+- **Media library** — Virtualized thumbnail grid with sorting, filtering, and a lightbox viewer.
+- **Duplicate removal** — SHA-256 exact copies and dHash visual similarity with an adjustable threshold.
+- **Photo editor** — Non-destructive layered editing with export.
+- **Local AI** (desktop) — Face detection, people grouping, scene tags, and Ollama vision captions.
+- **Phone backups** (desktop) — Browse iOS and Android backup media and messages.
+- **Light & dark themes** — Follow system preference or override manually.
+
+---
+
+## Install and run — Windows
+
+### Prerequisites
+
+- **Windows 10 or 11**
+- **Node.js 20+** — [nodejs.org](https://nodejs.org/) (includes npm)
+- **Git** (optional) — only needed if cloning the repository
+
+### From source (development)
+
+1. Clone or download this repository.
+2. Open **PowerShell** or **Command Prompt** in the project folder.
+3. Install dependencies and start the app:
+
+```bash
+npm install
+npm run dev
+```
+
+The first `npm install` may take several minutes while native modules (`sharp`, `ffmpeg-static`, `canvas`, etc.) download Windows binaries.
+
+`npm run dev` starts the Vite dev server and opens the Electron window. Leave the terminal open while developing.
+
+### Build a Windows installer
+
+```bash
+npm run dist:win
+```
+
+Output: `dist/*.exe` (NSIS installer). Run the installer like any other Windows application—no Node.js required on the target machine.
+
+### App data (Windows)
+
+Settings, the media index, and thumbnails are stored at:
+
+`%APPDATA%\media-manager`
+
+---
+
+## Install and run — macOS
+
+### Prerequisites
+
+- **macOS 12 (Monterey) or later** — Apple Silicon or Intel
+- **Node.js 20+** — [nodejs.org](https://nodejs.org/) or [Homebrew](https://brew.sh/) (`brew install node`)
+- **Xcode Command Line Tools** — required for native module compilation:
+
+```bash
+xcode-select --install
+```
+
+### From source (development)
+
+1. Clone or download this repository.
+2. Open **Terminal** in the project folder.
+3. Install dependencies and start the app:
+
+```bash
+npm install
+npm run dev
+```
+
+Run `npm install` on macOS so native modules fetch the correct darwin binaries. The first install may take several minutes.
+
+`npm run dev` starts the Vite dev server and opens the Electron window. Leave the terminal open while developing.
+
+### Build a macOS app
+
+```bash
+npm run dist:mac
+```
+
+Output: `dist/*.dmg` and `dist/*.zip`. Open the `.dmg`, drag Media Manager to Applications, and launch from there.
+
+### App data (macOS)
+
+Settings, the media index, and thumbnails are stored at:
+
+`~/Library/Application Support/media-manager`
+
+---
 
 ## Supported platforms
 
@@ -11,70 +109,6 @@ A cross-platform media manager and viewer built with Electron, React, Vite, and 
 | Android / iPhone | Capacitor WebView | `src/platform/mobile/` | **Subset** — device gallery, browse, lightbox, editor, dupes; no AI or organize-in-place |
 
 **AI policy:** Face detection, people, scene tags, and Ollama are **desktop/server-only**. The mobile app hides Analyze, People, and AI Settings.
-
-## Features
-
-- **Managed locations** — add folders to your library; indexed in place and rescanned incrementally.
-- **Media library** — virtualized thumbnail grid with sorting, location filtering, and lightbox viewer.
-- **Light & dark themes** — system preference with manual override.
-- **Duplicate removal** — SHA-256 exact copies and dHash visual similarity with adjustable threshold.
-- **Photo editor** — non-destructive layered editing with export.
-- **Local AI** (desktop/server) — face detection, people grouping, scene tags, Ollama vision captions.
-- **Phone backups** (desktop/server) — browse iOS and Android backup media and messages.
-
-## Prerequisites (all environments)
-
-- Node.js 20+
-- npm
-
-## Windows (Electron)
-
-### Development
-
-```bash
-npm install
-npm run dev
-```
-
-### Build installer
-
-```bash
-npm run dist:win
-```
-
-Output: `dist/*.exe` (NSIS).
-
-### App data
-
-`%APPDATA%/media-manager`
-
-## macOS (Electron)
-
-### Prerequisites
-
-- macOS 12+ (Apple Silicon or Intel)
-- Xcode Command Line Tools (`xcode-select --install`)
-
-### Development
-
-```bash
-npm install
-npm run dev
-```
-
-### Build installer
-
-```bash
-npm run dist:mac
-```
-
-Output: `dist/*.dmg`, `dist/*.zip`.
-
-Run `npm install` on macOS so native modules (`sharp`, `ffmpeg-static`, `canvas`, etc.) fetch darwin binaries.
-
-### App data
-
-`~/Library/Application Support/media-manager`
 
 ## Server / browser mode
 
@@ -87,7 +121,7 @@ npm install
 npm run dev:web
 ```
 
-Vite serves the UI on `http://127.0.0.1:5173` and proxies `/api` to the server on port `8787`.
+Vite serves the UI on `http://127.0.0.1:2958` and proxies `/api` to the server on port `8787`.
 
 ### Production build
 
@@ -103,6 +137,31 @@ Serve the `dist/` folder with any static host and point `VITE_API_BASE` at the s
 `~/.media-manager` (or set `MEDIA_MANAGER_DATA_DIR`).
 
 Permanent delete is used instead of recycle-bin/trash in browser mode.
+
+### Security (server / browser mode)
+
+- **`MEDIA_MANAGER_HOST`** — bind address for the API server (default `127.0.0.1`). Use `127.0.0.1` for local-only access; set to `0.0.0.0` only when you intend to expose the server on your network.
+- **`MEDIA_MANAGER_TOKEN`** — when set, every `/api/*` request (including SSE `/api/events`) must include `Authorization: Bearer <token>`. Omit on trusted localhost dev; set a strong random token when the server is reachable beyond your machine.
+
+Example:
+
+```bash
+MEDIA_MANAGER_HOST=127.0.0.1 MEDIA_MANAGER_TOKEN=your-secret-token node dist-server/index.js
+```
+
+### Mobile browser (phone / tablet)
+
+The same browser UI adapts to narrow viewports (≤900px width):
+
+- **Navigation hub** (≤600px): Browse (with location tree), People, Tools, Tasks, and Settings — drill in with a back button; no bottom tab bar
+- **App rail + location scope** (601px+): four primary zones in a left rail with a location tree below
+- **Touch-first** photo grid (always-visible selection, swipe lightbox navigation, pinch-to-zoom)
+- **Preview sheet** instead of a side preview panel
+- **Mobile editor** with crop, rotate, flip, and basic adjustments (full desktop editor remains on wide screens)
+- **Theme and global settings** live under Settings → Appearance (not in toolbars)
+- **Add folder** prompts for a server-side path (folders are indexed where the Node server runs, not on the phone)
+
+Test locally with Chrome DevTools device mode or open `http://<your-pc-ip>:2958` from a phone on the same network while `npm run dev:web` is running. Set `MEDIA_MANAGER_HOST=0.0.0.0` on the server if needed.
 
 ## Android (Capacitor)
 
@@ -181,6 +240,7 @@ App sandbox via Capacitor Preferences.
 | `npm run open:android` | Open Android Studio project |
 | `npm run open:ios` | Open Xcode project |
 | `npm run typecheck` | Type-check the project |
+| `npm run test` | Run server and client tests |
 
 ## Platform feature differences
 

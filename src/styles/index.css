@@ -8,6 +8,11 @@
 @import './components/wizards.css';
 @import './components/editor.css';
 @import './components/shell.css';
+@import './components/nav-menu.css';
+@import './components/navigation.css';
 @import './components/ai-faces.css';
+@import './components/people.css';
+@import './components/content.css';
+@import './components/settings.css';
 @import './components/mobile.css';
 @import './utilities.css';

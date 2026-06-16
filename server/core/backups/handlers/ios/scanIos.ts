@@ -4,7 +4,8 @@ import type { ManagedLocation, ScanProgress } from '../../../../src/shared/types
 import { photoTimestampsFromStat } from '../../../../../src/shared/photoDate';
 import type { PhotoIndex } from '../../../store';
 import { getMetadataStore } from '../../../metadata';
-import { mediaKind, shouldReportScanProgress, formatBackupScanFolder } from '../../../scanner';
+import { mediaKind, shouldReportScanProgress, formatBackupScanFolder, finishCancelledScan } from '../../../scanner';
+import type { ScanLocationOptions } from '../../../scanner';
 import type { IosKeybagSession } from '../../types';
 import { getBackupSession } from '../../session';
 import { decryptIosFileToCache } from '../../ios/decrypt';
@@ -12,6 +13,12 @@ import { enrichMessageName, loadSmsAttachmentMeta } from '../../ios/smsDb';
 import { backupPhotoId } from '../shared/backupPhotoId';
 import type { ManifestAdapter } from '../types';
 import { createManifestDbAdapter, createManifestMbdbAdapter } from './manifestAdapter';
+import { openReadonlyDatabase } from '../../../sqlite/readonlyDb';
+import { queryIosLivePhotoPairs } from '../../ios/photosDb';
+import {
+  applyLivePhotoPairsByPath,
+  finishLocationScanWithLivePhotoLink,
+} from '../../../livePhotoLink';
 
 function createAdapter(session: IosKeybagSession): ManifestAdapter {
   return session.handlerId === 'ios-manifest-mbdb'
@@ -23,6 +30,7 @@ export async function scanIosBackupWithAdapter(
   location: ManagedLocation,
   index: PhotoIndex,
   onProgress: (p: ScanProgress) => void,
+  options: ScanLocationOptions = {},
 ): Promise<void> {
   const session = getBackupSession(location.id) as IosKeybagSession | undefined;
   if (!session) throw new Error('iOS backup session not initialized');
@@ -64,6 +72,15 @@ export async function scanIosBackupWithAdapter(
     let processed = 0;
 
     for (const entry of entries) {
+      if (options.shouldCancel?.()) {
+        finishCancelledScan(location, index, onProgress, {
+          found,
+          processed,
+          currentFolder: formatBackupScanFolder(entry.relativePath),
+        });
+        return;
+      }
+
       found++;
       const id = backupPhotoId(session.handlerId, location.id, entry.fileID);
       seen.add(id);
@@ -149,14 +166,54 @@ export async function scanIosBackupWithAdapter(
     });
     for (const id of toRemove) index.remove(id);
 
-    index.flush();
-    onProgress({
-      locationId: location.id,
-      phase: 'done',
-      found,
-      processed,
-      currentFolder: 'backup root',
-    });
+    try {
+      const photosRef =
+        adapter.findFileLike('%PhotoData/Photos.sqlite') ??
+        adapter.findFileLike('%Photos.sqlite');
+      if (photosRef) {
+        const photosCache = await decryptIosFileToCache(session, location.id, {
+          id: backupPhotoId(session.handlerId, location.id, photosRef.fileID),
+          path: adapter.resolveBlobPath(photosRef.fileID) ?? '',
+          locationId: location.id,
+          name: 'Photos.sqlite',
+          ext: '.sqlite',
+          kind: 'photo',
+          size: 0,
+          mtimeMs: Date.now(),
+          backupRef: {
+            fileID: photosRef.fileID,
+            relativePath: photosRef.relativePath,
+            domain: 'CameraRollDomain',
+          },
+        });
+        const db = openReadonlyDatabase(photosCache);
+        try {
+          applyLivePhotoPairsByPath(location.id, index, queryIosLivePhotoPairs(db));
+        } finally {
+          db.close();
+        }
+      }
+    } catch {
+      // Photos.sqlite pairing is optional
+    }
+
+    await finishLocationScanWithLivePhotoLink(
+      location,
+      index,
+      onProgress,
+      { found, processed, currentFolder: 'backup root' },
+      {
+        shouldCancel: options.shouldCancel,
+        resolvePath: async (record) => {
+          if (!record.backupRef) return record.path;
+          try {
+            return await decryptIosFileToCache(session, location.id, record);
+          } catch {
+            return null;
+          }
+        },
+      },
+    );
   } finally {
     adapter.close();
   }

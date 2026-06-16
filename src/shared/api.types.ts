@@ -3,6 +3,9 @@ import type {
   AcceptTagsBatchPayload,
   DismissTagsBatchPayload,
   ClearPlaceholdersResult,
+  CacheStats,
+  ClearCacheRequest,
+  ClearCacheResult,
   AiProgress,
   AiSettings,
   AiSyncResult,
@@ -39,6 +42,8 @@ import type {
   OrganizeProgress,
   OrganizeResult,
   CaptionProviderStatus,
+  CleanupEmptyDirsOptions,
+  CleanupEmptyDirsResult,
   ModelInstallStatus,
   CloudFaceStatus,
   AiProfileRecommendation,
@@ -52,12 +57,15 @@ import type {
   PhotoRecord,
   PhotosQueryOptions,
   PhotosQueryResult,
+  PhotosSnapshotResult,
   PhotosSyncResult,
   ScanProgress,
   Settings,
   ThemePreference,
+  TrashOptions,
   TrashResult,
   LocationStatus,
+  LocationCounts,
   DownloadPhotosResult,
   PhoneBrowserCapabilities,
   PhoneCalendarEvent,
@@ -69,22 +77,28 @@ import type {
   PhoneMessagesQuery,
   PhoneMessagesResult,
   PhoneNote,
+  PhoneBrowserHistoryEntry,
   PhoneBackupExportResult,
+  PersonExportResult,
 } from './types';
 
 export interface MediaManagerApi {
   getSettings(): Promise<Settings>;
   setTheme(theme: ThemePreference): Promise<Settings>;
   updateAiSettings(patch: Partial<AiSettings>): Promise<Settings>;
+  getCacheStats(): Promise<CacheStats>;
+  clearCache(request: ClearCacheRequest): Promise<ClearCacheResult>;
 
   addLocation(path?: string): Promise<Settings>;
   addBackupLocation(path?: string): Promise<Settings>;
   pickBackup(): Promise<string | null>;
   unlockLocation(id: string, password: string, rememberPassword?: boolean): Promise<Settings>;
   getLocationStatus(id: string): Promise<LocationStatus | null>;
+  getLocationCounts(): Promise<LocationCounts>;
   renameLocation(id: string, label: string): Promise<Settings>;
   removeLocation(id: string, options?: { purgeArtifacts?: boolean }): Promise<Settings>;
   rescanLocation(id: string): Promise<void>;
+  cancelLocationScan(id: string): Promise<void>;
 
   getPhoneCapabilities(locationId: string): Promise<PhoneBrowserCapabilities>;
   getPhoneChats(locationId: string, search?: string): Promise<PhoneChatSummary[]>;
@@ -93,11 +107,13 @@ export interface MediaManagerApi {
   getPhoneCalendarEvents(locationId: string, query?: PhoneCalendarQuery): Promise<PhoneCalendarEvent[]>;
   getPhoneNotes(locationId: string, search?: string): Promise<PhoneNote[]>;
   getPhoneMail(locationId: string, search?: string): Promise<PhoneEmail[]>;
+  getPhoneBrowserHistory(locationId: string, search?: string): Promise<PhoneBrowserHistoryEntry[]>;
   getPhotoMessageLink(photoId: string): Promise<PhoneMessageLink | null>;
   downloadBackupPhotos(photoIds: string[], destDir?: string): Promise<DownloadPhotosResult>;
   exportPhoneBackup(locationId: string, destDir?: string): Promise<PhoneBackupExportResult>;
 
   queryPhotos(options: PhotosQueryOptions): Promise<PhotosQueryResult>;
+  queryPhotosSnapshot(options: PhotosQueryOptions): Promise<PhotosSnapshotResult>;
   getPhoto(id: string): Promise<(PhotoRecord & { hasEdits?: boolean; metadata?: PhotoMetadata }) | null>;
   getPhotoMetadata(id: string): Promise<PhotoMetadata | null>;
   updatePhotoMetadata(id: string, patch: PhotoMetadataUpdate): Promise<PhotoMetadata>;
@@ -107,15 +123,17 @@ export interface MediaManagerApi {
   openPhotoExternal(id: string): Promise<void>;
   findSimilar(photoId: string, options?: FindSimilarOptions): Promise<FindSimilarResult>;
   pickFolder(defaultPath?: string): Promise<string | null>;
+  pickExportFolder(): Promise<string | null>;
   createFolder(parentDir: string, name: string): Promise<string>;
   planMoveToFolder(photoIds: string[], destDir: string): Promise<OrganizePlan>;
 
   planOrganize(options: OrganizeOptions): Promise<OrganizePlan>;
   applyOrganize(plan: OrganizePlan): Promise<OrganizeResult>;
+  cleanupEmptyDirs(options: CleanupEmptyDirsOptions): Promise<CleanupEmptyDirsResult>;
 
   scanDupes(options: DupeScanOptions): Promise<DupeGroup[]>;
   cancelDupes(): Promise<void>;
-  trashPhotos(ids: string[]): Promise<TrashResult>;
+  trashPhotos(ids: string[], options?: TrashOptions): Promise<TrashResult>;
 
   repairImages(options?: ImageRepairOptions): Promise<ImageRepairResult>;
   cancelImageRepair(): Promise<void>;
@@ -127,6 +145,7 @@ export interface MediaManagerApi {
   listPeople(): Promise<PersonWithStats[]>;
   listPersonFaces(personId: string): Promise<PersonFacesSummary>;
   getPersonDetail(personId: string): Promise<PersonDetail>;
+  exportPerson(personId: string, destDir?: string): Promise<PersonExportResult>;
   createPerson(name: string, representativeFaceId?: string): Promise<Person>;
   updatePerson(personId: string, patch: PersonUpdatePatch): Promise<Person>;
   deletePerson(personId: string): Promise<void>;

@@ -1,0 +1,104 @@
+import type { ReactNode } from 'react';
+import { useViewport } from '../hooks/useViewport';
+import { isCompactLayout } from '../platform';
+import AppToolbar from './AppToolbar';
+import SegmentedControl from './ui/SegmentedControl';
+import { useBackgroundTasks } from '../context/BackgroundTasks';
+import type { AiHubTab } from './AiHubPanel';
+
+export const AI_HUB_TAB_LABELS: Record<AiHubTab, string> = {
+  people: 'People',
+  analyze: 'Analyze',
+  review: 'Review',
+};
+
+interface Props {
+  activeTab: AiHubTab;
+  onTabChange: (tab: AiHubTab) => void;
+  reviewBadgeCount?: number;
+  title: string;
+  leadingSlot?: ReactNode;
+  children: ReactNode;
+}
+
+export default function AiHubShell({
+  activeTab,
+  onTabChange,
+  reviewBadgeCount = 0,
+  title,
+  leadingSlot,
+  children,
+}: Props) {
+  const { layout } = useViewport();
+  const compact = isCompactLayout(layout);
+  const { findTask } = useBackgroundTasks();
+  const analysisRunning = findTask('ai-analysis', 'running') != null;
+
+  const tabOptions = (['people', 'analyze', 'review'] as const).map((tab) => ({
+    value: tab,
+    label:
+      tab === 'review' && reviewBadgeCount > 0 ? (
+        <span className="ai-hub-tab-option">
+          {AI_HUB_TAB_LABELS[tab]}
+          <span className="ai-hub-tab-badge">{reviewBadgeCount}</span>
+        </span>
+      ) : tab === 'analyze' && analysisRunning ? (
+        <span className="ai-hub-tab-option">
+          {AI_HUB_TAB_LABELS[tab]}
+          <span className="ai-hub-tab-badge ai-hub-tab-badge--running" aria-label="Analysis running">
+            ⟳
+          </span>
+        </span>
+      ) : (
+        AI_HUB_TAB_LABELS[tab]
+      ),
+  }));
+
+  const hubTabs = compact ? (
+    <SegmentedControl
+      value={activeTab}
+      options={tabOptions}
+      onChange={onTabChange}
+      aria-label="AI hub sections"
+      className="ai-hub-segmented"
+    />
+  ) : (
+    <div className="ai-hub-tabs dupe-tabs" role="tablist" aria-label="AI hub sections">
+      {(['people', 'analyze', 'review'] as const).map((tab) => (
+        <button
+          key={tab}
+          type="button"
+          role="tab"
+          aria-selected={activeTab === tab}
+          className={`dupe-tab${activeTab === tab ? ' active' : ''}`}
+          onClick={() => onTabChange(tab)}
+        >
+          {AI_HUB_TAB_LABELS[tab]}
+          {tab === 'review' && reviewBadgeCount > 0 && (
+            <span className="dupe-tab-count">{reviewBadgeCount}</span>
+          )}
+          {tab === 'analyze' && analysisRunning && (
+            <span className="dupe-tab-count dupe-tab-count--running" aria-label="Analysis running">
+              ⟳
+            </span>
+          )}
+        </button>
+      ))}
+    </div>
+  );
+
+  return (
+    <div className="ai-hub-panel">
+      <AppToolbar
+        title={title}
+        variant="tabbed"
+        leadingSlot={leadingSlot}
+        aria-label={title}
+        endSlot={compact ? hubTabs : undefined}
+      >
+        {!compact && hubTabs}
+      </AppToolbar>
+      <div className="ai-hub-body">{children}</div>
+    </div>
+  );
+}

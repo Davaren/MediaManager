@@ -80,6 +80,7 @@ interface Props {
   onChange: (session: TextEditSession) => void;
   onConfirm: () => void;
   onCancel: () => void;
+  touchHandles?: boolean;
 }
 
 const HANDLES: { id: Handle; className: string; title: string }[] = [
@@ -104,6 +105,7 @@ export default function TextEditOverlay({
   onChange,
   onConfirm,
   onCancel,
+  touchHandles = false,
 }: Props) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const dragRef = useRef<{
@@ -172,7 +174,7 @@ export default function TextEditOverlay({
 
   return (
     <div
-      className="editor-text-edit-overlay"
+      className={`editor-text-edit-overlay${touchHandles ? ' editor-text-edit-overlay--touch' : ''}`}
       style={{ left: pos.x, top: pos.y, width: boxWidth }}
       onPointerDown={(e) => e.stopPropagation()}
     >
@@ -202,7 +204,7 @@ export default function TextEditOverlay({
           value={session.text}
           placeholder="Type text…"
           style={{
-            fontSize: session.fontSize * vt.zoom,
+            fontSize: Math.max(touchHandles ? 16 : 8, session.fontSize * vt.zoom),
             fontWeight: session.bold ? 'bold' : 'normal',
             fontStyle: session.italic ? 'italic' : 'normal',
             color: textColor,

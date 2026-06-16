@@ -5,10 +5,11 @@ import type { IosKeybagSession } from '../../types';
 import { ensureBackupCacheDir, getBackupSession } from '../../session';
 import { decryptIosFileToCache } from '../../ios/decrypt';
 import { findManifestFileLike } from '../../ios/mediaQuery';
-import { loadIosManifest } from '../../ios/manifest';
+import { loadIosManifest, resolveIosBlobPath } from '../../ios/manifest';
+import { PhoneDbUnavailableError, phoneDbUnavailableMessage } from '../../phone/phoneDbErrors';
 import { backupPhotoId } from '../shared/backupPhotoId';
 import type { PhoneDbKey } from '../types';
-import type { ManifestAdapter } from '../types';
+import type { ManifestAdapter, ManifestFileRef } from '../types';
 import {
   createManifestDbAdapter,
   createManifestMbdbAdapter,
@@ -17,6 +18,7 @@ import {
 } from './manifestAdapter';
 
 function findCachedPhoneDbForKey(locationId: string, key: PhoneDbKey): string | null {
+  if (key === 'browser-history') return null;
   for (const candidate of IOS_DB_CANDIDATES[key]) {
     if (candidate.includes('%')) continue;
     const cached = findCachedPhoneDbPath(ensureBackupCacheDir(locationId), candidate);
@@ -31,10 +33,62 @@ function createAdapter(session: IosKeybagSession): ManifestAdapter {
     : createManifestDbAdapter(session);
 }
 
+function findIosPhoneDbRefInAdapter(
+  session: IosKeybagSession,
+  adapter: ManifestAdapter,
+  key: PhoneDbKey,
+): ManifestFileRef | null {
+  if (key === 'browser-history') return null;
+  const candidates = IOS_DB_CANDIDATES[key];
+  let fileRef = key === 'mail' ? adapter.findMailDb() : null;
+
+  if (!fileRef) {
+    for (const candidate of candidates) {
+      if (candidate.includes('%')) {
+        if (session.handlerId === 'ios-manifest-db') {
+          const manifest = loadIosManifest(session.backupRoot, session.keybag);
+          try {
+            const likeHit = findManifestFileLike(manifest.manifestDb, candidate, 'HomeDomain');
+            if (likeHit) {
+              fileRef = {
+                fileID: likeHit.fileID,
+                relativePath: likeHit.relativePath ?? candidate.replace(/%/g, ''),
+                fileBlob: likeHit.fileBlob,
+              };
+            }
+          } finally {
+            manifest.manifestDb.close();
+          }
+        }
+      } else {
+        fileRef = adapter.findFile(candidate, 'HomeDomain');
+      }
+      if (fileRef) break;
+    }
+  }
+
+  return fileRef;
+}
+
+export function findIosPhoneDbRef(session: IosKeybagSession, key: PhoneDbKey): ManifestFileRef | null {
+  const adapter = createAdapter(session);
+  try {
+    return findIosPhoneDbRefInAdapter(session, adapter, key);
+  } finally {
+    adapter.close();
+  }
+}
+
+export function iosManifestHasPhoneDb(session: IosKeybagSession, key: PhoneDbKey): boolean {
+  return findIosPhoneDbRef(session, key) !== null;
+}
+
 export async function resolveIosPhoneDbPath(
   location: ManagedLocation,
   key: PhoneDbKey,
 ): Promise<string | null> {
+  if (key === 'browser-history') return null;
+
   const session = getBackupSession(location.id) as IosKeybagSession | undefined;
   if (!session || session.type !== 'ios') return null;
   if (session.encrypted && !session.keybag) return null;
@@ -42,47 +96,28 @@ export async function resolveIosPhoneDbPath(
   const cached = findCachedPhoneDbForKey(location.id, key);
   if (cached) return cached;
 
+  const adapter = createAdapter(session);
   try {
-    const adapter = createAdapter(session);
-    try {
-    const candidates = IOS_DB_CANDIDATES[key];
-    let fileRef = key === 'mail' ? adapter.findMailDb() : null;
-
-    if (!fileRef) {
-      for (const candidate of candidates) {
-        if (candidate.includes('%')) {
-          if (session.handlerId === 'ios-manifest-db') {
-            const manifest = loadIosManifest(session.backupRoot, session.keybag);
-            try {
-              const likeHit = findManifestFileLike(manifest.manifestDb, candidate, 'HomeDomain');
-              if (likeHit) {
-                fileRef = {
-                  fileID: likeHit.fileID,
-                  relativePath: likeHit.relativePath ?? candidate.replace(/%/g, ''),
-                  fileBlob: likeHit.fileBlob,
-                };
-              }
-            } finally {
-              manifest.manifestDb.close();
-            }
-          }
-        } else {
-          fileRef = adapter.findFile(candidate, 'HomeDomain');
-        }
-        if (fileRef) break;
-      }
-    }
-
+    const fileRef = findIosPhoneDbRefInAdapter(session, adapter, key);
     if (!fileRef) return null;
+
+    const blobPath = resolveIosBlobPath(session.backupRoot, fileRef.fileID);
+    if (!blobPath || !fs.existsSync(blobPath)) {
+      throw new PhoneDbUnavailableError(
+        key,
+        fileRef.relativePath,
+        phoneDbUnavailableMessage(fileRef.relativePath),
+      );
+    }
 
     return await decryptIosFileToCache(session, location.id, {
       id: backupPhotoId(session.handlerId, location.id, fileRef.fileID),
-      path: adapter.resolveBlobPath(fileRef.fileID) ?? '',
+      path: blobPath,
       locationId: location.id,
       name: key,
-      ext: '.db',
+      ext: path.extname(fileRef.relativePath).toLowerCase() || '.db',
       kind: 'photo',
-      size: 0,
+      size: fs.statSync(blobPath).size,
       mtimeMs: Date.now(),
       backupRef: {
         fileID: fileRef.fileID,
@@ -94,15 +129,17 @@ export async function resolveIosPhoneDbPath(
           : {}),
       },
     });
-    } finally {
-      adapter.close();
-    }
-  } catch {
-    return null;
+  } finally {
+    adapter.close();
   }
 }
 
 export async function phoneDbExists(location: ManagedLocation, key: PhoneDbKey): Promise<boolean> {
-  const dbPath = await resolveIosPhoneDbPath(location, key);
-  return !!dbPath && fs.existsSync(dbPath);
+  try {
+    const dbPath = await resolveIosPhoneDbPath(location, key);
+    return !!dbPath && fs.existsSync(dbPath);
+  } catch (err) {
+    if (err instanceof PhoneDbUnavailableError) return false;
+    throw err;
+  }
 }

@@ -34,10 +34,14 @@ type TaskMap = Map<string, BackgroundTask>;
 interface BackgroundTasksContextValue {
   tasks: BackgroundTask[];
   visibleTasks: BackgroundTask[];
+  runningTasks: BackgroundTask[];
   syncScanLocations: (locations: ManagedLocation[]) => void;
   startDupeScan: (options: DupeScanOptions) => string;
   startOrganizeApply: (plan: OrganizePlan, title?: string) => string;
-  startDupeTrash: (ids: string[], title?: string) => string;
+  startDupeTrash: (
+    ids: string[],
+    options?: { title?: string; cleanupEmptyDirs?: boolean },
+  ) => string;
   startAiAnalysis: (options?: AnalyzeOptions, onComplete?: () => void) => string;
   startImageRepair: (options: ImageRepairOptions, onComplete?: () => void) => string;
   cancelTask: (taskId: string) => void;
@@ -160,17 +164,20 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
       setTasks((prev) => {
         const task = prev.get(id);
         if (!task || task.status !== 'running') return prev;
+        const label =
+          p.label ??
+          (p.phase === 'loading-models'
+            ? 'Loading models'
+            : p.phase === 'photo-done'
+              ? 'Updating library'
+              : 'Analyzing');
         return updateTask(prev, id, {
           progress: {
             done: p.done,
             total: p.total,
-            label:
-              p.label ??
-              (p.phase === 'loading-models'
-                ? 'Loading models'
-                : p.phase === 'photo-done'
-                  ? 'Updating library'
-                  : 'Analyzing'),
+            label,
+            detail:
+              p.phase === 'analyzing' || p.phase === 'photo-done' ? label : undefined,
           },
         });
       });
@@ -207,6 +214,27 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
               done: 0,
               total: 1,
               label: 'Scan failed',
+            },
+          });
+        });
+        return;
+      }
+
+      if (p.phase === 'cancelled') {
+        const taskId = activeSourceScanIds.current.get(p.locationId);
+        if (!taskId) return;
+        activeSourceScanIds.current.delete(p.locationId);
+        setTasks((prev) => {
+          const task = prev.get(taskId);
+          if (!task) return prev;
+          const total = p.found > 0 ? p.found : Math.max(p.processed, 1);
+          return updateTask(prev, taskId, {
+            status: 'cancelled',
+            result: { found: p.found, processed: p.processed },
+            progress: {
+              done: p.processed,
+              total,
+              label: 'Cancelled',
             },
           });
         });
@@ -363,10 +391,10 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
   );
 
   const startDupeTrash = useCallback(
-    (ids: string[], title?: string): string => {
+    (ids: string[], options?: { title?: string; cleanupEmptyDirs?: boolean }): string => {
       const task = createTask(
         'dupe-trash',
-        title ?? deleteProgressTitle(ids.length),
+        options?.title ?? deleteProgressTitle(ids.length),
       );
       setTasks((prev) =>
         new Map(prev).set(task.id, {
@@ -377,7 +405,9 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
 
       void (async () => {
         try {
-          const result = await api.trashPhotos(ids);
+          const result = await api.trashPhotos(ids, {
+            cleanupEmptyDirs: options?.cleanupEmptyDirs,
+          });
           patchTask(task.id, {
             status: 'completed',
             result,
@@ -492,6 +522,10 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
       if (task.kind === 'dupe-scan') void api.cancelDupes();
       if (task.kind === 'ai-analysis') void api.cancelAnalysis();
       if (task.kind === 'image-repair') void api.cancelImageRepair();
+      if (task.kind === 'source-scan' && task.locationId) {
+        void api.cancelLocationScan(task.locationId);
+        activeSourceScanIds.current.delete(task.locationId);
+      }
       patchTask(taskId, { status: 'cancelled' });
     },
     [patchTask, tasks],
@@ -518,11 +552,16 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
     () => taskList.filter((t) => !t.dismissed),
     [taskList],
   );
+  const runningTasks = useMemo(
+    () => visibleTasks.filter((t) => t.status === 'running'),
+    [visibleTasks],
+  );
 
   const value = useMemo(
     () => ({
       tasks: taskList,
       visibleTasks,
+      runningTasks,
       syncScanLocations,
       startDupeScan,
       startOrganizeApply,
@@ -537,6 +576,7 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
     [
       taskList,
       visibleTasks,
+      runningTasks,
       syncScanLocations,
       startDupeScan,
       startOrganizeApply,

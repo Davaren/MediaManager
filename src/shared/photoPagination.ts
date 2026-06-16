@@ -4,6 +4,53 @@ import type { GroupBy, PhotoSection, PhotoSummary, PhotosQueryOptions } from './
 /** Photos loaded per library view request. */
 export const LIBRARY_PAGE_SIZE = 400;
 
+export interface GridHeightEstimateOptions {
+  totalCount: number;
+  columns: number;
+  rowHeight: number;
+  gap: number;
+  padding?: number;
+  sectionHeaderHeight?: number;
+  /** Approximate section headers when groupBy is active. */
+  estimatedSectionCount?: number;
+  detailsHeaderHeight?: number;
+}
+
+/** Rough full-grid height for scrubber sizing before all pages are loaded. */
+export function estimateGridContentHeight(options: GridHeightEstimateOptions): number {
+  const {
+    totalCount,
+    columns,
+    rowHeight,
+    gap,
+    padding = 20,
+    sectionHeaderHeight = 44,
+    estimatedSectionCount = 0,
+    detailsHeaderHeight = 0,
+  } = options;
+
+  if (totalCount <= 0) return padding * 2 + detailsHeaderHeight;
+
+  const safeColumns = Math.max(1, columns);
+  const photoRows = Math.ceil(totalCount / safeColumns);
+  const headerExtra = estimatedSectionCount * (sectionHeaderHeight + 8);
+  return (
+    padding +
+    detailsHeaderHeight +
+    headerExtra +
+    photoRows * (rowHeight + gap) -
+    gap +
+    padding
+  );
+}
+
+export function countLoadedPhotos(pages: { sections: PhotoSection[] }[]): number {
+  return pages.reduce(
+    (count, page) => count + page.sections.reduce((n, section) => n + section.photos.length, 0),
+    0,
+  );
+}
+
 export function paginatePhotoSummaries(
   photos: PhotoSummary[],
   options: Pick<PhotosQueryOptions, 'limit' | 'offset'>,

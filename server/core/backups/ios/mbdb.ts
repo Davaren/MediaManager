@@ -159,6 +159,32 @@ export function findMbdbMailFile(mbdbPath: string): MbdbRecord | null {
   );
 }
 
+export function queryMbdbBrowserHistoryRefs(mbdbPath: string): MbdbRecord[] {
+  const seen = new Set<string>();
+  const refs: MbdbRecord[] = [];
+
+  for (const r of getMbdbRecords(mbdbPath)) {
+    const normalized = r.relativePath.replace(/\\/g, '/');
+    const lower = normalized.toLowerCase();
+    if (lower.includes('favicon') || lower.includes('web data') || lower.includes('cookies')) {
+      continue;
+    }
+    const isHistoryDb =
+      lower.endsWith('/history') ||
+      lower.endsWith('history.db') ||
+      lower.endsWith('/browser.db') ||
+      (lower.includes('/google/chrome/') && lower.endsWith('/history'));
+    if (!isHistoryDb) continue;
+
+    const key = `${r.domain}:${normalized}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    refs.push(r);
+  }
+
+  return refs;
+}
+
 export function queryMbdbMedia(mbdbPath: string): ManifestMediaEntry[] {
   return parseMbdbFile(mbdbPath)
     .filter((r) => {

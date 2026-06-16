@@ -4,6 +4,7 @@ import { useBackgroundTasks } from '../context/BackgroundTasks';
 import { isBackupPhoto } from '../backupPhotos';
 import { folderName } from '../format';
 import type { ManagedLocation, OrganizePlan, PhotoSummary } from '../shared/types';
+import Dialog from './ui/Dialog';
 
 interface Props {
   photos: PhotoSummary[];
@@ -110,15 +111,7 @@ export default function SendToFolderDialog({ photos, locations, onClose, onMoved
   });
 
   return (
-    <div className="editor-dialog-backdrop" onClick={onClose}>
-      <div
-        className="editor-dialog send-to-folder-dialog"
-        role="dialog"
-        aria-labelledby="send-to-folder-title"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <h3 id="send-to-folder-title">Send to Folder</h3>
-
+    <Dialog open onClose={onClose} title="Send to Folder" panelClassName="send-to-folder-dialog">
         <p className="send-to-folder-summary">
           {copyMode
             ? `Copy ${photos.length} item${photos.length === 1 ? '' : 's'} into a folder inside your managed locations. The originals stay in the phone backup.`
@@ -200,7 +193,6 @@ export default function SendToFolderDialog({ photos, locations, onClose, onMoved
             {moveCount === 1 ? '' : 's'}
           </button>
         </div>
-      </div>
-    </div>
+    </Dialog>
   );
 }

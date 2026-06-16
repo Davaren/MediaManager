@@ -28,6 +28,7 @@ import type {
   ExcludeFacesFromReviewResult,
   DismissTagsBatchPayload,
   ClearPlaceholdersResult,
+  PersonExportResult,
 } from '../../../src/shared/types';
 import { DEFAULT_AI_SETTINGS, CURRENT_EMBEDDING_VERSION } from '../../../src/shared/types';
 import { normalizeAiSettings, getExpectedEmbeddingVersion } from '../ai/aiSettingsMigration';
@@ -42,6 +43,7 @@ import {
   buildPersonProfiles,
   getMatchOptionsFromSettings,
   getClusterThresholdFromSettings,
+  matchKnownPersonForAutoAssign,
   type MatchOptions,
   type PersonProfile,
 } from '../ai/personMatching';
@@ -63,6 +65,7 @@ import {
 } from '../ai/faceProvider';
 import { downloadAuraFaceModels } from '../ai/auraFaceDownload';
 import { toSummary } from '../photosQuery';
+import { exportPersonToFolder } from '../export/personExport';
 import type { MediaManagerDeps } from './deps';
 import type { ScanService } from './ScanService';
 
@@ -160,7 +163,15 @@ export class AiService {
     );
     const analysisResult = await result;
     if (!this.aiAnalysisCancelled && analysisResult.analyzed > 0) {
-      this.scheduleReviewQueueRebuild();
+      const targeted =
+        options.photoIds !== undefined &&
+        options.photoIds.length > 0 &&
+        options.photoIds.length <= 12;
+      if (targeted) {
+        this.scheduleDebouncedReviewQueueRebuild(2500);
+      } else {
+        this.scheduleReviewQueueRebuild();
+      }
       this.schedulePostAnalysisClustering();
     }
     emit('photos:changed', null);
@@ -318,6 +329,17 @@ export class AiService {
       photoIds,
       faces,
     };
+  }
+
+  exportPerson(personId: string, destDir: string): Promise<PersonExportResult> {
+    const { index, settings, metadataStore } = this.deps;
+    return exportPersonToFolder(personId, destDir, {
+      getPersonDetail: (id) => this.getPersonDetail(id),
+      getPhoto: (id) => index.get(id),
+      getPhotoAnalysis: (id) => this.getPhotoAnalysis(id),
+      getMetadata: (id) => metadataStore.get(id),
+      getLocation: (locationId) => settings.get().locations.find((l) => l.id === locationId),
+    });
   }
 
   clearAllPlaceholders(): ClearPlaceholdersResult {
@@ -609,10 +631,7 @@ export class AiService {
     const cacheKey = JSON.stringify({ clusterThreshold, matchOptions, embeddingVersion });
 
     if (!preview && this.faceReviewCache && this.faceReviewCacheKey === cacheKey) {
-      return {
-        ...this.faceReviewCache,
-        faces: this.sanitizeFaceReviewItems(this.faceReviewCache.faces),
-      };
+      return this.materializeCachedReviewQueue();
     }
 
     if (!preview && this.faceReviewBuildPromise) {
@@ -829,6 +848,7 @@ export class AiService {
       updated++;
     }
     this.invalidateFaceReviewCache();
+    this.deps.emit('photos:changed', null);
     return { updated };
   }
 
@@ -944,6 +964,11 @@ export class AiService {
 
     const normalized = normalizeFaceBox(box);
     const ai = normalizeAiSettings(this.deps.settings.get().ai);
+
+    if (face.personId) {
+      facesStore.assignPerson(faceId, undefined);
+    }
+
     let embedding = face.embedding;
     let confidence = face.confidence;
     let embeddingVersion = face.embeddingVersion;
@@ -965,10 +990,30 @@ export class AiService {
     });
     if (!updated) throw new Error('Face not found');
 
+    if (ai.faceAutoAssignEnabled && ai.faceTier !== 'cloud') {
+      const peopleStore = getPeopleStore();
+      const matchedPersonId = matchKnownPersonForAutoAssign(
+        embedding,
+        ai,
+        peopleStore,
+        facesStore,
+        { forEmbeddingVersion: getExpectedEmbeddingVersion(ai) },
+      );
+      if (matchedPersonId) {
+        facesStore.assignPerson(faceId, matchedPersonId);
+        const person = peopleStore.get(matchedPersonId);
+        if (person && this.isFaceIndexed(faceId)) {
+          if (!person.representativeFaceId || !this.isFaceIndexed(person.representativeFaceId)) {
+            peopleStore.update(matchedPersonId, { representativeFaceId: faceId });
+          }
+        }
+      }
+    }
+
     this.scan.refreshPhotosInIndex([face.photoId]);
     this.invalidateFaceReviewCache();
     emit('photos:changed', null);
-    return updated;
+    return facesStore.get(faceId)!;
   }
 
   acceptSuggestedTags(payload: AcceptTagsPayload): PhotoMetadata {
@@ -1167,19 +1212,47 @@ export class AiService {
     this.reviewBuildGeneration++;
   }
 
+  private materializeCachedReviewQueue(): UnifiedReviewQueue {
+    const facesStore = getFacesStore();
+    const peopleStore = getPeopleStore();
+    const allFaces = facesStore.getAll();
+    const tags = this.getTagReviewGroups();
+    const faces = this.sanitizeFaceReviewItems(this.faceReviewCache!.faces);
+    const placeholderCount = peopleStore.getPlaceholders().length;
+    const stats = recomputeReviewStats(allFaces, faces, tags, placeholderCount);
+    const queue: UnifiedReviewQueue = {
+      faces,
+      tags,
+      stats,
+      partial: false,
+    };
+    this.faceReviewCache = queue;
+    return queue;
+  }
+
   private sanitizeFaceReviewItems(items: FaceReviewItem[]): FaceReviewItem[] {
     const facesStore = getFacesStore();
     return items
       .map((item) => {
-        const faceIds = item.faceIds.filter((id) => !!facesStore.get(id));
-        const sampleFaceIds = item.sampleFaceIds.filter((id) => !!facesStore.get(id));
+        const faceIds = item.faceIds.filter((id) => {
+          const face = facesStore.get(id);
+          return !!face && !face.personId;
+        });
+        const sampleFaceIds = item.sampleFaceIds.filter((id) => {
+          const face = facesStore.get(id);
+          return !!face && !face.personId;
+        });
         const thumbs = sampleFaceIds.length > 0 ? sampleFaceIds : faceIds.slice(0, 6);
         if (faceIds.length === 0) return null;
+        const photoIds = [
+          ...new Set(faceIds.map((id) => facesStore.get(id)!.photoId)),
+        ];
         const representativeFaceId =
           thumbs.find((id) => id === item.representativeFaceId) ?? thumbs[0] ?? faceIds[0]!;
         return {
           ...item,
           faceIds,
+          photoIds,
           sampleFaceIds: thumbs,
           representativeFaceId,
         };

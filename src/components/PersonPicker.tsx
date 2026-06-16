@@ -36,6 +36,14 @@ export default function PersonPicker({
     setHighlightIdx(0);
   }, [query]);
 
+  useEffect(() => {
+    setHighlightIdx((i) => Math.min(i, Math.max(0, filtered.length - 1)));
+  }, [filtered.length]);
+
+  const selectPerson = (person: PersonWithStats) => {
+    onSelect(person);
+  };
+
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'ArrowDown') {
       e.preventDefault();
@@ -43,9 +51,11 @@ export default function PersonPicker({
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
       setHighlightIdx((i) => Math.max(i - 1, 0));
-    } else if (e.key === 'Enter' && filtered[highlightIdx]) {
+    } else if (e.key === 'Enter') {
+      const person = filtered[highlightIdx];
+      if (!person) return;
       e.preventDefault();
-      onSelect(filtered[highlightIdx]);
+      selectPerson(person);
     }
   };
 
@@ -56,6 +66,8 @@ export default function PersonPicker({
         className="person-picker-search"
         placeholder="Search people…"
         value={query}
+        autoComplete="off"
+        spellCheck={false}
         onChange={(e) => setQuery(e.target.value)}
         onKeyDown={handleKeyDown}
         autoFocus={autoFocus}
@@ -73,7 +85,10 @@ export default function PersonPicker({
                 className={`person-picker-row${idx === highlightIdx ? ' highlighted' : ''}${
                   selectedId === person.id ? ' selected' : ''
                 }${person.id === suggestedId ? ' suggested' : ''}`}
-                onClick={() => onSelect(person)}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  selectPerson(person);
+                }}
               >
                 <FaceThumb faceId={person.thumbnailFaceId} fallback={person.name} size="md" />
                 <span className="person-picker-name">{person.name}</span>

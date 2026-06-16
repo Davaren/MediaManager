@@ -1,4 +1,14 @@
 export {
+  BREAKPOINT_COMPACT,
+  BREAKPOINT_GRID_COMPACT,
+  BREAKPOINT_NARROW,
+  isCompactLayout,
+  isGridCompactWidth,
+  resolveViewportLayout,
+  usesStackNavigation,
+  type ViewportLayout,
+} from './platform/breakpoints';
+export {
   getCapabilities,
   getRuntimePlatform,
   isBrowser,

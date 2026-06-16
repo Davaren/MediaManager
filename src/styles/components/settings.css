@@ -1,0 +1,55 @@
+/* ---------- Settings ---------- */
+
+.settings-view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.settings-section {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  max-width: 640px;
+  margin: 0 auto;
+  padding: var(--space-5);
+  width: 100%;
+}
+
+.settings-card {
+  padding: var(--space-4);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow);
+  margin-bottom: var(--space-4);
+}
+
+.settings-card h3,
+.settings-section > h3 {
+  margin: 0 0 var(--space-3);
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-semibold);
+}
+
+.settings-section-desc {
+  margin: 0 0 var(--space-4);
+  font-size: var(--font-sm);
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.ai-settings-panel {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  max-width: 720px;
+  margin: 0 auto;
+  padding: var(--space-5);
+  width: 100%;
+}
+
+.ai-settings-panel .settings-card {
+  max-width: none;
+}

@@ -3,6 +3,7 @@ import * as path from 'path';
 import type {
   EditorSavePayload,
   ExportOptions,
+  TrashOptions,
   TrashResult,
 } from '../../../src/shared/types';
 import {
@@ -17,11 +18,13 @@ import {
 import { applyInPlaceRepair, isRepairablePath } from '../imageRepair';
 import { guessMediaContentType } from '../mediaServe';
 import { deleteHeicCache, getHeicDisplayPath, isHeicPath } from '../heic';
+import { getTiffDisplayPath, isTiffPath } from '../tiff';
 import { getFaceCrop } from '../ai/faceCrop';
 import { getFacesStore } from '../ai/facesStore';
 import { purgePhotoArtifacts } from '../purgeArtifacts';
 import { resolvePhotoDiskPath } from '../backups/resolve';
 import { getTempDir } from '../paths';
+import { removeEmptyDirs } from '../emptyDirs';
 import { photoId } from '../scanner';
 import { deleteThumbnail, getThumbnail } from '../thumbnails';
 import type { MediaManagerDeps } from './deps';
@@ -53,6 +56,8 @@ export class MediaService {
     saveProject(payload);
     deleteThumbnail(payload.project.photoId);
     deleteHeicCache(payload.project.photoId);
+    const photo = this.deps.index.get(payload.project.photoId);
+    if (photo) this.deps.index.upsert(photo);
     this.deps.emit('photos:changed', null);
     return true;
   }
@@ -61,6 +66,8 @@ export class MediaService {
     revertProject(photoId);
     deleteThumbnail(photoId);
     deleteHeicCache(photoId);
+    const photo = this.deps.index.get(photoId);
+    if (photo) this.deps.index.upsert(photo);
     this.deps.emit('photos:changed', null);
     return true;
   }
@@ -75,7 +82,7 @@ export class MediaService {
     const { index, settings, hashStore, emit } = this.deps;
     const photo = index.get(options.photoId);
     if (!photo) throw new Error('Photo not found');
-    const result = await exportImage(photo.path, options);
+    const result = await exportImage(photo.path, options, { trashItem: this.deps.trashItem });
 
     if (options.mode === 'overwrite') {
       const stat = fs.statSync(result.path);
@@ -160,6 +167,11 @@ export class MediaService {
         if (!fs.existsSync(display)) return null;
         return { path: display, contentType: 'image/jpeg' };
       }
+      if (isTiffPath(diskPath, photo.ext)) {
+        const display = await getTiffDisplayPath(photo.id, diskPath, override ?? undefined);
+        if (!fs.existsSync(display)) return null;
+        return { path: display, contentType: 'image/jpeg' };
+      }
       if (!fs.existsSync(diskPath)) return null;
       return { path: diskPath, contentType: guessMediaContentType(diskPath) };
     } catch {
@@ -215,9 +227,11 @@ export class MediaService {
     }
   }
 
-  async trashPhotos(ids: string[]): Promise<TrashResult> {
-    const { index, metadataStore, trashItem, emit } = this.deps;
+  async trashPhotos(ids: string[], options?: TrashOptions): Promise<TrashResult> {
+    const { index, metadataStore, trashItem, emit, settings } = this.deps;
     const result: TrashResult = { trashed: [], failed: [] };
+    const affectedLocationIds = new Set<string>();
+
     for (const id of ids) {
       const photo = index.get(id);
       if (!photo) continue;
@@ -227,6 +241,7 @@ export class MediaService {
       }
       try {
         await trashItem(photo.path);
+        affectedLocationIds.add(photo.locationId);
         index.remove(id);
         purgePhotoArtifacts(id, metadataStore);
         result.trashed.push(id);
@@ -236,6 +251,15 @@ export class MediaService {
     }
     index.flush();
     emit('photos:changed', null);
+
+    if (options?.cleanupEmptyDirs) {
+      for (const location of settings.get().locations) {
+        if (affectedLocationIds.has(location.id)) {
+          await removeEmptyDirs(location.path);
+        }
+      }
+    }
+
     return result;
   }
 }

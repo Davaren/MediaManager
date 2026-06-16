@@ -41,7 +41,7 @@ export function useFloatingMenu({
     const onKey = (e: KeyboardEvent) => {
       if (dismissOnEscape && e.key === 'Escape') onClose();
     };
-    const onPointer = (e: MouseEvent) => {
+    const onPointer = (e: PointerEvent) => {
       if (!dismissOnOutsideClick) return;
       const target = e.target as Node;
       if (menuRef.current?.contains(target)) return;
@@ -53,12 +53,12 @@ export function useFloatingMenu({
     };
 
     if (dismissOnEscape) document.addEventListener('keydown', onKey);
-    if (dismissOnOutsideClick) document.addEventListener('mousedown', onPointer);
+    if (dismissOnOutsideClick) document.addEventListener('pointerdown', onPointer);
     if (dismissOnScroll) document.addEventListener('scroll', onScroll, true);
 
     return () => {
       if (dismissOnEscape) document.removeEventListener('keydown', onKey);
-      if (dismissOnOutsideClick) document.removeEventListener('mousedown', onPointer);
+      if (dismissOnOutsideClick) document.removeEventListener('pointerdown', onPointer);
       if (dismissOnScroll) document.removeEventListener('scroll', onScroll, true);
     };
   }, [open, onClose, dismissOnScroll, dismissOnOutsideClick, dismissOnEscape]);

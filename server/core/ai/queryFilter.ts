@@ -11,6 +11,31 @@ export function enrichSummary(photo: PhotoSummary): PhotoSummary {
   return { ...photo, analysis };
 }
 
+export function collectSearchHaystack(photo: PhotoSummary): string[] {
+  const parts: string[] = [];
+  if (photo.name) parts.push(photo.name.toLowerCase());
+  if (photo.metadata?.caption) parts.push(photo.metadata.caption.toLowerCase());
+  if (photo.metadata?.notes) parts.push(photo.metadata.notes.toLowerCase());
+  for (const tag of photo.metadata?.tags ?? []) parts.push(tag.toLowerCase());
+  for (const name of photo.analysis?.personNames ?? []) parts.push(name.toLowerCase());
+  for (const tag of photo.analysis?.sceneTags ?? []) parts.push(tag.toLowerCase());
+
+  const analysis = getAnalysisStore().get(photo.id);
+  for (const tag of analysis?.suggestedTags ?? []) parts.push(tag.toLowerCase());
+  if (analysis?.ollamaCaption) parts.push(analysis.ollamaCaption.toLowerCase());
+
+  return parts;
+}
+
+export function photoMatchesSearch(photo: PhotoSummary, query: string): boolean {
+  const trimmed = query.trim();
+  if (!trimmed) return true;
+  const tokens = trimmed.toLowerCase().split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return true;
+  const haystack = collectSearchHaystack(photo);
+  return tokens.every((token) => haystack.some((part) => part.includes(token)));
+}
+
 export function applyAiFilters(photos: PhotoSummary[], options: PhotosQueryOptions): PhotoSummary[] {
   let filtered = photos;
 

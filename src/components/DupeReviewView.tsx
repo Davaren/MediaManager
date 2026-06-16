@@ -6,13 +6,18 @@ import {
 } from '../deleteCopy';
 import { formatBytes, formatDate } from '../format';
 import { useResize } from '../hooks/useResize';
+import { useViewport } from '../hooks/useViewport';
+import { confirmAsync, toastError } from '../lib/globalFeedback';
 import { thumbUrl } from '../mediaUrls';
+import { isCompactLayout, supportsRecycleBin } from '../platform';
 import { loadLayoutPrefs, updateLayoutPrefs } from '../shared/layoutPrefs';
-import { supportsRecycleBin } from '../platform';
 import type { DupeGroup, PhotoSummary, TrashResult } from '../shared/types';
 import Lightbox, { type LightboxHandlers } from './Lightbox';
 import PreviewPane, { type PreviewPaneHandlers } from './PreviewPane';
+import PreviewSheet from './PreviewSheet';
 import ResizeHandle from './ResizeHandle';
+import ToolbarOverflowButton from './ui/ToolbarOverflowButton';
+import { MenuItem } from './ui/Menu';
 
 const CLICK_DELAY_MS = 250;
 
@@ -20,7 +25,7 @@ type KeepMode = 'largest' | 'oldest' | 'newest';
 
 function bestToKeep(
   photoIds: string[],
-  photosById: Map<string, PhotoSummary>,
+  photosById: ReadonlyMap<string, PhotoSummary>,
   mode: KeepMode,
 ): string {
   const photos = photoIds
@@ -40,7 +45,7 @@ function bestToKeep(
 
 function groupMemberIds(
   group: DupeGroup,
-  photosById: Map<string, PhotoSummary>,
+  photosById: ReadonlyMap<string, PhotoSummary>,
 ): string[] {
   const visible = group.photoIds.filter((id) => photosById.has(id));
   return visible.length > 0 ? visible : group.photoIds;
@@ -49,7 +54,7 @@ function groupMemberIds(
 function enforceMinimumKeepPerGroup(
   groups: DupeGroup[],
   selected: Set<string>,
-  photosById: Map<string, PhotoSummary>,
+  photosById: ReadonlyMap<string, PhotoSummary>,
   mode: KeepMode,
 ): Set<string> {
   const next = new Set(selected);
@@ -70,7 +75,7 @@ function enforceMinimumKeepPerGroup(
 
 function autoSelect(
   groups: DupeGroup[],
-  photosById: Map<string, PhotoSummary>,
+  photosById: ReadonlyMap<string, PhotoSummary>,
   mode: KeepMode,
 ): Set<string> {
   const selected = new Set<string>();
@@ -86,7 +91,7 @@ function autoSelect(
 
 function trashMarkedInGroup(
   group: DupeGroup,
-  photosById: Map<string, PhotoSummary>,
+  photosById: ReadonlyMap<string, PhotoSummary>,
   trashMarked: Set<string>,
 ): string[] {
   return groupMemberIds(group, photosById).filter((id) => trashMarked.has(id));
@@ -102,7 +107,7 @@ function photoIdsInGroups(groups: DupeGroup[]): Set<string> {
 
 function trashMarkedInScope(
   groups: DupeGroup[],
-  photosById: Map<string, PhotoSummary>,
+  photosById: ReadonlyMap<string, PhotoSummary>,
   trashMarked: Set<string>,
 ): string[] {
   const ids: string[] = [];
@@ -231,7 +236,7 @@ const DupePhotoCell = memo(function DupePhotoCell({
         {isTrashMarked ? '✓' : ''}
       </button>
 
-      <img src={thumbUrl(photo.id)} alt={photo.name} loading="lazy" decoding="async" />
+      <img src={thumbUrl(photo.id, photo.editUpdatedAt)} alt={photo.name} decoding="async" />
 
       {!isTrashMarked && <span className="keep-tag">KEEP</span>}
 
@@ -248,7 +253,7 @@ const DupePhotoCell = memo(function DupePhotoCell({
 interface DupeGroupCardProps {
   group: DupeGroup;
   showTypeBadge?: boolean;
-  photosById: Map<string, PhotoSummary>;
+  photosById: ReadonlyMap<string, PhotoSummary>;
   flatIndexById: Map<string, number>;
   trashMarked: Set<string>;
   previewPhotoId: string | null;
@@ -327,7 +332,7 @@ const DupeGroupCard = memo(function DupeGroupCard({
 
 interface DupeReviewFooterProps {
   tabMarkedIds: string[];
-  photosById: Map<string, PhotoSummary>;
+  photosById: ReadonlyMap<string, PhotoSummary>;
   tab: DupeResultTab;
   trashDisabled: boolean;
   onConfirmTrash: () => void;
@@ -381,6 +386,8 @@ interface DupeReviewPreviewProps {
   onClose: () => void;
   previewHandlers: PreviewPaneHandlers;
   similarLoading?: boolean;
+  compactLayout?: boolean;
+  showResizeHandle?: boolean;
 }
 
 const DupeReviewPreview = memo(function DupeReviewPreview({
@@ -394,27 +401,46 @@ const DupeReviewPreview = memo(function DupeReviewPreview({
   onClose,
   previewHandlers,
   similarLoading,
+  compactLayout = false,
+  showResizeHandle = true,
 }: DupeReviewPreviewProps) {
+  const handlers = {
+    ...previewHandlers,
+    onNavigate,
+    onOpenFullscreen: () => onOpenFullscreen(previewPhoto.id),
+    onClose,
+  };
+
+  if (compactLayout) {
+    return (
+      <PreviewSheet
+        photo={previewPhoto}
+        index={previewIndex}
+        total={reviewPhotoIds.length}
+        photoIds={reviewPhotoIds}
+        similarLoading={similarLoading}
+        handlers={handlers}
+      />
+    );
+  }
+
   return (
     <div className="preview-pane-wrap" style={{ width: previewWidth }}>
-      <ResizeHandle
-        axis="horizontal"
-        edge="start"
-        label="Resize preview panel"
-        onPointerDown={onResizePointerDown}
-      />
+      {showResizeHandle && (
+        <ResizeHandle
+          axis="horizontal"
+          edge="start"
+          label="Resize preview panel"
+          onPointerDown={onResizePointerDown}
+        />
+      )}
       <PreviewPane
         photo={previewPhoto}
         index={previewIndex}
         total={reviewPhotoIds.length}
         photoIds={reviewPhotoIds}
         similarLoading={similarLoading}
-        handlers={{
-          ...previewHandlers,
-          onNavigate,
-          onOpenFullscreen: () => onOpenFullscreen(previewPhoto.id),
-          onClose,
-        }}
+        handlers={handlers}
       />
     </div>
   );
@@ -422,13 +448,15 @@ const DupeReviewPreview = memo(function DupeReviewPreview({
 
 export interface TrashConfirmOptions {
   background?: boolean;
+  cleanupEmptyDirs?: boolean;
   onComplete?: (result: TrashResult) => void;
 }
 
 export interface DupeReviewViewProps {
   groups: DupeGroup[];
-  photosById: Map<string, PhotoSummary>;
+  photosById: ReadonlyMap<string, PhotoSummary>;
   trashDisabled?: boolean;
+  cleanupEmptyDirs?: boolean;
   onEdit?: (photo: PhotoSummary) => void;
   onShowSimilar?: (photo: PhotoSummary, opts?: { keepViewer?: boolean }) => void;
   similarLoading?: boolean;
@@ -446,6 +474,7 @@ export default function DupeReviewView({
   groups,
   photosById,
   trashDisabled = false,
+  cleanupEmptyDirs = true,
   onEdit = () => {},
   onShowSimilar,
   similarLoading,
@@ -458,6 +487,9 @@ export default function DupeReviewView({
   onGroupsChange,
   onMetadataSaved,
 }: DupeReviewViewProps) {
+  const { layout: viewportLayout } = useViewport();
+  const compactLayout = isCompactLayout(viewportLayout);
+  const showResizeHandle = viewportLayout === 'desktop';
   const initialPreviewWidth = useMemo(() => loadLayoutPrefs().previewWidth, []);
   const previewResize = useResize({
     initial: initialPreviewWidth,
@@ -664,14 +696,14 @@ export default function DupeReviewView({
         setPreviewPhotoId(null);
       }
       if (result.failed.length > 0) {
-        window.alert(`${result.failed.length} file(s) could not be moved.`);
+        toastError(`${result.failed.length} file(s) could not be moved.`);
       }
     },
     [groups, onGroupsChange, clearTrashMarked, previewPhotoId],
   );
 
   const handleDeleteGroup = useCallback(
-    (groupId: string) => {
+    async (groupId: string) => {
       const group = groups.find((g) => g.id === groupId);
       if (!group) return;
 
@@ -683,18 +715,22 @@ export default function DupeReviewView({
         selectedBytes += photosById.get(id)?.size ?? 0;
       }
 
-      const ok = window.confirm(deleteConfirmMessage(ids.length, formatBytes(selectedBytes)));
+      const ok = await confirmAsync({
+        message: deleteConfirmMessage(ids.length, formatBytes(selectedBytes)),
+        destructive: true,
+      });
       if (!ok) return;
 
       onConfirmTrash(ids, {
         background: true,
+        cleanupEmptyDirs,
         onComplete: (result) => finishTrash(result),
       });
     },
-    [groups, photosById, trashMarked, onConfirmTrash, finishTrash],
+    [groups, photosById, trashMarked, cleanupEmptyDirs, onConfirmTrash, finishTrash],
   );
 
-  const handleConfirmTrash = useCallback(() => {
+  const handleConfirmTrash = useCallback(async () => {
     const ids = tabMarkedIds;
     if (ids.length === 0) return;
 
@@ -703,14 +739,18 @@ export default function DupeReviewView({
       selectedBytes += photosById.get(id)?.size ?? 0;
     }
 
-    const ok = window.confirm(deleteConfirmMessage(ids.length, formatBytes(selectedBytes)));
+    const ok = await confirmAsync({
+      message: deleteConfirmMessage(ids.length, formatBytes(selectedBytes)),
+      destructive: true,
+    });
     if (!ok) return;
 
     onConfirmTrash(ids, {
       background: true,
+      cleanupEmptyDirs,
       onComplete: (result) => finishTrash(result),
     });
-  }, [tabMarkedIds, photosById, onConfirmTrash, finishTrash]);
+  }, [tabMarkedIds, photosById, cleanupEmptyDirs, onConfirmTrash, finishTrash]);
 
   const handlePreviewNavigate = useCallback((id: string) => {
     setPreviewPhotoId(id);
@@ -736,25 +776,48 @@ export default function DupeReviewView({
   return (
     <>
       <div className="review">
-        <div className="review-toolbar">
+        <div className="review-toolbar" role="toolbar" aria-label="Duplicate review controls">
           <span>{reviewGroupSummary(activeTab, visibleGroups.length)}</span>
           <span className="spacer" style={{ flex: 1 }} />
-          <span className="zoom-hint">{applyKeepScopeLabel(activeTab)}</span>
-          {KEEP_MODES.map((mode) => (
-            <button
-              key={mode}
-              className={keepMode === mode ? 'button-primary' : 'button-secondary'}
-              onClick={() => applyKeepMode(mode)}
-            >
-              {keepModeLabel(mode)}
-            </button>
-          ))}
-          <button className="button-secondary" onClick={clearTabSelection}>
-            Clear tab selection
-          </button>
-          <button className="button-secondary" onClick={onRestart}>
-            Start over
-          </button>
+          {compactLayout ? (
+            <>
+              <span className="zoom-hint">{applyKeepScopeLabel(activeTab)}</span>
+              <ToolbarOverflowButton label="Review actions" align="right">
+                {KEEP_MODES.map((mode) => (
+                  <MenuItem
+                    key={mode}
+                    role="menuitemradio"
+                    checked={keepMode === mode}
+                    active={keepMode === mode}
+                    onSelect={() => applyKeepMode(mode)}
+                  >
+                    {keepModeLabel(mode)}
+                  </MenuItem>
+                ))}
+                <MenuItem onSelect={clearTabSelection}>Clear tab selection</MenuItem>
+                <MenuItem onSelect={onRestart}>Start over</MenuItem>
+              </ToolbarOverflowButton>
+            </>
+          ) : (
+            <>
+              <span className="zoom-hint">{applyKeepScopeLabel(activeTab)}</span>
+              {KEEP_MODES.map((mode) => (
+                <button
+                  key={mode}
+                  className={keepMode === mode ? 'button-primary' : 'button-secondary'}
+                  onClick={() => applyKeepMode(mode)}
+                >
+                  {keepModeLabel(mode)}
+                </button>
+              ))}
+              <button className="button-secondary" onClick={clearTabSelection}>
+                Clear tab selection
+              </button>
+              <button className="button-secondary" onClick={onRestart}>
+                Start over
+              </button>
+            </>
+          )}
         </div>
 
         {availableTabs.length > 1 && (
@@ -783,7 +846,7 @@ export default function DupeReviewView({
           </div>
         )}
 
-        <div className="review-body library-body">
+        <div className={`review-body library-body${compactLayout ? ' review-body--compact' : ''}`}>
           <div className="review-groups">
             {visibleGroups.length === 0 ? (
               <div className="dupe-tab-empty">
@@ -822,6 +885,8 @@ export default function DupeReviewView({
               onOpenFullscreen={handleOpenFullscreen}
               onClose={handlePreviewClose}
               similarLoading={similarLoading}
+              compactLayout={compactLayout}
+              showResizeHandle={showResizeHandle}
               previewHandlers={{
                 onNavigate: handlePreviewNavigate,
                 onOpenFullscreen: () => handleOpenFullscreen(previewPhoto.id),

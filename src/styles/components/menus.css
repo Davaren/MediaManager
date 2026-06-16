@@ -111,6 +111,14 @@
   cursor: not-allowed;
 }
 
+.app-shell[data-layout='compact'] .menu-panel button,
+.app-shell[data-layout='compact'] .menu-panel .menu-item,
+.app-shell[data-layout='narrow'] .menu-panel button,
+.app-shell[data-layout='narrow'] .menu-panel .menu-item {
+  min-height: 44px;
+  padding: 10px 12px;
+}
+
 .menu-panel button.menu-item--danger,
 .menu-panel .menu-item--danger {
   color: var(--danger);

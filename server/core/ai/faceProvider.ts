@@ -14,6 +14,7 @@ import { isAuraFaceModelPresent, AURAFACE_MODELS } from './auraFaceDownload';
 import {
   ensureFaceApiModels,
   faceApiDetectAndEmbed,
+  faceApiDetectAndEmbedFromDecoded,
   faceApiEmbedRegion,
   isFaceApiReady,
 } from './faceApiBackend';
@@ -27,7 +28,7 @@ import {
   ensureAzureReady,
   checkAzureFaceStatus,
 } from './cloud/azureFaceProvider';
-import { decodeImageForAnalysis } from './imageDecode';
+import { decodeImageForAnalysis, decodedToJpegBytes, type DecodedImage } from './imageDecode';
 import { normalizeAiSettings, isClipModelCached } from './aiSettingsMigration';
 
 export interface DetectedFaceResult {
@@ -86,19 +87,22 @@ export async function detectFacesForTier(
   photoId: string,
   ai: AiSettings,
   ctx?: FaceProviderContext,
+  decoded?: DecodedImage | null,
 ): Promise<DetectedFaceResult[]> {
   const settings = mergeAi(ai);
   if (settings.faceTier === 'essential') {
-    const faces = await faceApiDetectAndEmbed(filePath, photoId);
+    const faces = decoded
+      ? await faceApiDetectAndEmbedFromDecoded(decoded)
+      : await faceApiDetectAndEmbed(filePath, photoId);
     return faces.map((f) => ({
       ...f,
       embeddingVersion: FACE_API_EMBEDDING_VERSION,
     }));
   }
   if (settings.faceTier === 'enhanced') {
-    const decoded = await decodeImageForAnalysis(filePath, photoId);
-    if (!decoded) return [];
-    const faces = await auraFaceDetectAndEmbed(decoded);
+    const image = decoded ?? (await decodeImageForAnalysis(filePath, photoId));
+    if (!image) return [];
+    const faces = await auraFaceDetectAndEmbed(image);
     return faces.map((f) => ({
       box: f.box,
       confidence: f.confidence,
@@ -110,7 +114,7 @@ export async function detectFacesForTier(
     if (ctx?.persistSettings) await ctx.persistSettings(patch);
   };
   if (settings.cloudFaceProvider === 'azure-face') {
-    return azureDetectAndEmbed(filePath, photoId, settings, async (id) => persist({ azurePersonGroupId: id }));
+    return azureDetectAndEmbed(filePath, photoId, settings, async (id) => persist({ azurePersonGroupId: id }), decoded);
   }
   return awsDetectAndEmbed(filePath, photoId, settings, async (id) =>
     persist({ awsRekognitionCollectionId: id }),

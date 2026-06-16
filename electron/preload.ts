@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { MediaManagerApi } from '../src/shared/api.types';
 import type {
   DownloadPhotosResult,
+  PersonExportResult,
   PhoneBackupExportResult,
   Settings,
 } from '../src/shared/types';
@@ -35,13 +36,17 @@ const api: MediaManagerApi = {
       : (invoke('locations:addBackup') as Promise<Settings>),
   pickBackup: () => invoke('locations:pickBackup') as Promise<string | null>,
   rescanLocation: (id) => invoke('locations:rescan', id).then(() => undefined),
+  cancelLocationScan: (id) => invoke('locations:scanCancel', id).then(() => undefined),
   exportPhoneBackup: (locationId, destDir) =>
     invoke('phone:exportBackup', locationId, destDir) as Promise<PhoneBackupExportResult>,
+  exportPerson: (personId, destDir) =>
+    invoke('people:export', personId, destDir) as Promise<PersonExportResult>,
   downloadBackupPhotos: (photoIds, destDir) =>
     invoke('photos:downloadBackup', photoIds, destDir) as Promise<DownloadPhotosResult>,
   revealPhoto: (id) => invoke('photos:reveal', id).then(() => undefined),
   openPhotoExternal: (id) => invoke('photos:openExternal', id).then(() => undefined),
   pickFolder: (defaultPath) => invoke('photos:pickFolder', defaultPath) as Promise<string | null>,
+  pickExportFolder: () => invoke('photos:pickExportFolder') as Promise<string | null>,
   deleteFace: (faceId) => invoke('ai:deleteFace', faceId).then(() => undefined),
   deletePerson: (personId) => invoke('ai:deletePerson', personId).then(() => undefined),
 

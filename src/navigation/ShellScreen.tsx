@@ -1,0 +1,130 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { NavigationIndependentTree, NavigationContainer } from '@react-navigation/native';
+import { useAppSession } from '../context/AppSessionContext';
+import { useBackgroundTasks } from '../context/BackgroundTasks';
+import { buildNavTree } from '../app/nav/buildNavTree';
+import type { NavAction, NavPath } from '../app/nav/types';
+import { navigateFromAction } from './navigateFromAction';
+import NavMenuList from './NavMenuList';
+import BrowseLocationsSection from './BrowseLocationsSection';
+import ContentStackNavigator from './ContentStackNavigator';
+import { contentNavigationRef, desktopMenuPathRef, desktopSetMenuPathRef } from './navigationRef';
+import { DesktopNavContext } from './DesktopNavContext';
+import { useResize } from '../hooks/useResize';
+import { loadLayoutPrefs, updateLayoutPrefs } from '../shared/layoutPrefs';
+import ResizeHandle from '../components/ResizeHandle';
+import { useViewport } from '../hooks/useViewport';
+
+function navigateDesktopContent(action: NavAction): void {
+  const run = () => {
+    if (!contentNavigationRef.isReady()) return false;
+    navigateFromAction(contentNavigationRef as never, action, { desktop: true });
+    return true;
+  };
+  if (run()) return;
+  let attempts = 0;
+  const retry = () => {
+    if (run() || ++attempts >= 24) return;
+    window.requestAnimationFrame(retry);
+  };
+  window.requestAnimationFrame(retry);
+}
+
+export default function ShellScreen() {
+  const { locations, reviewBadgeCount, tasksBadgeCount, activeNavLeafId } = useAppSession();
+  const { runningTasks } = useBackgroundTasks();
+  const [menuPath, setMenuPath] = useState<NavPath>([]);
+  const { layout } = useViewport();
+  const showResizeHandle = layout === 'desktop';
+
+  const sidebarResize = useResize({
+    initial: loadLayoutPrefs().sidebarWidth,
+    min: 200,
+    max: 480,
+    axis: 'horizontal',
+    onCommit: (sidebarWidth) => updateLayoutPrefs({ sidebarWidth }),
+  });
+
+  const nodes = useMemo(
+    () =>
+      buildNavTree(locations, menuPath, {
+        review: reviewBadgeCount,
+        tasks: tasksBadgeCount,
+        tasksRunning: runningTasks.length,
+      }),
+    [locations, menuPath, reviewBadgeCount, tasksBadgeCount, runningTasks.length],
+  );
+
+  const handleBranch = useCallback((path: NavPath) => {
+    setMenuPath(path);
+  }, []);
+
+  useEffect(() => {
+    desktopMenuPathRef.current = menuPath;
+  }, [menuPath]);
+
+  useEffect(() => {
+    desktopSetMenuPathRef.current = setMenuPath;
+    return () => {
+      desktopSetMenuPathRef.current = null;
+    };
+  }, []);
+
+  const handleBack = useCallback(() => {
+    setMenuPath((p) => p.slice(0, -1));
+  }, []);
+
+  const handleLeaf = useCallback(
+    (node: Extract<(typeof nodes)[number], { kind: 'leaf' }>) => {
+      navigateDesktopContent(node.action);
+    },
+    [],
+  );
+
+  const desktopNavValue = useMemo(
+    () => ({
+      menuPath,
+      setMenuPath,
+      activeContentRoute: null,
+    }),
+    [menuPath],
+  );
+
+  return (
+    <DesktopNavContext.Provider value={desktopNavValue}>
+      <div className="shell-screen">
+        <aside className="nav-sidebar" style={{ width: sidebarResize.size }}>
+          <NavMenuList
+            nodes={nodes}
+            path={menuPath}
+            locations={locations}
+            onBranch={handleBranch}
+            onLeaf={handleLeaf}
+            onBack={menuPath.length > 0 ? handleBack : undefined}
+            activeLeafId={activeNavLeafId}
+            locationsPanel={
+              menuPath[0] === 'browse' && menuPath.length === 1 ? (
+                <BrowseLocationsSection />
+              ) : undefined
+            }
+          />
+        </aside>
+        {showResizeHandle && (
+          <ResizeHandle
+            axis="horizontal"
+            edge="end"
+            label="Resize navigation panel"
+            onPointerDown={sidebarResize.onPointerDown}
+          />
+        )}
+        <main className="shell-content">
+          <NavigationIndependentTree>
+            <NavigationContainer ref={contentNavigationRef}>
+              <ContentStackNavigator />
+            </NavigationContainer>
+          </NavigationIndependentTree>
+        </main>
+      </div>
+    </DesktopNavContext.Provider>
+  );
+}

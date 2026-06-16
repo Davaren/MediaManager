@@ -1,47 +1,86 @@
 /* ---------- Buttons ---------- */
 
 .button-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
   background: var(--accent);
   color: #fff;
-  padding: 8px 16px;
-  border-radius: 8px;
-  font-weight: 600;
-  transition: filter 0.12s;
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-md);
+  font-weight: var(--font-weight-semibold);
+  font-size: var(--font-sm);
+  border: 1px solid transparent;
+  transition:
+    filter var(--transition-fast),
+    box-shadow var(--transition-fast),
+    transform var(--transition-fast);
 }
 
 .button-primary:hover {
-  filter: brightness(1.08);
+  filter: brightness(1.06);
+  box-shadow: 0 2px 8px var(--accent-glow);
+}
+
+.button-primary:active {
+  transform: scale(0.98);
 }
 
 .button-primary:disabled {
   opacity: 0.5;
   cursor: default;
   filter: none;
+  box-shadow: none;
+  transform: none;
 }
 
 .button-secondary {
-  background: var(--surface-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  background: var(--surface);
   border: 1px solid var(--border);
   color: var(--text);
-  padding: 7px 14px;
-  border-radius: 8px;
-  font-weight: 500;
-  transition: background 0.12s;
+  padding: calc(var(--space-2) - 1px) var(--space-4);
+  border-radius: var(--radius-md);
+  font-weight: var(--font-weight-medium);
+  font-size: var(--font-sm);
+  transition:
+    background var(--transition-fast),
+    border-color var(--transition-fast);
 }
 
 .button-secondary:hover {
-  background: var(--border);
+  background: var(--surface-hover);
+  border-color: var(--text-subtle);
+}
+
+.button-secondary:active {
+  background: var(--surface-active);
 }
 
 .button-danger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
   background: var(--danger);
   color: #fff;
-  padding: 8px 16px;
-  border-radius: 8px;
-  font-weight: 600;
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-md);
+  font-weight: var(--font-weight-semibold);
+  font-size: var(--font-sm);
+  transition: filter var(--transition-fast);
+}
+
+.button-danger:hover {
+  filter: brightness(1.06);
 }
 
 .button-danger:disabled {
   opacity: 0.5;
   cursor: default;
+  filter: none;
 }

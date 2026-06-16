@@ -3,6 +3,8 @@ import { api } from '../../api';
 import { canvasToBase64, flattenDocument } from '../../editor/compositor';
 import type { EditorDocument } from '../../editor/document';
 import type { ExportFormat, ExportMode, PhotoRecord } from '../../shared/types';
+import { confirmAsync } from '../../lib/globalFeedback';
+import Dialog from '../ui/Dialog';
 
 interface Props {
   photo: PhotoRecord;
@@ -45,7 +47,14 @@ export default function ExportDialog({ photo, doc, standalone = false, onClose, 
   const aspect = doc.width / doc.height;
 
   const exportWith = async (mode: ExportMode) => {
-    if (!standalone && mode === 'overwrite' && !window.confirm('Overwrite the original file? This cannot be undone.')) {
+    if (
+      !standalone &&
+      mode === 'overwrite' &&
+      !(await confirmAsync({
+        message: 'Overwrite the original file? This cannot be undone.',
+        destructive: true,
+      }))
+    ) {
       return;
     }
     setBusy(true);
@@ -79,9 +88,7 @@ export default function ExportDialog({ photo, doc, standalone = false, onClose, 
   };
 
   return (
-    <div className="editor-dialog-backdrop" onClick={onClose}>
-      <div className="editor-dialog" onClick={(e) => e.stopPropagation()}>
-        <h3>Export Image</h3>
+    <Dialog open onClose={onClose} title="Export Image">
         <label>
           Width
           <input
@@ -138,7 +145,6 @@ export default function ExportDialog({ photo, doc, standalone = false, onClose, 
             </button>
           )}
         </div>
-      </div>
-    </div>
+    </Dialog>
   );
 }

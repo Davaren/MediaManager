@@ -22,6 +22,10 @@ import {
   initIosSession as initIosSessionBase,
   tryUnlockIosBackup as tryUnlockIosBackupBase,
 } from '../../ios/manifest';
+import {
+  discoverBrowserHistoryDbs,
+} from '../../phone/browserHistory/discovery';
+import { readBrowserHistoryFromDb } from '../../phone/browserHistory/readers';
 
 function iosHandlerId(manifestFormat: 'db' | 'mbdb'): BackupHandlerId {
   return manifestFormat === 'mbdb' ? 'ios-manifest-mbdb' : 'ios-manifest-db';
@@ -71,8 +75,8 @@ function createIosHandler(manifestFormat: 'db' | 'mbdb'): BackupHandler {
       return withHandlerId(session);
     },
 
-    scan(location, index, onProgress) {
-      return scanIosBackupWithAdapter(location, index, onProgress);
+    scan(location, index, onProgress, options) {
+      return scanIosBackupWithAdapter(location, index, onProgress, options);
     },
 
     async resolvePhotoPath(photo, location, session) {
@@ -88,8 +92,8 @@ function createIosHandler(manifestFormat: 'db' | 'mbdb'): BackupHandler {
       return resolveIosPhoneDbPath(location, key);
     },
 
-    availablePhoneCategories(resolvedPaths) {
-      return iosAvailableCategories(resolvedPaths);
+    availablePhoneCategories(resolvedPaths, manifestKeys) {
+      return iosAvailableCategories(resolvedPaths, manifestKeys);
     },
 
     readChats: readIosChats,
@@ -98,6 +102,14 @@ function createIosHandler(manifestFormat: 'db' | 'mbdb'): BackupHandler {
     readCalendar: readIosCalendar,
     readNotes: readIosNotes,
     readMail: readIosMail,
+
+    discoverBrowserHistoryDbs(location) {
+      return discoverBrowserHistoryDbs(location);
+    },
+
+    readBrowserHistory(dbPath, relativePath, search) {
+      return readBrowserHistoryFromDb(dbPath, relativePath, search);
+    },
   };
 }
 

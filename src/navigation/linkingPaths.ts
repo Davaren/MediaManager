@@ -1,0 +1,184 @@
+import type { AiHubTab } from '../components/AiHubPanel';
+import type { ToolId } from '../app/nav/descriptions';
+import type { NavPath, SettingsSection } from '../app/nav/types';
+
+export type AppContentRoute =
+  | { screen: 'Library'; locationId: 'all' | string; title?: string }
+  | { screen: 'People'; tab?: AiHubTab; personId?: string }
+  | { screen: 'Tool'; tool: ToolId }
+  | { screen: 'Settings'; section: SettingsSection }
+  | { screen: 'Tasks' }
+  | { screen: 'PhoneBrowser'; locationId: string };
+
+export type ParsedAppPath = {
+  menuPath: NavPath;
+  content?: AppContentRoute;
+};
+
+export type ParseAppPathContext = {
+  locationHasChildren?: (locationId: string) => boolean;
+};
+
+const PEOPLE_TABS = new Set<AiHubTab>(['people', 'analyze', 'review']);
+const TOOL_IDS = new Set<ToolId>(['edit', 'duplicates', 'organize', 'repair']);
+const SETTINGS_SECTIONS = new Set<SettingsSection>(['general', 'ai']);
+
+function normalizePathname(pathname: string): string {
+  const path = pathname.split('?')[0]?.split('#')[0] ?? '';
+  return path.replace(/\/+$/, '') || '/';
+}
+
+/** Parse a browser pathname into menu drill path and optional content screen. */
+export function parseAppPath(
+  pathname: string,
+  ctx: ParseAppPathContext = {},
+): ParsedAppPath {
+  const normalized = normalizePathname(pathname);
+  if (normalized === '/') {
+    return { menuPath: [] };
+  }
+
+  const segments = normalized.replace(/^\//, '').split('/').filter(Boolean);
+  const [root, ...rest] = segments;
+
+  switch (root) {
+    case 'browse': {
+      if (rest.length === 0) {
+        return { menuPath: ['browse'] };
+      }
+
+      const [first, second] = rest;
+      const locationId = first === 'all' ? 'all' : first;
+
+      if (locationId === 'all') {
+        return {
+          menuPath: ['browse'],
+          content: { screen: 'Library', locationId: 'all', title: 'All' },
+        };
+      }
+
+      if (rest.length === 1) {
+        const hasChildren = ctx.locationHasChildren?.(locationId) ?? false;
+        if (hasChildren) {
+          return { menuPath: ['browse', `loc:${locationId}`] };
+        }
+        return {
+          menuPath: ['browse'],
+          content: { screen: 'Library', locationId },
+        };
+      }
+
+      const parentId = first;
+      const childId = second;
+      return {
+        menuPath: ['browse', `loc:${parentId}`],
+        content: { screen: 'Library', locationId: childId },
+      };
+    }
+    case 'people': {
+      const maybeTab = rest[0] as AiHubTab | undefined;
+      if (maybeTab && PEOPLE_TABS.has(maybeTab)) {
+        return {
+          menuPath: [],
+          content: {
+            screen: 'People',
+            tab: maybeTab,
+            personId: rest[1],
+          },
+        };
+      }
+      return { menuPath: [], content: { screen: 'People' } };
+    }
+    case 'tools': {
+      const tool = (rest[0] ?? 'duplicates') as ToolId;
+      return {
+        menuPath: [],
+        content: { screen: 'Tool', tool: TOOL_IDS.has(tool) ? tool : 'duplicates' },
+      };
+    }
+    case 'settings': {
+      const raw = rest[0] ?? 'general';
+      const section = (raw === 'cache' ? 'general' : raw) as SettingsSection;
+      return {
+        menuPath: [],
+        content: {
+          screen: 'Settings',
+          section: SETTINGS_SECTIONS.has(section) ? section : 'general',
+        },
+      };
+    }
+    case 'tasks':
+      return { menuPath: [], content: { screen: 'Tasks' } };
+    case 'phone': {
+      const locationId = rest[0];
+      if (!locationId) return { menuPath: [] };
+      return { menuPath: [], content: { screen: 'PhoneBrowser', locationId } };
+    }
+    default:
+      return { menuPath: [] };
+  }
+}
+
+/** Build a browser pathname from menu path and optional content screen. */
+export function buildAppPath(parsed: ParsedAppPath): string {
+  const { menuPath, content } = parsed;
+
+  if (content) {
+    switch (content.screen) {
+      case 'Library': {
+        const loc = content.locationId === 'all' ? 'all' : content.locationId;
+        return `/browse/${loc}`;
+      }
+      case 'People': {
+        if (content.tab && content.tab !== 'people') {
+          return content.personId
+            ? `/people/${content.tab}/${content.personId}`
+            : `/people/${content.tab}`;
+        }
+        return content.personId ? `/people/people/${content.personId}` : '/people';
+      }
+      case 'Tool':
+        return `/tools/${content.tool}`;
+      case 'Settings':
+        return `/settings/${content.section}`;
+      case 'Tasks':
+        return '/tasks';
+      case 'PhoneBrowser':
+        return `/phone/${content.locationId}`;
+    }
+  }
+
+  if (menuPath.length === 0) return '/';
+  if (menuPath.length === 1) return `/${menuPath[0]}`;
+
+  if (menuPath[0] === 'browse') {
+    const locSeg = [...menuPath].reverse().find((s) => s.startsWith('loc:'));
+    if (locSeg) return `/browse/${locSeg.slice(4)}`;
+    return '/browse';
+  }
+
+  return `/${menuPath.join('/')}`;
+}
+
+export function contentRouteToNavAction(
+  content: AppContentRoute,
+): import('../app/nav/types').NavAction {
+  switch (content.screen) {
+    case 'Library':
+      return {
+        type: 'library',
+        locationId: content.locationId,
+        title: content.title,
+      };
+    case 'People':
+      return { type: 'people', tab: content.tab, personId: content.personId };
+    case 'Tool':
+      return { type: 'tool', tool: content.tool };
+    case 'Settings':
+      return { type: 'settings', section: content.section };
+    case 'Tasks':
+      return { type: 'tasks' };
+    default:
+      return { type: 'library', locationId: 'all' };
+  }
+}

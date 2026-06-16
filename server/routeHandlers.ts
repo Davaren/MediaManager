@@ -14,14 +14,18 @@ import type {
   FaceBox,
   FindSimilarOptions,
   ImageRepairOptions,
+  CleanupEmptyDirsOptions,
   OrganizeOptions,
   OrganizePlan,
   PhotoMetadataUpdate,
   PhotosQueryOptions,
+  Settings,
   ThemePreference,
+  ClearCacheRequest,
 } from '../src/shared/types';
 import type { ApiRouteDefinition, HttpOnlyRoute, MediaRoute } from '../src/shared/routes';
 import { MediaManagerContext } from './core/context';
+import { sanitizeSettingsForClient } from './settingsSanitize';
 import * as fs from 'fs';
 import { streamFileToHttpResponse } from './core/mediaServe';
 import { pickFolder, pickBackup } from './dialog';
@@ -44,26 +48,39 @@ function parseOptionalFloat(value: string | null): number | undefined {
   return Number.isFinite(n) ? n : undefined;
 }
 
+function sendClientSettings(sendJson: (status: number, body: unknown) => void, settings: Settings): void {
+  sendJson(200, sanitizeSettingsForClient(settings));
+}
+
 export function createManifestHttpHandlers(): Record<string, HttpRouteHandler> {
   return {
     getSettings: ({ ctx, sendJson }) => {
-      sendJson(200, ctx.getSettings());
+      sendClientSettings(sendJson, ctx.getSettings());
     },
 
     setTheme: async ({ ctx, readJsonBody, sendJson }) => {
       const body = await readJsonBody<{ theme: ThemePreference }>();
-      sendJson(200, ctx.setTheme(body.theme));
+      sendClientSettings(sendJson, ctx.setTheme(body.theme));
     },
 
     updateAiSettings: async ({ ctx, readJsonBody, sendJson }) => {
       const body = await readJsonBody<Partial<AiSettings>>();
-      sendJson(200, ctx.updateAiSettings(body));
+      sendClientSettings(sendJson, ctx.updateAiSettings(body));
+    },
+
+    getCacheStats: async ({ ctx, sendJson }) => {
+      sendJson(200, await ctx.getCacheStats());
+    },
+
+    clearCache: async ({ ctx, readJsonBody, sendJson }) => {
+      const body = await readJsonBody<ClearCacheRequest>();
+      sendJson(200, await ctx.clearCache(body));
     },
 
     unlockLocation: async ({ ctx, params, readJsonBody, sendJson }) => {
       const body = await readJsonBody<{ password: string; rememberPassword?: boolean }>();
-      sendJson(
-        200,
+      sendClientSettings(
+        sendJson,
         await ctx.unlockLocation(params.id, body.password ?? '', body.rememberPassword ?? false),
       );
     },
@@ -72,20 +89,29 @@ export function createManifestHttpHandlers(): Record<string, HttpRouteHandler> {
       sendJson(200, ctx.getLocationStatus(params.id));
     },
 
+    getLocationCounts: ({ ctx, sendJson }) => {
+      sendJson(200, ctx.getLocationCounts());
+    },
+
     renameLocation: async ({ ctx, params, readJsonBody, sendJson }) => {
       const body = await readJsonBody<{ label?: string }>();
-      sendJson(200, ctx.renameLocation(params.id, body.label ?? ''));
+      sendClientSettings(sendJson, ctx.renameLocation(params.id, body.label ?? ''));
     },
 
     removeLocation: ({ ctx, params, url, sendJson }) => {
       const purgeArtifacts =
         url.searchParams.get('purgeArtifacts') === '1' ||
         url.searchParams.get('purgeArtifacts') === 'true';
-      sendJson(200, ctx.removeLocation(params.id, { purgeArtifacts }));
+      sendClientSettings(sendJson, ctx.removeLocation(params.id, { purgeArtifacts }));
     },
 
     rescanLocation: ({ ctx, params, sendJson }) => {
       ctx.rescanLocation(params.id);
+      sendJson(200, { ok: true });
+    },
+
+    cancelLocationScan: ({ ctx, params, sendJson }) => {
+      ctx.cancelLocationScan(params.id);
       sendJson(200, { ok: true });
     },
 
@@ -140,6 +166,11 @@ export function createManifestHttpHandlers(): Record<string, HttpRouteHandler> {
       sendJson(200, await ctx.getPhoneMail(params.locationId, search));
     },
 
+    getPhoneBrowserHistory: async ({ ctx, params, url, sendJson }) => {
+      const search = url.searchParams.get('search') ?? undefined;
+      sendJson(200, await ctx.getPhoneBrowserHistory(params.locationId, search));
+    },
+
     exportPhoneBackup: async ({ ctx, params, readJsonBody, sendJson }) => {
       const body = await readJsonBody<{ destDir: string }>();
       sendJson(200, await ctx.exportPhoneBackup(params.locationId, body.destDir));
@@ -157,6 +188,11 @@ export function createManifestHttpHandlers(): Record<string, HttpRouteHandler> {
     queryPhotos: async ({ ctx, readJsonBody, sendJson }) => {
       const body = await readJsonBody<PhotosQueryOptions>();
       sendJson(200, ctx.queryPhotos(body));
+    },
+
+    queryPhotosSnapshot: async ({ ctx, readJsonBody, sendJson }) => {
+      const body = await readJsonBody<PhotosQueryOptions>();
+      sendJson(200, ctx.queryPhotosSnapshot(body));
     },
 
     getPhoto: ({ ctx, params, sendJson }) => {
@@ -199,7 +235,15 @@ export function createManifestHttpHandlers(): Record<string, HttpRouteHandler> {
         sendJson(200, { path: null });
         return;
       }
-      ctx.validateManagedFolder(picked);
+      try {
+        ctx.validateManagedFolder(picked);
+      } catch (err) {
+        sendJson(400, {
+          error: err instanceof Error ? err.message : String(err),
+          path: null,
+        });
+        return;
+      }
       sendJson(200, { path: picked });
     },
 
@@ -223,6 +267,11 @@ export function createManifestHttpHandlers(): Record<string, HttpRouteHandler> {
       sendJson(200, await ctx.applyOrganize(body));
     },
 
+    cleanupEmptyDirs: async ({ ctx, readJsonBody, sendJson }) => {
+      const body = await readJsonBody<CleanupEmptyDirsOptions>();
+      sendJson(200, await ctx.cleanupEmptyDirs(body));
+    },
+
     scanDupes: async ({ ctx, readJsonBody, sendJson }) => {
       const body = await readJsonBody<DupeScanOptions>();
       sendJson(200, await ctx.scanDupes(body));
@@ -234,8 +283,8 @@ export function createManifestHttpHandlers(): Record<string, HttpRouteHandler> {
     },
 
     trashPhotos: async ({ ctx, readJsonBody, sendJson }) => {
-      const body = await readJsonBody<{ ids: string[] }>();
-      sendJson(200, await ctx.trashPhotos(body.ids));
+      const body = await readJsonBody<{ ids: string[]; cleanupEmptyDirs?: boolean }>();
+      sendJson(200, await ctx.trashPhotos(body.ids, { cleanupEmptyDirs: body.cleanupEmptyDirs }));
     },
 
     repairImages: async ({ ctx, readJsonBody, sendJson }) => {
@@ -276,6 +325,11 @@ export function createManifestHttpHandlers(): Record<string, HttpRouteHandler> {
 
     getPersonDetail: ({ ctx, params, sendJson }) => {
       sendJson(200, ctx.getPersonDetail(params.personId));
+    },
+
+    exportPerson: async ({ ctx, params, readJsonBody, sendJson }) => {
+      const body = await readJsonBody<{ destDir: string }>();
+      sendJson(200, await ctx.exportPerson(params.personId, body.destDir));
     },
 
     clearAllPlaceholders: ({ ctx, sendJson }) => {
@@ -417,24 +471,24 @@ export function createCustomHttpHandlers(): Record<string, HttpRouteHandler> {
     addLocation: async ({ ctx, readJsonBody, sendJson }) => {
       const body = await readJsonBody<{ path?: string; backup?: boolean }>();
       if (body.backup && body.path) {
-        sendJson(200, ctx.addBackupLocation(body.path));
+        sendClientSettings(sendJson, ctx.addBackupLocation(body.path));
         return;
       }
       const dir = body.path ?? pickFolder();
       if (!dir) {
-        sendJson(200, ctx.getSettings());
+        sendClientSettings(sendJson, ctx.getSettings());
         return;
       }
-      sendJson(200, ctx.addLocation(dir));
+      sendClientSettings(sendJson, ctx.addLocation(dir));
     },
 
     addBackupLocation: async ({ ctx, readJsonBody, sendJson }) => {
       const body = await readJsonBody<{ path?: string; backup?: boolean }>();
       if (body.path) {
-        sendJson(200, ctx.addBackupLocation(body.path));
+        sendClientSettings(sendJson, ctx.addBackupLocation(body.path));
         return;
       }
-      sendJson(200, ctx.getSettings());
+      sendClientSettings(sendJson, ctx.getSettings());
     },
 
     pickBackup: ({ sendJson }) => {
@@ -468,6 +522,12 @@ export async function handleHttpOnlyRoute(
       return true;
 
     case 'locationsPick': {
+      const body = await readJsonBody<{ defaultPath?: string }>();
+      sendJson(200, { path: pickFolder(body.defaultPath) });
+      return true;
+    }
+
+    case 'pickExportFolder': {
       const body = await readJsonBody<{ defaultPath?: string }>();
       sendJson(200, { path: pickFolder(body.defaultPath) });
       return true;

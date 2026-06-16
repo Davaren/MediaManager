@@ -3,15 +3,24 @@ import { api } from '../../api';
 import type { ManagedLocation, PhoneContact } from '../../shared/types';
 import VirtualList from '../ui/VirtualList';
 import { usePhonePaneLoad } from '../../hooks/usePhonePaneLoad';
+import PhoneMasterDetail from './PhoneMasterDetail';
 
 interface Props {
   location: ManagedLocation;
+  shellDrillIn?: boolean;
+  selectedId?: string;
+  onSelectItem?: (itemId: string, title: string) => void;
 }
 
-export default function ContactsPane({ location }: Props) {
+export default function ContactsPane({
+  location,
+  shellDrillIn = false,
+  selectedId,
+  onSelectItem,
+}: Props) {
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
-  const [selected, setSelected] = useState<PhoneContact | null>(null);
+  const [localSelected, setLocalSelected] = useState<PhoneContact | null>(null);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedSearch(search), 250);
@@ -23,6 +32,21 @@ export default function ContactsPane({ location }: Props) {
     [location.id, debouncedSearch],
   );
   const { items: contacts, loading, error } = usePhonePaneLoad(load);
+
+  const selected =
+    shellDrillIn && selectedId
+      ? contacts.find((c) => c.id === selectedId) ?? localSelected
+      : localSelected;
+
+  const handleSelect = (contact: PhoneContact) => {
+    if (shellDrillIn && onSelectItem) {
+      onSelectItem(contact.id, contact.displayName);
+    } else {
+      setLocalSelected(contact);
+    }
+  };
+
+  const detailOpen = !!selected;
 
   return (
     <div className="phone-pane">
@@ -38,34 +62,39 @@ export default function ContactsPane({ location }: Props) {
           <span className="phone-list-meta">{contacts.length.toLocaleString()} contacts</span>
         )}
       </div>
-      <div className="phone-split">
-        <div className="phone-list">
-          {loading && <div className="phone-empty">Loading contacts…</div>}
-          {error && <div className="phone-error">{error}</div>}
-          {!loading && !error && contacts.length === 0 && (
-            <div className="phone-empty">No contacts found.</div>
-          )}
-          {!loading && !error && contacts.length > 0 && (
-            <VirtualList
-              className="phone-list"
-              items={contacts}
-              estimateSize={56}
-              getKey={(c) => c.id}
-              renderItem={(c) => (
-                <button
-                  type="button"
-                  className={`phone-list-item${selected?.id === c.id ? ' active' : ''}`}
-                  onClick={() => setSelected(c)}
-                >
-                  <div className="phone-list-title">{c.displayName}</div>
-                  {c.organization && <div className="phone-list-preview">{c.organization}</div>}
-                </button>
-              )}
-            />
-          )}
-        </div>
-        <div className="phone-detail">
-          {selected ? (
+      <PhoneMasterDetail
+        detailOpen={detailOpen}
+        shellDrillIn={shellDrillIn}
+        onBack={() => setLocalSelected(null)}
+        list={
+          <>
+            {loading && <div className="phone-empty">Loading contacts…</div>}
+            {error && <div className="phone-error">{error}</div>}
+            {!loading && !error && contacts.length === 0 && (
+              <div className="phone-empty">No contacts found.</div>
+            )}
+            {!loading && !error && contacts.length > 0 && (
+              <VirtualList
+                className="phone-list"
+                items={contacts}
+                estimateSize={56}
+                getKey={(c) => c.id}
+                renderItem={(c) => (
+                  <button
+                    type="button"
+                    className={`phone-list-item${selected?.id === c.id ? ' active' : ''}`}
+                    onClick={() => handleSelect(c)}
+                  >
+                    <div className="phone-list-title">{c.displayName}</div>
+                    {c.organization && <div className="phone-list-preview">{c.organization}</div>}
+                  </button>
+                )}
+              />
+            )}
+          </>
+        }
+        detail={
+          selected ? (
             <>
               <h3>{selected.displayName}</h3>
               {selected.organization && <p>{selected.organization}</p>}
@@ -82,9 +111,9 @@ export default function ContactsPane({ location }: Props) {
             </>
           ) : (
             <div className="phone-empty">Select a contact</div>
-          )}
-        </div>
-      </div>
+          )
+        }
+      />
     </div>
   );
 }

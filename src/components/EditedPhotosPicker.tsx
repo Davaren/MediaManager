@@ -1,7 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { ManagedLocation, PhotoSummary, SortMode } from '../shared/types';
 import { loadViewMode, saveViewMode, type LibraryViewMode } from '../shared/viewMode';
-import { usePhotoQuery } from '../hooks/usePhotoQuery';
+import { usePhotoWindow } from '../hooks/usePhotoWindow';
 import LibraryToolbar from './LibraryToolbar';
 import { ToolbarGroup } from './ui/Toolbar';
 import PhotoGrid from './PhotoGrid';
@@ -9,14 +9,22 @@ import PhotoGrid from './PhotoGrid';
 interface Props {
   locations: ManagedLocation[];
   onEdit: (photo: PhotoSummary) => void;
+  leadingSlot?: React.ReactNode;
 }
 
-export default function EditedPhotosPicker({ locations, onEdit }: Props) {
+export default function EditedPhotosPicker({ locations, onEdit, leadingSlot }: Props) {
   const [locationFilter, setLocationFilter] = useState('all');
   const [sortMode, setSortMode] = useState<SortMode>('date-desc');
   const [editedOnly, setEditedOnly] = useState(false);
   const [viewMode, setViewMode] = useState<LibraryViewMode>(() => loadViewMode());
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedSearch(searchQuery), 250);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
 
   const queryOptions = useMemo(
     () => ({
@@ -24,11 +32,23 @@ export default function EditedPhotosPicker({ locations, onEdit }: Props) {
       kind: 'photo' as const,
       sort: sortMode,
       groupBy: 'none' as const,
+      search: debouncedSearch.trim() || undefined,
     }),
-    [locationFilter, sortMode],
+    [locationFilter, sortMode, debouncedSearch],
   );
 
-  const { sections: rawSections, total: rawTotal } = usePhotoQuery(queryOptions);
+  const {
+    sections: rawSections,
+    total: rawTotal,
+    sectionBoundaries,
+    getPhotoAt,
+    ensureRange,
+    evictOutside,
+    ensureLoadedIndex,
+    resetScrollKey,
+    loadingWindow,
+    loadedCount,
+  } = usePhotoWindow(queryOptions);
 
   const sections = useMemo(() => {
     if (!editedOnly) return rawSections;
@@ -60,9 +80,10 @@ export default function EditedPhotosPicker({ locations, onEdit }: Props) {
   const selectedPhoto = selectedId ? photoById(selectedId) : undefined;
 
   return (
-    <>
+    <div className="library-panel">
       <LibraryToolbar
         title="Image Editor"
+        leadingSlot={leadingSlot}
         viewMode={viewMode}
         onViewModeChange={handleViewMode}
         sortMode={sortMode}
@@ -72,6 +93,9 @@ export default function EditedPhotosPicker({ locations, onEdit }: Props) {
         locations={locations}
         editedOnly={editedOnly}
         onEditedOnlyChange={setEditedOnly}
+        searchQuery={searchQuery}
+        onSearchQueryChange={setSearchQuery}
+        searchResultCount={debouncedSearch.trim() ? (editedOnly ? total : rawTotal) : undefined}
         aria-label="Image editor controls"
         startSlot={
           <>
@@ -92,6 +116,7 @@ export default function EditedPhotosPicker({ locations, onEdit }: Props) {
         }
       />
 
+      <div className="library-panel-body">
       {total === 0 ? (
         <div className="empty-state empty-state-filtered">
           <h2>{editedOnly ? 'No edited photos' : 'No photos to edit'}</h2>
@@ -105,7 +130,16 @@ export default function EditedPhotosPicker({ locations, onEdit }: Props) {
         <div className="library-body">
           <PhotoGrid
             sections={sections}
+            sectionBoundaries={sectionBoundaries}
+            getPhotoAt={getPhotoAt}
             viewMode={viewMode}
+            totalCount={total}
+            loadedCount={loadedCount}
+            loadingMore={loadingWindow}
+            onEnsureRange={ensureRange}
+            onEvictOutside={evictOutside}
+            onEnsureLoaded={ensureLoadedIndex}
+            resetScrollKey={resetScrollKey}
             selectedPhotoId={selectedId}
             selectedIds={selectedId ? new Set([selectedId]) : new Set()}
             onPreview={setSelectedId}
@@ -115,6 +149,7 @@ export default function EditedPhotosPicker({ locations, onEdit }: Props) {
           />
         </div>
       )}
-    </>
+      </div>
+    </div>
   );
 }

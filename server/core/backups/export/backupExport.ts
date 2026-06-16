@@ -15,6 +15,7 @@ import {
   formatContactsMd,
   formatConversationMd,
   formatExportReadme,
+  formatBrowserHistoryMd,
   formatMailMd,
   formatNoteMd,
   type AttachmentRef,
@@ -269,6 +270,25 @@ export async function exportPhoneBackupToFolder(
     } catch (err) {
       errors.push({
         category: 'mail',
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  if (categories.has('browser-history')) {
+    try {
+      const history = await phoneBrowser.listBrowserHistory(location);
+      const historyDir = path.join(rootDir, 'browser-history');
+      fs.mkdirSync(historyDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(historyDir, 'browser-history.md'),
+        formatBrowserHistoryMd(history),
+        'utf8',
+      );
+      exported.push({ category: 'browser-history', count: history.length });
+    } catch (err) {
+      errors.push({
+        category: 'browser-history',
         detail: err instanceof Error ? err.message : String(err),
       });
     }

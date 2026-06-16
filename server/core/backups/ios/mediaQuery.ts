@@ -103,3 +103,55 @@ export function findManifestMailDb(
     | undefined;
   return row ?? null;
 }
+
+export interface ManifestBrowserHistoryRef {
+  fileID: string;
+  domain: string;
+  relativePath: string;
+  fileBlob: Buffer | null;
+}
+
+export function queryManifestBrowserHistoryRefs(manifestDb: ReadonlyDb): ManifestBrowserHistoryRef[] {
+  const rows = manifestDb
+    .prepare(
+      `SELECT fileID, domain, relativePath, file FROM Files
+       WHERE lower(relativePath) LIKE '%/history'
+          OR lower(relativePath) LIKE '%history.db'
+          OR lower(relativePath) LIKE '%/browser.db'
+          OR lower(relativePath) LIKE '%/google/chrome/%/history'
+          OR lower(relativePath) LIKE '%samsungbrowser%history%'
+          OR lower(relativePath) LIKE '%com.android.browser%'
+       ORDER BY relativePath`,
+    )
+    .all() as { fileID: string; domain: string; relativePath: string; file: Buffer | null }[];
+
+  const seen = new Set<string>();
+  const refs: ManifestBrowserHistoryRef[] = [];
+
+  for (const row of rows) {
+    if (!row.fileID || !row.relativePath) continue;
+    const normalized = row.relativePath.replace(/\\/g, '/');
+    const lower = normalized.toLowerCase();
+    if (lower.includes('favicon') || lower.includes('web data') || lower.includes('cookies')) {
+      continue;
+    }
+    const isHistoryDb =
+      lower.endsWith('/history') ||
+      lower.endsWith('history.db') ||
+      lower.endsWith('/browser.db') ||
+      lower.includes('/google/chrome/') && lower.endsWith('/history');
+    if (!isHistoryDb) continue;
+
+    const key = `${row.domain}:${normalized}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    refs.push({
+      fileID: row.fileID,
+      domain: row.domain,
+      relativePath: normalized,
+      fileBlob: asBuffer(row.file),
+    });
+  }
+
+  return refs;
+}

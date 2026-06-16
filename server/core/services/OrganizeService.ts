@@ -1,6 +1,8 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import type {
+  CleanupEmptyDirsOptions,
+  CleanupEmptyDirsResult,
   DupeScanOptions,
   ImageRepairOptions,
   ImageRepairResult,
@@ -15,7 +17,8 @@ import {
   scanAndRepairImages,
 } from '../imageRepair';
 import { applyOrganize, isManagedPath, planMoveToFolder, planOrganize } from '../organizer';
-import { isBackupLocation } from '../backups/detect';
+import { isBackupLocation, isReadOnlyLocation } from '../backups/detect';
+import { removeEmptyDirs } from '../emptyDirs';
 import { resolvePhotoDiskPath } from '../backups/resolve';
 import { deleteThumbnail } from '../thumbnails';
 import type { MediaManagerDeps } from './deps';
@@ -77,6 +80,17 @@ export class OrganizeService {
   planOrganize(options: OrganizeOptions): OrganizePlan {
     const photos = this.scan.getCandidatesByLocation(options.locationIds);
     return planOrganize(photos, this.deps.settings.get().locations, options);
+  }
+
+  async cleanupEmptyDirs(options: CleanupEmptyDirsOptions): Promise<CleanupEmptyDirsResult> {
+    const locations = this.deps.settings.get().locations;
+    const idSet = new Set(options.locationIds);
+    let removed = 0;
+    for (const location of locations) {
+      if (!idSet.has(location.id) || isReadOnlyLocation(location.kind)) continue;
+      removed += await removeEmptyDirs(location.path);
+    }
+    return { removed };
   }
 
   async applyOrganize(plan: OrganizePlan) {

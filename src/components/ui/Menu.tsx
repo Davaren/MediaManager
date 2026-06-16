@@ -1,5 +1,6 @@
-import type { ReactNode } from 'react';
+import type { ReactNode, RefObject } from 'react';
 import { createContext, useContext } from 'react';
+import { useMenuKeyboard } from '../../hooks/useMenuKeyboard';
 import {
   useFloatingMenu,
   type MenuAnchor,
@@ -28,6 +29,8 @@ interface MenuProps {
   align?: 'left' | 'right';
   dismissOnScroll?: boolean;
   className?: string;
+  menuId?: string;
+  triggerRef?: RefObject<HTMLElement | null>;
   children: ReactNode;
 }
 
@@ -39,6 +42,8 @@ export function Menu({
   align,
   dismissOnScroll = variant === 'context',
   className,
+  menuId,
+  triggerRef,
   children,
 }: MenuProps) {
   const { menuRef, style } = useFloatingMenu({
@@ -47,14 +52,17 @@ export function Menu({
     anchor,
     dismissOnScroll,
     dismissOnOutsideClick: true,
-    dismissOnEscape: true,
+    dismissOnEscape: false,
   });
+
+  useMenuKeyboard(open, menuRef, onClose, triggerRef ?? (anchor?.mode === 'anchored' ? anchor.triggerRef : undefined));
 
   if (!open) return null;
 
   return (
     <div
       ref={menuRef}
+      id={menuId}
       className={[panelClass(variant, align), className].filter(Boolean).join(' ')}
       role="menu"
       style={style}
@@ -109,6 +117,7 @@ export function MenuItem({
       className={classes || undefined}
       disabled={disabled}
       title={title}
+      tabIndex={-1}
       aria-checked={role === 'menuitemradio' ? checked : undefined}
       onClick={() => {
         if (disabled) return;

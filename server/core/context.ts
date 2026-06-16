@@ -1,4 +1,3 @@
-import * as fs from 'fs';
 import type {
   AcceptTagsPayload,
   AiSettings,
@@ -19,6 +18,8 @@ import type {
   ImageRepairOptions,
   ImageRepairResult,
   LocationStatus,
+  LocationCounts,
+  CleanupEmptyDirsOptions,
   OrganizeOptions,
   OrganizePlan,
   PhoneBrowserCapabilities,
@@ -32,6 +33,7 @@ import type {
   PhoneMessagesResult,
   PhoneNote,
   PhoneBackupExportResult,
+  PersonExportResult,
   PhotoAnalysisDetail,
   PhotoMetadata,
   PhotoMetadataUpdate,
@@ -46,12 +48,15 @@ import type {
   ClearPlaceholdersResult,
   Settings,
   ThemePreference,
+  TrashOptions,
   TrashResult,
   DownloadPhotosResult,
+  CacheStats,
+  ClearCacheRequest,
+  ClearCacheResult,
 } from '../../src/shared/types';
 import { hasEdits } from './edits';
 import { getMetadataStore } from './metadata';
-import { agentLog } from './ai/debugLog';
 import { HashStore } from './hashStore';
 import { PhotoIndex, SettingsStore } from './store';
 import { PhoneBrowserService } from './backups/phone/service';
@@ -64,8 +69,10 @@ import { OrganizeService } from './services/OrganizeService';
 import { QueryService } from './services/QueryService';
 import { ScanService } from './services/ScanService';
 import { purgePhotoArtifacts } from './purgeArtifacts';
+import { clearCacheCategories, getCacheStats } from './cacheManagement';
 import type { MediaManagerDeps } from './services/deps';
 import type { EventChannel, MediaFileResult, TrashItemFn } from './services/types';
+import { createDefaultTrashItem } from './trashFile';
 
 export type { EventChannel, TrashItemFn, MediaFileResult };
 
@@ -85,11 +92,7 @@ export class MediaManagerContext {
   private organizeService: OrganizeService;
 
   constructor(options: MediaManagerOptions = {}) {
-    const trashItem =
-      options.trashItem ??
-      (async (filePath) => {
-        await fs.promises.unlink(filePath);
-      });
+    const trashItem = options.trashItem ?? createDefaultTrashItem();
     const settings = new SettingsStore();
     const passwordStore = new BackupPasswordStore(options.secretCrypto);
     const hashStore = new HashStore();
@@ -126,10 +129,7 @@ export class MediaManagerContext {
       this.emit('photos:changed', null);
     }
 
-    const purged = this.scanService.purgeOrphanedPhotos();
-    if (purged > 0) {
-      agentLog('context.ts:startup', 'purged orphan index photos', { purged }, 'H-orphan');
-    }
+    this.scanService.purgeOrphanedPhotos();
     this.scanService.reconcileBackupSessionsOnStartup();
     this.scanService.rescanEmptyLocationsOnStartup();
     this.aiService.reconcileFacePersonAssignmentsOnStartup();
@@ -226,6 +226,10 @@ export class MediaManagerContext {
     return this.scanService.getLocationStatus(id);
   }
 
+  getLocationCounts(): LocationCounts {
+    return this.scanService.getLocationCounts();
+  }
+
   isReadOnlyLocationId(id: string): boolean {
     return this.scanService.isReadOnlyLocationId(id);
   }
@@ -248,12 +252,20 @@ export class MediaManagerContext {
     this.scanService.rescanLocation(id);
   }
 
+  cancelLocationScan(id: string): void {
+    this.scanService.cancelLocationScan(id);
+  }
+
   rescanAllLocations(): void {
     this.scanService.rescanAllLocations();
   }
 
   queryPhotos(options: PhotosQueryOptions) {
     return this.queryService.queryPhotos(options);
+  }
+
+  queryPhotosSnapshot(options: PhotosQueryOptions) {
+    return this.queryService.queryPhotosSnapshot(options);
   }
 
   getPhoto(id: string) {
@@ -265,7 +277,9 @@ export class MediaManagerContext {
   }
 
   updatePhotoMetadata(id: string, patch: PhotoMetadataUpdate): PhotoMetadata {
-    return this.scanService.updatePhotoMetadata(id, patch);
+    const result = this.scanService.updatePhotoMetadata(id, patch);
+    this.queryService.reindexPhoto(id);
+    return result;
   }
 
   syncPhotos(sinceRevision: number) {
@@ -294,6 +308,10 @@ export class MediaManagerContext {
 
   async applyOrganize(plan: OrganizePlan) {
     return this.organizeService.applyOrganize(plan);
+  }
+
+  async cleanupEmptyDirs(options: CleanupEmptyDirsOptions) {
+    return this.organizeService.cleanupEmptyDirs(options);
   }
 
   async scanDupes(options: DupeScanOptions) {
@@ -372,6 +390,10 @@ export class MediaManagerContext {
     return this.aiService.getPersonDetail(personId);
   }
 
+  exportPerson(personId: string, destDir: string): Promise<PersonExportResult> {
+    return this.aiService.exportPerson(personId, destDir);
+  }
+
   clearAllPlaceholders(): ClearPlaceholdersResult {
     return this.aiService.clearAllPlaceholders();
   }
@@ -408,8 +430,8 @@ export class MediaManagerContext {
     return this.aiService.acceptSuggestedTags(payload);
   }
 
-  async trashPhotos(ids: string[]): Promise<TrashResult> {
-    return this.mediaService.trashPhotos(ids);
+  async trashPhotos(ids: string[], options?: TrashOptions): Promise<TrashResult> {
+    return this.mediaService.trashPhotos(ids, options);
   }
 
   hasEdits(photoId: string): boolean {
@@ -505,11 +527,34 @@ export class MediaManagerContext {
     return this.backupService.getPhoneMail(locationId, search);
   }
 
+  async getPhoneBrowserHistory(locationId: string, search?: string) {
+    return this.backupService.getPhoneBrowserHistory(locationId, search);
+  }
+
   getPhotoMessageLink(photoId: string): PhoneMessageLink | null {
     return this.backupService.getPhotoMessageLink(photoId);
   }
 
   async exportPhoneBackup(locationId: string, destDir: string): Promise<PhoneBackupExportResult> {
     return this.backupService.exportPhoneBackup(locationId, destDir);
+  }
+
+  getCacheStats(): Promise<CacheStats> {
+    return getCacheStats({
+      locations: this.deps.settings.get().locations,
+      index: this.deps.index,
+    });
+  }
+
+  clearCache(request: ClearCacheRequest): Promise<ClearCacheResult> {
+    return clearCacheCategories(
+      request.categories,
+      request.groups,
+      {
+        locations: this.deps.settings.get().locations,
+        index: this.deps.index,
+      },
+      () => this.aiService.invalidateCaches(),
+    );
   }
 }

@@ -3,9 +3,12 @@ import { getMobileMediaUrl, getMobileThumbUrl } from './platform/mobile/mediaUrl
 
 const API_BASE = import.meta.env.VITE_API_BASE ?? '/api';
 
-export function thumbUrl(photoId: string): string {
+export function thumbUrl(photoId: string, cacheVersion?: number): string {
+  const version = cacheVersion !== undefined ? `?v=${cacheVersion}` : '';
   if (isMobile()) return getMobileThumbUrl(photoId);
-  return isElectron() ? `thumb://photo/${photoId}` : `${API_BASE}/media/thumb/${photoId}`;
+  return isElectron()
+    ? `thumb://photo/${photoId}${version}`
+    : `${API_BASE}/media/thumb/${photoId}${version}`;
 }
 
 export function mediaUrl(photoId: string): string {

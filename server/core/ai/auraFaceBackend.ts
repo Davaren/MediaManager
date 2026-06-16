@@ -13,6 +13,7 @@ import {
   type DownloadProgressCallback,
 } from './auraFaceDownload';
 import type { DecodedImage } from './imageDecode';
+import { onnxInferenceSemaphore } from '../semaphore';
 
 const SCRFD_INPUT = 640;
 const SCRFD_STRIDES = [8, 16, 32];
@@ -170,7 +171,8 @@ async function runScrfd(decoded: DecodedImage): Promise<ScrfdDetection[]> {
   const { blob, detScale } = preprocessScrfd(decoded);
   const inputName = detSession.inputNames[0];
   const input = new ort.Tensor('float32', blob, [1, 3, SCRFD_INPUT, SCRFD_INPUT]);
-  const outputs = await detSession.run({ [inputName]: input });
+  const session = detSession;
+  const outputs = await onnxInferenceSemaphore.acquire(() => session.run({ [inputName]: input }));
   const outputNames = detSession.outputNames;
 
   const byStride = (kind: string, stride: number): Float32Array | null => {
@@ -241,7 +243,8 @@ async function runRecognition(decoded: DecodedImage, landmarks: FaceLandmarks5):
   const nchw = alignFaceToNchw(decoded, landmarks);
   const inputName = recSession.inputNames[0];
   const input = new ort.Tensor('float32', nchw, [1, 3, 112, 112]);
-  const outputs = await recSession.run({ [inputName]: input });
+  const session = recSession;
+  const outputs = await onnxInferenceSemaphore.acquire(() => session.run({ [inputName]: input }));
   const raw = outputs[recSession.outputNames[0]].data as Float32Array;
   return l2Normalize([...raw]);
 }
@@ -263,6 +266,7 @@ export interface AuraFaceDetected {
 }
 
 export async function auraFaceDetectAndEmbed(decoded: DecodedImage): Promise<AuraFaceDetected[]> {
+  await ensureAuraFaceModels();
   const dets = await runScrfd(decoded);
   const results: AuraFaceDetected[] = [];
   for (const det of dets) {
@@ -282,6 +286,7 @@ export async function auraFaceEmbedRegion(
   decoded: DecodedImage,
   box: FaceBox,
 ): Promise<{ embedding: number[]; confidence: number }> {
+  await ensureAuraFaceModels();
   const dets = await runScrfd(decoded);
   const targetCx = (box.x + box.w / 2) * decoded.width;
   const targetCy = (box.y + box.h / 2) * decoded.height;

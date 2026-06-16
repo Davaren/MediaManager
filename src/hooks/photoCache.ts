@@ -1,0 +1,179 @@
+import type { QueryClient } from '@tanstack/react-query';
+import { api } from '../api';
+import type { PhotoSection, PhotoSummary, PhotosQueryOptions, PhotosQueryResult, PhotosSyncResult } from '../shared/types';
+
+export const PHOTO_FETCH_BATCH_SIZE = 200;
+
+export const photosRootKey = ['photos'] as const;
+export const photosListRootKey = ['photos', 'list'] as const;
+
+export function photoQueryKey(id: string): readonly ['photo', string] {
+  return ['photo', id];
+}
+
+export function photosListQueryKey(
+  options: PhotosQueryOptions,
+): readonly ['photos', 'list', string] {
+  const { limit: _limit, offset: _offset, ...rest } = options;
+  return ['photos', 'list', JSON.stringify(rest)];
+}
+
+export function getPhotoFromCache(
+  client: QueryClient,
+  id: string,
+): PhotoSummary | undefined {
+  return client.getQueryData<PhotoSummary>(photoQueryKey(id));
+}
+
+export function seedPhotos(client: QueryClient, photos: PhotoSummary[]): void {
+  for (const photo of photos) {
+    client.setQueryData(photoQueryKey(photo.id), photo);
+  }
+}
+
+export function applySyncDelta(client: QueryClient, delta: PhotosSyncResult): boolean {
+  if (delta.removed.length === 0 && delta.updated.length === 0 && delta.added.length === 0) {
+    return false;
+  }
+  for (const id of delta.removed) {
+    client.removeQueries({ queryKey: photoQueryKey(id) });
+  }
+  for (const photo of delta.updated) {
+    client.setQueryData(photoQueryKey(photo.id), photo);
+  }
+  for (const photo of delta.added) {
+    client.setQueryData(photoQueryKey(photo.id), photo);
+  }
+  applyPhotoUpdatesToListPages(client, [...delta.updated, ...delta.added]);
+  void client.invalidateQueries({ queryKey: photosListRootKey });
+  return true;
+}
+
+function applyPhotoUpdatesToListPages(client: QueryClient, patches: PhotoSummary[]): void {
+  if (patches.length === 0) return;
+  const byId = new Map(patches.map((p) => [p.id, p]));
+  const patchIds = new Set(patches.map((p) => p.id));
+
+  const listQueries = client.getQueriesData<{ pages: PhotosQueryResult[] }>({
+    queryKey: photosListRootKey,
+  });
+
+  for (const [key, data] of listQueries) {
+    if (!data?.pages) continue;
+    let changed = false;
+    const pages = data.pages.map((page) => {
+      let pageChanged = false;
+      const sections = page.sections.map((section) => {
+        if (!section.photos.some((photo) => patchIds.has(photo.id))) return section;
+        pageChanged = true;
+        return {
+          ...section,
+          photos: section.photos.map((photo) => {
+            const patch = byId.get(photo.id);
+            return patch ? { ...photo, ...patch } : photo;
+          }),
+        };
+      });
+      if (pageChanged) changed = true;
+      return pageChanged ? { ...page, sections } : page;
+    });
+    if (changed) {
+      client.setQueryData(key, { ...data, pages });
+    }
+  }
+}
+
+export function applyAiPatchesToCache(client: QueryClient, patches: PhotoSummary[]): boolean {
+  if (patches.length === 0) return false;
+  for (const patch of patches) {
+    const existing = client.getQueryData<PhotoSummary>(photoQueryKey(patch.id));
+    if (existing) {
+      client.setQueryData(photoQueryKey(patch.id), { ...existing, analysis: patch.analysis });
+    } else {
+      client.setQueryData(photoQueryKey(patch.id), patch);
+    }
+  }
+  return true;
+}
+
+export function applyAiToListPages(
+  client: QueryClient,
+  patches: PhotoSummary[],
+): void {
+  if (patches.length === 0) return;
+  const byId = new Map(patches.map((p) => [p.id, p]));
+  const patchIds = new Set(patches.map((p) => p.id));
+
+  const listQueries = client.getQueriesData<{ pages: PhotosQueryResult[] }>({
+    queryKey: photosListRootKey,
+  });
+
+  for (const [key, data] of listQueries) {
+    if (!data?.pages) continue;
+    let changed = false;
+    const pages = data.pages.map((page) => {
+      let pageChanged = false;
+      const sections = page.sections.map((section) => {
+        if (!section.photos.some((photo) => patchIds.has(photo.id))) return section;
+        pageChanged = true;
+        return {
+          ...section,
+          photos: section.photos.map((photo) => {
+            const patch = byId.get(photo.id);
+            return patch ? { ...photo, analysis: patch.analysis } : photo;
+          }),
+        };
+      });
+      if (pageChanged) changed = true;
+      return pageChanged ? { ...page, sections } : page;
+    });
+    if (changed) {
+      client.setQueryData(key, { ...data, pages });
+    }
+  }
+}
+
+function chunkIds(ids: string[], size: number): string[][] {
+  const chunks: string[][] = [];
+  for (let i = 0; i < ids.length; i += size) {
+    chunks.push(ids.slice(i, i + size));
+  }
+  return chunks;
+}
+
+export async function fetchPhotosByIds(
+  client: QueryClient,
+  ids: string[],
+): Promise<Map<string, PhotoSummary>> {
+  const unique = [...new Set(ids)];
+  const result = new Map<string, PhotoSummary>();
+
+  for (const id of unique) {
+    const cached = getPhotoFromCache(client, id);
+    if (cached) result.set(id, cached);
+  }
+
+  const missing = unique.filter((id) => !result.has(id));
+  if (missing.length === 0) return result;
+
+  for (const batch of chunkIds(missing, PHOTO_FETCH_BATCH_SIZE)) {
+    const response = await api.queryPhotos({ photoIds: batch, groupBy: 'none' });
+    const photos = response.sections.flatMap((section: PhotoSection) => section.photos);
+    seedPhotos(client, photos);
+    for (const photo of photos) result.set(photo.id, photo);
+  }
+
+  return result;
+}
+
+export function photosMapFromCache(
+  client: QueryClient,
+  ids: string[],
+): Map<string, PhotoSummary> {
+  const map = new Map<string, PhotoSummary>();
+  for (const id of ids) {
+    const photo = getPhotoFromCache(client, id);
+    if (photo) map.set(id, photo);
+  }
+  return map;
+}

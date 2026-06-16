@@ -1,0 +1,15 @@
+import type { PhotosQueryOptions } from './types';
+
+/** Stable cache key for query options excluding paging. */
+export function photosFilterKey(options: PhotosQueryOptions): string {
+  const { limit: _limit, offset: _offset, ...rest } = options;
+  const normalized = {
+    ...rest,
+    search: rest.search?.trim().toLowerCase() || undefined,
+    locationIds: rest.locationIds?.slice().sort(),
+    photoIds: rest.photoIds?.slice().sort(),
+    personIds: rest.personIds?.slice().sort(),
+    tags: rest.tags?.map((t) => t.toLowerCase()).sort(),
+  };
+  return JSON.stringify(normalized);
+}

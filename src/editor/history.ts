@@ -1,4 +1,5 @@
 import type { DocumentSnapshot } from './document';
+import { randomId } from '../shared/randomId';
 
 export interface HistoryEntry {
   id: string;
@@ -31,7 +32,7 @@ export class HistoryManager {
 
   push(name: string, snapshot: DocumentSnapshot): void {
     this.entries = this.entries.slice(0, this.index + 1);
-    const entry: HistoryEntry = { id: crypto.randomUUID(), name, snapshot };
+    const entry: HistoryEntry = { id: randomId(), name, snapshot };
     const size = snapshotSize(snapshot);
     this.entries.push(entry);
     this.memoryUsed += size;
@@ -68,7 +69,7 @@ export class HistoryManager {
   }
 
   reset(name: string, snapshot: DocumentSnapshot): void {
-    this.entries = [{ id: crypto.randomUUID(), name, snapshot }];
+    this.entries = [{ id: randomId(), name, snapshot }];
     this.index = 0;
     this.memoryUsed = snapshotSize(snapshot);
   }

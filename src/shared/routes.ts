@@ -53,6 +53,8 @@ export const API_ROUTE_MANIFEST: readonly ApiRouteDefinition[] = [
   { name: 'getSettings', httpMethod: 'GET', httpPath: '/settings', ipcChannel: 'settings:get' },
   { name: 'setTheme', httpMethod: 'PATCH', httpPath: '/settings/theme', ipcChannel: 'settings:setTheme' },
   { name: 'updateAiSettings', httpMethod: 'PATCH', httpPath: '/settings/ai', ipcChannel: 'settings:updateAi' },
+  { name: 'getCacheStats', httpMethod: 'GET', httpPath: '/settings/cache', ipcChannel: 'cache:stats' },
+  { name: 'clearCache', httpMethod: 'POST', httpPath: '/settings/cache/clear', ipcChannel: 'cache:clear' },
 
   // Locations
   { name: 'addLocation', httpMethod: 'POST', httpPath: '/locations', ipcChannel: 'locations:add', ipcCustom: true, clientCustom: true },
@@ -60,9 +62,11 @@ export const API_ROUTE_MANIFEST: readonly ApiRouteDefinition[] = [
   { name: 'pickBackup', httpMethod: 'POST', httpPath: '/locations/pick-backup', ipcChannel: 'locations:pickBackup', ipcCustom: true },
   { name: 'unlockLocation', httpMethod: 'POST', httpPath: '/locations/:id/unlock', ipcChannel: 'locations:unlock' },
   { name: 'getLocationStatus', httpMethod: 'GET', httpPath: '/locations/:id/status', ipcChannel: 'locations:status' },
+  { name: 'getLocationCounts', httpMethod: 'GET', httpPath: '/locations/counts', ipcChannel: 'locations:counts' },
   { name: 'renameLocation', httpMethod: 'PATCH', httpPath: '/locations/:id/label', ipcChannel: 'locations:rename' },
   { name: 'removeLocation', httpMethod: 'DELETE', httpPath: '/locations/:id', ipcChannel: 'locations:remove' },
   { name: 'rescanLocation', httpMethod: 'POST', httpPath: '/locations/:id/rescan', ipcChannel: 'locations:rescan', clientCustom: true },
+  { name: 'cancelLocationScan', httpMethod: 'POST', httpPath: '/locations/:id/scan/cancel', ipcChannel: 'locations:scanCancel', clientCustom: true },
 
   // Phone browser
   { name: 'getPhoneCapabilities', httpMethod: 'GET', httpPath: '/locations/:locationId/phone/capabilities', ipcChannel: 'phone:capabilities' },
@@ -72,11 +76,13 @@ export const API_ROUTE_MANIFEST: readonly ApiRouteDefinition[] = [
   { name: 'getPhoneCalendarEvents', httpMethod: 'GET', httpPath: '/locations/:locationId/phone/calendar', ipcChannel: 'phone:calendar', clientCustom: true },
   { name: 'getPhoneNotes', httpMethod: 'GET', httpPath: '/locations/:locationId/phone/notes', ipcChannel: 'phone:notes' },
   { name: 'getPhoneMail', httpMethod: 'GET', httpPath: '/locations/:locationId/phone/mail', ipcChannel: 'phone:mail' },
+  { name: 'getPhoneBrowserHistory', httpMethod: 'GET', httpPath: '/locations/:locationId/phone/browser-history', ipcChannel: 'phone:browserHistory' },
   { name: 'exportPhoneBackup', httpMethod: 'POST', httpPath: '/locations/:locationId/phone/export', ipcChannel: 'phone:exportBackup', ipcCustom: true, clientCustom: true },
   { name: 'getPhotoMessageLink', httpMethod: 'GET', httpPath: '/photos/:photoId/message-link', ipcChannel: 'photos:messageLink', clientCustom: true },
 
   // Photos
   { name: 'queryPhotos', httpMethod: 'POST', httpPath: '/photos/query', ipcChannel: 'photos:query' },
+  { name: 'queryPhotosSnapshot', httpMethod: 'POST', httpPath: '/photos/snapshot', ipcChannel: 'photos:snapshot' },
   { name: 'getPhoto', httpMethod: 'GET', httpPath: '/photos/:id', ipcChannel: 'photos:get' },
   { name: 'getPhotoMetadata', httpMethod: 'GET', httpPath: '/photos/:id/metadata', ipcChannel: 'photos:getMetadata' },
   { name: 'updatePhotoMetadata', httpMethod: 'PATCH', httpPath: '/photos/:id/metadata', ipcChannel: 'photos:updateMetadata' },
@@ -93,6 +99,7 @@ export const API_ROUTE_MANIFEST: readonly ApiRouteDefinition[] = [
   // Organize
   { name: 'planOrganize', httpMethod: 'POST', httpPath: '/organize/plan', ipcChannel: 'organize:plan' },
   { name: 'applyOrganize', httpMethod: 'POST', httpPath: '/organize/apply', ipcChannel: 'organize:apply' },
+  { name: 'cleanupEmptyDirs', httpMethod: 'POST', httpPath: '/organize/cleanup-empty-dirs', ipcChannel: 'organize:cleanupEmptyDirs' },
 
   // Dupes
   { name: 'scanDupes', httpMethod: 'POST', httpPath: '/dupes/scan', ipcChannel: 'dupes:scan' },
@@ -111,6 +118,7 @@ export const API_ROUTE_MANIFEST: readonly ApiRouteDefinition[] = [
   { name: 'listPeople', httpMethod: 'GET', httpPath: '/ai/people', ipcChannel: 'ai:listPeople' },
   { name: 'listPersonFaces', httpMethod: 'GET', httpPath: '/ai/people/:personId/faces', ipcChannel: 'ai:listPersonFaces' },
   { name: 'getPersonDetail', httpMethod: 'GET', httpPath: '/ai/people/:personId/detail', ipcChannel: 'ai:getPersonDetail' },
+  { name: 'exportPerson', httpMethod: 'POST', httpPath: '/ai/people/:personId/export', ipcChannel: 'people:export', ipcCustom: true, clientCustom: true },
   { name: 'createPerson', httpMethod: 'POST', httpPath: '/ai/people', ipcChannel: 'ai:createPerson' },
   { name: 'updatePerson', httpMethod: 'PATCH', httpPath: '/ai/people/:personId', ipcChannel: 'ai:updatePerson' },
   { name: 'deletePerson', httpMethod: 'DELETE', httpPath: '/ai/people/:personId', ipcChannel: 'ai:deletePerson', clientCustom: true },
@@ -152,6 +160,7 @@ export const HTTP_ONLY_ROUTES: readonly HttpOnlyRoute[] = [
   { name: 'health', httpMethod: 'GET', httpPath: '/health' },
   { name: 'events', httpMethod: 'GET', httpPath: '/events' },
   { name: 'locationsPick', httpMethod: 'POST', httpPath: '/locations/pick' },
+  { name: 'pickExportFolder', httpMethod: 'POST', httpPath: '/photos/pick-export-folder' },
 ];
 
 export const MEDIA_ROUTES: readonly MediaRoute[] = [

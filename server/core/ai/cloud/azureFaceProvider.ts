@@ -2,12 +2,13 @@ import type { AiSettings, CloudFaceProvider, FaceBox } from '../../../../src/sha
 import { CLOUD_FACE_EMBEDDING_VERSION } from '../../../../src/shared/types';
 import type { DetectedFaceResult } from '../faceProvider';
 import type { DownloadProgressCallback } from '../auraFaceDownload';
-import { decodeImageForAnalysis, imagePathToJpegBytes } from '../imageDecode';
+import { decodeImageForAnalysis, decodedToJpegBytes, imagePathToJpegBytes, type DecodedImage } from '../imageDecode';
 import { getFacesStore } from '../facesStore';
 import { getPeopleStore } from '../peopleStore';
 
 const PROVIDER: CloudFaceProvider = 'azure-face';
 const API_VERSION = 'v1.2';
+const IDENTIFY_BATCH_SIZE = 10;
 
 function endpointBase(ai: AiSettings): string {
   const base = ai.azureFaceEndpoint?.replace(/\/$/, '') ?? '';
@@ -78,16 +79,63 @@ export async function checkAzureFaceStatus(ai: AiSettings): Promise<{
   }
 }
 
+async function batchIdentifyFaces(
+  ai: AiSettings,
+  groupId: string,
+  faceIds: string[],
+): Promise<Map<string, string | undefined>> {
+  const personByFaceId = new Map<string, string | undefined>();
+  if (faceIds.length === 0) return personByFaceId;
+
+  const peopleStore = getPeopleStore();
+  for (let i = 0; i < faceIds.length; i += IDENTIFY_BATCH_SIZE) {
+    const batch = faceIds.slice(i, i + IDENTIFY_BATCH_SIZE);
+    const identifyUrl = new URL(`${endpointBase(ai)}/identify`);
+    identifyUrl.searchParams.set('personGroupId', groupId);
+    const identifyRes = await fetch(identifyUrl.toString(), {
+      method: 'POST',
+      headers: { ...headers(ai), 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        faceIds: batch,
+        maxNumOfCandidatesReturned: 1,
+        confidenceThreshold: 0.5,
+      }),
+    });
+    if (!identifyRes.ok) continue;
+
+    const identified = (await identifyRes.json()) as Array<{
+      faceId?: string;
+      candidates?: Array<{ personId: string }>;
+    }>;
+    for (const entry of identified) {
+      if (!entry.faceId) continue;
+      const azurePersonId = entry.candidates?.[0]?.personId;
+      if (!azurePersonId) {
+        personByFaceId.set(entry.faceId, undefined);
+        continue;
+      }
+      const person = peopleStore
+        .getAll()
+        .find((p) => p.externalPersonId === azurePersonId && p.externalProvider === PROVIDER);
+      personByFaceId.set(entry.faceId, person?.id);
+    }
+  }
+  return personByFaceId;
+}
+
 export async function azureDetectAndEmbed(
   filePath: string,
   photoId: string,
   ai: AiSettings,
   onPersistGroupId?: (id: string) => Promise<void>,
+  preDecoded?: DecodedImage | null,
 ): Promise<DetectedFaceResult[]> {
-  const bytes = await imagePathToJpegBytes(filePath, photoId);
+  const decoded = preDecoded ?? (await decodeImageForAnalysis(filePath, photoId));
+  const bytes = decoded
+    ? await decodedToJpegBytes(decoded)
+    : await imagePathToJpegBytes(filePath, photoId);
   if (!bytes) return [];
 
-  const decoded = await decodeImageForAnalysis(filePath, photoId);
   const imgW = decoded?.width ?? 1280;
   const imgH = decoded?.height ?? 1280;
 
@@ -113,41 +161,29 @@ export async function azureDetectAndEmbed(
   }>;
 
   const peopleStore = getPeopleStore();
+  const validFaces = faces.filter((f) => f.faceId);
+  const personByFaceId =
+    ai.faceAutoAssignEnabled && validFaces.length > 0
+      ? await batchIdentifyFaces(
+          ai,
+          groupId,
+          validFaces.map((f) => f.faceId!),
+        )
+      : new Map<string, string | undefined>();
+
   const results: DetectedFaceResult[] = [];
 
-  for (const face of faces) {
-    if (!face.faceId) continue;
+  for (const face of validFaces) {
+    const faceId = face.faceId!;
     const box = azureBoxToFaceBox(face.faceRectangle, imgW, imgH);
 
     let personId: string | undefined;
     if (ai.faceAutoAssignEnabled) {
-      const identifyUrl = new URL(`${endpointBase(ai)}/identify`);
-      identifyUrl.searchParams.set('personGroupId', groupId);
-      const identifyRes = await fetch(identifyUrl.toString(), {
-        method: 'POST',
-        headers: { ...headers(ai), 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          faceIds: [face.faceId],
-          maxNumOfCandidatesReturned: 1,
-          confidenceThreshold: 0.5,
-        }),
-      });
-      if (identifyRes.ok) {
-        const identified = (await identifyRes.json()) as Array<{
-          candidates?: Array<{ personId: string }>;
-        }>;
-        const azurePersonId = identified[0]?.candidates?.[0]?.personId;
-        if (azurePersonId) {
-          const person = peopleStore
-            .getAll()
-            .find((p) => p.externalPersonId === azurePersonId && p.externalProvider === PROVIDER);
-          if (person) personId = person.id;
-        }
-      }
+      personId = personByFaceId.get(faceId);
       if (!personId) {
         const person = peopleStore.createPlaceholder(undefined);
         peopleStore.update(person.id, {
-          externalPersonId: face.faceId,
+          externalPersonId: faceId,
           externalProvider: PROVIDER,
         });
         personId = person.id;
@@ -159,7 +195,7 @@ export async function azureDetectAndEmbed(
       confidence: 0.85,
       embedding: [],
       embeddingVersion: CLOUD_FACE_EMBEDDING_VERSION,
-      externalFaceId: face.faceId,
+      externalFaceId: faceId,
       externalProvider: PROVIDER,
       personId,
     });

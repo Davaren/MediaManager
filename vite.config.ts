@@ -1,13 +1,74 @@
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+
+const root = path.dirname(fileURLToPath(import.meta.url));
+const machineHostname = os.hostname();
+const shim = (name: string) => path.resolve(root, `src/shims/${name}.js`);
 
 export default defineConfig({
   plugins: [react()],
   base: './',
+  resolve: {
+    alias: [
+      {
+        find: 'react-native-screens',
+        replacement: shim('react-native-screens'),
+      },
+      {
+        find: 'react-native/Libraries/Types/CodegenTypes',
+        replacement: shim('CodegenTypes'),
+      },
+      {
+        find: 'react-native/Libraries/Utilities/codegenNativeComponent',
+        replacement: shim('codegenNativeComponent'),
+      },
+      {
+        find: 'react-native/Libraries/Pressability/PressabilityDebug',
+        replacement: shim('PressabilityDebug'),
+      },
+      {
+        find: 'react-native/Libraries/Renderer/shims/ReactNativeViewConfigRegistry',
+        replacement: shim('ReactNativeViewConfigRegistry'),
+      },
+      {
+        find: 'react-native/Libraries/Renderer/shims/ReactFabric',
+        replacement: shim('ReactFabric'),
+      },
+      {
+        find:
+          'react-native/Libraries/ReactNative/ReactFabricPublicInstance/ReactFabricPublicInstance',
+        replacement: shim('ReactFabricPublicInstance'),
+      },
+      { find: /^react-native$/, replacement: 'react-native-web' },
+    ],
+    extensions: ['.web.tsx', '.web.ts', '.tsx', '.ts', '.web.js', '.js', '.json'],
+  },
+  optimizeDeps: {
+    include: [
+      'react-native-web',
+      'use-latest-callback',
+      'use-sync-external-store',
+      'use-sync-external-store/with-selector',
+    ],
+    exclude: ['react-native-gesture-handler', 'react-native-safe-area-context'],
+  },
+  define: {
+    global: 'globalThis',
+    __DEV__: JSON.stringify(process.env.NODE_ENV !== 'production'),
+  },
   server: {
-    host: '127.0.0.1',
-    port: 5173,
+    host: process.env.VITE_DEV_HOST ?? '0.0.0.0',
+    port: 2958,
     strictPort: true,
+    // davaren.com: public tunnel; .local + hostname: iPhone/LAN access via Bonjour or PC name.
+    allowedHosts: [
+      '.local',
+      machineHostname,
+      machineHostname.toLowerCase(),
+    ],
     proxy: {
       '/api': {
         target: 'http://127.0.0.1:8787',

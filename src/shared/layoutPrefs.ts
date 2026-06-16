@@ -21,6 +21,11 @@ export interface LayoutPrefs {
   editorPanelsWidth: number;
   editorPanelOrder: EditorPanelId[];
   editorPanelHeights: Partial<Record<EditorPanelId, number>>;
+  editorRailExpanded?: boolean;
+  editorShowGrid?: boolean;
+  editorShowRulers?: boolean;
+  editorGridSize?: number;
+  editorSnapToGrid?: boolean;
 }
 
 const DEFAULTS: LayoutPrefs = {
@@ -34,6 +39,10 @@ const DEFAULTS: LayoutPrefs = {
   editorPanelsWidth: 260,
   editorPanelOrder: ['colors', 'layers', 'history'],
   editorPanelHeights: { layers: 200, history: 160 },
+  editorShowGrid: false,
+  editorShowRulers: false,
+  editorGridSize: 20,
+  editorSnapToGrid: false,
 };
 
 const STORAGE_KEY = 'layoutPrefs';
@@ -115,6 +124,11 @@ function sanitize(raw: unknown): LayoutPrefs {
     editorPanelsWidth: clamp(Number(data.editorPanelsWidth) || DEFAULTS.editorPanelsWidth, 200, 420),
     editorPanelOrder: uniqueOrder,
     editorPanelHeights: { ...DEFAULTS.editorPanelHeights, ...heights },
+    editorRailExpanded: Boolean(data.editorRailExpanded),
+    editorShowGrid: data.editorShowGrid !== undefined ? Boolean(data.editorShowGrid) : DEFAULTS.editorShowGrid,
+    editorShowRulers: data.editorShowRulers !== undefined ? Boolean(data.editorShowRulers) : DEFAULTS.editorShowRulers,
+    editorGridSize: clamp(Number(data.editorGridSize) || DEFAULTS.editorGridSize!, 5, 200),
+    editorSnapToGrid: Boolean(data.editorSnapToGrid),
   };
 }
 

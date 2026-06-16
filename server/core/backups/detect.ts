@@ -14,7 +14,7 @@ import { detectBackupHandler } from './handlers/registry';
 
 const MEDIA_EXTENSIONS = new Set([
   '.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp', '.heic', '.heif',
-  '.tif', '.tiff', '.mov', '.mp4', '.m4v', '.avi', '.mkv',
+  '.tif', '.tiff', '.mov', '.mp4', '.m4v', '.avi', '.mkv', '.3gp',
 ]);
 
 function hasMediaFiles(dir: string, depth = 0): boolean {

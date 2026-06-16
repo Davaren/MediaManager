@@ -1,8 +1,10 @@
 import type { AiSettings, CaptionProviderStatus } from '../../../src/shared/types';
 import { normalizeAiSettings } from './aiSettingsMigration';
+import type { DecodedImage } from './imageDecode';
 import {
   checkRemoteLlmStatus,
   describePhotoWithRemoteLlm,
+  describePhotoWithRemoteLlmFromBase64,
   type CaptionOptions,
 } from './remoteLlmClient';
 
@@ -40,4 +42,17 @@ export async function describePhotoWithCaptionProvider(
   const ai = normalizeAiSettings(settings);
   if (ai.captionProvider === 'none') return null;
   return describePhotoWithRemoteLlm(filePath, photoId, ai, options);
+}
+
+export async function describePhotoWithCaptionFromDecoded(
+  decoded: DecodedImage,
+  settings: AiSettings,
+  options?: CaptionOptions,
+): Promise<{ caption: string; tags: string[] } | null> {
+  const ai = normalizeAiSettings(settings);
+  if (ai.captionProvider === 'none') return null;
+  const { decodedToBase64Jpeg } = await import('./imageDecode');
+  const base64 = await decodedToBase64Jpeg(decoded);
+  if (!base64) return null;
+  return describePhotoWithRemoteLlmFromBase64(base64, ai, options);
 }

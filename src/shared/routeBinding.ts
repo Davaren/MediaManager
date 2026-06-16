@@ -55,7 +55,7 @@ export function appendQueryFromArgs(httpPath: string, args: unknown[], routeName
 
   const lastArg = args[args.length - 1];
   if (typeof lastArg !== 'object' || lastArg === null || Array.isArray(lastArg)) {
-    if (routeName === 'getPhoneChats' || routeName === 'getPhoneContacts' || routeName === 'getPhoneNotes' || routeName === 'getPhoneMail') {
+    if (routeName === 'getPhoneChats' || routeName === 'getPhoneContacts' || routeName === 'getPhoneNotes' || routeName === 'getPhoneMail' || routeName === 'getPhoneBrowserHistory') {
       const search = args[1];
       if (typeof search === 'string' && search.length > 0) {
         return `${httpPath}?search=${encodeURIComponent(search)}`;
@@ -112,7 +112,8 @@ function buildRequestBody(route: ApiRouteDefinition, args: unknown[]): string | 
     return JSON.stringify({ label: args[1] });
   }
   if (route.name === 'trashPhotos') {
-    return JSON.stringify({ ids: args[0] });
+    const options = args[1] as { cleanupEmptyDirs?: boolean } | undefined;
+    return JSON.stringify({ ids: args[0], cleanupEmptyDirs: options?.cleanupEmptyDirs });
   }
   if (route.name === 'planMoveToFolder') {
     return JSON.stringify({ photoIds: args[0], destDir: args[1] });

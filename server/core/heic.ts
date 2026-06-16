@@ -46,7 +46,7 @@ export function heicCachePath(id: string): string {
   return path.join(getCacheDir(), `${id}.jpg`);
 }
 
-function evictCacheIfNeeded(): void {
+export function evictHeicCacheIfNeeded(): void {
   const dir = getCacheDir();
   let entries: { path: string; size: number; mtimeMs: number }[];
   try {
@@ -102,7 +102,7 @@ export async function getHeicDisplayPath(
   const job = (async () => {
     try {
       await convertHeicToJpeg(effective, out);
-      evictCacheIfNeeded();
+      evictHeicCacheIfNeeded();
       return out;
     } finally {
       displayInFlight.delete(cacheKey);

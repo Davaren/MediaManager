@@ -3,7 +3,19 @@ export class AsyncSemaphore {
   private queue: (() => void)[] = [];
   private active = 0;
 
-  constructor(private readonly max: number) {}
+  constructor(private max: number) {}
+
+  getMax(): number {
+    return this.max;
+  }
+
+  setMax(n: number): void {
+    this.max = Math.max(1, n);
+    while (this.active < this.max && this.queue.length > 0) {
+      const next = this.queue.shift();
+      if (next) next();
+    }
+  }
 
   async acquire<T>(fn: () => Promise<T>): Promise<T> {
     if (this.active >= this.max) {
@@ -20,4 +32,25 @@ export class AsyncSemaphore {
   }
 }
 
+export const ioSemaphore = new AsyncSemaphore(8);
 export const decodeSemaphore = new AsyncSemaphore(4);
+export const repairSemaphore = new AsyncSemaphore(3);
+export const onnxInferenceSemaphore = new AsyncSemaphore(1);
+export const clipInferenceSemaphore = new AsyncSemaphore(1);
+export const captionSemaphore = new AsyncSemaphore(2);
+/** Serializes analysis store writes when photos are processed in parallel. */
+export const analysisStoreSemaphore = new AsyncSemaphore(1);
+
+export interface SemaphoreLimits {
+  decodeConcurrency: number;
+  ioConcurrency: number;
+  repairConcurrency: number;
+  captionConcurrency: number;
+}
+
+export function applySemaphoreLimits(limits: SemaphoreLimits): void {
+  decodeSemaphore.setMax(limits.decodeConcurrency);
+  ioSemaphore.setMax(limits.ioConcurrency);
+  repairSemaphore.setMax(limits.repairConcurrency);
+  captionSemaphore.setMax(limits.captionConcurrency);
+}

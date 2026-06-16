@@ -1,26 +1,40 @@
-import type { AiProgress, AnalyzeOptions, AnalyzeResult, PhotoRecord } from '../../../src/shared/types';
-import { DEFAULT_AI_SETTINGS } from '../../../src/shared/types';
+import type { AiProgress, AnalyzeOptions, AnalyzeResult, PhotoRecord, SceneTagScore } from '../../../src/shared/types';
 import type { Settings } from '../../../src/shared/types';
-import { detectFaces, ensureFaceModels } from './faceAnalysis';
-import { classifyScene } from './sceneClassification';
-import { describePhotoWithCaptionProvider, shouldUseCaptions } from './visionCaption';
+import { detectFaces, ensureFaceModels, type DetectedFace } from './faceAnalysis';
+import { classifySceneFromDecoded } from './sceneClassification';
+import { describePhotoWithCaptionFromDecoded, shouldUseCaptions } from './visionCaption';
 import { getAnalysisStore, buildSuggestedTags } from './analysisStore';
 import { getFacesStore } from './facesStore';
 import { flushAiStores } from './aiStores';
 import { getFaceCrop } from './faceCrop';
 import { resolvePhotoDiskPath } from '../backups/resolve';
 import {
+  buildAutoAssignProfiles,
   buildPersonProfiles,
   findBestPersonMatchWithMargin,
+  getAutoAssignMatchOptionsFromSettings,
 } from './personMatching';
 import { getPeopleStore } from './peopleStore';
 import { ensureSceneClassifier } from './sceneClassification';
-import { agentLog } from './debugLog';
 import { normalizeAiSettings, getExpectedEmbeddingVersion } from './aiSettingsMigration';
 import { triggerAzureTrainIfNeeded } from './cloud/azureFaceProvider';
 import type { FaceProviderContext } from './faceProvider';
+import { decodeImageForAnalysis } from './imageDecode';
+import { getPerformanceLimits } from './hardwareProfile';
+import { analysisStoreSemaphore, applySemaphoreLimits, captionSemaphore } from '../semaphore';
+import { resetDhashWorkerPool } from '../dhashWorkerRunner';
+import { runPool } from '../workPool';
 
 const MAX_FILE_BYTES = 80 * 1024 * 1024;
+
+interface StepTimings {
+  decodeMs: number;
+  facesMs: number;
+  sceneMs: number;
+  captionsMs: number;
+  storeMs: number;
+  cropsMs: number;
+}
 
 function yieldEventLoop(): Promise<void> {
   return new Promise((resolve) => setImmediate(resolve));
@@ -46,6 +60,108 @@ function photoNeedsAnalysis(
   return faces.some((face) => (face.embeddingVersion ?? 0) !== expectedEmbeddingVersion);
 }
 
+function logStepTimings(photo: PhotoRecord, timings: StepTimings): void {
+  console.info(
+    `[analyze] ${photo.name}: decode=${timings.decodeMs}ms faces=${timings.facesMs}ms scene=${timings.sceneMs}ms captions=${timings.captionsMs}ms store=${timings.storeMs}ms crops=${timings.cropsMs}ms`,
+  );
+}
+
+interface PhotoComputeResult {
+  photo: PhotoRecord;
+  index: number;
+  detected: DetectedFace[];
+  sceneTags: SceneTagScore[];
+  llmCaption?: string;
+  llmTags: string[];
+  step: string;
+  error?: string;
+  timings: StepTimings;
+}
+
+async function computePhotoAnalysis(
+  photo: PhotoRecord,
+  index: number,
+  ai: ReturnType<typeof normalizeAiSettings>,
+  useCaptions: boolean,
+  providerCtx: FaceProviderContext | undefined,
+): Promise<PhotoComputeResult> {
+  const timings: StepTimings = {
+    decodeMs: 0,
+    facesMs: 0,
+    sceneMs: 0,
+    captionsMs: 0,
+    storeMs: 0,
+    cropsMs: 0,
+  };
+  let step = 'decode';
+
+  try {
+    const decodeStart = Date.now();
+    const decoded = await decodeImageForAnalysis(photo.path, photo.id);
+    timings.decodeMs = Date.now() - decodeStart;
+    if (!decoded) throw new Error('Cannot decode image');
+
+    step = 'faces';
+    const facesStart = Date.now();
+    const sceneStart = Date.now();
+    const [detected, sceneTags] = await Promise.all([
+      detectFaces(photo.path, photo.id, ai, providerCtx, decoded).then((r) => {
+        timings.facesMs = Date.now() - facesStart;
+        return r;
+      }),
+      classifySceneFromDecoded(decoded, ai.minSceneTagConfidence).then((r) => {
+        timings.sceneMs = Date.now() - sceneStart;
+        return r;
+      }),
+    ]);
+
+    step = 'captions';
+    let llmCaption: string | undefined;
+    let llmTags: string[] = [];
+    if (useCaptions) {
+      const captionStart = Date.now();
+      const sceneHints = sceneTags
+        .slice()
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 4)
+        .map((t) => t.tag);
+      const captionResult = await captionSemaphore.acquire(() =>
+        describePhotoWithCaptionFromDecoded(decoded, ai, {
+          sceneHints,
+          faceCount: detected.length,
+        }),
+      );
+      timings.captionsMs = Date.now() - captionStart;
+      if (captionResult) {
+        llmCaption = captionResult.caption;
+        llmTags = captionResult.tags;
+      }
+    }
+
+    return {
+      photo,
+      index,
+      detected,
+      sceneTags,
+      llmCaption,
+      llmTags,
+      step,
+      timings,
+    };
+  } catch (err) {
+    return {
+      photo,
+      index,
+      detected: [],
+      sceneTags: [],
+      llmTags: [],
+      step,
+      error: String((err as Error)?.message ?? err),
+      timings,
+    };
+  }
+}
+
 export async function runAnalysisJob(
   photos: PhotoRecord[],
   settings: Settings,
@@ -55,6 +171,10 @@ export async function runAnalysisJob(
   providerCtx?: FaceProviderContext,
 ): Promise<AnalyzeResult> {
   const ai = normalizeAiSettings(settings.ai);
+  const limits = getPerformanceLimits(ai);
+  applySemaphoreLimits(limits);
+  resetDhashWorkerPool();
+
   const analysisStore = getAnalysisStore();
   const facesStore = getFacesStore();
   const peopleStore = getPeopleStore();
@@ -75,20 +195,6 @@ export async function runAnalysisJob(
   });
 
   const result: AnalyzeResult = { analyzed: 0, skipped: photos.length - candidates.length, failed: 0 };
-
-  agentLog(
-    'analysisJob.ts:start',
-    'analysis job started',
-    {
-      totalPhotos: photos.length,
-      candidates: candidates.length,
-      skipped: result.skipped,
-      force: !!options.force,
-      faceTier: ai.faceTier,
-      captionProvider: ai.captionProvider,
-    },
-    'H-filter',
-  );
 
   if (candidates.length === 0) {
     onProgress({
@@ -129,107 +235,176 @@ export async function runAnalysisJob(
   if (isCancelled()) return result;
 
   const useCaptions = shouldUseCaptions(ai, options);
+  const retagKnownPeople = options.force === true && ai.faceAutoAssignEnabled;
   const confirmedPeople = peopleStore.getAll().filter((p) => !p.isPlaceholder);
-  const referenceFaces = facesStore
+  const confirmedPersonIds = new Set(confirmedPeople.map((p) => p.id));
+  let referenceFaces = facesStore
     .getAll()
-    .filter((f) => f.personId && confirmedPeople.some((p) => p.id === f.personId));
-  const profiles =
-    ai.faceTier === 'cloud'
-      ? []
-      : buildPersonProfiles(referenceFaces, confirmedPeople, embeddingVersion);
+    .filter((f) => f.personId && confirmedPersonIds.has(f.personId));
+  let matchProfilesCacheKey = '';
+  let matchProfilesCache: ReturnType<typeof buildPersonProfiles> = [];
 
   const errorSamples: string[] = [];
   const stepCounts: Record<string, number> = {};
+  let completedCount = 0;
 
-  for (let i = 0; i < candidates.length; i++) {
-    if (isCancelled()) break;
-
-    const photo = candidates[i];
-    onProgress({
-      phase: 'analyzing',
-      done: i,
-      total: candidates.length,
-      label: `Analyzing ${photo.name}`,
-      photoId: photo.id,
-    });
-
-    let step = 'faces';
-    try {
-      const detected = await detectFaces(photo.path, photo.id, ai, providerCtx);
-      step = 'scene';
-      const sceneTags = await classifyScene(photo.path, photo.id, ai.minSceneTagConfidence);
-
-      step = 'captions';
-      let llmCaption: string | undefined;
-      let llmTags: string[] = [];
-      if (useCaptions) {
-        const sceneHints = sceneTags
-          .slice()
-          .sort((a, b) => b.score - a.score)
-          .slice(0, 4)
-          .map((t) => t.tag);
-        const captionResult = await describePhotoWithCaptionProvider(photo.path, photo.id, ai, {
-          sceneHints,
-        });
-        if (captionResult) {
-          llmCaption = captionResult.caption;
-          llmTags = captionResult.tags;
-        }
+  const computeResults = await runPool(
+    candidates,
+    limits.analyzePhotoConcurrency,
+    async (photo, index) => {
+      if (isCancelled()) {
+        return {
+          photo,
+          index,
+          detected: [],
+          sceneTags: [],
+          llmTags: [],
+          step: 'cancelled',
+          timings: {
+            decodeMs: 0,
+            facesMs: 0,
+            sceneMs: 0,
+            captionsMs: 0,
+            storeMs: 0,
+            cropsMs: 0,
+          },
+        } satisfies PhotoComputeResult;
       }
 
-      step = 'store';
-      const faceRecords = facesStore.replaceForPhoto(
-        photo.id,
-        detected.map((d) => {
-          let personId = d.personId;
-          if (!personId && ai.faceAutoAssignEnabled && ai.faceTier !== 'cloud' && d.embedding.length > 0) {
-            const match = findBestPersonMatchWithMargin(d.embedding, profiles, {
-              minScore: ai.faceAutoAssignMinScore,
-              minMargin: ai.faceMatchMinMargin,
-            });
-            if (match) personId = match.personId;
-          }
-          return {
-            box: d.box,
-            embedding: d.embedding,
-            confidence: d.confidence,
-            embeddingVersion: d.embeddingVersion,
-            ...(d.externalFaceId ? { externalFaceId: d.externalFaceId } : {}),
-            ...(d.externalProvider ? { externalProvider: d.externalProvider } : {}),
-            ...(personId ? { personId } : {}),
-          };
-        }),
-      );
-
-      const suggestedFromScene = buildSuggestedTags(sceneTags, ai.minSceneTagConfidence);
-      const suggestedTags = [...new Set([...suggestedFromScene, ...llmTags])];
-
-      analysisStore.upsert({
+      onProgress({
+        phase: 'analyzing',
+        done: completedCount,
+        total: candidates.length,
+        label: `Analyzing ${photo.name}`,
         photoId: photo.id,
-        sceneTags,
-        suggestedTags,
-        faceIds: faceRecords.map((f) => f.id),
-        analyzedAt: Date.now(),
-        sourceMtimeMs: photo.mtimeMs,
-        ...(llmCaption ? { ollamaCaption: llmCaption } : {}),
-        status: 'done',
       });
 
-      try {
-        const location = settings.locations.find((l) => l.id === photo.locationId);
-        const diskPath = await resolvePhotoDiskPath(photo, location);
-        for (const face of faceRecords) {
-          await getFaceCrop(face.id, diskPath, face.box, photo.id);
-        }
-      } catch {
-        /* face thumbnails are also generated on first view */
-      }
+      return computePhotoAnalysis(photo, index, ai, useCaptions, providerCtx);
+    },
+    { isCancelled },
+  );
 
-      result.analyzed++;
+  computeResults.sort((a, b) => a.index - b.index);
+
+  for (const computed of computeResults) {
+    if (isCancelled()) break;
+
+    const { photo, detected, sceneTags, llmCaption, llmTags, step, error, timings } = computed;
+
+    if (error) {
+      stepCounts[step] = (stepCounts[step] ?? 0) + 1;
+      if (errorSamples.length < 5) errorSamples.push(`${step}: ${error}`);
+      analysisStore.upsert({
+        photoId: photo.id,
+        sceneTags: [],
+        suggestedTags: [],
+        faceIds: [],
+        analyzedAt: Date.now(),
+        sourceMtimeMs: photo.mtimeMs,
+        status: 'failed',
+        error,
+      });
+      result.failed++;
+      completedCount++;
+      onProgress({
+        phase: 'photo-done',
+        done: completedCount,
+        total: candidates.length,
+        photoId: photo.id,
+        label: photo.name,
+      });
+      if (ai.debugAnalysisTiming) logStepTimings(photo, timings);
+      await yieldEventLoop();
+      continue;
+    }
+
+    try {
+      await analysisStoreSemaphore.acquire(async () => {
+        const storeStart = Date.now();
+        const queryEmbeddingLength = detected.find((d) => d.embedding.length > 0)?.embedding.length;
+        let matchProfiles: ReturnType<typeof buildPersonProfiles> = [];
+        if (ai.faceAutoAssignEnabled && ai.faceTier !== 'cloud') {
+          const cacheKey = `${embeddingVersion}:${queryEmbeddingLength ?? 'none'}`;
+          if (cacheKey !== matchProfilesCacheKey) {
+            matchProfilesCache = buildAutoAssignProfiles(peopleStore, {
+              forEmbeddingVersion: embeddingVersion,
+              queryEmbeddingLength,
+              referenceFaces,
+            });
+            matchProfilesCacheKey = cacheKey;
+          }
+          matchProfiles = matchProfilesCache;
+        }
+
+        const faceRecords = facesStore.replaceForPhoto(
+          photo.id,
+          detected.map((d) => {
+            let personId = d.personId;
+            if (ai.faceAutoAssignEnabled && ai.faceTier !== 'cloud' && d.embedding.length > 0) {
+              if (retagKnownPeople || !personId) {
+                const match = findBestPersonMatchWithMargin(
+                  d.embedding,
+                  matchProfiles,
+                  getAutoAssignMatchOptionsFromSettings(ai),
+                );
+                if (match) personId = match.personId;
+              }
+            }
+            return {
+              box: d.box,
+              embedding: d.embedding,
+              confidence: d.confidence,
+              embeddingVersion: d.embeddingVersion,
+              ...(d.externalFaceId ? { externalFaceId: d.externalFaceId } : {}),
+              ...(d.externalProvider ? { externalProvider: d.externalProvider } : {}),
+              ...(personId ? { personId } : {}),
+            };
+          }),
+          { preservePriorAssignments: !retagKnownPeople },
+        );
+
+        referenceFaces = referenceFaces.filter((f) => f.photoId !== photo.id);
+        for (const face of faceRecords) {
+          if (face.personId && confirmedPersonIds.has(face.personId)) {
+            referenceFaces.push(face);
+          }
+        }
+        matchProfilesCacheKey = '';
+
+        const suggestedFromScene = buildSuggestedTags(sceneTags, ai.minSceneTagConfidence);
+        const suggestedTags = [...new Set([...suggestedFromScene, ...llmTags])];
+
+        analysisStore.upsert({
+          photoId: photo.id,
+          sceneTags,
+          suggestedTags,
+          faceIds: faceRecords.map((f) => f.id),
+          analyzedAt: Date.now(),
+          sourceMtimeMs: photo.mtimeMs,
+          ...(llmCaption ? { ollamaCaption: llmCaption } : {}),
+          status: 'done',
+        });
+
+        timings.storeMs = Date.now() - storeStart;
+
+        try {
+          const cropsStart = Date.now();
+          const location = settings.locations.find((l) => l.id === photo.locationId);
+          const diskPath = await resolvePhotoDiskPath(photo, location);
+          await Promise.all(
+            faceRecords.map((face) => getFaceCrop(face.id, diskPath, face.box, photo.id)),
+          );
+          timings.cropsMs = Date.now() - cropsStart;
+        } catch {
+          /* face thumbnails are also generated on first view */
+        }
+
+        result.analyzed++;
+      });
     } catch (err) {
       const message = String((err as Error)?.message ?? err);
-      stepCounts[step] = (stepCounts[step] ?? 0) + 1;
-      if (errorSamples.length < 5) errorSamples.push(`${step}: ${message}`);
+      stepCounts.store = (stepCounts.store ?? 0) + 1;
+      if (errorSamples.length < 5) errorSamples.push(`store: ${message}`);
       analysisStore.upsert({
         photoId: photo.id,
         sceneTags: [],
@@ -243,14 +418,16 @@ export async function runAnalysisJob(
       result.failed++;
     }
 
+    completedCount++;
     onProgress({
       phase: 'photo-done',
-      done: i + 1,
+      done: completedCount,
       total: candidates.length,
       photoId: photo.id,
       label: photo.name,
     });
 
+    if (ai.debugAnalysisTiming) logStepTimings(photo, timings);
     await yieldEventLoop();
   }
 

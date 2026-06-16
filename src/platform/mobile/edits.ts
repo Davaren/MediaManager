@@ -10,6 +10,10 @@ export function getMobileEditProject(photoId: string): EditorLoadResult | null {
   return projects.get(photoId) ?? null;
 }
 
+export function getMobileEditUpdatedAt(photoId: string): number | undefined {
+  return getMobileEditProject(photoId)?.project.updatedAt;
+}
+
 export async function saveMobileEditProject(payload: EditorSavePayload): Promise<boolean> {
   const { Preferences } = await import('@capacitor/preferences');
   projects.set(payload.project.photoId, {

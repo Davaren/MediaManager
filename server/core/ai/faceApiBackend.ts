@@ -5,7 +5,7 @@ import type { FaceBox } from '../../../src/shared/types';
 import { FACE_API_EMBEDDING_VERSION } from '../../../src/shared/types';
 import { l2Normalize } from './personMatching';
 import type { DownloadProgressCallback } from './auraFaceDownload';
-import { decodeImageForAnalysis } from './imageDecode';
+import { decodeImageForAnalysis, type DecodedImage } from './imageDecode';
 
 const requireMod = createRequire(require.resolve('@vladmandic/face-api'));
 
@@ -79,21 +79,17 @@ function toFaceBox(
   return { x, y, w, h };
 }
 
-export async function faceApiDetectAndEmbed(
-  filePath: string,
-  photoId: string,
+export async function faceApiDetectAndEmbedFromDecoded(
+  decoded: DecodedImage,
 ): Promise<{ box: FaceBox; embedding: number[]; confidence: number }[]> {
   await ensureFaceApiModels();
-
-  const decoded = await decodeImageForAnalysis(filePath, photoId);
-  if (!decoded) return [];
 
   const faceapi = requireMod('@vladmandic/face-api') as typeof import('@vladmandic/face-api');
   const { Canvas } = requireMod('canvas') as typeof import('canvas');
   const canvas = new Canvas(decoded.width, decoded.height);
   const ctx = canvas.getContext('2d');
   const imgData = ctx.createImageData(decoded.width, decoded.height);
-      imgData.data.set(decoded.data);
+  imgData.data.set(decoded.data);
   ctx.putImageData(imgData, 0, 0);
 
   const detections = await faceapi
@@ -106,6 +102,17 @@ export async function faceApiDetectAndEmbed(
     embedding: l2Normalize(Array.from(det.descriptor)),
     confidence: det.detection.score,
   }));
+}
+
+export async function faceApiDetectAndEmbed(
+  filePath: string,
+  photoId: string,
+): Promise<{ box: FaceBox; embedding: number[]; confidence: number }[]> {
+  await ensureFaceApiModels();
+
+  const decoded = await decodeImageForAnalysis(filePath, photoId);
+  if (!decoded) return [];
+  return faceApiDetectAndEmbedFromDecoded(decoded);
 }
 
 export async function faceApiEmbedRegion(

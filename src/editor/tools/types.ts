@@ -23,6 +23,7 @@ export type ToolId =
   | 'ellipse-shape'
   | 'line-shape'
   | 'freeform'
+  | 'crop'
   | 'pan'
   | 'zoom';
 

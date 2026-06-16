@@ -11,7 +11,10 @@ interface Props {
   scrollTop: number;
   maxScroll: number;
   viewportHeight: number;
+  /** Live preview while dragging — should be cheap (no network). */
   onScrollTo: (scrollTop: number) => void;
+  /** Final position when drag ends — may load unloaded content. */
+  onScrubCommit?: (scrollTop: number) => void;
   onScrubbingChange?: (scrubbing: boolean) => void;
 }
 
@@ -38,19 +41,22 @@ export default function ScrollScrubber({
   maxScroll,
   viewportHeight,
   onScrollTo,
+  onScrubCommit,
   onScrubbingChange,
 }: Props) {
   const trackRef = useRef<HTMLDivElement>(null);
   const [dragging, setDragging] = useState(false);
   const [hovering, setHovering] = useState(false);
+  const [dragScrollTop, setDragScrollTop] = useState<number | null>(null);
   const pendingScrollRef = useRef<number | null>(null);
   const rafRef = useRef<number | null>(null);
 
   const expanded = dragging || hovering;
   const thumbHeight = Math.max(THUMB_MIN, (viewportHeight / contentHeight) * viewportHeight);
   const trackTravel = Math.max(viewportHeight - thumbHeight, 1);
-  const thumbTop = maxScroll > 0 ? (scrollTop / maxScroll) * trackTravel : 0;
-  const label = labelAtScrollTop(scrollTop, markers);
+  const displayScrollTop = dragging && dragScrollTop !== null ? dragScrollTop : scrollTop;
+  const thumbTop = maxScroll > 0 ? (displayScrollTop / maxScroll) * trackTravel : 0;
+  const label = labelAtScrollTop(displayScrollTop, markers);
 
   const flushPendingScroll = useCallback(() => {
     if (rafRef.current !== null) {
@@ -70,6 +76,7 @@ export default function ScrollScrubber({
       const rect = track.getBoundingClientRect();
       const ratio = clamp((clientY - rect.top - thumbHeight / 2) / trackTravel, 0, 1);
       const nextScroll = ratio * maxScroll;
+      setDragScrollTop(nextScroll);
       if (immediate) {
         flushPendingScroll();
         onScrollTo(nextScroll);
@@ -107,8 +114,12 @@ export default function ScrollScrubber({
   const endDrag = () => {
     if (!dragging) return;
     flushPendingScroll();
+    const finalTop = pendingScrollRef.current ?? dragScrollTop ?? scrollTop;
+    pendingScrollRef.current = null;
+    setDragScrollTop(null);
     setDragging(false);
     onScrubbingChange?.(false);
+    onScrubCommit?.(finalTop);
   };
 
   const handlePointerUp = (e: React.PointerEvent) => {

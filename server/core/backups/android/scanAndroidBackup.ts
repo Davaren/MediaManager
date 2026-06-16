@@ -7,7 +7,8 @@ import type { ManagedLocation, ScanProgress } from '../../../../src/shared/types
 import { photoTimestampsFromStat } from '../../../../src/shared/photoDate';
 import type { PhotoIndex } from '../../store';
 import { getMetadataStore } from '../../metadata';
-import { mediaKind, shouldReportScanProgress, formatScanFolder } from '../../scanner';
+import { mediaKind, shouldReportScanProgress, formatScanFolder, finishCancelledScan } from '../../scanner';
+import type { ScanLocationOptions } from '../../scanner';
 import type { AndroidAbSession } from '../types';
 import { ensureBackupCacheDir, getBackupSession } from '../session';
 import { extractAbTarBuffer } from './abExtract';
@@ -24,6 +25,7 @@ import {
   loadAndroidMmsAttachmentMeta,
   lookupAndroidMmsMeta,
 } from './smsDb';
+import { finishLocationScanWithLivePhotoLink } from '../../livePhotoLink';
 
 export function backupPhotoId(locationId: string, relativePath: string): string {
   return sharedBackupPhotoId('android-ab', locationId, relativePath);
@@ -137,6 +139,7 @@ export async function scanAndroidBackup(
   location: ManagedLocation,
   index: PhotoIndex,
   onProgress: (p: ScanProgress) => void,
+  options: ScanLocationOptions = {},
 ): Promise<void> {
   const session = getBackupSession(location.id) as AndroidAbSession | undefined;
   if (!session) throw new Error('Android backup session not initialized');
@@ -156,6 +159,15 @@ export async function scanAndroidBackup(
   let processed = 0;
 
   for await (const { full, rel } of walkMedia(session.extractDir, session.extractDir)) {
+    if (options.shouldCancel?.()) {
+      finishCancelledScan(location, index, onProgress, {
+        found,
+        processed,
+        currentFolder: formatScanFolder(session.extractDir, path.dirname(full)),
+      });
+      return;
+    }
+
     found++;
     const id = backupPhotoId(location.id, rel);
     seen.add(id);
@@ -230,12 +242,15 @@ export async function scanAndroidBackup(
   });
   for (const id of toRemove) index.remove(id);
 
-  index.flush();
-  onProgress({
-    locationId: location.id,
-    phase: 'done',
-    found,
-    processed,
-    currentFolder: formatScanFolder(session.extractDir, session.extractDir),
-  });
+  await finishLocationScanWithLivePhotoLink(
+    location,
+    index,
+    onProgress,
+    {
+      found,
+      processed,
+      currentFolder: formatScanFolder(session.extractDir, session.extractDir),
+    },
+    options,
+  );
 }

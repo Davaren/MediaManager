@@ -10,13 +10,13 @@ export function resolveProgressCounts(input: {
   workTotal?: number;
 } | null | undefined): ProgressCounts | null {
   if (!input) return null;
-  const workTotal = input.workTotal ?? 0;
-  if (workTotal > 0) {
-    return { done: input.workDone ?? 0, total: workTotal };
-  }
   const total = input.total ?? 0;
   if (total > 0) {
     return { done: input.done ?? 0, total };
+  }
+  const workTotal = input.workTotal ?? 0;
+  if (workTotal > 0) {
+    return { done: input.workDone ?? 0, total: workTotal };
   }
   return null;
 }
@@ -28,6 +28,20 @@ export function formatProgressCount(
 ): string {
   if (total != null && total > 0) return `${done} / ${total}`;
   return fallback;
+}
+
+export function hasProgressCounts(
+  progress:
+    | {
+        done?: number;
+        total?: number;
+        workDone?: number;
+        workTotal?: number;
+      }
+    | null
+    | undefined,
+): boolean {
+  return resolveProgressCounts(progress) !== null;
 }
 
 export function formatTaskProgressLabel(
@@ -45,7 +59,8 @@ export function formatTaskProgressLabel(
 ): string {
   const counts = resolveProgressCounts(progress);
   if (counts) return formatProgressCount(counts.done, counts.total);
-  return progress?.label ?? fallback;
+  if (progress?.label) return progress.label;
+  return fallback;
 }
 
 export function progressPercent(

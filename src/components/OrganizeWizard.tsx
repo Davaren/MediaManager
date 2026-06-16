@@ -1,6 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import WizardSteps from './ui/WizardSteps';
 import { useBackgroundTasks } from '../context/BackgroundTasks';
+import { useConfirm } from '../context/Confirm';
+import { useResumeBackgroundTask } from '../hooks/useResumeBackgroundTask';
+import { isBackupLocationKind } from '../backupPhotos';
 import { api } from '../api';
 import { locationDisplayName } from '../format';
 import { formatProgressCount, progressPercent } from '../shared/progressLabel';
@@ -34,6 +37,7 @@ interface Props {
 
 export default function OrganizeWizard({ locations, resumeTaskId, onResumeConsumed }: Props) {
   const { startOrganizeApply, getTask, findTask } = useBackgroundTasks();
+  const { confirm } = useConfirm();
   const [step, setStep] = useState<Step>('configure');
   const [scopeIds, setScopeIds] = useState<Set<string>>(() => new Set(locations.map((l) => l.id)));
   const [pattern, setPattern] = useState<OrganizePattern>('year-month');
@@ -41,23 +45,48 @@ export default function OrganizeWizard({ locations, resumeTaskId, onResumeConsum
   const [plan, setPlan] = useState<OrganizePlan | null>(null);
   const [applyTaskId, setApplyTaskId] = useState<string | null>(null);
   const [result, setResult] = useState<OrganizeResult | null>(null);
+  const [cleanupBusy, setCleanupBusy] = useState(false);
+  const [cleanupMessage, setCleanupMessage] = useState<string | null>(null);
+  const [cleanupError, setCleanupError] = useState<string | null>(null);
 
   const applyTask = applyTaskId ? getTask(applyTaskId) : undefined;
   const progress = applyTask?.progress ?? null;
 
-  useEffect(() => {
-    const id = resumeTaskId ?? findTask('organize-apply', 'running')?.id;
-    if (!id) return;
-    setApplyTaskId(id);
-    const task = getTask(id);
-    if (task?.status === 'completed' && task.result) {
-      setResult(task.result as OrganizeResult);
-      setStep('done');
-    } else if (task?.status === 'running') {
+  const backupInScope = useMemo(
+    () =>
+      [...scopeIds].some((id) => {
+        const loc = locations.find((l) => l.id === id);
+        return loc && isBackupLocationKind(loc.kind);
+      }),
+    [scopeIds, locations],
+  );
+
+  const writableScopeIds = useMemo(
+    () =>
+      [...scopeIds].filter((id) => {
+        const loc = locations.find((l) => l.id === id);
+        return loc && !isBackupLocationKind(loc.kind);
+      }),
+    [scopeIds, locations],
+  );
+
+  useResumeBackgroundTask(
+    'organize-apply',
+    resumeTaskId,
+    onResumeConsumed,
+    (taskId) => {
+      setApplyTaskId(taskId);
+      const task = getTask(taskId);
+      if (task?.result) {
+        setResult(task.result as OrganizeResult);
+        setStep('done');
+      }
+    },
+    (taskId) => {
+      setApplyTaskId(taskId);
       setStep('applying');
-    }
-    if (resumeTaskId) onResumeConsumed?.();
-  }, [resumeTaskId, findTask, getTask, onResumeConsumed]);
+    },
+  );
 
   useEffect(() => {
     if (!applyTask) return;
@@ -104,6 +133,34 @@ export default function OrganizeWizard({ locations, resumeTaskId, onResumeConsum
     setApplyTaskId(null);
   };
 
+  const deleteEmptyFolders = async () => {
+    if (writableScopeIds.length === 0) return;
+    const count = writableScopeIds.length;
+    const ok = await confirm({
+      title: 'Delete empty folders',
+      message: `Remove empty subfolders inside ${count} selected location${count === 1 ? '' : 's'}? Location root folders are never removed.`,
+      confirmLabel: 'Delete empty folders',
+      destructive: true,
+    });
+    if (!ok) return;
+
+    setCleanupBusy(true);
+    setCleanupMessage(null);
+    setCleanupError(null);
+    try {
+      const { removed } = await api.cleanupEmptyDirs({ locationIds: writableScopeIds });
+      setCleanupMessage(
+        removed === 0
+          ? 'No empty folders found.'
+          : `Removed ${removed} empty folder${removed === 1 ? '' : 's'}.`,
+      );
+    } catch (err) {
+      setCleanupError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCleanupBusy(false);
+    }
+  };
+
   const stepIndex = STEP_ORDER.indexOf(step);
   const steps = <WizardSteps stepCount={STEP_ORDER.length} activeIndex={stepIndex} />;
 
@@ -121,6 +178,12 @@ export default function OrganizeWizard({ locations, resumeTaskId, onResumeConsum
 
           <div className="field-group">
             <label className="title">Locations to organize</label>
+            {backupInScope && (
+              <p className="wizard-warning" role="alert">
+                Phone backup locations are included. Organizing will move files inside the backup
+                folder — prefer exporting media to a regular folder first.
+              </p>
+            )}
             {locations.length === 0 && (
               <p className="subtitle">Add a managed location first from the sidebar.</p>
             )}
@@ -169,6 +232,28 @@ export default function OrganizeWizard({ locations, resumeTaskId, onResumeConsum
               />
               <span>Remove folders left empty after organizing</span>
             </label>
+          </div>
+
+          <div className="field-group wizard-utilities">
+            <label className="title">Utilities</label>
+            <p className="wizard-utilities-hint">
+              Recursively removes all empty subfolders inside the selected locations. The location
+              root folder is never removed. Phone backup locations are skipped.
+            </p>
+            {cleanupMessage && <p className="wizard-utilities-message">{cleanupMessage}</p>}
+            {cleanupError && (
+              <p className="wizard-error" role="alert">
+                {cleanupError}
+              </p>
+            )}
+            <button
+              type="button"
+              className="button-secondary"
+              disabled={writableScopeIds.length === 0 || cleanupBusy}
+              onClick={() => void deleteEmptyFolders()}
+            >
+              {cleanupBusy ? 'Removing…' : 'Delete empty folders'}
+            </button>
           </div>
 
           <div className="wizard-actions">

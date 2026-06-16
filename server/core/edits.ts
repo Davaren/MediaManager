@@ -12,6 +12,8 @@ import type {
 import { heicToTempJpeg, isHeicPath } from './heic';
 import { bmpToTempPng, isBmpPath } from './bmp';
 import { getUserDataDir } from './paths';
+import type { TrashItemFn } from './services/types';
+import { createDefaultTrashItem } from './trashFile';
 
 function editsRoot(): string {
   const root = path.join(getUserDataDir(), 'edits');
@@ -30,6 +32,10 @@ export function renderPath(photoId: string): string | null {
 
 export function hasEdits(photoId: string): boolean {
   return fs.existsSync(path.join(projectDir(photoId), 'project.json'));
+}
+
+export function getEditUpdatedAt(photoId: string): number | undefined {
+  return readProject(photoId)?.updatedAt;
 }
 
 export function layerFilePath(photoId: string, layerId: string): string {
@@ -139,7 +145,9 @@ export async function loadBaseImage(sourcePath: string): Promise<Buffer> {
 export async function exportImage(
   sourcePath: string,
   options: ExportOptions,
+  deps: { trashItem?: TrashItemFn } = {},
 ): Promise<ExportResult> {
+  const trashItem = deps.trashItem ?? createDefaultTrashItem();
   const input = Buffer.from(options.imageBase64, 'base64');
   let pipeline = sharp(input).resize(options.width, options.height, { fit: 'fill' });
 
@@ -173,7 +181,7 @@ export async function exportImage(
   }
 
   if (options.mode === 'overwrite' && fs.existsSync(sourcePath)) {
-    fs.unlinkSync(sourcePath);
+    await trashItem(sourcePath);
   }
   fs.renameSync(tmp, outPath);
 

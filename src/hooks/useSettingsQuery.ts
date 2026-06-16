@@ -3,12 +3,13 @@ import { useCallback } from 'react';
 import { api } from '../api';
 import type { Settings } from '../shared/types';
 
-export function useSettingsQuery() {
+export function useSettingsQuery(enabled = true) {
   const queryClient = useQueryClient();
 
   const query = useQuery({
     queryKey: ['settings'],
     queryFn: () => api.getSettings(),
+    enabled,
   });
 
   const updateSettings = useCallback(

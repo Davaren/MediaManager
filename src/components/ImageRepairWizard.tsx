@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { useBackgroundTasks } from '../context/BackgroundTasks';
+import { useResumeBackgroundTask } from '../hooks/useResumeBackgroundTask';
 import { isBackupLocationKind } from '../backupPhotos';
 import { locationDisplayName } from '../format';
 import { formatProgressCount, progressPercent } from '../shared/progressLabel';
@@ -64,18 +65,20 @@ export default function ImageRepairWizard({
     if (repairResult.repaired > 0) onPhotosChanged();
   };
 
-  useEffect(() => {
-    const id = resumeTaskId ?? findTask('image-repair', 'running')?.id;
-    if (!id) return;
-    setRepairTaskId(id);
-    const task = getTask(id);
-    if (task?.status === 'completed' && task.result) {
-      finish(task.result as ImageRepairResult);
-    } else if (task?.status === 'running') {
+  useResumeBackgroundTask(
+    'image-repair',
+    resumeTaskId,
+    onResumeConsumed,
+    (taskId) => {
+      setRepairTaskId(taskId);
+      const task = getTask(taskId);
+      if (task?.result) finish(task.result as ImageRepairResult);
+    },
+    (taskId) => {
+      setRepairTaskId(taskId);
       setStep('scanning');
-    }
-    if (resumeTaskId) onResumeConsumed?.();
-  }, [resumeTaskId, findTask, getTask, onResumeConsumed]);
+    },
+  );
 
   useEffect(() => {
     if (!repairTask) return;

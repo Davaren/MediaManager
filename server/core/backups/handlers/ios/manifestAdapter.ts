@@ -29,6 +29,11 @@ export function createManifestDbAdapter(session: IosKeybagSession): ManifestAdap
       if (!hit) return null;
       return { fileID: hit.fileID, relativePath, fileBlob: hit.fileBlob };
     },
+    findFileLike(pathPattern: string, domain = 'HomeDomain'): ManifestFileRef | null {
+      const hit = findManifestFileLike(manifestDb, pathPattern, domain);
+      if (!hit) return null;
+      return { fileID: hit.fileID, relativePath: hit.relativePath, fileBlob: hit.fileBlob };
+    },
     findMailDb(): ManifestFileRef | null {
       const hit = findManifestMailDb(manifestDb);
       if (!hit) return null;
@@ -66,6 +71,9 @@ export function createManifestMbdbAdapter(session: IosKeybagSession): ManifestAd
         protectionClass: rec.protectionClass,
         wrappedKeyB64: rec.wrappedKey?.toString('base64'),
       };
+    },
+    findFileLike(): ManifestFileRef | null {
+      return null;
     },
     findMailDb(): ManifestFileRef | null {
       const rec = findMbdbMailFile(mbdbPath);

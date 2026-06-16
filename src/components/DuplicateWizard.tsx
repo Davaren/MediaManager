@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { useBackgroundTasks } from '../context/BackgroundTasks';
+import { usePhotoLookup } from '../hooks/usePhotoLookup';
+import { useResumeBackgroundTask } from '../hooks/useResumeBackgroundTask';
 import {
   deleteDoneMessage,
   deleteProgressLabel,
@@ -26,7 +28,6 @@ type Step = 'configure' | 'scanning' | 'review' | 'trashing' | 'done';
 
 interface Props {
   locations: ManagedLocation[];
-  photosById: Map<string, PhotoSummary>;
   onPhotosChanged: () => void;
   resumeTaskId?: string | null;
   onResumeConsumed?: () => void;
@@ -42,7 +43,6 @@ const STEP_ORDER: Step[] = ['configure', 'scanning', 'review', 'trashing', 'done
 
 export default function DuplicateWizard({
   locations,
-  photosById,
   onPhotosChanged,
   resumeTaskId,
   onResumeConsumed,
@@ -65,6 +65,7 @@ export default function DuplicateWizard({
   );
   const [includeSimilar, setIncludeSimilar] = useState(true);
   const [threshold, setThreshold] = useState(DEFAULT_SIMILAR_THRESHOLD);
+  const [cleanup, setCleanup] = useState(true);
   const [scanTaskId, setScanTaskId] = useState<string | null>(null);
   const [trashTaskId, setTrashTaskId] = useState<string | null>(null);
   const [groups, setGroups] = useState<DupeGroup[]>([]);
@@ -72,6 +73,16 @@ export default function DuplicateWizard({
   const [pendingTrashCount, setPendingTrashCount] = useState(0);
   const [result, setResult] = useState<TrashResult | null>(null);
   const pendingTrashOptionsRef = useRef<TrashConfirmOptions | null>(null);
+
+  const groupPhotoIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const group of groups) {
+      for (const id of group.photoIds) ids.add(id);
+    }
+    return [...ids];
+  }, [groups]);
+
+  const { photosById: reviewPhotosById } = usePhotoLookup(groupPhotoIds);
 
   const scanTask = scanTaskId ? getTask(scanTaskId) : undefined;
   const trashTask = trashTaskId ? getTask(trashTaskId) : undefined;
@@ -98,21 +109,23 @@ export default function DuplicateWizard({
     setGroups(found);
     setReviewKey((key) => key + 1);
     setStep('review');
+    onPhotosChanged();
   };
 
-  // Resume when returning to this view or from the task panel.
-  useEffect(() => {
-    const id = resumeTaskId ?? findTask('dupe-scan', 'running')?.id;
-    if (!id) return;
-    setScanTaskId(id);
-    const task = getTask(id);
-    if (task?.status === 'completed' && task.result) {
-      beginReview(task.result as DupeGroup[]);
-    } else if (task?.status === 'running') {
+  useResumeBackgroundTask(
+    'dupe-scan',
+    resumeTaskId,
+    onResumeConsumed,
+    (taskId) => {
+      setScanTaskId(taskId);
+      const task = getTask(taskId);
+      if (task?.result) beginReview(task.result as DupeGroup[]);
+    },
+    (taskId) => {
+      setScanTaskId(taskId);
       setStep('scanning');
-    }
-    if (resumeTaskId) onResumeConsumed?.();
-  }, [resumeTaskId, findTask, getTask, onResumeConsumed]);
+    },
+  );
 
   useEffect(() => {
     if (!scanTask) return;
@@ -180,7 +193,10 @@ export default function DuplicateWizard({
   const handleConfirmTrash = (ids: string[], options?: TrashConfirmOptions) => {
     setPendingTrashCount(ids.length);
     pendingTrashOptionsRef.current = options ?? null;
-    const id = startDupeTrash(ids, deleteProgressTitle(ids.length));
+    const id = startDupeTrash(ids, {
+      title: deleteProgressTitle(ids.length),
+      cleanupEmptyDirs: options?.cleanupEmptyDirs ?? cleanup,
+    });
     setTrashTaskId(id);
     if (!options?.background) {
       setStep('trashing');
@@ -261,6 +277,17 @@ export default function DuplicateWizard({
                 <span className="zoom-hint">Loose ({threshold})</span>
               </div>
             )}
+          </div>
+
+          <div className="field-group">
+            <label className="check-row" style={{ paddingLeft: 0 }}>
+              <input
+                type="checkbox"
+                checked={cleanup}
+                onChange={(e) => setCleanup(e.target.checked)}
+              />
+              <span>Remove folders left empty after deleting duplicates</span>
+            </label>
           </div>
 
           <div className="wizard-actions">
@@ -351,8 +378,9 @@ export default function DuplicateWizard({
       <DupeReviewView
         key={reviewKey}
         groups={groups}
-        photosById={photosById}
+        photosById={reviewPhotosById}
         trashDisabled={!!trashTaskId}
+        cleanupEmptyDirs={cleanup}
         onEdit={onEdit}
         onShowSimilar={onShowSimilar}
         similarLoading={similarLoading}

@@ -8,6 +8,7 @@ import {
   type PhotoActionHandlers,
 } from '../shared/photoActions';
 import { Menu, MenuItem, MenuSeparator } from './ui/Menu';
+import ActionSheet, { ActionSheetButton } from './ui/ActionSheet';
 
 export interface PhotoContextMenuState {
   photo: PhotoSummary;
@@ -16,6 +17,8 @@ export interface PhotoContextMenuState {
   y: number;
   /** Snapshot of selection scope when the menu opened. */
   scopedIds: string[];
+  /** When true, render as bottom action sheet (touch long-press). */
+  touch?: boolean;
 }
 
 interface Props {
@@ -64,7 +67,7 @@ export default function PhotoContextMenu({
   slideshowSelectionCount,
   aiAnalyzeSelectionCount,
 }: Props) {
-  const { photo, x, y } = state;
+  const { photo, x, y, touch } = state;
   const isPlayable = isPlayableMedia(photo);
 
   const handlers: PhotoActionHandlers = {
@@ -99,6 +102,31 @@ export default function PhotoContextMenu({
     action();
     onClose();
   };
+
+  if (touch) {
+    return (
+      <ActionSheet open title={photo.name} onClose={onClose}>
+        {groups.map((group, groupIndex) => (
+          <span key={group.map((a) => a.id).join('-')}>
+            {groupIndex > 0 && <div className="action-sheet-separator" role="separator" />}
+            {group.map((action) => (
+              <ActionSheetButton
+                key={action.id}
+                variant={action.variant === 'danger' ? 'danger' : 'default'}
+                onClick={() => {
+                  if (action.disabled) return;
+                  run(action.run);
+                }}
+              >
+                {action.label}
+                {action.shortcut ? ` (${action.shortcut})` : ''}
+              </ActionSheetButton>
+            ))}
+          </span>
+        ))}
+      </ActionSheet>
+    );
+  }
 
   return (
     <Menu open onClose={onClose} variant="context" anchor={{ mode: 'fixed', x, y }}>

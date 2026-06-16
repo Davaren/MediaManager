@@ -14,6 +14,7 @@ import type {
   ManagedLocation,
   OrganizeOptions,
   OrganizePlan,
+  CleanupEmptyDirsOptions,
   PhotoMetadata,
   PhotosQueryOptions,
   PhotosQueryResult,
@@ -28,14 +29,15 @@ import { deleteGalleryAssets, scanGalleryLocation } from './gallery';
 import { dhashFromUri, hammingDistance, sha256FromUri } from './dupes';
 import {
   getMobileEditProject,
+  getMobileEditUpdatedAt,
   hasMobileEdits,
   loadPersistedEdits,
   revertMobileEdits,
   saveMobileEditProject,
 } from './edits';
 import { emitMobileEvent, subscribeMobileEvent } from './events';
-import { ensureMediaBlobUrl, ensureThumbDataUrl, clearMobileMediaUrl } from './mediaUrls';
-import { queryMobilePhotos } from './photosQuery';
+import { clearMobileMediaUrl, ensureMediaBlobUrl } from './mediaUrls';
+import { queryMobilePhotos, mobilePhotosSnapshot } from './photosQuery';
 import {
   allSummaries,
   backfillMobileDateTaken,
@@ -119,6 +121,15 @@ export function createMobileApi(): MediaManagerApi {
     pickBackup: async () => null,
     unlockLocation: async () => getMobileStoreSync().settings,
     getLocationStatus: async () => null,
+    getLocationCounts: async () => {
+      await ensureGalleryIndexed();
+      const store = getMobileStoreSync();
+      const byLocation: Record<string, number> = {};
+      for (const photo of Object.values(store.index.photos)) {
+        byLocation[photo.locationId] = (byLocation[photo.locationId] ?? 0) + 1;
+      }
+      return { total: Object.keys(store.index.photos).length, byLocation };
+    },
     renameLocation: async (id, label) => {
       const store = await loadMobileStore();
       store.settings.locations = store.settings.locations.map((l) =>
@@ -161,6 +172,7 @@ export function createMobileApi(): MediaManagerApi {
       await saveIndex(store.index);
       emitMobileEvent('photos:changed', undefined);
     },
+    cancelLocationScan: async () => undefined,
 
     getPhoneCapabilities: () => unsupported('Phone browser'),
     getPhoneChats: () => unsupported('Phone browser'),
@@ -169,26 +181,35 @@ export function createMobileApi(): MediaManagerApi {
     getPhoneCalendarEvents: () => unsupported('Phone browser'),
     getPhoneNotes: () => unsupported('Phone browser'),
     getPhoneMail: () => unsupported('Phone browser'),
+    getPhoneBrowserHistory: () => unsupported('Phone browser'),
     getPhotoMessageLink: async () => null,
     downloadBackupPhotos: () => unsupported('Backup download'),
     exportPhoneBackup: () => unsupported('Backup export'),
 
     queryPhotos: async (options: PhotosQueryOptions): Promise<PhotosQueryResult> => {
       await ensureGalleryIndexed();
-      const grouped = queryMobilePhotos(allSummaries(getMobileStoreSync()), options);
-      const flat = grouped.flatMap((s) => s.photos);
-      const total = flat.length;
-      if (options.limit !== undefined) {
-        const offset = options.offset ?? 0;
-        const limit = options.limit;
-        const window = flat.slice(offset, offset + limit);
-        return {
-          sections: [{ title: '', photos: window }],
-          total,
-          hasMore: offset + window.length < total,
-        };
-      }
-      return { sections: grouped, total, hasMore: false };
+      const all = allSummaries(getMobileStoreSync());
+      const snapshot = mobilePhotosSnapshot(all, options);
+      const offset = options.offset ?? 0;
+      const limit = options.limit ?? snapshot.total;
+      const windowIds = snapshot.sortedIds.slice(offset, offset + limit);
+      const idSet = new Set(windowIds);
+      const grouped = queryMobilePhotos(all, options);
+      const flat = grouped.flatMap((s) => s.photos).filter((p) => idSet.has(p.id));
+      const order = new Map(windowIds.map((id, i) => [id, i]));
+      flat.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
+      return {
+        sections: [{ title: '', photos: flat }],
+        total: snapshot.total,
+        hasMore: offset + flat.length < snapshot.total,
+        offset,
+        sectionBoundaries: snapshot.sectionBoundaries,
+      };
+    },
+    queryPhotosSnapshot: async (options: PhotosQueryOptions) => {
+      await ensureGalleryIndexed();
+      const all = allSummaries(getMobileStoreSync());
+      return mobilePhotosSnapshot(all, options);
     },
     getPhoto: async (id) => {
       await ensureGalleryIndexed();
@@ -228,12 +249,14 @@ export function createMobileApi(): MediaManagerApi {
       if (sinceRevision >= store.index.revision) {
         return { revision: store.index.revision, added: [], updated: [], removed: [] };
       }
-      const added = Object.values(store.index.photos).map((photo) =>
-        toPhotoSummary(photo, {
-          hasEdits: !!store.editFlags[photo.id],
+      const added = Object.values(store.index.photos).map((photo) => {
+        const hasEdits = !!store.editFlags[photo.id];
+        return toPhotoSummary(photo, {
+          hasEdits,
+          editUpdatedAt: hasEdits ? getMobileEditUpdatedAt(photo.id) : undefined,
           metadata: store.metadata[photo.id],
-        }),
-      );
+        });
+      });
       return { revision: store.index.revision, added, updated: [], removed: [] };
     },
     syncAiData: async (sinceRevision): Promise<AiSyncResult> => ({
@@ -266,10 +289,12 @@ export function createMobileApi(): MediaManagerApi {
       return { anchorId: photoId, matches };
     },
     pickFolder: async () => null,
+    pickExportFolder: async () => null,
     createFolder: () => unsupported('Folder creation'),
     planMoveToFolder: () => unsupported('Organize'),
     planOrganize: (_options: OrganizeOptions) => unsupported('Organize'),
     applyOrganize: (_plan: OrganizePlan) => unsupported('Organize'),
+    cleanupEmptyDirs: (_options: CleanupEmptyDirsOptions) => unsupported('Organize'),
 
     scanDupes: async (options: DupeScanOptions): Promise<DupeGroup[]> => {
       await ensureGalleryIndexed();
@@ -337,7 +362,7 @@ export function createMobileApi(): MediaManagerApi {
     cancelDupes: async () => {
       dupeCancel = true;
     },
-    trashPhotos: async (ids: string[]): Promise<TrashResult> => {
+    trashPhotos: async (ids: string[], _options?: import('../../shared/types').TrashOptions): Promise<TrashResult> => {
       const store = await loadMobileStore();
       const trashed: string[] = [];
       const failed: TrashResult['failed'] = [];
@@ -384,6 +409,7 @@ export function createMobileApi(): MediaManagerApi {
     listPeople: async () => [],
     listPersonFaces: () => unsupported('People'),
     getPersonDetail: () => unsupported('People'),
+    exportPerson: () => unsupported('Person export'),
     createPerson: () => unsupported('People'),
     updatePerson: () => unsupported('People'),
     deletePerson: () => unsupported('People'),
@@ -412,10 +438,21 @@ export function createMobileApi(): MediaManagerApi {
     dismissSuggestedTagsBatch: () => unsupported('AI tags'),
     getCaptionProviderStatus: async () => ({ provider: 'none' as const, available: false }),
     getHardwareProfile: async () => ({
-      profile: { totalRamGb: 0, cpuCount: 0, platform: 'mobile' },
+      profile: { totalRamGb: 0, freeRamGb: 0, cpuCount: 0, platform: 'mobile' },
       recommendedFaceTier: 'essential' as const,
       recommendedCaptionProvider: 'none' as const,
       ollamaDetected: false,
+      performanceLimits: {
+        decodeConcurrency: 2,
+        ioConcurrency: 2,
+        analyzePhotoConcurrency: 1,
+        dupeConcurrency: 2,
+        repairConcurrency: 2,
+        captionConcurrency: 1,
+        workerConcurrency: 0,
+        recommendedMaxAnalyzeParallelism: 1,
+        resourcePressureScale: 1,
+      },
     }),
     getModelInstallStatus: async () => ({
       faceTier: 'essential' as const,
@@ -429,6 +466,13 @@ export function createMobileApi(): MediaManagerApi {
     }),
     downloadEnhancedModels: async () => ({ ok: false, error: 'unsupported' }),
 
+    getCacheStats: async () => ({
+      userDataDir: '',
+      categories: [],
+      totalBytes: 0,
+    }),
+    clearCache: async () => ({ cleared: [], clearedGroups: [], freedBytes: 0 }),
+
     hasEdits: async (photoId) => hasMobileEdits(photoId) || !!getMobileStoreSync().editFlags[photoId],
     getEditProject: async (photoId) => getMobileEditProject(photoId),
     saveEditProject: async (payload: EditorSavePayload) => {
@@ -436,6 +480,7 @@ export function createMobileApi(): MediaManagerApi {
       const store = await loadMobileStore();
       store.editFlags[payload.project.photoId] = true;
       store.index.revision += 1;
+      clearMobileMediaUrl(payload.project.photoId);
       await Promise.all([saveEditFlags(store.editFlags), saveIndex(store.index)]);
       emitMobileEvent('photos:changed', undefined);
       return ok;
@@ -445,6 +490,7 @@ export function createMobileApi(): MediaManagerApi {
       const store = await loadMobileStore();
       delete store.editFlags[photoId];
       store.index.revision += 1;
+      clearMobileMediaUrl(photoId);
       await Promise.all([saveEditFlags(store.editFlags), saveIndex(store.index)]);
       emitMobileEvent('photos:changed', undefined);
       return ok;

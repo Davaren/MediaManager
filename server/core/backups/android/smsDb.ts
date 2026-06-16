@@ -46,7 +46,7 @@ export function loadAndroidMmsAttachmentMeta(mmssmsDbPath: string): Map<string, 
          WHERE pt.ct LIKE 'image/%' OR pt.ct LIKE 'video/%'
             OR pt._data GLOB '*.jpg' OR pt._data GLOB '*.jpeg' OR pt._data GLOB '*.png'
             OR pt._data GLOB '*.gif' OR pt._data GLOB '*.heic' OR pt._data GLOB '*.mp4'
-            OR pt._data GLOB '*.mov'`,
+            OR pt._data GLOB '*.mov' OR pt._data GLOB '*.3gp'`,
       )
       .all() as {
       message_id: number;

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useMenuTrigger } from '../hooks/useMenuTrigger';
 import {
   type LibraryViewMode,
   VIEW_MODE_OPTIONS,
@@ -93,20 +93,15 @@ function ViewIcon({ mode }: { mode: LibraryViewMode }) {
 }
 
 export default function ViewModeSelector({ value, onChange, nested }: Props) {
-  const [open, setOpen] = useState(false);
-  const triggerRef = useRef<HTMLButtonElement>(null);
+  const { triggerProps, menuProps } = useMenuTrigger({ align: 'left' });
   const active = VIEW_MODE_OPTIONS.find((o) => o.id === value) ?? VIEW_MODE_OPTIONS[1];
 
   return (
     <div className={`view-mode-selector${nested ? ' view-mode-selector--nested' : ''}`}>
       <button
-        ref={triggerRef}
-        type="button"
+        {...triggerProps}
         className="view-mode-trigger"
-        aria-haspopup="menu"
-        aria-expanded={open}
         aria-label="View layout"
-        onClick={() => setOpen((v) => !v)}
       >
         <ViewIcon mode={value} />
         <span className="view-mode-trigger-label">{active.shortLabel}</span>
@@ -114,13 +109,7 @@ export default function ViewModeSelector({ value, onChange, nested }: Props) {
           ▾
         </span>
       </button>
-      <Menu
-        open={open}
-        onClose={() => setOpen(false)}
-        variant="radio"
-        anchor={{ mode: 'anchored', triggerRef, align: 'left' }}
-        dismissOnScroll={false}
-      >
+      <Menu {...menuProps} variant="radio" dismissOnScroll={false}>
         {VIEW_MODE_OPTIONS.map((option) => (
           <MenuItem
             key={option.id}
@@ -130,7 +119,7 @@ export default function ViewModeSelector({ value, onChange, nested }: Props) {
             icon={<ViewIcon mode={option.id} />}
             onSelect={() => {
               onChange(option.id);
-              setOpen(false);
+              menuProps.onClose();
             }}
           >
             {option.label}

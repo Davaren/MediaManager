@@ -1,22 +1,50 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { api } from '../../api';
 import { formatDate } from '../../format';
 import type { ManagedLocation, PhoneEmail } from '../../shared/types';
 import { usePhonePaneLoad } from '../../hooks/usePhonePaneLoad';
+import PhoneMasterDetail from './PhoneMasterDetail';
 
 interface Props {
   location: ManagedLocation;
+  shellDrillIn?: boolean;
+  selectedId?: string;
+  onSelectItem?: (itemId: string, title: string) => void;
 }
 
-export default function MailPane({ location }: Props) {
+export default function MailPane({
+  location,
+  shellDrillIn = false,
+  selectedId,
+  onSelectItem,
+}: Props) {
   const [search, setSearch] = useState('');
-  const [selected, setSelected] = useState<PhoneEmail | null>(null);
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [localSelected, setLocalSelected] = useState<PhoneEmail | null>(null);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedSearch(search), 250);
+    return () => window.clearTimeout(timer);
+  }, [search]);
 
   const load = useCallback(
-    () => api.getPhoneMail(location.id, search || undefined),
-    [location.id, search],
+    () => api.getPhoneMail(location.id, debouncedSearch || undefined),
+    [location.id, debouncedSearch],
   );
   const { items: emails, loading, error } = usePhonePaneLoad(load);
+
+  const selected =
+    shellDrillIn && selectedId
+      ? emails.find((m) => m.id === selectedId) ?? localSelected
+      : localSelected;
+
+  const handleSelect = (email: PhoneEmail) => {
+    if (shellDrillIn && onSelectItem) {
+      onSelectItem(email.id, email.subject);
+    } else {
+      setLocalSelected(email);
+    }
+  };
 
   return (
     <div className="phone-pane">
@@ -32,28 +60,33 @@ export default function MailPane({ location }: Props) {
           <span className="phone-list-meta">{emails.length.toLocaleString()} messages</span>
         )}
       </div>
-      <div className="phone-split">
-        <div className="phone-list">
-          {loading && <div className="phone-empty">Loading email…</div>}
-          {error && <div className="phone-error">{error}</div>}
-          {!loading && !error && emails.length === 0 && (
-            <div className="phone-empty">No email found.</div>
-          )}
-          {emails.map((m) => (
-            <button
-              key={m.id}
-              type="button"
-              className={`phone-list-item${selected?.id === m.id ? ' active' : ''}`}
-              onClick={() => setSelected(m)}
-            >
-              <div className="phone-list-title">{m.subject}</div>
-              {m.from && <div className="phone-list-preview">{m.from}</div>}
-              {m.dateMs && <div className="phone-list-meta">{formatDate(m.dateMs)}</div>}
-            </button>
-          ))}
-        </div>
-        <div className="phone-detail">
-          {selected ? (
+      <PhoneMasterDetail
+        detailOpen={!!selected}
+        shellDrillIn={shellDrillIn}
+        onBack={() => setLocalSelected(null)}
+        list={
+          <>
+            {loading && <div className="phone-empty">Loading email…</div>}
+            {error && <div className="phone-error">{error}</div>}
+            {!loading && !error && emails.length === 0 && (
+              <div className="phone-empty">No email found.</div>
+            )}
+            {emails.map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                className={`phone-list-item${selected?.id === m.id ? ' active' : ''}`}
+                onClick={() => handleSelect(m)}
+              >
+                <div className="phone-list-title">{m.subject}</div>
+                {m.from && <div className="phone-list-preview">{m.from}</div>}
+                {m.dateMs && <div className="phone-list-meta">{formatDate(m.dateMs)}</div>}
+              </button>
+            ))}
+          </>
+        }
+        detail={
+          selected ? (
             <>
               <h3>{selected.subject}</h3>
               {selected.from && <p>From: {selected.from}</p>}
@@ -63,9 +96,9 @@ export default function MailPane({ location }: Props) {
             </>
           ) : (
             <div className="phone-empty">Select an email</div>
-          )}
-        </div>
-      </div>
+          )
+        }
+      />
     </div>
   );
 }

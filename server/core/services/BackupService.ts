@@ -11,6 +11,7 @@ import type {
   PhoneMessagesQuery,
   PhoneMessagesResult,
   PhoneNote,
+  PhoneBrowserHistoryEntry,
   PhoneBackupExportResult,
   PhotoRecord,
 } from '../../../src/shared/types';
@@ -102,6 +103,14 @@ export class BackupService {
   async getPhoneMail(locationId: string, search?: string): Promise<PhoneEmail[]> {
     const location = await this.ensurePhoneBrowserReady(locationId);
     return this.deps.phoneBrowser.listMail(location, search);
+  }
+
+  async getPhoneBrowserHistory(
+    locationId: string,
+    search?: string,
+  ): Promise<PhoneBrowserHistoryEntry[]> {
+    const location = await this.ensurePhoneBrowserReady(locationId);
+    return this.deps.phoneBrowser.listBrowserHistory(location, search);
   }
 
   getPhotoMessageLink(photoId: string): PhoneMessageLink | null {

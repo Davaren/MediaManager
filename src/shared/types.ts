@@ -23,6 +23,8 @@ export interface ManagedLocation {
 
 export type MediaKind = 'photo' | 'video' | 'audio';
 
+export type LivePhotoRole = 'primary' | 'companion';
+
 /** Lightweight catalog entry for renderer — no path or hashes. */
 export interface PhotoSummary {
   id: string;
@@ -39,6 +41,8 @@ export interface PhotoSummary {
   durationMs?: number;
   /** True when a non-destructive edit project exists for this photo. */
   hasEdits?: boolean;
+  /** Edit project save time — used to bust thumbnail caches after edits. */
+  editUpdatedAt?: number;
   /** User-editable metadata stored in the app sidecar. */
   metadata?: PhotoMetadata;
   /** Compact AI analysis summary for grid badges. */
@@ -47,6 +51,10 @@ export interface PhotoSummary {
   backupSource?: BackupMediaSource;
   /** True when indexed from a read-only phone backup location. */
   fromBackup?: boolean;
+  /** Primary still in a Live Photo pair, or embedded Android motion photo. */
+  isLivePhoto?: boolean;
+  livePhotoRole?: LivePhotoRole;
+  livePhotoCompanionId?: string;
 }
 
 /** User-editable metadata (stored in app data, not embedded in files). */
@@ -105,6 +113,11 @@ export interface PhotoRecord {
   height?: number;
   durationMs?: number;
   backupRef?: BackupRef;
+  /** Cached Apple ContentIdentifier used to pair Live Photo still + motion file. */
+  livePhotoContentId?: string;
+  isLivePhoto?: boolean;
+  livePhotoRole?: LivePhotoRole;
+  livePhotoCompanionId?: string;
 }
 
 export type SortMode = 'date-desc' | 'date-asc' | 'name';
@@ -127,15 +140,30 @@ export interface PhotosQueryOptions {
   personIds?: string[];
   /** When true, only photos with at least one detected face. */
   hasFaces?: boolean;
+  /** Case-insensitive substring search across name, metadata, tags, captions, and people. */
+  search?: string;
   /** Max photos returned (flat window after filter/sort). */
   limit?: number;
   /** Skip this many photos after filter/sort (for pagination). */
   offset?: number;
+  /** When true (default), hide Live Photo companion motion files from results. */
+  hideLivePhotoCompanions?: boolean;
 }
 
 export interface PhotoSection {
   title: string;
   photos: PhotoSummary[];
+}
+
+export interface SectionBoundary {
+  flatOffset: number;
+  title: string;
+}
+
+export interface PhotosSnapshotResult {
+  total: number;
+  sectionBoundaries: SectionBoundary[];
+  sortedIds: string[];
 }
 
 export interface PhotosSyncResult {
@@ -153,7 +181,9 @@ export interface AiSyncResult {
 export interface PhotosQueryResult {
   sections: PhotoSection[];
   total: number;
-  hasMore?: boolean;
+  hasMore: boolean;
+  offset: number;
+  sectionBoundaries: SectionBoundary[];
 }
 
 // ---------- Image editor ----------
@@ -270,9 +300,11 @@ export interface AiSettings {
   remoteLlmModel: string;
   /** Vision model for Ollama image understanding (/api/chat). Completion uses remoteLlmModel. */
   remoteLlmVisionModel?: string;
-  /** Instructions sent to the LLM when generating captions and tags. */
+  /** User-editable instructions for what to describe; output format is appended at call time. */
   captionPrompt?: string;
   remoteLlmApiKey?: string;
+  /** True when a key is stored server-side but omitted from client responses. */
+  hasRemoteLlmApiKey?: boolean;
   remoteLlmExtraHeaders?: Record<string, string>;
   /** @deprecated Use remoteLlmPreset */
   openAiCompatiblePreset?: RemoteLlmPreset;
@@ -306,10 +338,16 @@ export interface AiSettings {
   faceAutoAssignEnabled?: boolean;
   /** Min cosine similarity for auto-assign when enabled. */
   faceAutoAssignMinScore?: number;
+  /** Min gap between best and second-best match for auto-assign (separate from review margin). */
+  faceAutoAssignMinMargin?: number;
   /** Min cosine similarity to group unknown faces into clusters. */
   faceClusterThreshold?: number;
   /** When true, auto-create placeholder persons after analysis (off by default). */
   facePlaceholderAutoCreate?: boolean;
+  /** Max photos analyzed concurrently (1–4). Default from hardware profile when unset. */
+  analyzeParallelism?: number;
+  /** Log per-step analyze timings to the server console. */
+  debugAnalysisTiming?: boolean;
 }
 
 export const FACE_API_EMBEDDING_VERSION = 1;
@@ -321,6 +359,7 @@ export const CURRENT_EMBEDDING_VERSION = AURAFACE_EMBEDDING_VERSION;
 export const DEFAULT_FACE_MATCH_MIN_SCORE = 0.45;
 export const DEFAULT_FACE_MATCH_MIN_MARGIN = 0.1;
 export const DEFAULT_FACE_AUTO_ASSIGN_MIN_SCORE = 0.55;
+export const DEFAULT_FACE_AUTO_ASSIGN_MIN_MARGIN = 0.18;
 export const DEFAULT_CLUSTER_THRESHOLD = 0.55;
 
 /** Below this intra-cluster similarity, face review warns the cluster may be mixed. */
@@ -364,7 +403,8 @@ export const REMOTE_LLM_PRESETS: RemoteLlmPresetConfig[] = [
     description: 'xAI vision API for image understanding and captions.',
     baseUrl: 'https://api.x.ai/v1',
     defaultModel: 'grok-2-vision-1212',
-    modelHint: 'Preferred: grok-2-vision-1212 — includes built-in vision.',
+    modelHint:
+      'Preferred: grok-2-vision-1212 for photo captions. grok-build-0.1 (beta) also works and uses the xAI Responses API.',
   },
   {
     id: 'custom',
@@ -385,15 +425,43 @@ export const OPENAI_COMPATIBLE_PRESET_URLS: Record<RemoteLlmPreset, string> = {
   custom: '',
 };
 
+/** User-editable caption instructions; output format is appended at call time. */
 export const DEFAULT_CAPTION_PROMPT = `Personal family photo library captioner. Describe only what is literally visible.
 
-Include: people (count, age range, gender presentation, clothing, hair, expression, pose, activity, interaction); setting; lighting, colors, mood; visible text, signs, or notable objects.
+Include: people (count, age range, gender presentation, clothing, hair, expression, pose, activity, interaction); setting; lighting, colors, mood; visible text, signs, or notable objects.`;
 
-One concise neutral sentence, then 3-6 short comma-separated tags. Factual, everyday positive or neutral language. Do not assume identity, relationship, or unstated emotion. No dark, tragic, morbid, or alarming themes. Children/babies: neutral or positive only—never distressed, worrisome, or references to death, danger, illness, injury, or mourning.
+/** Fixed suffix appended when calling the LLM so CAPTION:/TAGS: parsing stays reliable. */
+export const CAPTION_OUTPUT_FORMAT_SUFFIX = `One concise neutral sentence, then 3-6 short comma-separated tags. Factual, everyday positive or neutral language. Do not assume identity, relationship, or unstated emotion. No dark, tragic, morbid, or alarming themes. Children/babies: neutral or positive only—never distressed, worrisome, or references to death, danger, illness, injury, or mourning.
 
 Format exactly:
 CAPTION: [sentence]
 TAGS: tag1, tag2, tag3`;
+
+export function stripCaptionOutputFormatSuffix(prompt: string): string {
+  const canonicalSuffix = `\n\n${CAPTION_OUTPUT_FORMAT_SUFFIX}`;
+  if (prompt.endsWith(canonicalSuffix)) {
+    return prompt.slice(0, -canonicalSuffix.length).trimEnd();
+  }
+  const formatMarker = '\n\nFormat exactly:\nCAPTION:';
+  const formatIdx = prompt.indexOf(formatMarker);
+  if (formatIdx !== -1) {
+    return prompt.slice(0, formatIdx).trimEnd();
+  }
+  const outputRulesMarker = '\n\nOne concise neutral sentence';
+  const rulesIdx = prompt.indexOf(outputRulesMarker);
+  if (rulesIdx !== -1) {
+    return prompt.slice(0, rulesIdx).trimEnd();
+  }
+  return prompt.trimEnd();
+}
+
+export function buildCaptionPrompt(userPrompt?: string): string {
+  const trimmed = userPrompt?.trim();
+  const editable = trimmed
+    ? stripCaptionOutputFormatSuffix(trimmed) || DEFAULT_CAPTION_PROMPT
+    : DEFAULT_CAPTION_PROMPT;
+  return `${editable}\n\n${CAPTION_OUTPUT_FORMAT_SUFFIX}`;
+}
 
 export const DEFAULT_AI_SETTINGS: AiSettings = {
   autoAnalyzeOnScan: false,
@@ -409,9 +477,10 @@ export const DEFAULT_AI_SETTINGS: AiSettings = {
   minSceneTagConfidence: 0.25,
   likenessPreset: 'strict',
   faceMatchMinScore: 0.55,
-  faceMatchMinMargin: 0.15,
+  faceMatchMinMargin: 0.18,
   faceAutoAssignEnabled: false,
   faceAutoAssignMinScore: DEFAULT_FACE_AUTO_ASSIGN_MIN_SCORE,
+  faceAutoAssignMinMargin: DEFAULT_FACE_AUTO_ASSIGN_MIN_MARGIN,
   faceClusterThreshold: 0.62,
   facePlaceholderAutoCreate: false,
 };
@@ -420,11 +489,63 @@ export interface Settings {
   theme: ThemePreference;
   locations: ManagedLocation[];
   ai?: AiSettings;
+  /** Hide companion .mov files paired with Live Photo stills in the library grid. */
+  hideLivePhotoCompanions?: boolean;
+}
+
+export type CacheCategory =
+  | 'thumbnails'
+  | 'heic'
+  | 'faceCrops'
+  | 'backupCache'
+  | 'models'
+  | 'memory';
+
+export interface CacheGroupStats {
+  id: string;
+  label: string;
+  fileCount: number;
+  bytes: number;
+}
+
+export interface CacheCategoryStats {
+  id: CacheCategory;
+  label: string;
+  description: string;
+  fileCount: number;
+  bytes: number;
+  destructive?: boolean;
+  /** Per-location or per-model breakdown when available. */
+  groups?: CacheGroupStats[];
+}
+
+export interface CacheStats {
+  userDataDir: string;
+  categories: CacheCategoryStats[];
+  totalBytes: number;
+}
+
+export interface CacheGroupTarget {
+  category: CacheCategory;
+  groupId: string;
+}
+
+export interface ClearCacheRequest {
+  /** Clear entire categories. */
+  categories?: CacheCategory[];
+  /** Clear specific subsets within a category (e.g. one library location). */
+  groups?: CacheGroupTarget[];
+}
+
+export interface ClearCacheResult {
+  cleared: CacheCategory[];
+  clearedGroups: CacheGroupTarget[];
+  freedBytes: number;
 }
 
 export interface ScanProgress {
   locationId: string;
-  phase: 'walking' | 'indexing' | 'done' | 'error';
+  phase: 'walking' | 'indexing' | 'linking-live-photos' | 'done' | 'error' | 'cancelled';
   found: number;
   processed: number;
   /** Folder currently being scanned, relative to the managed location root when possible. */
@@ -519,12 +640,24 @@ export interface TrashResult {
   failed: { id: string; error: string }[];
 }
 
+export interface TrashOptions {
+  cleanupEmptyDirs?: boolean;
+}
+
 export type OrganizePattern = 'year' | 'year-month' | 'year-month-day' | 'type';
 
 export interface OrganizeOptions {
   locationIds: string[];
   pattern: OrganizePattern;
   cleanupEmptyDirs: boolean;
+}
+
+export interface CleanupEmptyDirsOptions {
+  locationIds: string[];
+}
+
+export interface CleanupEmptyDirsResult {
+  removed: number;
 }
 
 export interface OrganizePlanEntry {
@@ -827,6 +960,8 @@ export interface AcceptTagsPayload {
 
 export interface HardwareProfile {
   totalRamGb: number;
+  /** Available RAM at query time (varies during operation). */
+  freeRamGb: number;
   cpuCount: number;
   platform: string;
 }
@@ -853,11 +988,27 @@ export interface CloudFaceStatus {
   error?: string;
 }
 
+export interface PerformanceLimits {
+  decodeConcurrency: number;
+  ioConcurrency: number;
+  analyzePhotoConcurrency: number;
+  dupeConcurrency: number;
+  repairConcurrency: number;
+  captionConcurrency: number;
+  /** Bounded worker-thread pool size (0 = inline fallback). */
+  workerConcurrency: number;
+  /** Max safe analyze parallelism given current resources (caps user override). */
+  recommendedMaxAnalyzeParallelism: number;
+  /** Combined memory/load scale factor applied (0.25–1). */
+  resourcePressureScale: number;
+}
+
 export interface AiProfileRecommendation {
   profile: HardwareProfile;
   recommendedFaceTier: FaceTier;
   recommendedCaptionProvider: CaptionProvider;
   ollamaDetected: boolean;
+  performanceLimits: PerformanceLimits;
 }
 
 export interface LocationStatus {
@@ -869,6 +1020,12 @@ export interface LocationStatus {
   passwordSaved?: boolean;
 }
 
+/** Indexed media file counts for the library and each managed location. */
+export interface LocationCounts {
+  total: number;
+  byLocation: Record<string, number>;
+}
+
 // ---------- Phone browser ----------
 
 export type PhoneCategory =
@@ -877,11 +1034,37 @@ export type PhoneCategory =
   | 'calendar'
   | 'notes'
   | 'mail'
+  | 'browser-history'
   | 'music'
   | 'camera-roll';
 
+export type PhoneBrowserSource =
+  | 'safari'
+  | 'chrome'
+  | 'firefox'
+  | 'samsung-internet'
+  | 'android-browser'
+  | 'unknown';
+
+export interface PhoneBrowserHistoryEntry {
+  id: string;
+  url: string;
+  title?: string;
+  visitedMs: number;
+  visitCount?: number;
+  source: PhoneBrowserSource;
+  sourceLabel: string;
+}
+
 export interface PhoneBrowserCapabilities {
   categories: PhoneCategory[];
+  /** Categories listed in the backup manifest but not readable locally yet. */
+  unavailable?: PhoneCategoryIssue[];
+}
+
+export interface PhoneCategoryIssue {
+  category: PhoneCategory;
+  reason: string;
 }
 
 export interface PhoneChatSummary {
@@ -978,6 +1161,13 @@ export interface PhoneBackupExportResult {
   exported: { category: string; count: number }[];
   media: { saved: number; failed: number };
   errors: { category: string; detail: string }[];
+}
+
+export interface PersonExportResult {
+  rootDir: string;
+  personName: string;
+  photos: { saved: number; failed: number };
+  errors: { photoId: string; detail: string }[];
 }
 
 // ---------- Background tasks ----------

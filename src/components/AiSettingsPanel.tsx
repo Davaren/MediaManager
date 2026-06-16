@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
+import { toastError } from '../lib/globalFeedback';
 import type {
   AiProfileRecommendation,
   AiSettings,
@@ -13,7 +14,9 @@ import type {
 import {
   DEFAULT_AI_SETTINGS,
   DEFAULT_CAPTION_PROMPT,
+  stripCaptionOutputFormatSuffix,
   DEFAULT_CLUSTER_THRESHOLD,
+  DEFAULT_FACE_AUTO_ASSIGN_MIN_MARGIN,
   DEFAULT_FACE_AUTO_ASSIGN_MIN_SCORE,
   DEFAULT_FACE_MATCH_MIN_MARGIN,
   DEFAULT_FACE_MATCH_MIN_SCORE,
@@ -56,6 +59,7 @@ const REMOTE_PRESET_OPTIONS = REMOTE_LLM_PRESETS.map((p) => ({ value: p.id, labe
 export default function AiSettingsPanel({ settings, onUpdated }: Props) {
   const [draft, setDraft] = useState(settings);
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [reembedding, setReembedding] = useState(false);
   const [reembedMessage, setReembedMessage] = useState<string | null>(null);
   const [hardware, setHardware] = useState<AiProfileRecommendation | null>(null);
@@ -103,10 +107,14 @@ export default function AiSettingsPanel({ settings, onUpdated }: Props) {
     }
     setDraft(next);
     setSaving(true);
+    setSaveError(null);
     try {
       const updated = await api.updateAiSettings(partial);
       onUpdated({ ...DEFAULT_AI_SETTINGS, ...updated.ai });
       refreshStatus();
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : String(err));
+      setDraft(settings);
     } finally {
       setSaving(false);
     }
@@ -129,7 +137,7 @@ export default function AiSettingsPanel({ settings, onUpdated }: Props) {
       if (result.ok) {
         await save({ faceTier: 'enhanced' });
       } else {
-        window.alert(result.error ?? 'Download failed');
+        toastError(result.error ?? 'Download failed');
       }
       refreshStatus();
     } finally {
@@ -160,15 +168,59 @@ export default function AiSettingsPanel({ settings, onUpdated }: Props) {
 
   return (
     <div className="ai-settings-panel">
+      {saveError && (
+        <p className="metadata-error" role="alert">
+          {saveError}
+        </p>
+      )}
+
       {hardware && (
         <p className="metadata-hint">
-          Your system: {hardware.profile.totalRamGb} GB RAM, {hardware.profile.cpuCount} cores — suggested:{' '}
-          {hardware.recommendedFaceTier} faces
+          Your system: {hardware.profile.totalRamGb} GB RAM ({hardware.profile.freeRamGb} GB free),{' '}
+          {hardware.profile.cpuCount} cores — suggested: {hardware.recommendedFaceTier} faces
           {hardware.recommendedCaptionProvider !== 'none'
             ? `, remote LLM captions${hardware.ollamaDetected ? ' (Ollama detected)' : ''}`
             : ''}
+          {' · '}
+          max analyze parallelism: {hardware.performanceLimits.recommendedMaxAnalyzeParallelism}
+          {hardware.performanceLimits.resourcePressureScale < 1
+            ? ` (scaled to ${Math.round(hardware.performanceLimits.resourcePressureScale * 100)}% — low free memory or high CPU load)`
+            : ''}
         </p>
       )}
+
+      <label className="metadata-field">
+        <span>Analyze parallelism</span>
+        <select
+          value={String(
+            Math.min(
+              draft.analyzeParallelism ?? hardware?.performanceLimits.analyzePhotoConcurrency ?? 1,
+              hardware?.performanceLimits.recommendedMaxAnalyzeParallelism ?? 4,
+            ),
+          )}
+          disabled={saving}
+          onChange={(e) => void save({ analyzeParallelism: Number(e.target.value) })}
+        >
+          {Array.from(
+            { length: hardware?.performanceLimits.recommendedMaxAnalyzeParallelism ?? 4 },
+            (_, i) => i + 1,
+          ).map((n) => (
+            <option key={n} value={n}>
+              {n} photo{n === 1 ? '' : 's'} at a time
+            </option>
+          ))}
+        </select>
+      </label>
+
+      <label className="metadata-field ai-settings-checkbox">
+        <input
+          type="checkbox"
+          checked={draft.debugAnalysisTiming === true}
+          disabled={saving}
+          onChange={(e) => void save({ debugAnalysisTiming: e.target.checked })}
+        />
+        <span>Log analyze step timings to server console</span>
+      </label>
 
       <h4 className="people-subsection-title">Face recognition</h4>
 
@@ -417,9 +469,11 @@ export default function AiSettingsPanel({ settings, onUpdated }: Props) {
             <input
               type="password"
               value={draft.remoteLlmApiKey ?? ''}
+              placeholder={settings.hasRemoteLlmApiKey ? '••••••••' : undefined}
               disabled={saving}
               onChange={(e) => setDraft((d) => ({ ...d, remoteLlmApiKey: e.target.value }))}
               onBlur={() => {
+                if (!draft.remoteLlmApiKey && settings.hasRemoteLlmApiKey) return;
                 if (draft.remoteLlmApiKey !== settings.remoteLlmApiKey) {
                   void save({ remoteLlmApiKey: draft.remoteLlmApiKey });
                 }
@@ -429,22 +483,27 @@ export default function AiSettingsPanel({ settings, onUpdated }: Props) {
           <label className="metadata-field">
             <span>Caption prompt</span>
             <textarea
-              rows={6}
-              value={draft.captionPrompt ?? DEFAULT_CAPTION_PROMPT}
+              rows={4}
+              value={stripCaptionOutputFormatSuffix(
+                draft.captionPrompt ?? DEFAULT_CAPTION_PROMPT,
+              )}
               disabled={saving}
               onChange={(e) => setDraft((d) => ({ ...d, captionPrompt: e.target.value }))}
               onBlur={() => {
-                const value = draft.captionPrompt ?? DEFAULT_CAPTION_PROMPT;
-                if (value !== (settings.captionPrompt ?? DEFAULT_CAPTION_PROMPT)) {
+                const value =
+                  stripCaptionOutputFormatSuffix(draft.captionPrompt ?? DEFAULT_CAPTION_PROMPT) ||
+                  DEFAULT_CAPTION_PROMPT;
+                const saved =
+                  stripCaptionOutputFormatSuffix(
+                    settings.captionPrompt ?? DEFAULT_CAPTION_PROMPT,
+                  ) || DEFAULT_CAPTION_PROMPT;
+                if (value !== saved) {
                   void save({ captionPrompt: value });
                 }
               }}
             />
-            <span className="metadata-hint">
-              Instructions sent to the LLM when building captions. Use{' '}
-              <code>CAPTION: … TAGS: tag1, tag2</code> in the response format.
-            </span>
-            {(draft.captionPrompt ?? DEFAULT_CAPTION_PROMPT) !== DEFAULT_CAPTION_PROMPT && (
+            {(stripCaptionOutputFormatSuffix(draft.captionPrompt ?? DEFAULT_CAPTION_PROMPT) ||
+              DEFAULT_CAPTION_PROMPT) !== DEFAULT_CAPTION_PROMPT && (
               <button
                 type="button"
                 className="button-secondary"
@@ -519,30 +578,65 @@ export default function AiSettingsPanel({ settings, onUpdated }: Props) {
       </label>
 
       {(draft.faceAutoAssignEnabled ?? false) && (
-        <label className="metadata-field">
-          <span>Auto-assign min score</span>
-          <input
-            type="number"
-            min={0}
-            max={1}
-            step={0.01}
-            value={draft.faceAutoAssignMinScore ?? DEFAULT_FACE_AUTO_ASSIGN_MIN_SCORE}
-            disabled={saving}
-            onChange={(e) =>
-              setDraft((d) => ({
-                ...d,
-                faceAutoAssignMinScore: parseFloat(e.target.value) || 0,
-              }))
-            }
-            onBlur={() => {
-              const v = draft.faceAutoAssignMinScore ?? DEFAULT_FACE_AUTO_ASSIGN_MIN_SCORE;
-              if (v !== (settings.faceAutoAssignMinScore ?? DEFAULT_FACE_AUTO_ASSIGN_MIN_SCORE)) {
-                void save({ faceAutoAssignMinScore: v });
+        <>
+          <label className="metadata-field">
+            <span>Auto-assign min score</span>
+            <input
+              type="number"
+              min={0}
+              max={1}
+              step={0.01}
+              value={draft.faceAutoAssignMinScore ?? DEFAULT_FACE_AUTO_ASSIGN_MIN_SCORE}
+              disabled={saving}
+              onChange={(e) =>
+                setDraft((d) => ({
+                  ...d,
+                  faceAutoAssignMinScore: parseFloat(e.target.value) || 0,
+                }))
               }
-            }}
-          />
-        </label>
+              onBlur={() => {
+                const v = draft.faceAutoAssignMinScore ?? DEFAULT_FACE_AUTO_ASSIGN_MIN_SCORE;
+                if (v !== (settings.faceAutoAssignMinScore ?? DEFAULT_FACE_AUTO_ASSIGN_MIN_SCORE)) {
+                  void save({ faceAutoAssignMinScore: v });
+                }
+              }}
+            />
+          </label>
+          <label className="metadata-field">
+            <span>Auto-assign min margin</span>
+            <input
+              type="number"
+              min={0}
+              max={1}
+              step={0.01}
+              value={draft.faceAutoAssignMinMargin ?? DEFAULT_FACE_AUTO_ASSIGN_MIN_MARGIN}
+              disabled={saving}
+              onChange={(e) =>
+                setDraft((d) => ({
+                  ...d,
+                  faceAutoAssignMinMargin: parseFloat(e.target.value) || 0,
+                }))
+              }
+              onBlur={() => {
+                const v = draft.faceAutoAssignMinMargin ?? DEFAULT_FACE_AUTO_ASSIGN_MIN_MARGIN;
+                if (v !== (settings.faceAutoAssignMinMargin ?? DEFAULT_FACE_AUTO_ASSIGN_MIN_MARGIN)) {
+                  void save({ faceAutoAssignMinMargin: v });
+                }
+              }}
+            />
+          </label>
+        </>
       )}
+
+      <label className="wizard-check">
+        <input
+          type="checkbox"
+          checked={draft.facePlaceholderAutoCreate ?? false}
+          disabled={saving}
+          onChange={(e) => void save({ facePlaceholderAutoCreate: e.target.checked })}
+        />
+        Auto-create placeholder people for unmatched face clusters
+      </label>
 
       <button
         type="button"

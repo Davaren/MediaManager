@@ -22,21 +22,27 @@ import type {
   PersonUpdatePatch,
   FindSimilarOptions,
   ImageRepairOptions,
+  CleanupEmptyDirsOptions,
   OrganizeOptions,
   OrganizePlan,
   PhotoMetadataUpdate,
   PhotosQueryOptions,
   PhoneCalendarQuery,
   PhoneMessagesQuery,
+  Settings,
   ThemePreference,
+  TrashOptions,
+  ClearCacheRequest,
 } from '../src/shared/types';
 import { IPC_EVENT_CHANNELS } from '../src/shared/routes';
 import { registerIpcRoutes } from '../src/shared/routeBinding';
 import { MediaManagerContext } from '../server/core/context';
+import { sanitizeSettingsForClient } from '../server/settingsSanitize';
 import { serveMediaFetchResponse } from '../server/core/mediaServe';
 import { configurePaths } from '../server/core/paths';
 import { initReadonlySqliteBackend } from '../server/core/sqlite/readonlyDb';
 import { createDefaultSecretCrypto } from '../server/core/secretCrypto';
+import { listenHttpApi } from '../server/index';
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -190,19 +196,35 @@ function wireContextEvents(): void {
   }
 }
 
+function clientSettings(settings: Settings): Settings {
+  return sanitizeSettingsForClient(settings);
+}
+
 function createIpcHandlerMap(): Record<string, (...args: unknown[]) => unknown> {
   return {
-    'settings:get': () => ctx.getSettings(),
-    'settings:setTheme': (theme) => ctx.setTheme(theme as ThemePreference),
-    'settings:updateAi': (patch) => ctx.updateAiSettings(patch as Partial<AiSettings>),
+    'settings:get': () => clientSettings(ctx.getSettings()),
+    'settings:setTheme': (theme) => clientSettings(ctx.setTheme(theme as ThemePreference)),
+    'settings:updateAi': (patch) =>
+      clientSettings(ctx.updateAiSettings(patch as Partial<AiSettings>)),
+    'cache:stats': () => ctx.getCacheStats(),
+    'cache:clear': (request) => ctx.clearCache(request as ClearCacheRequest),
     'locations:unlock': (id, password, rememberPassword) =>
-      ctx.unlockLocation(id as string, password as string, (rememberPassword as boolean) ?? false),
+      ctx
+        .unlockLocation(id as string, password as string, (rememberPassword as boolean) ?? false)
+        .then(clientSettings),
     'locations:status': (id) => ctx.getLocationStatus(id as string),
-    'locations:rename': (id, label) => ctx.renameLocation(id as string, label as string),
+    'locations:counts': () => ctx.getLocationCounts(),
+    'locations:rename': (id, label) =>
+      clientSettings(ctx.renameLocation(id as string, label as string)),
     'locations:remove': (id, options) =>
-      ctx.removeLocation(id as string, options as { purgeArtifacts?: boolean } | undefined),
+      clientSettings(
+        ctx.removeLocation(id as string, options as { purgeArtifacts?: boolean } | undefined),
+      ),
     'locations:rescan': (id) => {
       ctx.rescanLocation(id as string);
+    },
+    'locations:scanCancel': (id) => {
+      ctx.cancelLocationScan(id as string);
     },
     'phone:capabilities': (locationId) => ctx.getPhoneCapabilities(locationId as string),
     'phone:chats': (locationId, search) => ctx.getPhoneChats(locationId as string, search as string | undefined),
@@ -216,8 +238,11 @@ function createIpcHandlerMap(): Record<string, (...args: unknown[]) => unknown> 
       ),
     'phone:notes': (locationId, search) => ctx.getPhoneNotes(locationId as string, search as string | undefined),
     'phone:mail': (locationId, search) => ctx.getPhoneMail(locationId as string, search as string | undefined),
+    'phone:browserHistory': (locationId, search) =>
+      ctx.getPhoneBrowserHistory(locationId as string, search as string | undefined),
     'photos:messageLink': (photoId) => ctx.getPhotoMessageLink(photoId as string),
     'photos:query': (options) => ctx.queryPhotos(options as PhotosQueryOptions),
+    'photos:snapshot': (options) => ctx.queryPhotosSnapshot(options as PhotosQueryOptions),
     'photos:get': (id) => ctx.getPhoto(id as string),
     'photos:getMetadata': (id) => ctx.getPhotoMetadata(id as string),
     'photos:updateMetadata': (id, patch) => ctx.updatePhotoMetadata(id as string, patch as PhotoMetadataUpdate),
@@ -230,11 +255,13 @@ function createIpcHandlerMap(): Record<string, (...args: unknown[]) => unknown> 
       ctx.planMoveToFolder(photoIds as string[], destDir as string),
     'organize:plan': (options) => ctx.planOrganize(options as OrganizeOptions),
     'organize:apply': (plan) => ctx.applyOrganize(plan as OrganizePlan),
+    'organize:cleanupEmptyDirs': (options) =>
+      ctx.cleanupEmptyDirs(options as CleanupEmptyDirsOptions),
     'dupes:scan': (options) => ctx.scanDupes(options as DupeScanOptions),
     'dupes:cancel': () => {
       ctx.cancelDupes();
     },
-    'dupes:trash': (ids) => ctx.trashPhotos(ids as string[]),
+    'dupes:trash': (ids, options) => ctx.trashPhotos(ids as string[], options as TrashOptions | undefined),
     'images:repair': (options) => ctx.repairImages((options as ImageRepairOptions | undefined) ?? {}),
     'images:repairCancel': () => {
       ctx.cancelImageRepair();
@@ -295,17 +322,17 @@ function registerIpc(): void {
   registerIpcRoutes(ipcMain, createIpcHandlerMap());
 
   ipcMain.handle('locations:add', async (_e, folderPath?: string) => {
-    if (folderPath) return ctx.addLocation(folderPath);
+    if (folderPath) return clientSettings(ctx.addLocation(folderPath));
     const result = await dialog.showOpenDialog(mainWindow!, {
       title: 'Add managed location',
       properties: ['openDirectory'],
     });
-    if (result.canceled || result.filePaths.length === 0) return ctx.getSettings();
-    return ctx.addLocation(result.filePaths[0]);
+    if (result.canceled || result.filePaths.length === 0) return clientSettings(ctx.getSettings());
+    return clientSettings(ctx.addLocation(result.filePaths[0]));
   });
 
   ipcMain.handle('locations:addBackupPath', (_e, backupPath: string) =>
-    ctx.addBackupLocation(backupPath),
+    clientSettings(ctx.addBackupLocation(backupPath)),
   );
 
   ipcMain.handle('locations:addBackup', async () => {
@@ -314,15 +341,15 @@ function registerIpc(): void {
       properties: ['openDirectory'],
     });
     if (!folder.canceled && folder.filePaths.length > 0) {
-      return ctx.addBackupLocation(folder.filePaths[0]);
+      return clientSettings(ctx.addBackupLocation(folder.filePaths[0]));
     }
     const file = await dialog.showOpenDialog(mainWindow!, {
       title: 'Select Android backup (.ab)',
       properties: ['openFile'],
       filters: [{ name: 'Android backup', extensions: ['ab'] }],
     });
-    if (file.canceled || file.filePaths.length === 0) return ctx.getSettings();
-    return ctx.addBackupLocation(file.filePaths[0]);
+    if (file.canceled || file.filePaths.length === 0) return clientSettings(ctx.getSettings());
+    return clientSettings(ctx.addBackupLocation(file.filePaths[0]));
   });
 
   ipcMain.handle('phone:exportBackup', async (_e, locationId: string, destDir?: string) => {
@@ -338,6 +365,21 @@ function registerIpc(): void {
       folder = picked.filePaths[0];
     }
     return ctx.exportPhoneBackup(locationId, folder);
+  });
+
+  ipcMain.handle('people:export', async (_e, personId: string, destDir?: string) => {
+    let folder = destDir;
+    if (!folder) {
+      const picked = await dialog.showOpenDialog(mainWindow!, {
+        title: 'Choose export destination folder',
+        properties: ['openDirectory', 'createDirectory'],
+      });
+      if (picked.canceled || picked.filePaths.length === 0) {
+        return { rootDir: '', personName: '', photos: { saved: 0, failed: 0 }, errors: [] };
+      }
+      folder = picked.filePaths[0];
+    }
+    return ctx.exportPerson(personId, folder);
   });
 
   ipcMain.handle('locations:pickBackup', async () => {
@@ -390,6 +432,15 @@ function registerIpc(): void {
     return ctx.downloadBackupPhotos(photoIds, folder);
   });
 
+  ipcMain.handle('photos:pickExportFolder', async () => {
+    const picked = await dialog.showOpenDialog(mainWindow!, {
+      title: 'Choose export destination folder',
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (picked.canceled || picked.filePaths.length === 0) return null;
+    return picked.filePaths[0];
+  });
+
   ipcMain.handle('photos:pickFolder', async (_e, defaultPath?: string) => {
     const result = await dialog.showOpenDialog(mainWindow!, {
       title: 'Choose destination folder',
@@ -423,6 +474,18 @@ app.whenReady().then(async () => {
     console.log(
       `[PhotoManager] Indexed ${ctx.getIndexedCount().toLocaleString()} photos (revision ${ctx.getRevision()})`,
     );
+    try {
+      await listenHttpApi(ctx, { serveStatic: false });
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code === 'EADDRINUSE') {
+        console.log(
+          `[PhotoManager] HTTP API port ${process.env.MEDIA_MANAGER_PORT ?? 8787} already in use — browser dev will use the existing server`,
+        );
+      } else {
+        console.error('[PhotoManager] Failed to start HTTP API for browser dev:', err);
+      }
+    }
   }
 
   registerProtocols();

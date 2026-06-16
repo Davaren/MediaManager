@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { buildLocationTree, locationFilterLabel } from '../locations';
 import type {
   BackupSourceFilter,
@@ -14,7 +14,10 @@ import {
   SORT_OPTIONS,
 } from '../shared/libraryFilters';
 import type { LibraryViewMode } from '../shared/viewMode';
+import { useViewport } from '../hooks/useViewport';
+import { isCompactLayout } from '../platform';
 import ViewModeSelector from './ViewModeSelector';
+import LibraryFilterSheet from './LibraryFilterSheet';
 import {
   Toolbar,
   ToolbarGroup,
@@ -27,6 +30,8 @@ import {
 
 interface LibraryToolbarProps {
   title?: string;
+  leadingSlot?: ReactNode;
+  /** Count pill, hints, or other status shown beside the title. */
   startSlot?: ReactNode;
   viewMode: LibraryViewMode;
   onViewModeChange: (mode: LibraryViewMode) => void;
@@ -46,14 +51,165 @@ interface LibraryToolbarProps {
   onClearPersonFilter?: () => void;
   tagFilter?: string | null;
   onClearTagFilter?: () => void;
+  searchQuery?: string;
+  onSearchQueryChange?: (value: string) => void;
+  searchResultCount?: number;
   editedOnly?: boolean;
   onEditedOnlyChange?: (value: boolean) => void;
   endSlot?: ReactNode;
+  /** Active filter chips shown below the toolbar */
+  filterChips?: ReactNode;
   'aria-label'?: string;
+}
+
+function SearchIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width="18"
+      height="18"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      <circle cx="11" cy="11" r="7" />
+      <path d="m20 20-3.5-3.5" />
+    </svg>
+  );
+}
+
+function FilterIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width="18"
+      height="18"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      <path d="M4 6h16M7 12h10M10 18h4" />
+    </svg>
+  );
+}
+
+function renderFilterControls({
+  showContentFilters,
+  kindFilter,
+  onKindFilterChange,
+  locationFilter,
+  onLocationFilterChange,
+  locations,
+  backupSourceFilter,
+  onBackupSourceFilterChange,
+  editedOnly,
+  onEditedOnlyChange,
+  personFilter,
+  onClearPersonFilter,
+  tagFilter,
+  onClearTagFilter,
+}: {
+  showContentFilters: boolean;
+  kindFilter?: KindFilter;
+  onKindFilterChange?: (kind: KindFilter) => void;
+  locationFilter?: string;
+  onLocationFilterChange?: (id: string) => void;
+  locations?: ManagedLocation[];
+  backupSourceFilter?: BackupSourceFilter;
+  onBackupSourceFilterChange?: (filter: BackupSourceFilter) => void;
+  editedOnly?: boolean;
+  onEditedOnlyChange?: (value: boolean) => void;
+  personFilter?: string | null;
+  onClearPersonFilter?: () => void;
+  tagFilter?: string | null;
+  onClearTagFilter?: () => void;
+}) {
+  if (!showContentFilters) return null;
+
+  return (
+    <>
+      <ToolbarSeparator />
+      <ToolbarGroup label="Filters">
+        {onKindFilterChange && kindFilter !== undefined && (
+          <ToolbarSelect
+            value={kindFilter}
+            aria-label="Filter by media type"
+            onChange={onKindFilterChange}
+          >
+            {KIND_FILTER_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </ToolbarSelect>
+        )}
+        {onLocationFilterChange && locationFilter !== undefined && locations && (
+          <ToolbarSelect
+            value={locationFilter}
+            aria-label="Filter by location"
+            onChange={onLocationFilterChange}
+          >
+            <option value="all">All locations</option>
+            {buildLocationTree(locations).flatMap(({ location, children }) => [
+              <option key={location.id} value={location.id}>
+                {locationFilterLabel(location)}
+              </option>,
+              ...children.map((child) => (
+                <option key={child.id} value={child.id}>
+                  {locationFilterLabel(child, 1)}
+                </option>
+              )),
+            ])}
+          </ToolbarSelect>
+        )}
+        {onBackupSourceFilterChange && backupSourceFilter !== undefined && (
+          <ToolbarSelect
+            value={backupSourceFilter}
+            aria-label="Filter backup source"
+            onChange={onBackupSourceFilterChange}
+          >
+            {BACKUP_SOURCE_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </ToolbarSelect>
+        )}
+        {onEditedOnlyChange && editedOnly !== undefined && (
+          <label className="toolbar-check">
+            <input
+              type="checkbox"
+              checked={editedOnly}
+              aria-label="Edited only"
+              onChange={(e) => onEditedOnlyChange(e.target.checked)}
+            />
+            Edited only
+          </label>
+        )}
+        {personFilter && onClearPersonFilter && (
+          <button type="button" className="toolbar-group-btn" onClick={onClearPersonFilter}>
+            Clear person
+          </button>
+        )}
+        {tagFilter && onClearTagFilter && (
+          <button type="button" className="toolbar-group-btn" onClick={onClearTagFilter}>
+            Clear tag
+          </button>
+        )}
+      </ToolbarGroup>
+    </>
+  );
 }
 
 export default function LibraryToolbar({
   title,
+  leadingSlot,
   startSlot,
   viewMode,
   onViewModeChange,
@@ -73,11 +229,20 @@ export default function LibraryToolbar({
   onClearPersonFilter,
   tagFilter,
   onClearTagFilter,
+  searchQuery,
+  onSearchQueryChange,
+  searchResultCount,
   editedOnly,
   onEditedOnlyChange,
   endSlot,
+  filterChips,
   'aria-label': ariaLabel = 'Library controls',
 }: LibraryToolbarProps) {
+  const { layout } = useViewport();
+  const compact = isCompactLayout(layout);
+  const [filterSheetOpen, setFilterSheetOpen] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
   const showContentFilters =
     onKindFilterChange ||
     onBackupSourceFilterChange ||
@@ -85,12 +250,81 @@ export default function LibraryToolbar({
     (personFilter && onClearPersonFilter) ||
     (tagFilter && onClearTagFilter);
 
-  return (
-    <Toolbar aria-label={ariaLabel}>
-      <ToolbarStart>
-        {title && <h1>{title}</h1>}
-        {startSlot}
-      </ToolbarStart>
+  const filterProps = {
+    viewMode,
+    onViewModeChange,
+    sortMode,
+    onSortModeChange,
+    kindFilter,
+    onKindFilterChange,
+    groupBy,
+    onGroupByChange,
+    locationFilter,
+    onLocationFilterChange,
+    locations,
+    backupSourceFilter,
+    onBackupSourceFilterChange,
+    editedOnly,
+    onEditedOnlyChange,
+  };
+
+  const filterControls = renderFilterControls({
+    showContentFilters: !!showContentFilters,
+    kindFilter,
+    onKindFilterChange,
+    locationFilter,
+    onLocationFilterChange,
+    locations,
+    backupSourceFilter,
+    onBackupSourceFilterChange,
+    editedOnly,
+    onEditedOnlyChange,
+    personFilter,
+    onClearPersonFilter,
+    tagFilter,
+    onClearTagFilter,
+  });
+
+  const hasSearch = onSearchQueryChange && searchQuery !== undefined;
+  const showSearchResults = searchResultCount !== undefined && Boolean(searchQuery?.trim());
+
+  const searchRow = hasSearch ? (
+    <div className="library-toolbar__search">
+      <label className="library-toolbar-search-field">
+        <SearchIcon />
+        <input
+          ref={searchInputRef}
+          type="search"
+          className="toolbar-search"
+          placeholder="Search photos…"
+          value={searchQuery}
+          aria-label="Search photos"
+          onChange={(e) => onSearchQueryChange(e.target.value)}
+        />
+        {searchQuery ? (
+          <button
+            type="button"
+            className="library-toolbar-search-clear icon-button"
+            aria-label="Clear search"
+            onClick={() => {
+              onSearchQueryChange('');
+              searchInputRef.current?.focus();
+            }}
+          >
+            ✕
+          </button>
+        ) : null}
+      </label>
+      {showSearchResults ? (
+        <span className="toolbar-search-results" aria-live="polite">
+          {searchResultCount!.toLocaleString()} result{searchResultCount === 1 ? '' : 's'}
+        </span>
+      ) : null}
+    </div>
+  ) : null;
+
+  const controlsRow = !compact ? (
+    <Toolbar aria-label="Library view and filters" className="library-toolbar__controls">
       <ToolbarGroups>
         <ToolbarGroup label="View">
           <ViewModeSelector value={viewMode} onChange={onViewModeChange} nested />
@@ -111,83 +345,21 @@ export default function LibraryToolbar({
               className="preview-panel-toggle"
               onClick={previewPanel.onToggle}
             >
-              ◧ Preview
+              <svg
+                className="preview-panel-icon"
+                viewBox="0 0 16 16"
+                width="16"
+                height="16"
+                aria-hidden
+                fill="currentColor"
+              >
+                <path d="M2 2h12v12H2V2zm1 1v10h5V3H3zm6 0v10h4V3H9z" />
+              </svg>
             </ToolbarToggleButton>
           )}
         </ToolbarGroup>
 
-        {showContentFilters && (
-          <>
-            <ToolbarSeparator />
-            <ToolbarGroup label="Filters">
-              {onKindFilterChange && kindFilter !== undefined && (
-                <ToolbarSelect
-                  value={kindFilter}
-                  aria-label="Filter by media type"
-                  onChange={onKindFilterChange}
-                >
-                  {KIND_FILTER_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </ToolbarSelect>
-              )}
-              {onLocationFilterChange && locationFilter !== undefined && locations && (
-                <ToolbarSelect
-                  value={locationFilter}
-                  aria-label="Filter by location"
-                  onChange={onLocationFilterChange}
-                >
-                  <option value="all">All locations</option>
-                  {buildLocationTree(locations).flatMap(({ location, children }) => [
-                    <option key={location.id} value={location.id}>
-                      {locationFilterLabel(location)}
-                    </option>,
-                    ...children.map((child) => (
-                      <option key={child.id} value={child.id}>
-                        {locationFilterLabel(child, 1)}
-                      </option>
-                    )),
-                  ])}
-                </ToolbarSelect>
-              )}
-              {onBackupSourceFilterChange && backupSourceFilter !== undefined && (
-                <ToolbarSelect
-                  value={backupSourceFilter}
-                  aria-label="Filter backup source"
-                  onChange={onBackupSourceFilterChange}
-                >
-                  {BACKUP_SOURCE_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </ToolbarSelect>
-              )}
-              {onEditedOnlyChange && editedOnly !== undefined && (
-                <label className="toolbar-check">
-                  <input
-                    type="checkbox"
-                    checked={editedOnly}
-                    onChange={(e) => onEditedOnlyChange(e.target.checked)}
-                  />
-                  Edited only
-                </label>
-              )}
-              {personFilter && onClearPersonFilter && (
-                <button type="button" className="toolbar-group-btn" onClick={onClearPersonFilter}>
-                  Clear person
-                </button>
-              )}
-              {tagFilter && onClearTagFilter && (
-                <button type="button" className="toolbar-group-btn" onClick={onClearTagFilter}>
-                  Clear tag
-                </button>
-              )}
-            </ToolbarGroup>
-          </>
-        )}
+        {filterControls}
 
         <ToolbarSeparator />
         <ToolbarGroup label="Sort">
@@ -208,5 +380,51 @@ export default function LibraryToolbar({
         )}
       </ToolbarGroups>
     </Toolbar>
+  ) : null;
+
+  return (
+    <div className="library-toolbar" role="region" aria-label={ariaLabel}>
+      <Toolbar className="library-toolbar__header">
+        <ToolbarStart>
+          {leadingSlot}
+          {title ? <h1 className="library-toolbar-title">{title}</h1> : null}
+          {!compact && startSlot ? (
+            <div className="library-toolbar__status">{startSlot}</div>
+          ) : null}
+        </ToolbarStart>
+        <ToolbarGroups>
+          {compact && startSlot ? (
+            <div className="library-toolbar__status library-toolbar__status--compact">{startSlot}</div>
+          ) : null}
+          {compact ? (
+            <ToolbarGroup label="Filters">
+              <button
+                type="button"
+                className="toolbar-group-btn library-toolbar-filter-btn"
+                aria-label="View and filters"
+                onClick={() => setFilterSheetOpen(true)}
+              >
+                <FilterIcon />
+                <span className="library-toolbar-filter-label">Filters</span>
+              </button>
+            </ToolbarGroup>
+          ) : null}
+          {compact && endSlot ? endSlot : null}
+        </ToolbarGroups>
+      </Toolbar>
+
+      {searchRow}
+      {controlsRow}
+
+      {filterChips ? <div className="library-toolbar-chips">{filterChips}</div> : null}
+
+      {compact ? (
+        <LibraryFilterSheet
+          open={filterSheetOpen}
+          onClose={() => setFilterSheetOpen(false)}
+          {...filterProps}
+        />
+      ) : null}
+    </div>
   );
 }

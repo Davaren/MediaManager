@@ -1,15 +1,19 @@
 import * as crypto from 'crypto';
 import * as fs from 'fs';
-import sharp from 'sharp';
 import type { DupeGroup, DupeProgress, FindSimilarOptions } from '../../src/shared/types';
 import { DEFAULT_SIMILAR_THRESHOLD } from '../../src/shared/types';
 import type { PhotoIndex } from './store';
 import { getHeicDisplayPath, isHeicPath } from './heic';
 import { bmpToTempPng, isBmpPath } from './bmp';
-import { decodeSemaphore } from './semaphore';
+import { ioSemaphore, decodeSemaphore } from './semaphore';
+import { runPool } from './workPool';
+import { getPerformanceLimits } from './ai/hardwareProfile';
+import { applySemaphoreLimits } from './semaphore';
+import { resetDhashWorkerPool } from './dhashWorkerRunner';
+import { computeDhashInWorker } from './dhashWorkerRunner';
 
 function sha256File(filePath: string): Promise<string> {
-  return decodeSemaphore.acquire(
+  return ioSemaphore.acquire(
     () =>
       new Promise((resolve, reject) => {
         const hash = crypto.createHash('sha256');
@@ -32,23 +36,7 @@ async function dhashFile(filePath: string, id?: string, sourcePath?: string): Pr
   }
 
   try {
-    return await decodeSemaphore.acquire(async () => {
-      const buf = await sharp(input, { sequentialRead: true })
-        .grayscale()
-        .resize(9, 8, { fit: 'fill' })
-        .raw()
-        .toBuffer();
-
-      let bits = 0n;
-      for (let row = 0; row < 8; row++) {
-        for (let col = 0; col < 8; col++) {
-          const left = buf[row * 9 + col];
-          const right = buf[row * 9 + col + 1];
-          bits = (bits << 1n) | (left > right ? 1n : 0n);
-        }
-      }
-      return bits.toString(16).padStart(16, '0');
-    });
+    return await decodeSemaphore.acquire(async () => computeDhashInWorker(input));
   } finally {
     if (bmpTemp) {
       try {
@@ -162,6 +150,10 @@ export async function findDuplicates(
 
   onProgress({ phase: 'hashing', done: 0, total, workDone: 0, workTotal });
 
+  const limits = getPerformanceLimits();
+  applySemaphoreLimits(limits);
+  resetDhashWorkerPool();
+
   const persistHash = (id: string, entry: { sha256?: string; dhash?: string }) => {
     hashStore.set(id, entry);
     hashesSinceFlush++;
@@ -171,37 +163,65 @@ export async function findDuplicates(
     }
   };
 
-  for (const photo of photos) {
-    if (isCancelled()) {
-      hashStore.flush();
-      return [];
-    }
-    const record = index.get(photo.id) ?? photo;
-    const cached = hashStore.get(photo.id) ?? {};
-    const entry: { sha256?: string; dhash?: string } = { ...cached };
-    let didHashWork = false;
-    try {
-      if (!entry.sha256 && needsSha256.has(photo.id)) {
-        entry.sha256 = await sha256File(record.path);
-        didHashWork = true;
-      }
-      if (includeSimilar && record.kind !== 'video' && !entry.dhash) {
-        entry.dhash = await dhashFile(record.path, photo.id, record.path);
-        didHashWork = true;
+  const hashResults = await runPool(
+    photos,
+    limits.dupeConcurrency,
+    async (photo) => {
+      const record = index.get(photo.id) ?? photo;
+      const cached = hashStore.get(photo.id) ?? {};
+      const entry: { sha256?: string; dhash?: string } = { ...cached };
+      let didHashWork = false;
+      try {
+        if (!entry.sha256 && needsSha256.has(photo.id)) {
+          entry.sha256 = await sha256File(record.path);
+          didHashWork = true;
+        }
+        if (includeSimilar && record.kind !== 'video' && !entry.dhash) {
+          entry.dhash = await dhashFile(record.path, photo.id, record.path);
+          didHashWork = true;
+        }
+      } catch {
+        /* unreadable/undecodable file: skip it */
       }
       if (didHashWork && (entry.sha256 || entry.dhash)) {
-        persistHash(photo.id, entry);
         workDone++;
       }
-      hashed.push({ id: photo.id, sha256: entry.sha256, dhash: entry.dhash, kind: record.kind });
-    } catch {
-      // unreadable/undecodable file: skip it
-    }
-    done++;
-    if (done % 50 === 0 || done === total || (didHashWork && workDone % 5 === 0)) {
-      onProgress({ phase: 'hashing', done, total, workDone, workTotal });
-    }
+      return {
+        id: photo.id,
+        sha256: entry.sha256,
+        dhash: entry.dhash,
+        kind: record.kind,
+        entry,
+        didHashWork,
+      };
+    },
+    {
+      isCancelled,
+      onItemDone: (completed, poolTotal) => {
+        done = completed;
+        onProgress({ phase: 'hashing', done, total: poolTotal, workDone, workTotal });
+      },
+    },
+  );
+
+  if (isCancelled()) {
+    hashStore.flush();
+    return [];
   }
+
+  for (const result of hashResults) {
+    if (result.didHashWork && (result.entry.sha256 || result.entry.dhash)) {
+      persistHash(result.id, result.entry);
+    }
+    hashed.push({
+      id: result.id,
+      sha256: result.sha256,
+      dhash: result.dhash,
+      kind: result.kind,
+    });
+  }
+  done = photos.length;
+  onProgress({ phase: 'hashing', done, total, workDone, workTotal });
   hashStore.flush();
 
   onProgress({ phase: 'grouping', done: 0, total: hashed.length });
@@ -246,6 +266,9 @@ export async function findDuplicates(
     const uf = new UnionFind(representatives.length);
     for (let i = 0; i < representatives.length; i++) {
       if (isCancelled()) return [];
+      if (i % 250 === 0 || i === representatives.length - 1) {
+        onProgress({ phase: 'grouping', done: i, total: representatives.length });
+      }
       const keys = adjacentBucketKeys(dhashBucketKey(representatives[i].dhash!));
       const compared = new Set<number>();
       for (const key of keys) {

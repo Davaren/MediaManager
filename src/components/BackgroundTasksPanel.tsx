@@ -1,7 +1,11 @@
 import { useEffect } from 'react';
 import { useBackgroundTasks } from '../context/BackgroundTasks';
 import { deleteDoneMessage } from '../deleteCopy';
-import { formatTaskProgressLabel, progressPercent } from '../shared/progressLabel';
+import {
+  formatTaskProgressLabel,
+  hasProgressCounts,
+  progressPercent,
+} from '../shared/progressLabel';
 import type { BackgroundTask, BackgroundTaskKind, ImageRepairResult, SourceScanResult } from '../shared/types';
 
 interface Props {
@@ -44,12 +48,19 @@ function statusLabel(task: BackgroundTask): string {
     }
     return 'Complete';
   }
-  if (task.status === 'cancelled') return 'Cancelled';
+  if (task.status === 'cancelled') {
+    if (task.kind === 'source-scan') {
+      const r = task.result as SourceScanResult | null;
+      const count = r?.processed ?? task.progress?.done ?? 0;
+      return count === 0 ? 'Cancelled' : `Cancelled — ${count} file${count === 1 ? '' : 's'} indexed`;
+    }
+    return 'Cancelled';
+  }
   return task.error ?? 'Failed';
 }
 
 function canCancel(kind: BackgroundTaskKind): boolean {
-  return kind === 'dupe-scan' || kind === 'ai-analysis' || kind === 'image-repair';
+  return kind === 'dupe-scan' || kind === 'ai-analysis' || kind === 'image-repair' || kind === 'source-scan';
 }
 
 function canView(task: BackgroundTask): boolean {
@@ -83,6 +94,7 @@ export default function BackgroundTasksPanel({ onViewTask }: Props) {
       <div className="bg-tasks-list">
         {visibleTasks.map((task) => {
           const pct = progressPercent(task.progress, task.status === 'completed');
+          const indeterminate = task.status === 'running' && !hasProgressCounts(task.progress);
 
           return (
             <div key={task.id} className={`bg-task bg-task--${task.status}`}>
@@ -103,8 +115,18 @@ export default function BackgroundTasksPanel({ onViewTask }: Props) {
               </div>
 
               {task.status === 'running' && (
-                <div className="progress-track bg-task-progress">
-                  <div className="progress-fill" style={{ width: `${pct}%` }} />
+                <div
+                  className={`progress-track bg-task-progress${indeterminate ? ' progress-track--indeterminate' : ''}`}
+                  role="progressbar"
+                  aria-valuenow={indeterminate ? undefined : pct}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-label={task.title}
+                >
+                  <div
+                    className="progress-fill"
+                    style={indeterminate ? undefined : { width: `${pct}%` }}
+                  />
                 </div>
               )}
 

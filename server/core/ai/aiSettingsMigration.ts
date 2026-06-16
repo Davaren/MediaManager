@@ -4,8 +4,10 @@ import {
   AURAFACE_EMBEDDING_VERSION,
   CLOUD_FACE_EMBEDDING_VERSION,
   DEFAULT_AI_SETTINGS,
+  DEFAULT_CAPTION_PROMPT,
   FACE_API_EMBEDDING_VERSION,
   REMOTE_LLM_PRESETS,
+  stripCaptionOutputFormatSuffix,
 } from '../../../src/shared/types';
 import { detectLikenessPreset } from '../../../src/shared/likenessPresets';
 import { isAuraFaceModelPresent, AURAFACE_MODELS } from './auraFaceDownload';
@@ -139,6 +141,11 @@ export function normalizeAiSettings(raw: Partial<AiSettings> | undefined): AiSet
 
   if (!merged.likenessPreset) {
     merged.likenessPreset = detectLikenessPreset(merged);
+  }
+
+  if (merged.captionPrompt) {
+    merged.captionPrompt =
+      stripCaptionOutputFormatSuffix(merged.captionPrompt) || DEFAULT_CAPTION_PROMPT;
   }
 
   return merged;

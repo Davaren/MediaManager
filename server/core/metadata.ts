@@ -54,6 +54,7 @@ function normalizeMetadata(meta: PhotoMetadata): PhotoMetadata | null {
 export class MetadataStore {
   private file = userDataFile('metadata.json');
   private data: MetadataFile;
+  private saveTimer: NodeJS.Timeout | null = null;
 
   constructor() {
     this.data = readJson(this.file, { entries: {} });
@@ -83,6 +84,7 @@ export class MetadataStore {
       this.update(photo.id, { dateTakenMs: defaultDateTakenMs(photo) });
       updated++;
     }
+    if (updated > 0) this.flush();
     return updated;
   }
 
@@ -107,19 +109,19 @@ export class MetadataStore {
     const normalized = normalizeMetadata(merged);
     if (!normalized) {
       delete this.data.entries[photoId];
-      this.save();
+      this.scheduleSave();
       return {};
     }
 
     this.data.entries[photoId] = normalized;
-    this.save();
+    this.scheduleSave();
     return normalized;
   }
 
   delete(photoId: string): void {
     if (!this.data.entries[photoId]) return;
     delete this.data.entries[photoId];
-    this.save();
+    this.scheduleSave();
   }
 
   rekey(oldId: string, newId: string): void {
@@ -127,10 +129,20 @@ export class MetadataStore {
     if (!entry) return;
     delete this.data.entries[oldId];
     this.data.entries[newId] = entry;
-    this.save();
+    this.scheduleSave();
   }
 
-  private save(): void {
+  /** Debounced save so bulk scans don't rewrite the file per photo. */
+  private scheduleSave(): void {
+    if (this.saveTimer) clearTimeout(this.saveTimer);
+    this.saveTimer = setTimeout(() => this.flush(), 500);
+  }
+
+  flush(): void {
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
     writeJsonAtomic(this.file, this.data);
   }
 }

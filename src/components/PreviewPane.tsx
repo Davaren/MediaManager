@@ -1,9 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api';
-import { useImageZoomPan } from '../hooks/useImageZoomPan';
-import { useOriginalCompare } from '../hooks/useOriginalCompare';
-import { usePhotoAnalysisProgress } from '../hooks/usePhotoAnalysisProgress';
-import { usePhotoViewerKeyboard } from '../hooks/usePhotoViewerKeyboard';
 import { mediaUrl } from '../mediaUrls';
 import { supportsOpenExternal } from '../platform';
 import {
@@ -12,14 +8,17 @@ import {
   updateLayoutPrefs,
   type PreviewDetailsTab,
 } from '../shared/layoutPrefs';
-import { effectiveMediaKind, isPlayableMedia } from '../shared/mediaKind';
 import type { PhoneMessageLink, PhotoSummary } from '../shared/types';
-import type { PhotoActionHandlers } from '../shared/photoActions';
-import PhotoInfoPanel from './viewer/PhotoInfoPanel';
 import PhotoSummaryStrip from './viewer/PhotoSummaryStrip';
-import PhotoViewerHeader from './viewer/PhotoViewerHeader';
-import FaceOverlay from './FaceOverlay';
-import PhotoActionBar from './PhotoActionBar';
+import {
+  PhotoViewerShellActionBar,
+  PhotoViewerShellFaceOverlay,
+  PhotoViewerShellHeader,
+  PhotoViewerShellInfoPanel,
+  PhotoViewerShellStageTools,
+  usePhotoViewerShell,
+  type PhotoViewerShellCallbacks,
+} from './viewer/PhotoViewerShell';
 
 export interface PreviewPaneHandlers {
   onNavigate: (photoId: string) => void;
@@ -84,9 +83,6 @@ export default function PreviewPane({
     onExport,
   } = handlers;
 
-  const [playbackFailed, setPlaybackFailed] = useState(false);
-  const [photoPath, setPhotoPath] = useState<string | null>(null);
-  const [tagMode, setTagMode] = useState(false);
   const [detailsExpanded, setDetailsExpanded] = useState(
     () => defaultDetailsExpanded ?? loadLayoutPrefs().previewDetailsExpanded,
   );
@@ -94,36 +90,22 @@ export default function PreviewPane({
     () => loadLayoutPrefs().previewDetailsTab,
   );
 
-  const {
-    zoom,
-    resetView,
-    zoomIn,
-    zoomOut,
-    onWheel,
-    onMouseDown,
-    onMouseMove,
-    onMouseUp,
-    onMouseLeave,
-    onTouchStart,
-    onTouchMove,
-    onTouchEnd,
-    onTouchCancel,
-    onDoubleClick,
-    transformStyle,
-    stageCursor,
-  } = useImageZoomPan();
-
-  const isPlayable = isPlayableMedia(photo);
-  const isPhoto = effectiveMediaKind(photo) === 'photo';
-  const isVideo = effectiveMediaKind(photo) === 'video';
-  const isAudio = effectiveMediaKind(photo) === 'audio';
-  const canAnalyze = isPhoto && !!onAiAnalyze;
-
-  const { isAnalyzing, markAnalyzing } = usePhotoAnalysisProgress(canAnalyze ? photo.id : undefined);
-  const { showOriginal, originalSrc, loading: originalLoading, toggleOriginal } = useOriginalCompare(
-    photo.id,
-    photo.hasEdits,
-  );
+  const shellCallbacks: PhotoViewerShellCallbacks = {
+    onEdit,
+    onShowSimilar,
+    onMetadataSaved,
+    onFacesChanged,
+    onViewInMessages,
+    onRescanLocation,
+    onDownload,
+    onAiAnalyze,
+    onSendToFolder,
+    onDelete,
+    onRepair,
+    onFilterPersonByName,
+    onFilterSceneTag,
+    onExport,
+  };
 
   const persistDetails = useCallback((expanded: boolean, tab: PreviewDetailsTab) => {
     updateLayoutPrefs({ previewDetailsExpanded: expanded, previewDetailsTab: tab });
@@ -164,80 +146,34 @@ export default function PreviewPane({
     return () => window.removeEventListener(PREVIEW_DETAILS_EVENT, onDetailsRequest);
   }, []);
 
-  const handleAnalyze = useCallback(() => {
-    if (!onAiAnalyze) return;
-    markAnalyzing(photo.id);
-    onAiAnalyze(photo.id);
-  }, [onAiAnalyze, markAnalyzing, photo.id]);
-
-  useEffect(() => {
-    void api.getPhoto(photo.id).then((full) => setPhotoPath(full?.path ?? null));
-  }, [photo.id]);
-
-  useEffect(() => {
-    setPlaybackFailed(false);
-    resetView();
-    setTagMode(false);
-  }, [photo.id, resetView]);
-
-  usePhotoViewerKeyboard({
-    enabled: true,
-    canPrev: index > 0,
-    canNext: index < total - 1,
-    onPrev: () => onNavigate(photoIds[index - 1]),
-    onNext: () => onNavigate(photoIds[index + 1]),
-    onClose,
-    onFullscreen: onOpenFullscreen,
-    onEdit: () => onEdit(photo),
-    onToggleTag: isPhoto ? () => setTagMode((v) => !v) : undefined,
-    onToggleInfo: toggleDetails,
-    onAnalyze: canAnalyze ? handleAnalyze : undefined,
-    onZoomIn: !isPlayable && !tagMode ? zoomIn : undefined,
-    onZoomOut: !isPlayable && !tagMode ? zoomOut : undefined,
-    onZoomReset: !isPlayable && !tagMode ? resetView : undefined,
+  const shell = usePhotoViewerShell({
+    photo,
+    callbacks: shellCallbacks,
+    highlightFaceIds,
+    resetViewOnPhotoChange: true,
+    keyboard: {
+      enabled: true,
+      canPrev: index > 0,
+      canNext: index < total - 1,
+      onPrev: () => onNavigate(photoIds[index - 1]),
+      onNext: () => onNavigate(photoIds[index + 1]),
+      onClose,
+      onFullscreen: onOpenFullscreen,
+      onEdit: () => onEdit(photo),
+      onToggleInfo: toggleDetails,
+    },
   });
-
-  const actionHandlers: PhotoActionHandlers = useMemo(
-    () => ({
-      onEdit,
-      onShowSimilar: onShowSimilar ? () => onShowSimilar(photo, { keepViewer: true }) : undefined,
-      onAiAnalyze: canAnalyze ? handleAnalyze : undefined,
-      onDownload: photo.fromBackup && onDownload ? () => onDownload([photo.id]) : undefined,
-      onSendToFolder: onSendToFolder ? () => onSendToFolder([photo.id]) : undefined,
-      onDelete: onDelete ? () => onDelete([photo.id]) : undefined,
-      onRepair,
-      onRevert: (photoId) => {
-        if (window.confirm('Revert to the original? All edits will be lost.')) {
-          void api.revertEdits(photoId).then(() => onMetadataSaved?.());
-        }
-      },
-    }),
-    [
-      onEdit,
-      onShowSimilar,
-      photo,
-      canAnalyze,
-      handleAnalyze,
-      onDownload,
-      onSendToFolder,
-      onDelete,
-      onRepair,
-      onMetadataSaved,
-    ],
-  );
-
-  const zoomPanEnabled = !isPlayable && !tagMode;
 
   return (
     <aside className={`preview-pane${detailsExpanded ? ' preview-pane--details-open' : ''}`}>
-      <PhotoViewerHeader
-        photo={photo}
+      <PhotoViewerShellHeader
+        shell={shell}
         similarDistance={similarDistance}
         position={
           <>
             {index + 1} / {total}
-            {!isPlayable && zoom > 1 && (
-              <span className="preview-zoom-hint">{Math.round(zoom * 100)}%</span>
+            {!shell.isPlayable && shell.zoom > 1 && (
+              <span className="preview-zoom-hint">{Math.round(shell.zoom * 100)}%</span>
             )}
           </>
         }
@@ -268,41 +204,24 @@ export default function PreviewPane({
       />
 
       <div className="preview-toolbar">
-        <PhotoActionBar
-          photo={photo}
-          isPlayable={isPlayable}
-          surface="preview-compact"
-          similarLoading={similarLoading}
-          tagMode={tagMode}
-          onToggleTag={() => setTagMode((v) => !v)}
-          handlers={actionHandlers}
-        />
+        <PhotoViewerShellActionBar shell={shell} surface="preview-compact" similarLoading={similarLoading} />
       </div>
 
       <div className="preview-body">
         <div className="preview-stage-column">
           <div
-            className={`preview-stage${isPlayable ? ' preview-stage--media' : ''}${isAudio ? ' preview-stage--audio' : ''}${tagMode ? ' preview-stage--tagging' : ''}${isAnalyzing ? ' preview-stage--analyzing' : ''}`}
-            onWheel={zoomPanEnabled ? onWheel : undefined}
-            onMouseDown={zoomPanEnabled ? onMouseDown : undefined}
-            onMouseMove={zoomPanEnabled ? onMouseMove : undefined}
-            onMouseUp={zoomPanEnabled ? onMouseUp : undefined}
-            onMouseLeave={zoomPanEnabled ? onMouseLeave : undefined}
-            onTouchStart={zoomPanEnabled ? onTouchStart : undefined}
-            onTouchMove={zoomPanEnabled ? onTouchMove : undefined}
-            onTouchEnd={zoomPanEnabled ? onTouchEnd : undefined}
-            onTouchCancel={zoomPanEnabled ? onTouchCancel : undefined}
-            onDoubleClick={zoomPanEnabled ? onDoubleClick : undefined}
-            style={zoomPanEnabled ? { cursor: stageCursor } : undefined}
+            className={`preview-stage${shell.isPlayable ? ' preview-stage--media' : ''}${shell.isAudio ? ' preview-stage--audio' : ''}${shell.tagMode ? ' preview-stage--tagging' : ''}${shell.isAnalyzing ? ' preview-stage--analyzing' : ''}`}
+            {...shell.zoomPanHandlers}
+            style={shell.zoomPanEnabled ? { cursor: shell.stageCursor } : undefined}
             title={
-              isPlayable
+              shell.isPlayable
                 ? undefined
-                : tagMode
+                : shell.tagMode
                   ? 'Drag a box around a face'
                   : 'Scroll to zoom · drag when zoomed · double-click to zoom'
             }
           >
-            {isAnalyzing && (
+            {shell.isAnalyzing && (
               <div className="preview-stage-overlay" aria-live="polite">
                 Analyzing…
               </div>
@@ -318,8 +237,8 @@ export default function PreviewPane({
                 ‹
               </button>
             )}
-            {isVideo ? (
-              playbackFailed ? (
+            {shell.isVideo ? (
+              shell.playbackFailed ? (
                 <div className="preview-video-fallback">
                   <p>Can't play this video here.</p>
                   {supportsOpenExternal() && (
@@ -336,12 +255,12 @@ export default function PreviewPane({
                     controls
                     playsInline
                     preload="metadata"
-                    onError={() => setPlaybackFailed(true)}
+                    onError={() => shell.setPlaybackFailed(true)}
                   />
                 </div>
               )
-            ) : isAudio ? (
-              playbackFailed ? (
+            ) : shell.isAudio ? (
+              shell.playbackFailed ? (
                 <div className="preview-video-fallback">
                   <p>Can't play this track here.</p>
                   {supportsOpenExternal() && (
@@ -357,27 +276,23 @@ export default function PreviewPane({
                     src={mediaUrl(photo.id)}
                     controls
                     preload="metadata"
-                    onError={() => setPlaybackFailed(true)}
+                    onError={() => shell.setPlaybackFailed(true)}
                   />
                 </div>
               )
             ) : (
-              <div className="preview-image-wrap" style={transformStyle}>
+              <div className="preview-image-wrap" style={shell.transformStyle}>
                 <img
-                  key={showOriginal && originalSrc ? 'original' : photo.id}
-                  src={showOriginal && originalSrc ? originalSrc : mediaUrl(photo.id)}
+                  key={shell.showOriginal && shell.originalSrc ? 'original' : photo.id}
+                  src={shell.showOriginal && shell.originalSrc ? shell.originalSrc : mediaUrl(photo.id)}
                   alt={photo.name}
                   draggable={false}
                 />
-                {!showOriginal && (
-                  <FaceOverlay
-                    photoId={photo.id}
-                    tagMode={tagMode}
-                    onTagModeChange={setTagMode}
-                    onNamed={onFacesChanged}
-                    highlightFaceIds={highlightFaceIds}
-                  />
-                )}
+                <PhotoViewerShellFaceOverlay
+                  shell={shell}
+                  callbacks={shellCallbacks}
+                  highlightFaceIds={highlightFaceIds}
+                />
               </div>
             )}
             {index < total - 1 && (
@@ -393,21 +308,9 @@ export default function PreviewPane({
             )}
           </div>
 
-          {isPhoto && photo.hasEdits && (
+          {shell.showStageTools && (
             <div className="preview-stage-tools">
-              <button
-                type="button"
-                className={`button-secondary${showOriginal ? ' active' : ''}`}
-                disabled={originalLoading}
-                onClick={() => void toggleOriginal()}
-              >
-                {originalLoading ? 'Loading…' : showOriginal ? 'Show edited' : 'Show original'}
-              </button>
-              {onExport && (
-                <button type="button" className="button-secondary" onClick={() => onExport(photo.id)}>
-                  Export
-                </button>
-              )}
+              <PhotoViewerShellStageTools shell={shell} onExport={onExport} />
             </div>
           )}
         </div>
@@ -415,27 +318,19 @@ export default function PreviewPane({
         {!detailsExpanded && (
           <PhotoSummaryStrip
             photo={photo}
-            canAnalyze={canAnalyze}
+            canAnalyze={shell.canAnalyze}
             onClick={() => expandDetails('summary')}
           />
         )}
 
         {detailsExpanded && (
           <div className="preview-details-panel">
-            <PhotoInfoPanel
-              photo={photo}
-              photoPath={photoPath}
+            <PhotoViewerShellInfoPanel
+              shell={shell}
+              callbacks={shellCallbacks}
               similarDistance={similarDistance}
               tab={detailsTab}
               onTabChange={handleTabChange}
-              canAnalyze={canAnalyze}
-              isAnalyzing={isAnalyzing}
-              onAnalyze={handleAnalyze}
-              onPersonClick={onFilterPersonByName}
-              onSceneClick={onFilterSceneTag}
-              onMetadataSaved={onMetadataSaved}
-              onViewInMessages={onViewInMessages}
-              onRescan={onRescanLocation}
             />
           </div>
         )}

@@ -17,7 +17,7 @@ fs.cpSync(src, root, { recursive: true });
 fs.mkdirSync(path.join(root, 'other'), { recursive: true });
 fs.copyFileSync(path.join(root, 'checker.png'), path.join(root, 'other', 'sunset.jpg'));
 
-const VIDEO_EXTS = new Set(['.mp4', '.mov', '.m4v', '.webm', '.mkv', '.avi']);
+const VIDEO_EXTS = new Set(['.mp4', '.mov', '.m4v', '.webm', '.mkv', '.avi', '.3gp']);
 const location = { id: 'loc1', path: root, addedAt: Date.now() };
 
 function buildPhotos() {

@@ -5,22 +5,35 @@ const MAX_ZOOM = 6;
 const ZOOM_FACTOR = 1.15;
 const DOUBLE_CLICK_ZOOM = 2.5;
 
+function touchDistance(touches: React.TouchList): number {
+  if (touches.length < 2) return 0;
+  const dx = touches[0].clientX - touches[1].clientX;
+  const dy = touches[0].clientY - touches[1].clientY;
+  return Math.hypot(dx, dy);
+}
+
 export function useImageZoomPan() {
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const dragRef = useRef<{ startX: number; startY: number; panX: number; panY: number } | null>(
     null,
   );
+  const pinchRef = useRef<{ startDistance: number; startZoom: number } | null>(null);
 
   const resetView = useCallback(() => {
     setZoom(1);
     setPan({ x: 0, y: 0 });
+    dragRef.current = null;
+    pinchRef.current = null;
   }, []);
 
   const onWheel = useCallback(
     (e: React.WheelEvent) => {
       e.preventDefault();
-      const next = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom * (e.deltaY < 0 ? ZOOM_FACTOR : 1 / ZOOM_FACTOR)));
+      const next = Math.min(
+        MAX_ZOOM,
+        Math.max(MIN_ZOOM, zoom * (e.deltaY < 0 ? ZOOM_FACTOR : 1 / ZOOM_FACTOR)),
+      );
       setZoom(next);
       if (next === 1) setPan({ x: 0, y: 0 });
     },
@@ -63,7 +76,16 @@ export function useImageZoomPan() {
 
   const onTouchStart = useCallback(
     (e: React.TouchEvent) => {
+      if (e.touches.length === 2) {
+        dragRef.current = null;
+        pinchRef.current = {
+          startDistance: touchDistance(e.touches),
+          startZoom: zoom,
+        };
+        return;
+      }
       if (zoom === 1 || e.touches.length !== 1) return;
+      pinchRef.current = null;
       startDrag(e.touches[0].clientX, e.touches[0].clientY);
     },
     [zoom, startDrag],
@@ -71,12 +93,30 @@ export function useImageZoomPan() {
 
   const onTouchMove = useCallback(
     (e: React.TouchEvent) => {
+      if (e.touches.length === 2 && pinchRef.current) {
+        e.preventDefault();
+        const distance = touchDistance(e.touches);
+        if (pinchRef.current.startDistance <= 0) return;
+        const ratio = distance / pinchRef.current.startDistance;
+        const next = Math.min(
+          MAX_ZOOM,
+          Math.max(MIN_ZOOM, pinchRef.current.startZoom * ratio),
+        );
+        setZoom(next);
+        if (next === 1) setPan({ x: 0, y: 0 });
+        return;
+      }
       if (!dragRef.current || e.touches.length !== 1) return;
       e.preventDefault();
       moveDrag(e.touches[0].clientX, e.touches[0].clientY);
     },
     [moveDrag],
   );
+
+  const onTouchEnd = useCallback(() => {
+    if (pinchRef.current) pinchRef.current = null;
+    endDrag();
+  }, [endDrag]);
 
   const onDoubleClick = useCallback(() => {
     if (zoom > 1) resetView();
@@ -116,8 +156,8 @@ export function useImageZoomPan() {
     onMouseLeave: endDrag,
     onTouchStart,
     onTouchMove,
-    onTouchEnd: endDrag,
-    onTouchCancel: endDrag,
+    onTouchEnd,
+    onTouchCancel: onTouchEnd,
     onDoubleClick,
     transformStyle,
     stageCursor: zoom > 1 ? 'grab' : 'zoom-in',

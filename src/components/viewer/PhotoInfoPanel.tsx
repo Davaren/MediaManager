@@ -1,7 +1,10 @@
+import { useState } from 'react';
 import type { PhoneMessageLink, PhotoSummary } from '../../shared/types';
 import type { PreviewDetailsTab } from '../../shared/layoutPrefs';
+import { loadLayoutPrefs, updateLayoutPrefs } from '../../shared/layoutPrefs';
 import MessageSourceActions from '../MessageSourceActions';
 import MetadataEditor from '../MetadataEditor';
+import CollapsibleSection from './CollapsibleSection';
 import PhotoAiSection from './PhotoAiSection';
 import PhotoMetaDetails from './PhotoMetaDetails';
 
@@ -45,6 +48,18 @@ export default function PhotoInfoPanel({
   compact,
   showTabs = true,
 }: Props) {
+  const [sectionsCollapsed, setSectionsCollapsed] = useState(
+    () => loadLayoutPrefs().previewSectionsCollapsed,
+  );
+
+  const toggleSection = (key: 'details' | 'ai') => {
+    setSectionsCollapsed((prev) => {
+      const next = { ...prev, [key]: !prev[key] };
+      updateLayoutPrefs({ previewSectionsCollapsed: next });
+      return next;
+    });
+  };
+
   return (
     <div className={`photo-info-panel${compact ? ' photo-info-panel--compact' : ''}`}>
       {showTabs && (
@@ -65,27 +80,39 @@ export default function PhotoInfoPanel({
       )}
       <div className="photo-info-panel-body" role="tabpanel">
         {tab === 'summary' && (
-          <div className="preview-meta">
-            <PhotoMetaDetails photo={photo} photoPath={photoPath} similarDistance={similarDistance} />
-            <MessageSourceActions
-              photo={photo}
-              compact={compact}
-              onViewInMessages={onViewInMessages}
-              onRescan={onRescan}
-            />
-          </div>
+          <CollapsibleSection
+            title="Details"
+            collapsed={!!sectionsCollapsed.details}
+            onToggle={() => toggleSection('details')}
+          >
+            <div className="preview-meta">
+              <PhotoMetaDetails photo={photo} photoPath={photoPath} similarDistance={similarDistance} />
+              <MessageSourceActions
+                photo={photo}
+                compact={compact}
+                onViewInMessages={onViewInMessages}
+                onRescan={onRescan}
+              />
+            </div>
+          </CollapsibleSection>
         )}
         {tab === 'edit' && (
           <div className="photo-info-edit-panel">
             {canAnalyze && (
-              <PhotoAiSection
-                analysis={photo.analysis}
-                isAnalyzing={isAnalyzing}
-                onAnalyze={onAnalyze}
-                onPersonClick={onPersonClick}
-                onSceneClick={onSceneClick}
-                compact={compact}
-              />
+              <CollapsibleSection
+                title="AI analysis"
+                collapsed={!!sectionsCollapsed.ai}
+                onToggle={() => toggleSection('ai')}
+              >
+                <PhotoAiSection
+                  analysis={photo.analysis}
+                  isAnalyzing={isAnalyzing}
+                  onAnalyze={onAnalyze}
+                  onPersonClick={onPersonClick}
+                  onSceneClick={onSceneClick}
+                  compact={compact}
+                />
+              </CollapsibleSection>
             )}
             <MetadataEditor
               photoId={photo.id}

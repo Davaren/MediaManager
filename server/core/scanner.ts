@@ -11,6 +11,7 @@ import {
 import { photoTimestampsFromStat } from '../../src/shared/photoDate';
 import { normalizePathForCompare } from './pathNormalize';
 import { getMetadataStore } from './metadata';
+import { finishLocationScanWithLivePhotoLink } from './livePhotoLink';
 import type { PhotoIndex } from './store';
 
 export { IMAGE_EXTENSIONS, VIDEO_EXTENSIONS, AUDIO_EXTENSIONS, mediaKind };
@@ -26,11 +27,35 @@ export function photoId(filePath: string): string {
 
 export interface ScanLocationOptions {
   skipPrefixes?: string[];
+  shouldCancel?: () => boolean;
 }
 
-/** Report often enough for incremental library updates without flooding events. */
+export function finishCancelledScan(
+  location: ManagedLocation,
+  index: PhotoIndex,
+  onProgress: (p: ScanProgress) => void,
+  stats: { found: number; processed: number; currentFolder?: string },
+): void {
+  index.flush();
+  onProgress({
+    locationId: location.id,
+    phase: 'cancelled',
+    found: stats.found,
+    processed: stats.processed,
+    currentFolder: stats.currentFolder,
+  });
+}
+
+/** Report often enough for scan progress without flooding events. */
 export function shouldReportScanProgress(processed: number): boolean {
   return processed === 1 || processed % 25 === 0;
+}
+
+/** Yield to the event loop periodically during large scans. */
+const SCAN_YIELD_EVERY = 50;
+
+function yieldEventLoop(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve));
 }
 
 /** Display folder for paths inside a phone backup (relative archive paths). */
@@ -113,6 +138,15 @@ export async function scanLocation(
   };
 
   for await (const item of walk(location.path, skipPrefixes)) {
+    if (options.shouldCancel?.()) {
+      finishCancelledScan(location, index, onProgress, {
+        found,
+        processed,
+        currentFolder: formatScanFolder(location.path, currentFolder),
+      });
+      return;
+    }
+
     if (item.type === 'enter') {
       currentFolder = item.dir;
       const now = Date.now();
@@ -146,6 +180,9 @@ export async function scanLocation(
       if (shouldReportScanProgress(processed)) {
         emitProgress();
       }
+      if (processed % SCAN_YIELD_EVERY === 0) {
+        await yieldEventLoop();
+      }
       continue; // unchanged, keep cached hashes
     }
 
@@ -169,6 +206,9 @@ export async function scanLocation(
     if (shouldReportScanProgress(processed)) {
       emitProgress();
     }
+    if (processed % SCAN_YIELD_EVERY === 0) {
+      await yieldEventLoop();
+    }
   }
 
   // Drop records for files that disappeared from this location.
@@ -178,12 +218,15 @@ export async function scanLocation(
   });
   for (const id of toRemove) index.remove(id);
 
-  index.flush();
-  onProgress({
-    locationId: location.id,
-    phase: 'done',
-    found,
-    processed,
-    currentFolder: formatScanFolder(location.path, location.path),
-  });
+  await finishLocationScanWithLivePhotoLink(
+    location,
+    index,
+    onProgress,
+    {
+      found,
+      processed,
+      currentFolder: formatScanFolder(location.path, location.path),
+    },
+    options,
+  );
 }

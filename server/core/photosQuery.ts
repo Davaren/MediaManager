@@ -5,7 +5,7 @@ export type { PhotosQueryOptions, GroupBy, SortMode, KindFilter } from '../../sr
 
 export function toSummary(
   photo: PhotoRecord,
-  options: { hasEdits?: boolean; metadata?: PhotoMetadata } = {},
+  options: { hasEdits?: boolean; editUpdatedAt?: number; metadata?: PhotoMetadata } = {},
 ): PhotoSummary {
   const summary: PhotoSummary = {
     id: photo.id,
@@ -21,8 +21,12 @@ export function toSummary(
     height: photo.height,
   };
   if (options.hasEdits) summary.hasEdits = true;
+  if (options.editUpdatedAt !== undefined) summary.editUpdatedAt = options.editUpdatedAt;
   if (options.metadata) summary.metadata = options.metadata;
   if (photo.backupRef) summary.fromBackup = true;
   if (photo.backupRef?.source) summary.backupSource = photo.backupRef.source;
+  if (photo.isLivePhoto) summary.isLivePhoto = true;
+  if (photo.livePhotoRole) summary.livePhotoRole = photo.livePhotoRole;
+  if (photo.livePhotoCompanionId) summary.livePhotoCompanionId = photo.livePhotoCompanionId;
   return summary;
 }

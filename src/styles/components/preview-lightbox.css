@@ -820,6 +820,12 @@
   color: var(--text-muted);
 }
 
+.metadata-error {
+  margin: 0 0 10px;
+  font-size: 12px;
+  color: var(--danger);
+}
+
 .metadata-field {
   display: flex;
   flex-direction: column;
@@ -942,9 +948,40 @@
   touch-action: none;
 }
 
+.lightbox--slideshow {
+  background: #000;
+  backdrop-filter: none;
+}
+
+.lightbox--slideshow .viewer-header,
+.lightbox--slideshow .lightbox-bottom,
+.lightbox--slideshow .lightbox-stage-tools,
+.lightbox--slideshow .lightbox-info,
+.lightbox--slideshow .preview-stage-overlay {
+  display: none;
+}
+
+.lightbox--slideshow .lightbox-nav {
+  display: grid;
+  background: rgba(0, 0, 0, 0.5);
+  border-color: rgba(255, 255, 255, 0.35);
+  color: #fff;
+  backdrop-filter: blur(8px);
+}
+
+.lightbox--slideshow .lightbox-nav:hover {
+  background: rgba(255, 255, 255, 0.2);
+  border-color: rgba(255, 255, 255, 0.5);
+}
+
 .lightbox--slideshow .face-overlay-wrap {
   opacity: 0;
   pointer-events: none;
+}
+
+.lightbox--slideshow .lightbox-stage video {
+  max-width: 100%;
+  max-height: 100%;
 }
 
 .lightbox-top .preview-slideshow-interval {

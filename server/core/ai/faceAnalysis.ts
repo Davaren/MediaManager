@@ -1,6 +1,7 @@
 import type { AiSettings, FaceBox } from '../../../src/shared/types';
 import type { DownloadProgressCallback } from './auraFaceDownload';
 import type { FaceProviderContext } from './faceProvider';
+import type { DecodedImage } from './imageDecode';
 import {
   detectFacesForTier,
   embedFaceRegionForTier,
@@ -34,15 +35,16 @@ export async function detectFaces(
   photoId: string,
   ai?: AiSettings,
   ctx?: FaceProviderContext,
+  decoded?: DecodedImage | null,
 ): Promise<DetectedFace[]> {
   if (!ai) {
     const { auraFaceDetectAndEmbed, ensureAuraFaceModels } = await import('./auraFaceBackend');
     const { decodeImageForAnalysis } = await import('./imageDecode');
     const { AURAFACE_EMBEDDING_VERSION } = await import('../../../src/shared/types');
     await ensureAuraFaceModels();
-    const decoded = await decodeImageForAnalysis(filePath, photoId);
-    if (!decoded) return [];
-    const detections = await auraFaceDetectAndEmbed(decoded);
+    const image = decoded ?? (await decodeImageForAnalysis(filePath, photoId));
+    if (!image) return [];
+    const detections = await auraFaceDetectAndEmbed(image);
     return detections.map((det) => ({
       box: det.box,
       embedding: det.embedding,
@@ -50,7 +52,7 @@ export async function detectFaces(
       embeddingVersion: AURAFACE_EMBEDDING_VERSION,
     }));
   }
-  return detectFacesForTier(filePath, photoId, ai, ctx);
+  return detectFacesForTier(filePath, photoId, ai, ctx, decoded);
 }
 
 export async function embedFaceRegion(
