@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import { api } from '../../api';
-import { mediaDisplayUrl } from '../../mediaUrls';
+import { mediaDisplayUrl, photoMediaCacheVersion } from '../../mediaUrls';
 import { confirmAsync, toastError, toastSuccess, toastInfo } from '../../lib/globalFeedback';
 import { useImageZoomPan } from '../../hooks/useImageZoomPan';
 import { useSwipeNavigation } from '../../hooks/useSwipeNavigation';
@@ -103,6 +103,7 @@ export interface PhotoViewerShellState {
   handleStraighten: () => Promise<void>;
   resolveMediaUrl: (photoId: string, overrideSrc?: string | null) => string;
   mediaVersion: number;
+  mediaCacheKey: number;
 }
 
 export function usePhotoViewerShell({
@@ -247,10 +248,11 @@ export function usePhotoViewerShell({
   const resolveMediaUrl = useCallback(
     (photoId: string, overrideSrc?: string | null) => {
       if (overrideSrc) return overrideSrc;
-      const version = mediaVersion || photo?.editUpdatedAt || 0;
+      if (!photo) return mediaDisplayUrl(photoId);
+      const version = photoMediaCacheVersion(photo, mediaVersion);
       return mediaDisplayUrl(photoId, version);
     },
-    [mediaVersion, photo?.editUpdatedAt],
+    [mediaVersion, photo],
   );
 
   useEffect(() => {
@@ -271,7 +273,7 @@ export function usePhotoViewerShell({
       return;
     }
     void api.getPhoto(photo.id).then((full) => setPhotoPath(full?.path ?? null));
-  }, [photo?.id, photo]);
+  }, [photo?.id]);
 
   useEffect(() => {
     if (!photo) return;
@@ -279,7 +281,7 @@ export function usePhotoViewerShell({
     setTagMode(false);
     setMediaVersion(0);
     if (resetViewOnPhotoChange) resetView();
-  }, [photo?.id, resetView, resetViewOnPhotoChange, photo]);
+  }, [photo?.id, resetView, resetViewOnPhotoChange]);
 
   const zoomPanEnabled = !isPlayable && !zoomPanBlocked && !tagMode;
 
@@ -421,6 +423,7 @@ export function usePhotoViewerShell({
     handleStraighten,
     resolveMediaUrl,
     mediaVersion,
+    mediaCacheKey: photo ? photoMediaCacheVersion(photo, mediaVersion) : 0,
   };
 }
 

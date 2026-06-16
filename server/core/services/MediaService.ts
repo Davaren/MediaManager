@@ -11,7 +11,9 @@ import {
   hasEdits,
   loadBaseImage,
   loadProject,
+  readProject,
   renderPath,
+  resolveEffectivePhotoPath,
   revertProject,
   saveProject,
 } from '../edits';
@@ -21,6 +23,8 @@ import { deleteHeicCache, getHeicDisplayPath, isHeicPath } from '../heic';
 import { getTiffDisplayPath, isTiffPath } from '../tiff';
 import { getFaceCrop } from '../ai/faceCrop';
 import { getFacesStore } from '../ai/facesStore';
+import { normalizeAiSettings } from '../ai/aiSettingsMigration';
+import { refreshFacesForPhoto } from '../imageStraighten';
 import { purgePhotoArtifacts } from '../purgeArtifacts';
 import { resolvePhotoDiskPath } from '../backups/resolve';
 import { getTempDir } from '../paths';
@@ -53,11 +57,45 @@ export class MediaService {
   }
 
   saveEditProject(payload: EditorSavePayload): boolean {
+    const prior = readProject(payload.project.photoId);
     saveProject(payload);
     deleteThumbnail(payload.project.photoId);
     deleteHeicCache(payload.project.photoId);
+
     const photo = this.deps.index.get(payload.project.photoId);
-    if (photo) this.deps.index.upsert(photo);
+    const geometryChanged =
+      !prior ||
+      prior.width !== payload.project.width ||
+      prior.height !== payload.project.height ||
+      (photo !== undefined &&
+        (photo.width !== payload.project.width || photo.height !== payload.project.height));
+
+    if (photo) {
+      if (geometryChanged) {
+        this.deps.index.upsert({
+          ...photo,
+          width: payload.project.width,
+          height: payload.project.height,
+        });
+      } else {
+        this.deps.index.upsert(photo);
+      }
+    }
+
+    if (geometryChanged && photo) {
+      const location = this.deps.settings.get().locations.find((l) => l.id === photo.locationId);
+      void resolvePhotoDiskPath(photo, location)
+        .then((diskPath) =>
+          refreshFacesForPhoto(
+            this.deps,
+            this.deps.index.get(payload.project.photoId) ?? photo,
+            diskPath,
+            normalizeAiSettings(this.deps.settings.get().ai),
+          ),
+        )
+        .catch(() => undefined);
+    }
+
     this.deps.emit('photos:changed', null);
     return true;
   }
@@ -220,7 +258,8 @@ export class MediaService {
     const location = this.deps.settings.get().locations.find((l) => l.id === photo.locationId);
     try {
       const diskPath = await resolvePhotoDiskPath(photo, location);
-      const cropPath = await getFaceCrop(faceId, diskPath, face.box, photo.id);
+      const sourcePath = resolveEffectivePhotoPath(face.photoId, diskPath);
+      const cropPath = await getFaceCrop(faceId, sourcePath, face.box, photo.id);
       return { path: cropPath, contentType: 'image/jpeg' };
     } catch {
       return null;

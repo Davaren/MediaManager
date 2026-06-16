@@ -2,8 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import sharp from 'sharp';
 import type { FaceBox } from '../../../src/shared/types';
-import { bmpToTempPng, isBmpPath } from '../bmp';
-import { getHeicDisplayPath, isHeicPath } from '../heic';
+import { resolveDecodeInput, cleanupDecodeTempPath, type DecodedImage } from './imageDecode';
 import { getUserDataDir } from '../paths';
 import { decodeSemaphore } from '../semaphore';
 
@@ -33,6 +32,49 @@ function isValidCropFile(filePath: string): boolean {
   }
 }
 
+function cropBoxPixels(box: FaceBox, imgW: number, imgH: number) {
+  const padX = box.w * PADDING;
+  const padY = box.h * PADDING;
+  const x = Math.max(0, (box.x - padX) * imgW);
+  const y = Math.max(0, (box.y - padY) * imgH);
+  const w = Math.min(imgW - x, (box.w + padX * 2) * imgW);
+  const h = Math.min(imgH - y, (box.h + padY * 2) * imgH);
+  return {
+    left: Math.round(x),
+    top: Math.round(y),
+    width: Math.max(1, Math.round(w)),
+    height: Math.max(1, Math.round(h)),
+  };
+}
+
+export async function getFaceCropFromDecoded(
+  faceId: string,
+  decoded: DecodedImage,
+  box: FaceBox,
+): Promise<string> {
+  const out = faceCropPath(faceId);
+  if (isValidCropFile(out)) return out;
+  if (fs.existsSync(out)) {
+    try {
+      fs.unlinkSync(out);
+    } catch {}
+  }
+
+  const { left, top, width, height } = cropBoxPixels(box, decoded.width, decoded.height);
+
+  await decodeSemaphore.acquire(async () => {
+    await sharp(decoded.data, {
+      raw: { width: decoded.width, height: decoded.height, channels: 4 },
+    })
+      .extract({ left, top, width, height })
+      .resize(CROP_SIZE, CROP_SIZE, { fit: 'cover' })
+      .jpeg({ quality: 85 })
+      .toFile(out);
+  });
+
+  return out;
+}
+
 export async function getFaceCrop(
   faceId: string,
   sourcePath: string,
@@ -50,12 +92,7 @@ export async function getFaceCrop(
   let input = sourcePath;
   let tempPath: string | null = null;
 
-  if (isHeicPath(sourcePath)) {
-    input = await getHeicDisplayPath(photoId, sourcePath);
-  } else if (isBmpPath(sourcePath)) {
-    tempPath = await bmpToTempPng(sourcePath, photoId);
-    input = tempPath;
-  }
+  ({ input, tempPath } = await resolveDecodeInput(sourcePath, photoId));
 
   try {
     return await decodeSemaphore.acquire(async () => {
@@ -64,20 +101,7 @@ export async function getFaceCrop(
         .metadata();
       if (!meta.width || !meta.height) throw new Error('Cannot read image dimensions');
 
-      const imgW = meta.width;
-      const imgH = meta.height;
-
-      const padX = box.w * PADDING;
-      const padY = box.h * PADDING;
-      const x = Math.max(0, (box.x - padX) * imgW);
-      const y = Math.max(0, (box.y - padY) * imgH);
-      const w = Math.min(imgW - x, (box.w + padX * 2) * imgW);
-      const h = Math.min(imgH - y, (box.h + padY * 2) * imgH);
-
-      const left = Math.round(x);
-      const top = Math.round(y);
-      const width = Math.max(1, Math.round(w));
-      const height = Math.max(1, Math.round(h));
+      const { left, top, width, height } = cropBoxPixels(box, meta.width, meta.height);
 
       await sharp(input, { sequentialRead: true, failOn: 'none' })
         .rotate()
@@ -89,11 +113,7 @@ export async function getFaceCrop(
       return out;
     });
   } finally {
-    if (tempPath) {
-      try {
-        fs.unlinkSync(tempPath);
-      } catch {}
-    }
+    await cleanupDecodeTempPath(tempPath);
   }
 }
 

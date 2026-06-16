@@ -19,7 +19,8 @@ import { isTiffPath } from './tiff';
 import { deleteThumbnail } from './thumbnails';
 import type { MediaManagerDeps } from './services/deps';
 import type { ScanService } from './services/ScanService';
-import type { AiService } from './services/AiService';
+import { normalizeAiSettings } from './ai/aiSettingsMigration';
+import { refreshFacesForPhoto } from './imageStraighten';
 import { createDefaultTrashItem } from './trashFile';
 
 async function rotateImageFile(
@@ -136,7 +137,6 @@ async function saveRotatedAsEdit(
 export async function rotatePhoto(
   deps: MediaManagerDeps,
   scan: ScanService,
-  aiService: AiService,
   photoId: string,
   direction: RotateDirection,
 ): Promise<boolean> {
@@ -179,7 +179,19 @@ export async function rotatePhoto(
   deleteThumbnail(photoId);
   deleteHeicCache(photoId);
 
-  await aiService.reorientFacesForPhoto(photoId, direction);
+  const updatedPhoto = index.get(photoId);
+  if (updatedPhoto) {
+    await refreshFacesForPhoto(
+      deps,
+      updatedPhoto,
+      diskPath,
+      normalizeAiSettings(settings.get().ai),
+    );
+  }
+
+  // Re-upsert so changelog/summaries pick up hasEdits, editUpdatedAt, or mtimeMs.
+  const finalPhoto = index.get(photoId);
+  if (finalPhoto) index.upsert(finalPhoto);
 
   index.flush();
   scan.refreshPhotosInIndex([photoId]);

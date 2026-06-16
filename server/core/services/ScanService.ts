@@ -21,6 +21,7 @@ import { enrichSummary } from '../ai/queryFilter';
 import { toSummary } from '../photosQuery';
 import { normalizePathForCompare } from '../pathNormalize';
 import { scanLocation, formatScanFolder } from '../scanner';
+import { invalidateQuerySnapshots } from '../querySnapshot';
 import {
   canAddAsFolder,
   detectLocationKind,
@@ -534,6 +535,7 @@ export class ScanService {
 
     this.deps.metadataStore.flush();
     index.flush();
+    invalidateQuerySnapshots();
     emit('photos:changed', null);
     if (!cancelled) {
       const ai = normalizeAiSettings(settings.get().ai);

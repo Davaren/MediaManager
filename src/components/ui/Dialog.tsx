@@ -1,5 +1,6 @@
-import { useEffect, useId, useRef, type ReactNode } from 'react';
+import { useId, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { useModalFocusTrap } from '../../hooks/useModalFocusTrap';
 
 interface Props {
   open: boolean;
@@ -9,9 +10,6 @@ interface Props {
   className?: string;
   panelClassName?: string;
 }
-
-const FOCUSABLE =
-  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 export default function Dialog({
   open,
@@ -23,47 +21,8 @@ export default function Dialog({
 }: Props) {
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
 
-  useEffect(() => {
-    if (!open) return;
-
-    previousFocusRef.current = document.activeElement as HTMLElement | null;
-
-    const panel = panelRef.current;
-    const focusables = panel?.querySelectorAll<HTMLElement>(FOCUSABLE);
-    const first = focusables?.[0];
-    (first ?? panel)?.focus();
-
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-        return;
-      }
-      if (e.key !== 'Tab' || !panel) return;
-
-      const nodes = panel.querySelectorAll<HTMLElement>(FOCUSABLE);
-      if (nodes.length === 0) return;
-
-      const firstEl = nodes[0];
-      const lastEl = nodes[nodes.length - 1];
-
-      if (e.shiftKey && document.activeElement === firstEl) {
-        e.preventDefault();
-        lastEl.focus();
-      } else if (!e.shiftKey && document.activeElement === lastEl) {
-        e.preventDefault();
-        firstEl.focus();
-      }
-    };
-
-    window.addEventListener('keydown', onKey);
-    return () => {
-      window.removeEventListener('keydown', onKey);
-      previousFocusRef.current?.focus();
-    };
-  }, [open, onClose]);
+  useModalFocusTrap({ open, onClose, panelRef, trapTab: true });
 
   if (!open) return null;
 

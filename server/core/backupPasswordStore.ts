@@ -1,20 +1,7 @@
 import * as fs from 'fs';
+import { readJson, writeJsonAtomic } from '../../src/shared/jsonStore';
 import { userDataFile } from './paths';
 import { createDefaultSecretCrypto, type SecretCrypto } from './secretCrypto';
-
-function readJson(file: string): Record<string, string> {
-  try {
-    return JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, string>;
-  } catch {
-    return {};
-  }
-}
-
-function writeJsonAtomic(file: string, data: unknown): void {
-  const tmp = `${file}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(data));
-  fs.renameSync(tmp, file);
-}
 
 export class BackupPasswordStore {
   private file = userDataFile('backup-passwords.json');
@@ -23,7 +10,7 @@ export class BackupPasswordStore {
 
   constructor(crypto?: SecretCrypto) {
     this.crypto = crypto ?? createDefaultSecretCrypto();
-    this.data = readJson(this.file);
+    this.data = readJson(this.file, {});
   }
 
   has(locationId: string): boolean {

@@ -810,6 +810,8 @@ export interface AnalyzeOptions {
   useOllama?: boolean;
   useCaptions?: boolean;
   force?: boolean;
+  /** Skip scene classification and captions — faces/embeddings only. */
+  facesOnly?: boolean;
 }
 
 export interface AiProgress {

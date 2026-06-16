@@ -129,7 +129,12 @@ export class MediaManagerContext {
     this.scanService.setStartAnalysis((opts) => this.aiService.startAnalysis(opts));
 
     const backfilledDates = metadataStore.backfillMissingDateTaken(index.all());
-    if (backfilledDates > 0) {
+    const locationPathById = new Map(
+      this.deps.settings.get().locations.map((location) => [location.id, location.path]),
+    );
+    const correctedDates = metadataStore.backfillIncorrectDateTaken(index.all(), locationPathById);
+    if (backfilledDates > 0 || correctedDates > 0) {
+      this.queryService.invalidateCaches();
       this.emit('photos:changed', null);
     }
 
@@ -350,6 +355,12 @@ export class MediaManagerContext {
     return this.aiService.startAnalysis(options);
   }
 
+  async repairOverlappingFaces(
+    options: { iouThreshold?: number; photoIds?: string[] } = {},
+  ): Promise<import('./ai/repairOverlappingFaces').RepairOverlappingFacesResult> {
+    return this.aiService.repairOverlappingFaces(options);
+  }
+
   cancelAnalysis(): void {
     this.aiService.cancelAnalysis();
   }
@@ -467,7 +478,9 @@ export class MediaManagerContext {
   }
 
   async rotatePhoto(photoId: string, direction: import('../../src/shared/types').RotateDirection): Promise<boolean> {
-    return rotatePhotoCore(this.deps, this.scanService, this.aiService, photoId, direction);
+    const ok = await rotatePhotoCore(this.deps, this.scanService, photoId, direction);
+    if (ok) this.aiService.invalidateCaches();
+    return ok;
   }
 
   getEditBaseUrl(photoId: string): string {

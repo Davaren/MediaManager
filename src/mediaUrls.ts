@@ -23,6 +23,14 @@ export function mediaDisplayUrl(photoId: string, cacheVersion?: number): string 
   return `${base}${sep}v=${cacheVersion}`;
 }
 
+/** Bust media/thumb caches after edits, rotation, or file replacement. */
+export function photoMediaCacheVersion(
+  photo: { editUpdatedAt?: number; mtimeMs?: number },
+  localVersion = 0,
+): number {
+  return Math.max(localVersion, photo.editUpdatedAt ?? 0, photo.mtimeMs ?? 0);
+}
+
 export function downloadMediaUrl(photoId: string): string {
   if (isMobile()) return getMobileMediaUrl(photoId);
   return isElectron()

@@ -1,5 +1,6 @@
 import type { ReadonlyDb } from '../../../sqlite/readonlyDb';
 import type Database from 'better-sqlite3';
+import { coreDataDateToMs as sharedCoreDataDateToMs } from '../../../../../src/shared/photoDate';
 
 export type PhoneDb = ReadonlyDb | Database.Database;
 
@@ -29,6 +30,7 @@ export function filterBySearch<T extends { title?: string; preview?: string }>(
 }
 
 export function coreDataDateToMs(raw: number | null | undefined): number | undefined {
-  if (raw === undefined || raw === null) return undefined;
-  return Math.floor(Number(raw) * 1000) + Date.UTC(2001, 0, 1);
+  return sharedCoreDataDateToMs(raw);
 }
+
+export { iosAssetDateToMs } from '../../../../../src/shared/photoDate';

@@ -161,6 +161,7 @@ export async function serveMediaFetchResponse(
         'Content-Type': type,
         'Content-Length': String(data.length),
         'Accept-Ranges': 'bytes',
+        'Cache-Control': 'no-cache',
         ...cors,
       },
     });
@@ -173,6 +174,7 @@ export async function serveMediaFetchResponse(
       'Content-Type': type,
       'Content-Length': String(size),
       'Accept-Ranges': 'bytes',
+      'Cache-Control': 'no-cache',
       ...cors,
     },
   });

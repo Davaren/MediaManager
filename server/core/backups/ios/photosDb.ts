@@ -1,18 +1,8 @@
 import * as path from 'path';
 import type { ReadonlyDb } from '../../sqlite/readonlyDb';
 import type { LivePhotoPairPaths } from '../../livePhotoLink';
-
-function tableExists(db: ReadonlyDb, name: string): boolean {
-  const row = db
-    .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?")
-    .get(name) as { name?: string } | undefined;
-  return !!row?.name;
-}
-
-function columnExists(db: ReadonlyDb, table: string, column: string): boolean {
-  const rows = db.prepare(`PRAGMA table_info(${table})`).all() as { name?: string }[];
-  return rows.some((r) => r.name === column);
-}
+import { iosAssetDateToMs } from '../../../../src/shared/photoDate';
+import { tableExists, columnExists } from '../handlers/phone/dbUtils';
 
 function dcimRelativePath(directory: string, filename: string): string {
   const dir = directory.replace(/\\/g, '/').replace(/^\/+/, '');
@@ -98,6 +88,40 @@ export function queryIosLivePhotoPairs(db: ReadonlyDb): LivePhotoPairPaths[] {
   const fromResources = queryInternalResourcePairs(db);
   if (fromResources.length > 0) return fromResources;
   return queryVideoCpDurationPairs(db);
+}
+
+function assetTableName(db: ReadonlyDb): string | null {
+  if (tableExists(db, 'ZASSET')) return 'ZASSET';
+  if (tableExists(db, 'ZGENERICASSET')) return 'ZGENERICASSET';
+  return null;
+}
+
+/** Map normalized DCIM relative paths to capture date (Unix ms) from Photos.sqlite. */
+export function queryIosAssetDateMap(db: ReadonlyDb): Map<string, number> {
+  const table = assetTableName(db);
+  if (!table) return new Map();
+  if (!columnExists(db, table, 'ZDATECREATED')) return new Map();
+  if (!columnExists(db, table, 'ZDIRECTORY') || !columnExists(db, table, 'ZFILENAME')) {
+    return new Map();
+  }
+
+  const hasTrash = columnExists(db, table, 'ZTRASHEDSTATE');
+  const rows = db
+    .prepare(
+      `SELECT ZDIRECTORY AS dir, ZFILENAME AS file, ZDATECREATED AS created
+       FROM ${table}
+       ${hasTrash ? 'WHERE ZTRASHEDSTATE = 0' : ''}`,
+    )
+    .all() as { dir?: string; file?: string; created?: number }[];
+
+  const map = new Map<string, number>();
+  for (const row of rows) {
+    if (!row.dir || !row.file || row.created == null) continue;
+    const dateMs = iosAssetDateToMs(row.created);
+    if (dateMs === undefined) continue;
+    map.set(dcimRelativePath(row.dir, row.file), dateMs);
+  }
+  return map;
 }
 
 export function resolvePhotosDbRelativePath(manifestRelativePath: string): string {

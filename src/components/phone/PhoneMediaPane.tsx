@@ -103,7 +103,7 @@ export default function PhoneMediaPane({
   const [previewPhotoId, setPreviewPhotoId] = useState<string | null>(null);
   const [previewPanelOpen, setPreviewPanelOpen] = useState(() => loadLayoutPrefs().previewPanelOpen);
 
-  const layoutPrefs = loadLayoutPrefs();
+  const [layoutPrefs] = useState(() => loadLayoutPrefs());
   const previewResize = useResize({
     initial: layoutPrefs.previewWidth,
     min: 260,

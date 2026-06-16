@@ -1,25 +1,17 @@
-import * as fs from 'fs';
 import type { PhotoMetadata, PhotoMetadataUpdate, PhotoRecord } from '../../src/shared/types';
-import { defaultDateTakenMs, shouldPopulateDateTaken } from '../../src/shared/photoDate';
+import { readJson, writeJsonAtomic } from '../../src/shared/jsonStore';
+import {
+  defaultDateTakenMs,
+  inferDateTakenFromPath,
+  shouldCorrectStoredDateTaken,
+  shouldPopulateDateTaken,
+} from '../../src/shared/photoDate';
 import { userDataFile } from './paths';
 
 interface MetadataFile {
   entries: Record<string, PhotoMetadata>;
 }
 
-function readJson<T>(file: string, fallback: T): T {
-  try {
-    return { ...fallback, ...JSON.parse(fs.readFileSync(file, 'utf8')) };
-  } catch {
-    return fallback;
-  }
-}
-
-function writeJsonAtomic(file: string, data: unknown): void {
-  const tmp = `${file}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(data));
-  fs.renameSync(tmp, file);
-}
 
 function normalizeTags(tags: string[] | undefined): string[] | undefined {
   if (!tags) return undefined;
@@ -77,10 +69,48 @@ export class MetadataStore {
     this.update(photoId, { dateTakenMs: defaultDateTakenMs(photo) });
   }
 
+  applyScanDateTaken(
+    photoId: string,
+    dateTakenMs: number,
+    options: { authoritative?: boolean } = {},
+  ): void {
+    if (!Number.isFinite(dateTakenMs) || dateTakenMs <= 0) return;
+    if (options.authoritative || shouldPopulateDateTaken(this.get(photoId))) {
+      this.update(photoId, { dateTakenMs: Math.round(dateTakenMs) });
+    }
+  }
+
   backfillMissingDateTaken(photos: PhotoRecord[]): number {
     let updated = 0;
     for (const photo of photos) {
       if (!shouldPopulateDateTaken(this.get(photo.id))) continue;
+      this.update(photo.id, { dateTakenMs: defaultDateTakenMs(photo) });
+      updated++;
+    }
+    if (updated > 0) this.flush();
+    return updated;
+  }
+
+  backfillIncorrectDateTaken(
+    photos: PhotoRecord[],
+    locationPathById: ReadonlyMap<string, string>,
+  ): number {
+    let updated = 0;
+    for (const photo of photos) {
+      const locationPath = locationPathById.get(photo.locationId);
+      const pathDate = locationPath
+        ? inferDateTakenFromPath(photo.path, locationPath, photo.mtimeMs)
+        : undefined;
+      if (pathDate !== undefined) {
+        const stored = this.get(photo.id)?.dateTakenMs;
+        if (stored !== pathDate) {
+          this.update(photo.id, { dateTakenMs: pathDate });
+          updated++;
+        }
+        continue;
+      }
+      const stored = this.get(photo.id);
+      if (!shouldCorrectStoredDateTaken(stored?.dateTakenMs, photo)) continue;
       this.update(photo.id, { dateTakenMs: defaultDateTakenMs(photo) });
       updated++;
     }

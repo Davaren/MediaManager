@@ -21,6 +21,7 @@ import {
   layoutRowGeometry,
   type GridLayoutParams,
 } from './grid/gridLayout';
+import { PhotoGridCell } from './grid/PhotoGridCell';
 
 const PADDING = 20;
 const SECTION_HEADER_HEIGHT = 44;
@@ -309,23 +310,37 @@ function PhotoGrid({
     });
   }, [scrubbing, hasMore, onLoadMore, loadingMore, onEnsureRange, onEvictOutside, totalCount]);
 
-  const handleCellClick = (photo: PhotoSummary, flatIndex: number, e: React.MouseEvent) => {
-    handlePhotoCellTap(photo.id, e, {
-      onModifierSelect: () => onSelect?.(photo, flatIndex, { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey }),
-      onSingle: () => {
-        onSelect?.(photo, flatIndex, { ctrl: false, shift: false });
-        if (touchPrimary) onPreview(photo.id);
-      },
-      onDouble: () => onOpen(photo.id),
-    });
-  };
+  const handleCellClick = useCallback(
+    (photo: PhotoSummary, flatIndex: number, e: React.MouseEvent) => {
+      handlePhotoCellTap(photo.id, e, {
+        onModifierSelect: () =>
+          onSelect?.(photo, flatIndex, { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey }),
+        onSingle: () => {
+          onSelect?.(photo, flatIndex, { ctrl: false, shift: false });
+          if (touchPrimary) onPreview(photo.id);
+        },
+        onDouble: () => onOpen(photo.id),
+      });
+    },
+    [handlePhotoCellTap, onSelect, touchPrimary, onPreview, onOpen],
+  );
 
-  const handleCellDoubleClick = (photoId: string) => {
-    handlePhotoCellDoubleTap({
-      onSingle: () => {},
-      onDouble: () => onOpen(photoId),
-    });
-  };
+  const handleCellDoubleClick = useCallback(
+    (photoId: string) => {
+      handlePhotoCellDoubleTap({
+        onSingle: () => {},
+        onDouble: () => onOpen(photoId),
+      });
+    },
+    [handlePhotoCellDoubleTap, onOpen],
+  );
+
+  const handleSelectCheckbox = useCallback(
+    (photo: PhotoSummary, flatIndex: number) => {
+      onSelect?.(photo, flatIndex, { ctrl: true, shift: false });
+    },
+    [onSelect],
+  );
 
   const resolveContextMenuScopedIds = useCallback(
     (photoId: string) => {
@@ -358,11 +373,16 @@ function PhotoGrid({
     });
   };
 
-  const handleContextMenu = (photo: PhotoSummary, flatIndex: number, e: React.MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    openContextMenu(photo, flatIndex, false, { x: e.clientX, y: e.clientY });
-  };
+  const handleContextMenu = useCallback(
+    (photo: PhotoSummary, flatIndex: number, e: React.MouseEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      openContextMenu(photo, flatIndex, false, { x: e.clientX, y: e.clientY });
+    },
+    // openContextMenu is recreated each render; inline the stable parts via ref would be heavier than benefit here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- openContextMenu uses latest selection state
+    [cancelPendingTap, onSelect, selectedIds],
+  );
 
   const photoContextPointerProps = (photo: PhotoSummary, flatIndex: number) =>
     touchPrimary
@@ -676,7 +696,7 @@ function PhotoGrid({
       }
 
       const targetIndex = targetIndexFromScrubTop(estimatedTop);
-      if (targetIndex < loadedCount) {
+      if (getPhotoAt?.(targetIndex)) {
         const y = resolveYForFlatIndex(targetIndex);
         scrollToSync(y ?? 0, true);
         return;
@@ -687,7 +707,7 @@ function PhotoGrid({
         scrollToSync(el.scrollHeight - el.clientHeight, true);
       }
     },
-    [useEstimatedScrubber, scrollToSync, targetIndexFromScrubTop, loadedCount],
+    [useEstimatedScrubber, scrollToSync, targetIndexFromScrubTop, getPhotoAt],
   );
 
   /** Load target page(s) once when the user releases the scrubber. */
@@ -699,7 +719,7 @@ function PhotoGrid({
       }
 
       const targetIndex = targetIndexFromScrubTop(estimatedTop);
-      if (targetIndex >= loadedCount) {
+      if (!getPhotoAt?.(targetIndex)) {
         const gen = ++scrubCommitGenRef.current;
         pendingScrollIndexRef.current = targetIndex;
         await onEnsureLoaded(targetIndex);
@@ -710,7 +730,7 @@ function PhotoGrid({
       const y = resolveYForFlatIndex(targetIndex);
       scrollToSync(y ?? 0, false);
     },
-    [useEstimatedScrubber, onEnsureLoaded, scrollToSync, targetIndexFromScrubTop, loadedCount, resolveYForFlatIndex],
+    [useEstimatedScrubber, onEnsureLoaded, scrollToSync, targetIndexFromScrubTop, getPhotoAt, resolveYForFlatIndex],
   );
 
   const handleScrubbingChange = useCallback((active: boolean) => {
@@ -829,41 +849,27 @@ function PhotoGrid({
     thumbPriority: boolean,
     extraClass = '',
   ) => (
-    <div
+    <PhotoGridCell
       key={photo.id}
-      className={`photo-cell${cellSelected(photo) ? ' selected' : ''}${isMultiSelected(photo.id) ? ' multi-selected' : ''}${extraClass}`}
-      role="button"
-      tabIndex={0}
-      aria-label={photo.name}
+      photo={photo}
+      flatIndex={flatIndex}
       style={style}
-      onClick={(e) => handleCellClick(photo, flatIndex, e)}
-      onDoubleClick={() => handleCellDoubleClick(photo.id)}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter') onPreview(photo.id);
-        else if (e.key === ' ') {
-          e.preventDefault();
-          onOpen(photo.id);
-        }
-      }}
-      onContextMenu={(e) => handleContextMenu(photo, flatIndex, e)}
-      {...photoContextPointerProps(photo, flatIndex)}
-    >
-      {renderSelectionCheckbox(photo, flatIndex)}
-      <ThumbImage photoId={photo.id} cacheVersion={photo.editUpdatedAt ?? photo.mtimeMs} priority={thumbPriority ? 'visible' : 'overscan'} />
-      {renderSimilarBadge(photo.id)}
-      {mediaBadge(photo)}
-      {photo.backupSource === 'messages' && (
-        <span className="message-badge" title="From text messages">
-          💬
-        </span>
-      )}
-      {config.showHoverLabel && (
-        <span className="photo-label">
-          {photo.name}
-          {photo.hasEdits && <span className="edited-badge">●</span>}
-        </span>
-      )}
-    </div>
+      thumbPriority={thumbPriority}
+      extraClass={extraClass}
+      selected={cellSelected(photo)}
+      multiSelected={isMultiSelected(photo.id)}
+      similarDistance={similarDistances?.get(photo.id)}
+      showHoverLabel={config.showHoverLabel}
+      variant="grid"
+      touchPrimary={touchPrimary}
+      onCellClick={handleCellClick}
+      onCellDoubleClick={handleCellDoubleClick}
+      onContextMenu={handleContextMenu}
+      onPreview={onPreview}
+      onOpen={onOpen}
+      onSelectCheckbox={handleSelectCheckbox}
+      pointerProps={photoContextPointerProps(photo, flatIndex)}
+    />
   );
 
   const renderTileCell = (
@@ -872,44 +878,27 @@ function PhotoGrid({
     style: React.CSSProperties,
     thumbPriority: boolean,
   ) => (
-    <div
+    <PhotoGridCell
       key={photo.id}
-      className={`photo-cell photo-cell-tile${cellSelected(photo) ? ' selected' : ''}${isMultiSelected(photo.id) ? ' multi-selected' : ''}`}
-      role="button"
-      tabIndex={0}
-      aria-label={photo.name}
+      photo={photo}
+      flatIndex={flatIndex}
       style={style}
-      onClick={(e) => handleCellClick(photo, flatIndex, e)}
-      onDoubleClick={() => handleCellDoubleClick(photo.id)}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter') onPreview(photo.id);
-        else if (e.key === ' ') {
-          e.preventDefault();
-          onOpen(photo.id);
-        }
-      }}
-      onContextMenu={(e) => handleContextMenu(photo, flatIndex, e)}
-      {...photoContextPointerProps(photo, flatIndex)}
-    >
-      <div className="tile-thumb-wrap" style={{ height: tileImageHeight }}>
-        {renderSelectionCheckbox(photo, flatIndex)}
-        <ThumbImage photoId={photo.id} cacheVersion={photo.editUpdatedAt ?? photo.mtimeMs} priority={thumbPriority ? 'visible' : 'overscan'} />
-        {renderSimilarBadge(photo.id)}
-        {mediaBadge(photo)}
-        {photo.backupSource === 'messages' && (
-          <span className="message-badge" title="From text messages">
-            💬
-          </span>
-        )}
-      </div>
-      <div className="tile-caption">
-        <span className="tile-name" title={photo.name}>
-          {photo.name}
-          {photo.hasEdits && <span className="edited-badge">●</span>}
-        </span>
-        <span className="tile-meta">{photoTypeLabel(photo)}</span>
-      </div>
-    </div>
+      thumbPriority={thumbPriority}
+      selected={cellSelected(photo)}
+      multiSelected={isMultiSelected(photo.id)}
+      similarDistance={similarDistances?.get(photo.id)}
+      showHoverLabel={false}
+      tileImageHeight={tileImageHeight}
+      variant="tile"
+      touchPrimary={touchPrimary}
+      onCellClick={handleCellClick}
+      onCellDoubleClick={handleCellDoubleClick}
+      onContextMenu={handleContextMenu}
+      onPreview={onPreview}
+      onOpen={onOpen}
+      onSelectCheckbox={handleSelectCheckbox}
+      pointerProps={photoContextPointerProps(photo, flatIndex)}
+    />
   );
 
   const renderListRow = (photo: PhotoSummary, flatIndex: number, y: number, thumbPriority: boolean) => {

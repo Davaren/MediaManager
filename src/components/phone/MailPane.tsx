@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { api } from '../../api';
 import { formatDate } from '../../format';
 import type { ManagedLocation, PhoneEmail } from '../../shared/types';
 import { usePhonePaneLoad } from '../../hooks/usePhonePaneLoad';
+import { useDebouncedValue } from '../../hooks/useDebouncedValue';
 import PhoneMasterDetail from './PhoneMasterDetail';
 
 interface Props {
@@ -19,13 +20,8 @@ export default function MailPane({
   onSelectItem,
 }: Props) {
   const [search, setSearch] = useState('');
-  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 250);
   const [localSelected, setLocalSelected] = useState<PhoneEmail | null>(null);
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => setDebouncedSearch(search), 250);
-    return () => window.clearTimeout(timer);
-  }, [search]);
 
   const load = useCallback(
     () => api.getPhoneMail(location.id, debouncedSearch || undefined),

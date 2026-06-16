@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { ManagedLocation, PhotoSummary, SortMode } from '../shared/types';
 import { loadViewMode, saveViewMode, type LibraryViewMode } from '../shared/viewMode';
 import { usePhotoWindow } from '../hooks/usePhotoWindow';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import LibraryToolbar from './LibraryToolbar';
 import { ToolbarGroup } from './ui/Toolbar';
 import PhotoGrid from './PhotoGrid';
@@ -19,12 +20,7 @@ export default function EditedPhotosPicker({ locations, onEdit, leadingSlot }: P
   const [viewMode, setViewMode] = useState<LibraryViewMode>(() => loadViewMode());
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [debouncedSearch, setDebouncedSearch] = useState('');
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => setDebouncedSearch(searchQuery), 250);
-    return () => window.clearTimeout(timer);
-  }, [searchQuery]);
+  const debouncedSearch = useDebouncedValue(searchQuery, 250);
 
   const queryOptions = useMemo(
     () => ({

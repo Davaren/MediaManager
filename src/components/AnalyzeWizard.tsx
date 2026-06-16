@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useBackgroundTasks } from '../context/BackgroundTasks';
 import { useResumeBackgroundTask } from '../hooks/useResumeBackgroundTask';
-import { isBackupLocationKind } from '../backupPhotos';
-import { locationDisplayName } from '../format';
+import { useWizardLocationScope } from '../hooks/useWizardLocationScope';
+import WizardLocationScopePicker from './WizardLocationScopePicker';
 import {
   formatProgressCount,
   hasProgressCounts,
@@ -49,8 +49,7 @@ export default function AnalyzeWizard({
   const { startAiAnalysis, getTask, cancelTask, findTask, tasks } = useBackgroundTasks();
   const [step, setStep] = useState<Step>('configure');
   const [liveProgress, setLiveProgress] = useState<AiProgress | null>(null);
-  const [scopeIds, setScopeIds] = useState<Set<string>>(() => new Set(locations.map((l) => l.id)));
-  const knownLocationIdsRef = useRef<Set<string> | null>(null);
+  const { scopeIds, toggleScope } = useWizardLocationScope(locations);
   const [useCaptions, setUseCaptions] = useState(true);
   const [faceTier, setFaceTier] = useState(DEFAULT_AI_SETTINGS.faceTier);
   const [captionProvider, setCaptionProvider] = useState(DEFAULT_AI_SETTINGS.captionProvider);
@@ -81,16 +80,6 @@ export default function AnalyzeWizard({
     });
   }, [step]);
 
-  const backupInScope = useMemo(
-    () =>
-      !selectedPhotoIds?.length &&
-      [...scopeIds].some((id) => {
-        const loc = locations.find((l) => l.id === id);
-        return loc && isBackupLocationKind(loc.kind);
-      }),
-    [scopeIds, locations, selectedPhotoIds],
-  );
-
   useEffect(() => {
     void api.getSettings().then((s) => {
       const ai = { ...DEFAULT_AI_SETTINGS, ...s.ai };
@@ -101,25 +90,6 @@ export default function AnalyzeWizard({
     void api.getCaptionProviderStatus().then(setCaptionStatus);
     void api.getModelInstallStatus().then(setInstallStatus);
   }, []);
-
-  // Auto-select newly added locations; keep user unchecked choices.
-  useEffect(() => {
-    const currentIds = new Set(locations.map((l) => l.id));
-    const knownIds = knownLocationIdsRef.current;
-    if (knownIds === null) {
-      knownLocationIdsRef.current = currentIds;
-      return;
-    }
-
-    setScopeIds((prev) => {
-      const next = new Set([...prev].filter((id) => currentIds.has(id)));
-      for (const loc of locations) {
-        if (!knownIds.has(loc.id)) next.add(loc.id);
-      }
-      return next;
-    });
-    knownLocationIdsRef.current = currentIds;
-  }, [locations]);
 
   useResumeBackgroundTask(
     'ai-analysis',
@@ -146,8 +116,8 @@ export default function AnalyzeWizard({
       setLastError(null);
       setStep('done');
       onPhotosChanged();
-      void api.getFaceReviewQueue().then((queue) => {
-        setReviewPending(queue.faces.length + queue.tags.length > 0);
+      void api.getReviewQueueStats().then((stats) => {
+        setReviewPending(stats.badgeCount > 0);
       });
     } else if (scanTask.status === 'failed') {
       setLastError(scanTask.error ?? 'Analysis failed');
@@ -163,15 +133,6 @@ export default function AnalyzeWizard({
     setScanTaskId(null);
     setResult(null);
     setStep('configure');
-  };
-
-  const toggleScope = (id: string) => {
-    setScopeIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
   };
 
   const startScan = (force = forceReanalyze) => {
@@ -250,33 +211,12 @@ export default function AnalyzeWizard({
 
           <div className="field-group">
             <label className="title">Scope</label>
-            {selectedPhotoIds && selectedPhotoIds.length > 0 ? (
-              <p className="wizard-warning" role="status">
-                {selectedPhotoIds.length} selected photo(s) from the library will be analyzed.
-              </p>
-            ) : locations.length === 0 ? (
-              <p className="subtitle">Add a folder location first from the sidebar.</p>
-            ) : (
-              <>
-                {backupInScope && (
-                  <p className="wizard-warning" role="alert">
-                    Phone backup locations are included. Analysis runs on backup media only — changes
-                    are stored in the app, not in the backup files.
-                  </p>
-                )}
-                {locations.map((loc) => (
-                  <label key={loc.id} className="check-row">
-                    <input
-                      type="checkbox"
-                      checked={scopeIds.has(loc.id)}
-                      onChange={() => toggleScope(loc.id)}
-                    />
-                    <span>{locationDisplayName(loc)}</span>
-                    <span className="path">{loc.path}</span>
-                  </label>
-                ))}
-              </>
-            )}
+            <WizardLocationScopePicker
+              locations={locations}
+              scopeIds={scopeIds}
+              onToggle={toggleScope}
+              selectedPhotoIds={selectedPhotoIds}
+            />
           </div>
 
           <div className="field-group">

@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { api } from '../../api';
 import { formatDate } from '../../format';
 import type { ManagedLocation, PhoneNote } from '../../shared/types';
 import { usePhonePaneLoad } from '../../hooks/usePhonePaneLoad';
+import { useDebouncedValue } from '../../hooks/useDebouncedValue';
 import PhoneMasterDetail from './PhoneMasterDetail';
 
 interface Props {
@@ -19,13 +20,8 @@ export default function NotesPane({
   onSelectItem,
 }: Props) {
   const [search, setSearch] = useState('');
-  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 250);
   const [localSelected, setLocalSelected] = useState<PhoneNote | null>(null);
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => setDebouncedSearch(search), 250);
-    return () => window.clearTimeout(timer);
-  }, [search]);
 
   const load = useCallback(
     () => api.getPhoneNotes(location.id, debouncedSearch || undefined),

@@ -3,13 +3,6 @@ import { useQueryClient } from '@tanstack/react-query';
 import { checkApiHealth } from '../httpApiClient';
 import { api } from '../api';
 import { isBrowser, isCompactLayout, supportsAiAnalysis, usesStackNavigation } from '../platform';
-import Lightbox from '../components/Lightbox';
-import SendToFolderDialog from '../components/SendToFolderDialog';
-import BackupUnlockDialog from '../components/BackupUnlockDialog';
-import AddLocationDialog from '../components/AddLocationDialog';
-import RemoveLocationDialog from '../components/RemoveLocationDialog';
-import LocationContextMenu from '../components/LocationContextMenu';
-import EditedPhotosPicker from '../components/EditedPhotosPicker';
 import type { PhoneBrowserState } from '../components/phone/PhoneBrowserView';
 import ViewLoading from '../components/ViewLoading';
 import ToolShell from '../components/ToolShell';
@@ -23,6 +16,7 @@ import { usePhotoWindow } from '../hooks/usePhotoWindow';
 import { prefetchMediaRange } from '../media/MediaPrefetch';
 import { usePhotoLookup } from '../hooks/usePhotoLookup';
 import { usePhotoCacheSync } from '../hooks/usePhotoCacheSync';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { useResize } from '../hooks/useResize';
 import { useSettingsQuery } from '../hooks/useSettingsQuery';
 import { useReviewStatsQuery, useInvalidateReviewStatsQuery, usePeopleQuery } from '../hooks/useDataQueries';
@@ -67,6 +61,13 @@ const ImageRepairWizard = lazy(() => import('../components/ImageRepairWizard'));
 const StraightenWizard = lazy(() => import('../components/StraightenWizard'));
 const SettingsView = lazy(() => import('../components/SettingsView'));
 const PhoneBrowserView = lazy(() => import('../components/phone/PhoneBrowserView'));
+const Lightbox = lazy(() => import('../components/Lightbox'));
+const SendToFolderDialog = lazy(() => import('../components/SendToFolderDialog'));
+const BackupUnlockDialog = lazy(() => import('../components/BackupUnlockDialog'));
+const AddLocationDialog = lazy(() => import('../components/AddLocationDialog'));
+const RemoveLocationDialog = lazy(() => import('../components/RemoveLocationDialog'));
+const LocationContextMenu = lazy(() => import('../components/LocationContextMenu'));
+const EditedPhotosPicker = lazy(() => import('../components/EditedPhotosPicker'));
 
 function isDownloadableBackupPhoto(
   photo: PhotoSummary | undefined,
@@ -125,11 +126,7 @@ export default function AppContent() {
     handleLibraryViewMode,
   } = useLibraryFilters();
 
-  const [debouncedSearch, setDebouncedSearch] = useState('');
-  useEffect(() => {
-    const timer = window.setTimeout(() => setDebouncedSearch(searchQuery), 250);
-    return () => window.clearTimeout(timer);
-  }, [searchQuery]);
+  const debouncedSearch = useDebouncedValue(searchQuery, 250);
 
   const removedFromLibraryRef = useRef<Set<string>>(new Set());
   const libraryDeltaTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -234,7 +231,7 @@ export default function AppContent() {
     [stackNavLayout],
   );
 
-  const layoutPrefs = loadLayoutPrefs();
+  const [layoutPrefs] = useState(() => loadLayoutPrefs());
   const previewResize = useResize({
     initial: layoutPrefs.previewWidth,
     min: 260,
@@ -1648,6 +1645,7 @@ export default function AppContent() {
       </AppSessionProvider>
 
       {lightboxPhotoId && !editorPhoto && (
+        <Suspense fallback={null}>
           <Lightbox
             photoIds={browsePhotoIds}
             photoId={lightboxPhotoId}
@@ -1698,7 +1696,8 @@ export default function AppContent() {
                   : undefined,
             }}
           />
-        )}
+        </Suspense>
+      )}
 
         {editorPhoto && (
           <AppErrorBoundary label="Editor">
@@ -1715,52 +1714,62 @@ export default function AppContent() {
         )}
 
         {sendToFolderPhotos.length > 0 && (
-          <SendToFolderDialog
-            photos={sendToFolderPhotos}
-            locations={locations}
-            onClose={() => setSendToFolderIds(null)}
-            onMoved={clearSelection}
-          />
+          <Suspense fallback={null}>
+            <SendToFolderDialog
+              photos={sendToFolderPhotos}
+              locations={locations}
+              onClose={() => setSendToFolderIds(null)}
+              onMoved={clearSelection}
+            />
+          </Suspense>
         )}
 
         {locationMgmt.unlockTarget && (
-          <BackupUnlockDialog
-            label={locationDisplayName(locationMgmt.unlockTarget)}
-            onUnlock={locationMgmt.handleUnlockBackup}
-            onClose={locationMgmt.advanceUnlockQueue}
-          />
+          <Suspense fallback={null}>
+            <BackupUnlockDialog
+              label={locationDisplayName(locationMgmt.unlockTarget)}
+              onUnlock={locationMgmt.handleUnlockBackup}
+              onClose={locationMgmt.advanceUnlockQueue}
+            />
+          </Suspense>
         )}
 
         {locationMgmt.removeLocationTarget && (
-          <RemoveLocationDialog
-            location={locationMgmt.removeLocationTarget}
-            nestedBackups={locations.filter((l) => l.parentId === locationMgmt.removeLocationTarget!.id)}
-            onConfirm={locationMgmt.confirmRemoveLocation}
-            onClose={() => locationMgmt.setRemoveLocationTarget(null)}
-          />
+          <Suspense fallback={null}>
+            <RemoveLocationDialog
+              location={locationMgmt.removeLocationTarget}
+              nestedBackups={locations.filter((l) => l.parentId === locationMgmt.removeLocationTarget!.id)}
+              onConfirm={locationMgmt.confirmRemoveLocation}
+              onClose={() => locationMgmt.setRemoveLocationTarget(null)}
+            />
+          </Suspense>
         )}
 
         {locationMgmt.locationContextMenu && (
-          <LocationContextMenu
-            state={locationMgmt.locationContextMenu}
-            onClose={() => locationMgmt.setLocationContextMenu(null)}
-            onBrowseMedia={(loc) => openBackupMedia(loc)}
-            onOpenPhoneBrowser={(loc) => openBackupPhoneData(loc)}
-            onExportBackup={(loc) => void exportPhoneBackup(loc)}
-            onRename={(loc) => locationMgmt.startLocationRename(loc)}
-            onRescan={(loc) => {
-              void api.rescanLocation(loc.id);
-            }}
-            onUnlock={(loc) => locationMgmt.openUnlockDialog(loc)}
-            onRemove={(loc) => locationMgmt.setRemoveLocationTarget(loc)}
-          />
+          <Suspense fallback={null}>
+            <LocationContextMenu
+              state={locationMgmt.locationContextMenu}
+              onClose={() => locationMgmt.setLocationContextMenu(null)}
+              onBrowseMedia={(loc) => openBackupMedia(loc)}
+              onOpenPhoneBrowser={(loc) => openBackupPhoneData(loc)}
+              onExportBackup={(loc) => void exportPhoneBackup(loc)}
+              onRename={(loc) => locationMgmt.startLocationRename(loc)}
+              onRescan={(loc) => {
+                void api.rescanLocation(loc.id);
+              }}
+              onUnlock={(loc) => locationMgmt.openUnlockDialog(loc)}
+              onRemove={(loc) => locationMgmt.setRemoveLocationTarget(loc)}
+            />
+          </Suspense>
         )}
 
-        <AddLocationDialog
-          open={addLocationDialogOpen}
-          onClose={() => setAddLocationDialogOpen(false)}
-          onAdd={(path) => handleAddLocation(path)}
-        />
+        <Suspense fallback={null}>
+          <AddLocationDialog
+            open={addLocationDialogOpen}
+            onClose={() => setAddLocationDialogOpen(false)}
+            onAdd={(path) => handleAddLocation(path)}
+          />
+        </Suspense>
 
     </div>
   );

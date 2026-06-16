@@ -30,13 +30,11 @@ import type {
   DismissTagsBatchPayload,
   ClearPlaceholdersResult,
   PersonExportResult,
-  RotateDirection,
 } from '../../../src/shared/types';
 import { DEFAULT_AI_SETTINGS, CURRENT_EMBEDDING_VERSION } from '../../../src/shared/types';
 import { normalizeAiSettings, getExpectedEmbeddingVersion } from '../ai/aiSettingsMigration';
-import { listEditedPhotoIds, renderPath } from '../edits';
+import { listEditedPhotoIds, resolveEffectivePhotoPath } from '../edits';
 import { resolvePhotoDiskPath } from '../backups/resolve';
-import { rotateFaceBox } from '../../../src/faceBoxGeometry';
 import { getAnalysisStore } from '../ai/analysisStore';
 import { getFacesStore } from '../ai/facesStore';
 import { getPeopleStore } from '../ai/peopleStore';
@@ -72,8 +70,10 @@ import { toSummary } from '../photosQuery';
 import { exportPersonToFolder } from '../export/personExport';
 import type { MediaManagerDeps } from './deps';
 import type { ScanService } from './ScanService';
+import { AnalysisOrchestrator } from './AnalysisOrchestrator';
 
 export class AiService {
+  private analysisOrchestrator: AnalysisOrchestrator;
   private aiAnalysisCancelled = false;
   private aiAnalysisChain: Promise<unknown> = Promise.resolve();
   /** Bumped on cancel and each new analysis so stale in-flight jobs cannot emit progress. */
@@ -91,7 +91,9 @@ export class AiService {
   constructor(
     private deps: MediaManagerDeps,
     private scan: ScanService,
-  ) {}
+  ) {
+    this.analysisOrchestrator = new AnalysisOrchestrator(deps, scan);
+  }
 
   getCaptionProviderStatus() {
     const ai = normalizeAiSettings(this.deps.settings.get().ai);
@@ -141,41 +143,12 @@ export class AiService {
   }
 
   async startAnalysis(options: AnalyzeOptions = {}): Promise<AnalyzeResult> {
-    const { index, settings, emit } = this.deps;
     this.invalidateFaceReviewCache();
     const providerCtx = this.faceProviderContext();
     const runId = ++this.analysisRunId;
     this.aiAnalysisCancelled = false;
     const onProgress = (p: AiProgress) => this.emitAnalysisProgress(runId, p);
-    const run = async () => {
-      if (runId !== this.analysisRunId) {
-        onProgress({ phase: 'done', done: 0, total: 0, label: 'Cancelled' });
-        return { analyzed: 0, skipped: 0, failed: 0 };
-      }
-      let photos;
-      if (options.photoIds && options.photoIds.length > 0) {
-        const idSet = new Set(options.photoIds);
-        photos = index.all().filter((p) => idSet.has(p.id));
-      } else if (options.locationIds && options.locationIds.length > 0) {
-        photos = this.scan.getCandidatesByLocation(options.locationIds);
-      } else {
-        photos = index.all();
-      }
-      return (await import('../ai/analysisJob')).runAnalysisJob(
-        photos,
-        settings.get(),
-        options,
-        onProgress,
-        () => this.aiAnalysisCancelled,
-        providerCtx,
-      );
-    };
-    const result = this.aiAnalysisChain.then(run, run);
-    this.aiAnalysisChain = result.then(
-      () => undefined,
-      () => undefined,
-    );
-    const analysisResult = await result;
+    const analysisResult = await this.analysisOrchestrator.start(options, onProgress, providerCtx);
     if (!this.aiAnalysisCancelled && analysisResult.analyzed > 0) {
       const targeted =
         options.photoIds !== undefined &&
@@ -188,12 +161,13 @@ export class AiService {
       }
       this.schedulePostAnalysisClustering();
     }
-    emit('photos:changed', null);
+    this.deps.emit('photos:changed', null);
     return analysisResult;
   }
 
   cancelAnalysis(): void {
     this.aiAnalysisCancelled = true;
+    this.analysisOrchestrator.cancel();
     this.aiAnalysisChain = Promise.resolve();
     this.analysisRunId++;
     this.emitAnalysisProgress(this.analysisRunId, {
@@ -912,9 +886,12 @@ export class AiService {
 
     const normalized = normalizeFaceBox(box);
     const ai = normalizeAiSettings(this.deps.settings.get().ai);
+    const location = this.deps.settings.get().locations.find((l) => l.id === photo.locationId);
+    const diskPath = await resolvePhotoDiskPath(photo, location);
+    const sourcePath = resolveEffectivePhotoPath(photoId, diskPath);
 
     const { embedding, confidence, embeddingVersion } = await embedFaceRegion(
-      photo.path,
+      sourcePath,
       photoId,
       normalized,
       ai,
@@ -988,6 +965,9 @@ export class AiService {
 
     const normalized = normalizeFaceBox(box);
     const ai = normalizeAiSettings(this.deps.settings.get().ai);
+    const location = this.deps.settings.get().locations.find((l) => l.id === photo.locationId);
+    const diskPath = await resolvePhotoDiskPath(photo, location);
+    const sourcePath = resolveEffectivePhotoPath(face.photoId, diskPath);
 
     if (face.personId) {
       facesStore.assignPerson(faceId, undefined);
@@ -997,7 +977,7 @@ export class AiService {
     let confidence = face.confidence;
     let embeddingVersion = face.embeddingVersion;
     try {
-      const embedded = await embedFaceRegion(photo.path, face.photoId, normalized, ai);
+      const embedded = await embedFaceRegion(sourcePath, face.photoId, normalized, ai);
       embedding = embedded.embedding;
       confidence = embedded.confidence;
       embeddingVersion = embedded.embeddingVersion;
@@ -1217,63 +1197,18 @@ export class AiService {
     this.invalidateFaceReviewCache();
   }
 
-  async reorientFacesForPhoto(photoId: string, direction: RotateDirection): Promise<void> {
-    const { index } = this.deps;
-    const photo = index.get(photoId);
-    if (!photo) return;
-
-    const facesStore = getFacesStore();
-    const faces = facesStore.getByPhoto(photoId);
-    if (faces.length === 0) return;
-
-    const location = this.deps.settings.get().locations.find((l) => l.id === photo.locationId);
-    const sourcePath = renderPath(photoId) ?? (await resolvePhotoDiskPath(photo, location));
-
-    const ai = normalizeAiSettings(this.deps.settings.get().ai);
-    const peopleStore = getPeopleStore();
-
-    for (const face of faces) {
-      const normalized = rotateFaceBox(face.box, direction);
-
-      if (face.personId) {
-        facesStore.assignPerson(face.id, undefined);
-      }
-
-      let embedding = face.embedding;
-      let confidence = face.confidence;
-      let embeddingVersion = face.embeddingVersion;
-      try {
-        const embedded = await embedFaceRegion(sourcePath, photoId, normalized, ai);
-        embedding = embedded.embedding;
-        confidence = embedded.confidence;
-        embeddingVersion = embedded.embeddingVersion;
-      } catch {
-        // Keep previous embedding when re-detect fails.
-      }
-
-      deleteFaceCrop(face.id);
-      facesStore.updateFace(face.id, {
-        box: normalizeFaceBox(normalized),
-        embedding,
-        confidence,
-        ...(embeddingVersion !== undefined ? { embeddingVersion } : {}),
-      });
-
-      if (ai.faceAutoAssignEnabled && ai.faceTier !== 'cloud' && embedding.length > 0) {
-        const matchedPersonId = matchKnownPersonForAutoAssign(
-          embedding,
-          ai,
-          peopleStore,
-          facesStore,
-          { forEmbeddingVersion: getExpectedEmbeddingVersion(ai) },
-        );
-        if (matchedPersonId) {
-          facesStore.assignPerson(face.id, matchedPersonId);
-        }
-      }
-    }
-
+  async repairOverlappingFaces(
+    options: { iouThreshold?: number; photoIds?: string[] } = {},
+  ): Promise<import('../ai/repairOverlappingFaces').RepairOverlappingFacesResult> {
+    const { repairPhotosWithOverlappingFaces } = await import('../ai/repairOverlappingFaces');
+    const result = await repairPhotosWithOverlappingFaces(
+      this.deps,
+      options,
+      this.faceProviderContext(),
+    );
     this.invalidateFaceReviewCache();
+    this.deps.emit('photos:changed', null);
+    return result;
   }
 
   private isFaceIndexed(faceId: string): boolean {

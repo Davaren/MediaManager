@@ -27,10 +27,12 @@ export class AnalysisStore {
     return Object.values(this.data.entries);
   }
 
-  upsert(analysis: PhotoAnalysis): PhotoAnalysis {
+  upsert(analysis: PhotoAnalysis, options?: { skipSummaryRebuild?: boolean }): PhotoAnalysis {
     this.data.entries[analysis.photoId] = analysis;
     this.scheduleSave();
-    rebuildAiSummaryForPhoto(analysis.photoId);
+    if (!options?.skipSummaryRebuild) {
+      rebuildAiSummaryForPhoto(analysis.photoId);
+    }
     return analysis;
   }
 

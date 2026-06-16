@@ -1,6 +1,7 @@
 import * as path from 'path';
 import sharp from 'sharp';
 import { Canvas, Image } from 'canvas';
+import { renderPath } from '../edits';
 import { getHeicDisplayPath, isHeicPath } from '../heic';
 import { bmpToTempPng, isBmpPath } from '../bmp';
 import { decodeSemaphore } from '../semaphore';
@@ -13,7 +14,7 @@ export interface DecodedImage {
   tempPath?: string;
 }
 
-async function resolveDecodeInput(
+export async function resolveDecodeInput(
   filePath: string,
   photoId: string,
 ): Promise<{ input: string; tempPath: string | null }> {
@@ -30,12 +31,34 @@ async function resolveDecodeInput(
   return { input, tempPath };
 }
 
-async function cleanupTempPath(tempPath: string | null): Promise<void> {
+export async function cleanupDecodeTempPath(tempPath: string | null): Promise<void> {
   if (!tempPath) return;
   try {
     const fs = await import('fs');
     fs.unlinkSync(tempPath);
   } catch {}
+}
+
+async function decodeToRgba(
+  input: string,
+  options: { autoOrient: boolean; maxDim: number; sharpOpts?: Record<string, unknown> },
+): Promise<{ width: number; height: number; data: Buffer } | null> {
+  const sharpOpts = { sequentialRead: true, failOn: 'none' as const, ...options.sharpOpts };
+  const pipeline = options.autoOrient ? sharp(input, sharpOpts).rotate() : sharp(input, sharpOpts);
+  const meta = await pipeline.metadata();
+  if (!meta.width || !meta.height) return null;
+
+  const scale = Math.min(1, options.maxDim / Math.max(meta.width, meta.height));
+  const width = Math.max(1, Math.round(meta.width * scale));
+  const height = Math.max(1, Math.round(meta.height * scale));
+
+  const data = await (options.autoOrient ? sharp(input, sharpOpts).rotate() : sharp(input, sharpOpts))
+    .resize(width, height, { fit: 'inside', withoutEnlargement: true })
+    .ensureAlpha()
+    .raw()
+    .toBuffer();
+
+  return { width, height, data };
 }
 
 /** Decode without applying EXIF orientation — for misorientation detection. */
@@ -47,27 +70,14 @@ export async function decodeImageRaw(
 
   try {
     return await decodeSemaphore.acquire(async () => {
-      const sharpOpts = { sequentialRead: true, failOn: 'none' as const, autoOrient: false };
-      const meta = await sharp(input, sharpOpts).metadata();
-      if (!meta.width || !meta.height) return null;
-
-      const maxDim = 1280;
-      const scale = Math.min(1, maxDim / Math.max(meta.width, meta.height));
-      const width = Math.max(1, Math.round(meta.width * scale));
-      const height = Math.max(1, Math.round(meta.height * scale));
-
-      const data = await sharp(input, sharpOpts)
-        .resize(width, height, { fit: 'inside', withoutEnlargement: true })
-        .ensureAlpha()
-        .raw()
-        .toBuffer();
-
-      return { width, height, data, ...(tempPath ? { tempPath } : {}) };
+      const decoded = await decodeToRgba(input, { autoOrient: false, maxDim: 1280, sharpOpts: { autoOrient: false } });
+      if (!decoded) return null;
+      return { ...decoded, ...(tempPath ? { tempPath } : {}) };
     });
   } catch {
     return null;
   } finally {
-    await cleanupTempPath(tempPath);
+    await cleanupDecodeTempPath(tempPath);
   }
 }
 
@@ -75,25 +85,23 @@ export async function decodeImageRaw(
 export async function decodeBitmapFile(filePath: string): Promise<DecodedImage | null> {
   try {
     return await decodeSemaphore.acquire(async () => {
-      const meta = await sharp(filePath, { sequentialRead: true, failOn: 'none' }).metadata();
-      if (!meta.width || !meta.height) return null;
-
-      const maxDim = 1280;
-      const scale = Math.min(1, maxDim / Math.max(meta.width, meta.height));
-      const width = Math.max(1, Math.round(meta.width * scale));
-      const height = Math.max(1, Math.round(meta.height * scale));
-
-      const data = await sharp(filePath, { sequentialRead: true, failOn: 'none' })
-        .resize(width, height, { fit: 'inside', withoutEnlargement: true })
-        .ensureAlpha()
-        .raw()
-        .toBuffer();
-
-      return { width, height, data };
+      const decoded = await decodeToRgba(filePath, { autoOrient: false, maxDim: 1280 });
+      return decoded;
     });
   } catch {
     return null;
   }
+}
+
+/** Decode for face/scene analysis; skips EXIF re-orient on edit renders. */
+export async function decodePhotoForFacePipeline(
+  sourcePath: string,
+  photoId: string,
+): Promise<DecodedImage | null> {
+  if (sourcePath === renderPath(photoId)) {
+    return decodeBitmapFile(sourcePath);
+  }
+  return decodeImageForAnalysis(sourcePath, photoId);
 }
 
 export async function decodeImageForAnalysis(
@@ -104,28 +112,14 @@ export async function decodeImageForAnalysis(
 
   try {
     return await decodeSemaphore.acquire(async () => {
-      const pipeline = sharp(input, { sequentialRead: true, failOn: 'none' }).rotate();
-      const meta = await pipeline.metadata();
-      if (!meta.width || !meta.height) return null;
-
-      const maxDim = 1280;
-      const scale = Math.min(1, maxDim / Math.max(meta.width, meta.height));
-      const width = Math.max(1, Math.round(meta.width * scale));
-      const height = Math.max(1, Math.round(meta.height * scale));
-
-      const data = await sharp(input, { sequentialRead: true, failOn: 'none' })
-        .rotate()
-        .resize(width, height, { fit: 'inside', withoutEnlargement: true })
-        .ensureAlpha()
-        .raw()
-        .toBuffer();
-
-      return { width, height, data, ...(tempPath ? { tempPath } : {}) };
+      const decoded = await decodeToRgba(input, { autoOrient: true, maxDim: 1280 });
+      if (!decoded) return null;
+      return { ...decoded, ...(tempPath ? { tempPath } : {}) };
     });
   } catch {
     return null;
   } finally {
-    await cleanupTempPath(tempPath);
+    await cleanupDecodeTempPath(tempPath);
   }
 }
 
@@ -142,7 +136,7 @@ export async function imagePathToJpegBytes(filePath: string, photoId: string): P
   } catch {
     return null;
   } finally {
-    await cleanupTempPath(tempPath);
+    await cleanupDecodeTempPath(tempPath);
   }
 }
 

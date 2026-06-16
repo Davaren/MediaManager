@@ -187,7 +187,7 @@ export async function scanAndroidBackup(
     const existing = index.get(id);
     const mtime = naming.mtimeMs ?? stat.mtimeMs;
     const timestamps = photoTimestampsFromStat(stat);
-    getMetadataStore().ensureDefaultDateTaken(id, { ...timestamps, mtimeMs: mtime });
+    getMetadataStore().ensureDefaultDateTaken(id, { mtimeMs: mtime });
     if (existing && existing.size === stat.size && existing.mtimeMs === mtime) {
       processed++;
       continue;

@@ -88,23 +88,25 @@ export default function PhotoActionBar({
 }: Props) {
   const usePreviewActions =
     surface === 'preview' || surface === 'preview-compact' || surface === 'lightbox';
-  const actions = usePreviewActions
-    ? buildPreviewActions({
-        photo,
-        isPlayable,
-        similarLoading,
-        handlers,
-        tagMode,
-        onToggleTag,
-        copyOnly,
-      })
-    : buildToolbarActions({
-        photo,
-        isPlayable,
-        similarLoading,
-        handlers,
-        copyOnly,
-      });
+  const actions = (
+    usePreviewActions
+      ? buildPreviewActions({
+          photo,
+          isPlayable,
+          similarLoading,
+          handlers,
+          tagMode,
+          onToggleTag,
+          copyOnly,
+        })
+      : buildToolbarActions({
+          photo,
+          isPlayable,
+          similarLoading,
+          handlers,
+          copyOnly,
+        })
+  ).filter((action) => surface !== 'lightbox' || action.id !== 'aiAnalyze');
 
   const groups = groupPhotoActions(actions);
   const measureKey = useMemo(

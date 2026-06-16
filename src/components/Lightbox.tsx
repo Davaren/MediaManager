@@ -413,7 +413,7 @@ export default function Lightbox({
           ) : (
             <div
               className="lightbox-image-wrap"
-              key={`${photo.id}-${shell.mediaVersion}`}
+              key={`${photo.id}-${shell.mediaCacheKey}`}
               style={slideshowActive ? undefined : shell.transformStyle}
             >
               <img
@@ -423,7 +423,6 @@ export default function Lightbox({
                 className="lightbox-media-element"
               />
               <PhotoViewerShellFaceOverlay
-                key={`${photo.id}-${shell.mediaVersion}`}
                 shell={shell}
                 callbacks={shellCallbacks}
                 highlightFaceIds={highlightFaceIds}

@@ -7,6 +7,7 @@ import ConversationMediaPane from './ConversationMediaPane';
 import type { CameraRollMediaActions } from './CameraRollPane';
 import { collectConversationMedia } from '../../shared/messageAttachments';
 import NavBackButton from '../ui/NavBackButton';
+import { useDebouncedValue } from '../../hooks/useDebouncedValue';
 
 type ConversationTab = 'messages' | 'media';
 
@@ -33,7 +34,7 @@ export default function MessagesPane({
 }: Props) {
   const [chats, setChats] = useState<PhoneChatSummary[]>([]);
   const [search, setSearch] = useState('');
-  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 250);
   const [loadingChats, setLoadingChats] = useState(true);
   const [chatError, setChatError] = useState<string | null>(null);
   const [selectedChatId, setSelectedChatId] = useState<number | null>(initialChatId ?? null);
@@ -54,11 +55,6 @@ export default function MessagesPane({
   useEffect(() => {
     setSelectedChatId(initialChatId ?? null);
   }, [initialChatId]);
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => setDebouncedSearch(search), 250);
-    return () => window.clearTimeout(timer);
-  }, [search]);
 
   const loadChats = useCallback(async () => {
     setLoadingChats(true);

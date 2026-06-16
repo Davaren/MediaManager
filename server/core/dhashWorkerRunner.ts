@@ -1,19 +1,10 @@
-import fs from 'fs';
-import path from 'path';
 import sharp from 'sharp';
 import { getPerformanceLimits } from './ai/hardwareProfile';
 import { WorkerPool } from './workerPool';
+import { resolveWorkerPath } from './workerPath';
 
-function resolveWorkerPath(): string | null {
-  const candidates = [
-    path.join(__dirname, 'dhashWorkerThread.js'),
-    path.join(__dirname, '..', 'server', 'core', 'dhashWorkerThread.js'),
-    path.join(__dirname, 'server', 'core', 'dhashWorkerThread.js'),
-  ];
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) return candidate;
-  }
-  return null;
+function resolveDhashWorkerPath(): string | null {
+  return resolveWorkerPath(['dhashWorkerThread.js']);
 }
 
 async function computeDhashInline(inputPath: string): Promise<string> {
@@ -38,7 +29,7 @@ let pool: WorkerPool<string, string> | null = null;
 let poolSize = -1;
 
 function getDhashPool(): WorkerPool<string, string> | null {
-  const workerPath = resolveWorkerPath();
+  const workerPath = resolveDhashWorkerPath();
   if (!workerPath) return null;
 
   const { workerConcurrency } = getPerformanceLimits();

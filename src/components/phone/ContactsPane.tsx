@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { api } from '../../api';
 import type { ManagedLocation, PhoneContact } from '../../shared/types';
 import VirtualList from '../ui/VirtualList';
 import { usePhonePaneLoad } from '../../hooks/usePhonePaneLoad';
+import { useDebouncedValue } from '../../hooks/useDebouncedValue';
 import PhoneMasterDetail from './PhoneMasterDetail';
 
 interface Props {
@@ -19,13 +20,8 @@ export default function ContactsPane({
   onSelectItem,
 }: Props) {
   const [search, setSearch] = useState('');
-  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 250);
   const [localSelected, setLocalSelected] = useState<PhoneContact | null>(null);
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => setDebouncedSearch(search), 250);
-    return () => window.clearTimeout(timer);
-  }, [search]);
 
   const load = useCallback(
     () => api.getPhoneContacts(location.id, debouncedSearch || undefined),

@@ -12,25 +12,22 @@ import type {
 } from '../../src/shared/types';
 import { isReadOnlyLocation } from './backups/detect';
 import { resolvePhotoDiskPath } from './backups/resolve';
+import { persistPhotoAnalysisFromPath } from './ai/persistPhotoAnalysis';
 import { normalizeAiSettings } from './ai/aiSettingsMigration';
-import { getAnalysisStore, buildSuggestedTags } from './ai/analysisStore';
-import { detectFaces } from './ai/faceAnalysis';
-import type { FaceProviderContext } from './ai/faceProvider';
-import { getFaceCrop } from './ai/faceCrop';
-import { getFacesStore } from './ai/facesStore';
+import { getAnalysisStore } from './ai/analysisStore';
 import {
   decodeBitmapFile,
-  decodeImageForAnalysis,
   decodeImageRaw,
+  decodePhotoForFacePipeline,
   type DecodedImage,
 } from './ai/imageDecode';
-import { classifySceneFromDecoded } from './ai/sceneClassification';
 import {
   hasEdits,
   layerFilePath,
   projectDir,
   readProject,
   renderPath,
+  resolveEffectivePhotoPath,
   saveProject,
 } from './edits';
 import { deleteHeicCache } from './heic';
@@ -221,6 +218,25 @@ async function decodeForDetection(
   return decodeImageRaw(diskPath, photo.id);
 }
 
+export async function refreshFacesForPhoto(
+  deps: MediaManagerDeps,
+  photo: PhotoRecord,
+  diskPath: string,
+  ai: AiSettings,
+  providerCtx?: import('./ai/faceProvider').FaceProviderContext,
+): Promise<void> {
+  const analysisStore = getAnalysisStore();
+  const sourcePath = resolveEffectivePhotoPath(photo.id, diskPath);
+  const decoded = await decodePhotoForFacePipeline(sourcePath, photo.id);
+  if (!decoded) return;
+
+  const existing = analysisStore.get(photo.id);
+  await persistPhotoAnalysisFromPath(photo, diskPath, decoded, ai, providerCtx, {
+    preservePriorAssignments: true,
+    existingCaption: existing?.ollamaCaption,
+  });
+}
+
 export async function refreshPhotoAfterStraighten(
   deps: MediaManagerDeps,
   photo: PhotoRecord,
@@ -228,48 +244,7 @@ export async function refreshPhotoAfterStraighten(
   ai: AiSettings,
   providerCtx?: FaceProviderContext,
 ): Promise<void> {
-  const analysisStore = getAnalysisStore();
-  const facesStore = getFacesStore();
-  const settings = normalizeAiSettings(ai);
-
-  const sourcePath = renderPath(photo.id) ?? diskPath;
-  const decoded = await decodeImageForAnalysis(sourcePath, photo.id);
-  if (!decoded) return;
-
-  const detected = await detectFaces(sourcePath, photo.id, settings, providerCtx, decoded);
-  const faceRecords = facesStore.replaceForPhoto(
-    photo.id,
-    detected.map((d) => ({
-      box: d.box,
-      embedding: d.embedding,
-      confidence: d.confidence,
-      embeddingVersion: d.embeddingVersion,
-      ...(d.externalFaceId ? { externalFaceId: d.externalFaceId } : {}),
-      ...(d.externalProvider ? { externalProvider: d.externalProvider } : {}),
-      ...(d.personId ? { personId: d.personId } : {}),
-    })),
-    { preservePriorAssignments: true },
-  );
-
-  for (const face of faceRecords) {
-    await getFaceCrop(face.id, sourcePath, face.box, photo.id);
-  }
-
-  const sceneTags = await classifySceneFromDecoded(decoded, settings.minSceneTagConfidence);
-  const suggestedTags = buildSuggestedTags(sceneTags, settings.minSceneTagConfidence);
-  const existing = analysisStore.get(photo.id);
-  const photoRecord = deps.index.get(photo.id);
-
-  analysisStore.upsert({
-    photoId: photo.id,
-    sceneTags,
-    suggestedTags,
-    faceIds: faceRecords.map((f) => f.id),
-    analyzedAt: Date.now(),
-    sourceMtimeMs: photoRecord?.mtimeMs,
-    status: 'done',
-    ...(existing?.ollamaCaption ? { ollamaCaption: existing.ollamaCaption } : {}),
-  });
+  await refreshFacesForPhoto(deps, photo, diskPath, ai, providerCtx);
 }
 
 export async function straightenSinglePhoto(

@@ -1,7 +1,6 @@
-import fs from 'fs';
-import path from 'path';
 import { Worker } from 'worker_threads';
 import type { ClusterProgress, FaceReviewItem } from '../../../src/shared/types';
+import { resolveWorkerPath } from '../workerPath';
 import {
   buildReviewQueueFacesAsync,
   type ReviewQueueFacesBuildInput,
@@ -9,23 +8,15 @@ import {
   type ReviewQueueWorkerMessage,
 } from './reviewQueueBuild';
 
-function resolveWorkerPath(): string | null {
-  const candidates = [
-    path.join(__dirname, 'reviewQueueWorkerThread.js'),
-    path.join(__dirname, '..', 'server', 'core', 'ai', 'reviewQueueWorkerThread.js'),
-    path.join(__dirname, 'server', 'core', 'ai', 'reviewQueueWorkerThread.js'),
-  ];
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) return candidate;
-  }
-  return null;
+function resolveReviewQueueWorkerPath(): string | null {
+  return resolveWorkerPath(['ai', 'reviewQueueWorkerThread.js']);
 }
 
 export function runReviewQueueFacesBuild(
   input: ReviewQueueFacesBuildInput,
   onBatch?: ReviewQueueBatchCallback,
 ): Promise<FaceReviewItem[]> {
-  const workerPath = resolveWorkerPath();
+  const workerPath = resolveReviewQueueWorkerPath();
   if (!workerPath) {
     return buildReviewQueueFacesAsync(input, onBatch);
   }

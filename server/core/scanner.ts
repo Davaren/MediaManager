@@ -11,6 +11,7 @@ import {
 import { photoTimestampsFromStat } from '../../src/shared/photoDate';
 import { normalizePathForCompare } from './pathNormalize';
 import { getMetadataStore } from './metadata';
+import { resolveRefreshScanDateTakenMs, resolveScanDateTakenMs } from './scanDate';
 import { finishLocationScanWithLivePhotoLink } from './livePhotoLink';
 import type { PhotoIndex } from './store';
 
@@ -54,9 +55,7 @@ export function shouldReportScanProgress(processed: number): boolean {
 /** Yield to the event loop periodically during large scans. */
 const SCAN_YIELD_EVERY = 50;
 
-function yieldEventLoop(): Promise<void> {
-  return new Promise((resolve) => setImmediate(resolve));
-}
+import { yieldEventLoop } from './asyncUtils';
 
 /** Display folder for paths inside a phone backup (relative archive paths). */
 export function formatBackupScanFolder(relativePath: string): string {
@@ -172,10 +171,19 @@ export async function scanLocation(
 
     const timestamps = photoTimestampsFromStat(stat);
     const metadataStore = getMetadataStore();
-    metadataStore.ensureDefaultDateTaken(id, timestamps);
+    const ext = path.extname(filePath).toLowerCase();
 
     const existing = index.get(id);
     if (existing && existing.size === stat.size && existing.mtimeMs === stat.mtimeMs) {
+      const refresh = resolveRefreshScanDateTakenMs(
+        filePath,
+        location.path,
+        timestamps,
+        metadataStore.get(id),
+      );
+      if (refresh) {
+        metadataStore.applyScanDateTaken(id, refresh.dateMs, { authoritative: true });
+      }
       processed++;
       if (shouldReportScanProgress(processed)) {
         emitProgress();
@@ -186,11 +194,22 @@ export async function scanLocation(
       continue; // unchanged, keep cached hashes
     }
 
+    const { dateMs, authoritative } = await resolveScanDateTakenMs(
+      filePath,
+      location.path,
+      timestamps,
+      ext,
+    );
+    if (authoritative) {
+      metadataStore.applyScanDateTaken(id, dateMs, { authoritative: true });
+    } else {
+      metadataStore.ensureDefaultDateTaken(id, timestamps);
+    }
+
     if (existing) {
       index.hashStore.clearHashesForPhoto(id);
     }
 
-    const ext = path.extname(filePath).toLowerCase();
     index.upsert({
       id,
       path: filePath,

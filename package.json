@@ -7,7 +7,9 @@
   "scripts": {
     "dev": "concurrently -k \"npm:dev:vite\" \"npm:dev:electron\"",
     "dev:vite": "vite",
-    "dev:electron": "wait-on tcp:127.0.0.1:2958 && npm run build:electron && cross-env MEDIA_MANAGER_HOST=0.0.0.0 VITE_DEV_SERVER_URL=http://127.0.0.1:2958 electron .",
+    "dev:electron": "wait-on tcp:127.0.0.1:2958 && concurrently -k \"npm:build:electron:watch\" \"npm:run:electron\"",
+    "build:electron:watch": "esbuild electron/main.ts electron/preload.ts --bundle --platform=node --external:electron --external:sharp --external:ffmpeg-static --external:heic-convert --external:onnxruntime-node --external:canvas --external:@huggingface/transformers --external:better-sqlite3 --external:bplist-parser --external:plist --external:tar --external:sql.js --external:@vladmandic/face-api --external:@aws-sdk/client-rekognition --external:exifr --outdir=dist-electron --outbase=electron --format=cjs --watch",
+    "run:electron": "cross-env MEDIA_MANAGER_HOST=0.0.0.0 VITE_DEV_SERVER_URL=http://127.0.0.1:2958 electron .",
     "build:electron:main": "esbuild electron/main.ts electron/preload.ts --bundle --platform=node --external:electron --external:sharp --external:ffmpeg-static --external:heic-convert --external:onnxruntime-node --external:canvas --external:@huggingface/transformers --external:better-sqlite3 --external:bplist-parser --external:plist --external:tar --external:sql.js --external:@vladmandic/face-api --external:@aws-sdk/client-rekognition --external:exifr --outdir=dist-electron --outbase=electron --format=cjs",
     "build:electron:worker": "esbuild server/core/ai/reviewQueueWorkerThread.ts --bundle --platform=node --external:electron --external:sharp --external:ffmpeg-static --external:heic-convert --external:onnxruntime-node --external:canvas --external:@huggingface/transformers --external:better-sqlite3 --external:bplist-parser --external:plist --external:tar --external:sql.js --external:@vladmandic/face-api --external:@aws-sdk/client-rekognition --external:exifr --outdir=dist-electron/server/core/ai --outbase=server/core/ai --format=cjs",
     "build:electron:dhash-worker": "esbuild server/core/dhashWorkerThread.ts --bundle --platform=node --external:sharp --outdir=dist-electron/server/core --outbase=server/core --format=cjs",
@@ -25,7 +27,7 @@
     "build:mobile": "vite build && cap sync",
     "open:android": "cap open android",
     "open:ios": "cap open ios",
-    "lint": "eslint src",
+    "lint": "eslint src electron server",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test server/**/*.test.ts && vitest run",
     "test:client": "vitest run"

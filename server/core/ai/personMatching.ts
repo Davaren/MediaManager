@@ -380,9 +380,7 @@ export type ClusterBatchCallback = (
   progress: import('../../../src/shared/types').ClusterProgress,
 ) => void | Promise<void>;
 
-function yieldEventLoop(): Promise<void> {
-  return new Promise((resolve) => setImmediate(resolve));
-}
+import { yieldEventLoop } from '../asyncUtils';
 
 export async function clusterUnknownFaces(
   faces: FaceRecord[],

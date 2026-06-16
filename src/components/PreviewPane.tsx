@@ -320,14 +320,13 @@ export default function PreviewPane({
                 </div>
               )
             ) : (
-              <div className="preview-image-wrap" key={`${photo.id}-${shell.mediaVersion}`} style={shell.transformStyle}>
+              <div className="preview-image-wrap" key={`${photo.id}-${shell.mediaCacheKey}`} style={shell.transformStyle}>
                 <img
                   src={shell.showOriginal && shell.originalSrc ? shell.originalSrc : shell.resolveMediaUrl(photo.id)}
                   alt={photo.name}
                   draggable={false}
                 />
                 <PhotoViewerShellFaceOverlay
-                  key={`${photo.id}-${shell.mediaVersion}`}
                   shell={shell}
                   callbacks={shellCallbacks}
                   highlightFaceIds={highlightFaceIds}

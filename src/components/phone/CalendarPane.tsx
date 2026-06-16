@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { api } from '../../api';
 import { formatDate } from '../../format';
 import type { ManagedLocation } from '../../shared/types';
 import { usePhonePaneLoad } from '../../hooks/usePhonePaneLoad';
+import { useDebouncedValue } from '../../hooks/useDebouncedValue';
 
 interface Props {
   location: ManagedLocation;
@@ -10,12 +11,7 @@ interface Props {
 
 export default function CalendarPane({ location }: Props) {
   const [search, setSearch] = useState('');
-  const [debouncedSearch, setDebouncedSearch] = useState('');
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => setDebouncedSearch(search), 250);
-    return () => window.clearTimeout(timer);
-  }, [search]);
+  const debouncedSearch = useDebouncedValue(search, 250);
 
   const load = useCallback(() => api.getPhoneCalendarEvents(location.id, {}), [location.id]);
   const { items: events, loading, error } = usePhonePaneLoad(load);

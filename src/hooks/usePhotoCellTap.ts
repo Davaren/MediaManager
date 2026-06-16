@@ -1,4 +1,4 @@
-import { useCallback, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 
 const CLICK_DELAY_MS = 250;
 const DOUBLE_TAP_MS = 300;
@@ -76,6 +76,8 @@ export function usePhotoCellTap(touchPrimary: boolean) {
     },
     [touchPrimary, clearClickTimer],
   );
+
+  useEffect(() => () => clearClickTimer(), [clearClickTimer]);
 
   return { handleClick, handleDoubleClick, cancelPendingTap };
 }

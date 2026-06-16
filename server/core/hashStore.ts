@@ -1,4 +1,5 @@
 import * as fs from 'fs';
+import { readJson, writeJsonAtomic } from '../../src/shared/jsonStore';
 import { userDataFile } from './paths';
 
 export interface HashEntry {
@@ -10,19 +11,6 @@ interface HashData {
   hashes: Record<string, HashEntry>;
 }
 
-function readJson<T>(file: string, fallback: T): T {
-  try {
-    return JSON.parse(fs.readFileSync(file, 'utf8')) as T;
-  } catch {
-    return fallback;
-  }
-}
-
-function writeJsonAtomic(file: string, data: unknown): void {
-  const tmp = `${file}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(data));
-  fs.renameSync(tmp, file);
-}
 
 export class HashStore {
   private file = userDataFile('hashes.json');

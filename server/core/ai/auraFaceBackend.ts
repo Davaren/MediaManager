@@ -112,7 +112,8 @@ function nms(dets: ScrfdDetection[], thresh: number): ScrfdDetection[] {
     const h = Math.max(0, yy2 - yy1);
     const inter = w * h;
     const union = area(a) + area(b) - inter;
-    return union > 0 ? inter / union : 0;
+    if (!Number.isFinite(union) || union <= 0) return 1;
+    return inter / union;
   };
 
   for (let i = 0; i < sorted.length; i++) {
@@ -227,7 +228,11 @@ async function runScrfd(decoded: DecodedImage): Promise<ScrfdDetection[]> {
     }
   }
 
-  return nms(detections, SCRFD_NMS_THRESH);
+  return nms(detections, SCRFD_NMS_THRESH).filter((det) => {
+    const w = det.box.x2 - det.box.x1;
+    const h = det.box.y2 - det.box.y1;
+    return Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0;
+  });
 }
 
 export function l2Normalize(vec: number[]): number[] {

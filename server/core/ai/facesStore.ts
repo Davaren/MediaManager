@@ -1,19 +1,13 @@
 import * as crypto from 'crypto';
-import type { FaceBox, FaceRecord } from '../../../src/shared/types';
+import type { FaceRecord } from '../../../src/shared/types';
 import { CURRENT_EMBEDDING_VERSION } from '../../../src/shared/types';
 import { readJson, scheduleJsonWrite, flushJsonWrite, userDataJsonFile } from './jsonStore';
 import { rebuildAiSummaryForPhoto } from './aiSummaryCompute';
 import { deleteFaceCrop } from './faceCrop';
+import { isValidFaceBox } from './faceBox';
+import { faceBoxIoU, hasOverlappingFaceBoxes } from './faceOverlap';
 
-function boxIoU(a: FaceBox, b: FaceBox): number {
-  const x1 = Math.max(a.x, b.x);
-  const y1 = Math.max(a.y, b.y);
-  const x2 = Math.min(a.x + a.w, b.x + b.w);
-  const y2 = Math.min(a.y + a.h, b.y + b.h);
-  const inter = Math.max(0, x2 - x1) * Math.max(0, y2 - y1);
-  const union = a.w * a.h + b.w * b.h - inter;
-  return union > 0 ? inter / union : 0;
-}
+const STABLE_FACE_IOU = 0.5;
 
 interface FacesFile {
   faces: Record<string, FaceRecord>;
@@ -77,6 +71,30 @@ export class FacesStore {
     return ids.map((id) => this.data.faces[id]).filter(Boolean);
   }
 
+  findPhotoIdsWithOverlappingFaces(iouThreshold = 0.4): string[] {
+    const result: string[] = [];
+    for (const photoId of Object.keys(this.data.byPhoto)) {
+      const faces = this.getByPhoto(photoId);
+      if (hasOverlappingFaceBoxes(faces, iouThreshold)) result.push(photoId);
+    }
+    return result;
+  }
+
+  findPhotoIdsWithCorruptFaces(options: { maxFaces?: number } = {}): string[] {
+    const maxFaces = options.maxFaces ?? 32;
+    const result: string[] = [];
+    for (const photoId of Object.keys(this.data.byPhoto)) {
+      const faces = this.getByPhoto(photoId);
+      if (faces.length === 0) continue;
+      if (faces.length > maxFaces) {
+        result.push(photoId);
+        continue;
+      }
+      if (faces.some((f) => !isValidFaceBox(f.box))) result.push(photoId);
+    }
+    return result;
+  }
+
   getAll(): FaceRecord[] {
     return Object.values(this.data.faces);
   }
@@ -117,7 +135,7 @@ export class FacesStore {
   replaceForPhoto(
     photoId: string,
     faces: Omit<FaceRecord, 'id' | 'photoId'>[],
-    options?: { preservePriorAssignments?: boolean },
+    options?: { preservePriorAssignments?: boolean; skipSummaryRebuild?: boolean },
   ): FaceRecord[] {
     const preservePriorAssignments = options?.preservePriorAssignments !== false;
     const existing = this.getByPhoto(photoId);
@@ -127,22 +145,44 @@ export class FacesStore {
           .map((f) => ({ box: f.box, personId: f.personId! }))
       : [];
 
-    for (const id of existing.map((f) => f.id)) {
-      const prev = this.data.faces[id];
-      if (prev?.personId) this.untrackPerson(id, prev.personId);
-      delete this.data.faces[id];
-      deleteFaceCrop(id);
+    const matches = new Map<number, FaceRecord>();
+    const usedExisting = new Set<string>();
+    for (let i = 0; i < faces.length; i++) {
+      const face = faces[i]!;
+      let bestIou = 0;
+      let bestPrev: FaceRecord | undefined;
+      for (const prev of existing) {
+        if (usedExisting.has(prev.id)) continue;
+        const iou = faceBoxIoU(face.box, prev.box);
+        if (iou >= STABLE_FACE_IOU && iou > bestIou) {
+          bestIou = iou;
+          bestPrev = prev;
+        }
+      }
+      if (bestPrev) {
+        matches.set(i, bestPrev);
+        usedExisting.add(bestPrev.id);
+      }
+    }
+
+    for (const prev of existing) {
+      if (usedExisting.has(prev.id)) continue;
+      if (prev.personId) this.untrackPerson(prev.id, prev.personId);
+      delete this.data.faces[prev.id];
+      deleteFaceCrop(prev.id);
     }
     delete this.data.byPhoto[photoId];
 
     const created: FaceRecord[] = [];
-    for (const face of faces) {
+    for (let i = 0; i < faces.length; i++) {
+      const face = faces[i]!;
       let personId = face.personId;
-      if (!personId && priorAssignments.length > 0) {
+      const matched = matches.get(i);
+      if (!personId && preservePriorAssignments && priorAssignments.length > 0) {
         let bestIou = 0;
         let bestPerson: string | undefined;
         for (const prior of priorAssignments) {
-          const iou = boxIoU(face.box, prior.box);
+          const iou = faceBoxIoU(face.box, prior.box);
           if (iou > bestIou) {
             bestIou = iou;
             bestPerson = prior.personId;
@@ -152,8 +192,11 @@ export class FacesStore {
           personId = bestPerson;
         }
       }
+      if (!personId && matched?.personId) {
+        personId = matched.personId;
+      }
 
-      const id = crypto.randomUUID();
+      const id = matched?.id ?? crypto.randomUUID();
       const record: FaceRecord = {
         id,
         photoId,
@@ -164,14 +207,16 @@ export class FacesStore {
         ...(personId ? { personId } : {}),
       };
       this.data.faces[id] = record;
-      this.trackPerson(record);
+      this.trackPerson(record, matched?.personId);
       created.push(record);
     }
     if (created.length > 0) {
       this.data.byPhoto[photoId] = created.map((f) => f.id);
     }
     this.save();
-    this.touchPhoto(photoId);
+    if (!options?.skipSummaryRebuild) {
+      this.touchPhoto(photoId);
+    }
     return created;
   }
 

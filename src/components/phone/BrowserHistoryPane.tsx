@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { api } from '../../api';
 import { formatDate } from '../../format';
 import type { ManagedLocation } from '../../shared/types';
 import { usePhonePaneLoad } from '../../hooks/usePhonePaneLoad';
+import { useDebouncedValue } from '../../hooks/useDebouncedValue';
 
 interface Props {
   location: ManagedLocation;
@@ -11,12 +12,7 @@ interface Props {
 
 export default function BrowserHistoryPane({ location, unavailableReason }: Props) {
   const [search, setSearch] = useState('');
-  const [debouncedSearch, setDebouncedSearch] = useState('');
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => setDebouncedSearch(search), 250);
-    return () => window.clearTimeout(timer);
-  }, [search]);
+  const debouncedSearch = useDebouncedValue(search, 250);
 
   const load = useCallback(
     () => api.getPhoneBrowserHistory(location.id, debouncedSearch || undefined),

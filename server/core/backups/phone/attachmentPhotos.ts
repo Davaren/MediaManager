@@ -63,7 +63,7 @@ export class IosAttachmentPhotoResolver {
 
       const timestamps = photoTimestampsFromStat(stat);
       const mtimeMs = msg.dateMs || stat.mtimeMs;
-      getMetadataStore().ensureDefaultDateTaken(id, { ...timestamps, mtimeMs });
+      getMetadataStore().ensureDefaultDateTaken(id, { mtimeMs });
 
       this.index.upsert({
         id,

@@ -30,6 +30,11 @@ export function renderPath(photoId: string): string | null {
   return fs.existsSync(p) ? p : null;
 }
 
+/** Display / face-pipeline source: edited render when present, otherwise disk file. */
+export function resolveEffectivePhotoPath(photoId: string, diskPath: string): string {
+  return renderPath(photoId) ?? diskPath;
+}
+
 export function hasEdits(photoId: string): boolean {
   return fs.existsSync(path.join(projectDir(photoId), 'project.json'));
 }

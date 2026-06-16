@@ -12,6 +12,7 @@ import {
   MIN_FACE_BOX_SIZE,
   moveFaceBox,
   normalizeFaceBox,
+  isValidFaceBox,
   resizeFaceBox,
   type ResizeHandle,
 } from '../faceBoxGeometry';
@@ -134,7 +135,7 @@ export default function FaceOverlay({
   }, [photoId]);
 
   const peopleById = new Map(allPeople.map((p) => [p.id, p]));
-  const faces = detail?.faces ?? [];
+  const faces = (detail?.faces ?? []).filter((f) => isValidFaceBox(f.box));
 
   const displayBox = (face: FaceRecord): FaceBox => previewBoxes[face.id] ?? face.box;
 

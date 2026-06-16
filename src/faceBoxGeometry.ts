@@ -2,6 +2,15 @@ import type { FaceBox } from './shared/types';
 
 export const MIN_FACE_BOX_SIZE = 0.02;
 
+export function isValidFaceBox(box: FaceBox): boolean {
+  const { x, y, w, h } = box;
+  if (![x, y, w, h].every((v) => typeof v === 'number' && Number.isFinite(v))) return false;
+  if (w < MIN_FACE_BOX_SIZE || h < MIN_FACE_BOX_SIZE) return false;
+  if (x < 0 || y < 0 || x + w > 1.0001 || y + h > 1.0001) return false;
+  if (w * h > 0.85) return false;
+  return true;
+}
+
 function getOverlayRoot(container: HTMLElement | null): HTMLElement | null {
   if (!container) return null;
   return container.parentElement ?? container;

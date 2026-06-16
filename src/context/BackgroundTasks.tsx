@@ -55,6 +55,17 @@ interface BackgroundTasksContextValue {
 
 const BackgroundTasksContext = createContext<BackgroundTasksContextValue | null>(null);
 
+const BackgroundTaskStateContext = createContext<{
+  tasks: BackgroundTask[];
+  visibleTasks: BackgroundTask[];
+  runningTasks: BackgroundTask[];
+} | null>(null);
+
+const BackgroundTaskActionsContext = createContext<Omit<
+  BackgroundTasksContextValue,
+  'tasks' | 'visibleTasks' | 'runningTasks'
+> | null>(null);
+
 function scanProgressLabel(progress: ScanProgress): string {
   if (progress.found > 0) {
     return formatProgressCount(progress.processed, progress.found, 'Starting scan');
@@ -634,11 +645,8 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
     [visibleTasks],
   );
 
-  const value = useMemo(
+  const actionsValue = useMemo(
     () => ({
-      tasks: taskList,
-      visibleTasks,
-      runningTasks,
       syncScanLocations,
       startDupeScan,
       startOrganizeApply,
@@ -652,9 +660,6 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
       findTask,
     }),
     [
-      taskList,
-      visibleTasks,
-      runningTasks,
       syncScanLocations,
       startDupeScan,
       startOrganizeApply,
@@ -669,9 +674,38 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
     ],
   );
 
-  return (
-    <BackgroundTasksContext.Provider value={value}>{children}</BackgroundTasksContext.Provider>
+  const stateValue = useMemo(
+    () => ({ tasks: taskList, visibleTasks, runningTasks }),
+    [taskList, visibleTasks, runningTasks],
   );
+
+  const value = useMemo(
+    () => ({
+      ...stateValue,
+      ...actionsValue,
+    }),
+    [stateValue, actionsValue],
+  );
+
+  return (
+    <BackgroundTaskActionsContext.Provider value={actionsValue}>
+      <BackgroundTaskStateContext.Provider value={stateValue}>
+        <BackgroundTasksContext.Provider value={value}>{children}</BackgroundTasksContext.Provider>
+      </BackgroundTaskStateContext.Provider>
+    </BackgroundTaskActionsContext.Provider>
+  );
+}
+
+export function useBackgroundTaskState() {
+  const ctx = useContext(BackgroundTaskStateContext);
+  if (!ctx) throw new Error('useBackgroundTaskState must be used within BackgroundTasksProvider');
+  return ctx;
+}
+
+export function useBackgroundTaskActions() {
+  const ctx = useContext(BackgroundTaskActionsContext);
+  if (!ctx) throw new Error('useBackgroundTaskActions must be used within BackgroundTasksProvider');
+  return ctx;
 }
 
 export function useBackgroundTasks(): BackgroundTasksContextValue {

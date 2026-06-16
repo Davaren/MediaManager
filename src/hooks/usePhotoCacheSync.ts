@@ -7,8 +7,12 @@ import {
   applyAiPatchesToCache,
   applyAiToListPages,
   applySyncDelta,
+  photosListRootKey,
   photosRootKey,
 } from './photoCache';
+
+const SYNC_AI_DEBOUNCE_MS = 250;
+const SYNC_AI_BULK_DEBOUNCE_MS = 1500;
 
 export function usePhotoCacheSync(onDelta?: (delta: PhotosSyncResult) => void) {
   const queryClient = useQueryClient();
@@ -19,6 +23,11 @@ export function usePhotoCacheSync(onDelta?: (delta: PhotosSyncResult) => void) {
   const syncAiDataTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onDeltaRef = useRef(onDelta);
   onDeltaRef.current = onDelta;
+
+  const isBulkAnalyzeRunning = useCallback(
+    () => findTask('ai-analysis', 'running') !== undefined,
+    [findTask],
+  );
 
   const syncPhotos = useCallback(async (): Promise<PhotosSyncResult | null> => {
     const requestId = ++syncRequestRef.current;
@@ -33,32 +42,44 @@ export function usePhotoCacheSync(onDelta?: (delta: PhotosSyncResult) => void) {
     return hasChanges ? delta : null;
   }, [queryClient]);
 
-  const syncAiData = useCallback(async (): Promise<boolean> => {
-    const delta = await api.syncAiData(aiRevisionRef.current);
-    if (delta.updated.length === 0) return false;
-    aiRevisionRef.current = delta.revision;
-    startTransition(() => {
-      applyAiPatchesToCache(queryClient, delta.updated);
-      applyAiToListPages(queryClient, delta.updated);
-    });
-    return true;
-  }, [queryClient]);
+  const syncAiData = useCallback(
+    async (options?: { patchListPages?: boolean }): Promise<boolean> => {
+      const delta = await api.syncAiData(aiRevisionRef.current);
+      if (delta.updated.length === 0) return false;
+      aiRevisionRef.current = delta.revision;
+      const patchListPages = options?.patchListPages ?? !isBulkAnalyzeRunning();
+      startTransition(() => {
+        applyAiPatchesToCache(queryClient, delta.updated);
+        if (patchListPages) {
+          applyAiToListPages(queryClient, delta.updated);
+        }
+      });
+      return true;
+    },
+    [queryClient, isBulkAnalyzeRunning],
+  );
 
   const scheduleSyncAiData = useCallback(() => {
     if (syncAiDataTimerRef.current) clearTimeout(syncAiDataTimerRef.current);
+    const debounceMs = isBulkAnalyzeRunning() ? SYNC_AI_BULK_DEBOUNCE_MS : SYNC_AI_DEBOUNCE_MS;
     syncAiDataTimerRef.current = setTimeout(() => {
       syncAiDataTimerRef.current = null;
       void syncAiData();
-    }, 250);
-  }, [syncAiData]);
+    }, debounceMs);
+  }, [syncAiData, isBulkAnalyzeRunning]);
 
   const flushSyncAiData = useCallback(() => {
     if (syncAiDataTimerRef.current) {
       clearTimeout(syncAiDataTimerRef.current);
       syncAiDataTimerRef.current = null;
     }
-    void syncAiData();
-  }, [syncAiData]);
+    void (async () => {
+      const hadUpdates = await syncAiData({ patchListPages: true });
+      if (hadUpdates) {
+        void queryClient.invalidateQueries({ queryKey: photosListRootKey });
+      }
+    })();
+  }, [syncAiData, queryClient]);
 
   useEffect(() => {
     const debounceTimer = { current: null as ReturnType<typeof setTimeout> | null };

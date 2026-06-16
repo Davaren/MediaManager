@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import type { ManagedLocation, ScanProgress } from '../../../../src/shared/types';
+import type { ManagedLocation, PhotoRecord, ScanProgress } from '../../../../src/shared/types';
 import { photoTimestampsFromStat } from '../../../../../src/shared/photoDate';
 import type { PhotoIndex } from '../../../store';
 import { getMetadataStore } from '../../../metadata';
@@ -14,9 +14,10 @@ import { backupPhotoId } from '../shared/backupPhotoId';
 import type { ManifestAdapter } from '../types';
 import { createManifestDbAdapter, createManifestMbdbAdapter } from './manifestAdapter';
 import { openReadonlyDatabase } from '../../../sqlite/readonlyDb';
-import { queryIosLivePhotoPairs } from '../../ios/photosDb';
+import { queryIosAssetDateMap, queryIosLivePhotoPairs, matchIndexedPhotoByDcimPath } from '../../ios/photosDb';
 import {
   applyLivePhotoPairsByPath,
+  buildBackupPathIndex,
   finishLocationScanWithLivePhotoLink,
 } from '../../../livePhotoLink';
 
@@ -102,7 +103,7 @@ export async function scanIosBackupWithAdapter(
       const fileMtime = entry.mbdbMeta?.mtimeMs ?? stat.mtimeMs;
       const timestamps = photoTimestampsFromStat(stat);
       const mtimeMs = naming.mtimeMs ?? fileMtime;
-      getMetadataStore().ensureDefaultDateTaken(id, { ...timestamps, mtimeMs });
+      getMetadataStore().ensureDefaultDateTaken(id, { mtimeMs });
 
       const existing = index.get(id);
       if (existing && existing.size === fileSize && existing.mtimeMs === mtimeMs) {
@@ -189,12 +190,22 @@ export async function scanIosBackupWithAdapter(
         const db = openReadonlyDatabase(photosCache);
         try {
           applyLivePhotoPairsByPath(location.id, index, queryIosLivePhotoPairs(db));
+          const locationRecords: PhotoRecord[] = [];
+          index.forEachByLocation(location.id, (photo) => locationRecords.push(photo));
+          const pathIndex = buildBackupPathIndex(locationRecords);
+          const metadataStore = getMetadataStore();
+          for (const [relPath, dateMs] of queryIosAssetDateMap(db)) {
+            const photoId = matchIndexedPhotoByDcimPath(pathIndex, relPath);
+            if (photoId) {
+              metadataStore.applyScanDateTaken(photoId, dateMs, { authoritative: true });
+            }
+          }
         } finally {
           db.close();
         }
       }
     } catch {
-      // Photos.sqlite pairing is optional
+      // Photos.sqlite enrichment is optional
     }
 
     await finishLocationScanWithLivePhotoLink(
