@@ -33,9 +33,7 @@ export default function StraightenWizard({
   );
 
   const [step, setStep] = useState<Step>('configure');
-  const { scopeIds, toggleScope } = useWizardLocationScope(scannableLocations, {
-    filterLocation: (l) => !isBackupLocationKind(l.kind),
-  });
+  const { scopeIds, toggleScope } = useWizardLocationScope(scannableLocations);
   const [straightenTaskId, setStraightenTaskId] = useState<string | null>(null);
   const [result, setResult] = useState<ImageStraightenResult | null>(null);
   const [showDetails, setShowDetails] = useState(false);
@@ -89,7 +87,7 @@ export default function StraightenWizard({
       setStraightenTaskId(null);
       setStep('configure');
     }
-  }, [straightenTask?.status, straightenTask?.result, straightenTask]);
+  }, [straightenTask?.status, straightenTask?.result]);
 
   const startStraighten = () => {
     const id = startImageStraighten({ locationIds: [...scopeIds] });

@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import { useBackgroundTasks } from '../context/BackgroundTasks';
 import { useResumeBackgroundTask } from '../hooks/useResumeBackgroundTask';
+import { useWizardLocationScope } from '../hooks/useWizardLocationScope';
+import WizardLocationScopePicker from './WizardLocationScopePicker';
 import { isBackupLocationKind } from '../backupPhotos';
-import { locationDisplayName } from '../format';
 import { formatProgressCount, progressPercent } from '../shared/progressLabel';
 import WizardSteps from './ui/WizardSteps';
 import type { ImageRepairProgress, ImageRepairResult, ManagedLocation } from '../shared/types';
@@ -32,13 +33,10 @@ export default function ImageRepairWizard({
   );
 
   const [step, setStep] = useState<Step>('configure');
-  const [scopeIds, setScopeIds] = useState<Set<string>>(
-    () => new Set(scannableLocations.map((l) => l.id)),
-  );
+  const { scopeIds, toggleScope } = useWizardLocationScope(scannableLocations);
   const [repairTaskId, setRepairTaskId] = useState<string | null>(null);
   const [result, setResult] = useState<ImageRepairResult | null>(null);
   const [showDetails, setShowDetails] = useState(false);
-  const knownLocationIdsRef = useRef<Set<string> | null>(null);
 
   const repairTask = repairTaskId ? getTask(repairTaskId) : undefined;
 
@@ -89,35 +87,7 @@ export default function ImageRepairWizard({
       setRepairTaskId(null);
       setStep('configure');
     }
-  }, [repairTask?.status, repairTask?.result, repairTask]);
-
-  // Auto-select newly added locations; keep user unchecked choices.
-  useEffect(() => {
-    const currentIds = new Set(scannableLocations.map((l) => l.id));
-    const knownIds = knownLocationIdsRef.current;
-    if (knownIds === null) {
-      knownLocationIdsRef.current = currentIds;
-      return;
-    }
-
-    setScopeIds((prev) => {
-      const next = new Set([...prev].filter((id) => currentIds.has(id)));
-      for (const l of scannableLocations) {
-        if (!knownIds.has(l.id)) next.add(l.id);
-      }
-      return next;
-    });
-    knownLocationIdsRef.current = currentIds;
-  }, [scannableLocations]);
-
-  const toggleScope = (id: string) => {
-    setScopeIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  };
+  }, [repairTask?.status, repairTask?.result]);
 
   const startRepair = () => {
     const id = startImageRepair({ locationIds: [...scopeIds] });
@@ -154,22 +124,13 @@ export default function ImageRepairWizard({
 
           <div className="field-group">
             <label className="title">Locations to scan</label>
-            {scannableLocations.length === 0 && (
-              <p className="subtitle">
-                Add a folder location first from the sidebar. Phone backups are not included.
-              </p>
-            )}
-            {scannableLocations.map((loc) => (
-              <label key={loc.id} className="check-row">
-                <input
-                  type="checkbox"
-                  checked={scopeIds.has(loc.id)}
-                  onChange={() => toggleScope(loc.id)}
-                />
-                <span>{locationDisplayName(loc)}</span>
-                <span className="path">{loc.path}</span>
-              </label>
-            ))}
+            <WizardLocationScopePicker
+              locations={scannableLocations}
+              scopeIds={scopeIds}
+              onToggle={toggleScope}
+              emptyMessage="Add a folder location first from the sidebar. Phone backups are not included."
+              showBackupWarning={false}
+            />
           </div>
 
           <div className="wizard-actions">
