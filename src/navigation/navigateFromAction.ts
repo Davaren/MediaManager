@@ -3,6 +3,7 @@ import { CommonActions } from '@react-navigation/native';
 import type { NavAction } from '../app/nav/types';
 import type { ToolId } from '../app/nav/descriptions';
 import type { ContentStackParamList, MobileStackParamList } from '../app/nav/types';
+import { openAssistantOverlay } from './assistantOverlayRef';
 import { contentNavigationRef, mobileNavigationRef } from './navigationRef';
 
 type AnyNav = NavigationProp<MobileStackParamList & ContentStackParamList>;
@@ -40,6 +41,9 @@ export function navigateFromAction(
         tab: action.tab ?? 'people',
         personId: action.personId,
       });
+      break;
+    case 'assistant':
+      openAssistantOverlay();
       break;
     case 'tool':
       if (opts?.desktop && contentNavigationRef.isReady()) {

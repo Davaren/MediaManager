@@ -366,6 +366,11 @@ export function getFacesStore(): FacesStore {
   return shared;
 }
 
+/** Test-only: reset singleton so configurePaths takes effect. */
+export function resetFacesStoreForTests(): void {
+  shared = null;
+}
+
 export function rekeyFaces(oldId: string, newId: string): void {
   getFacesStore().rekeyPhoto(oldId, newId);
 }

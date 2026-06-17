@@ -90,6 +90,17 @@ protocol.registerSchemesAsPrivileged([
       bypassCSP: true,
     },
   },
+  {
+    scheme: 'person-avatar',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      stream: true,
+      corsEnabled: true,
+      bypassCSP: true,
+    },
+  },
 ]);
 
 let mainWindow: BrowserWindow | null = null;
@@ -197,6 +208,13 @@ function registerProtocols(): void {
   protocol.handle('face', async (request) => {
     const id = extractId(request.url);
     const result = await ctx.resolveFaceCrop(id);
+    if (!result) return new Response(null, { status: 404 });
+    return serveMediaFetchResponse(request, result.path, result.contentType);
+  });
+
+  protocol.handle('person-avatar', async (request) => {
+    const id = extractId(request.url);
+    const result = await ctx.resolvePersonAvatar(id);
     if (!result) return new Response(null, { status: 404 });
     return serveMediaFetchResponse(request, result.path, result.contentType);
   });
@@ -321,6 +339,9 @@ function createIpcHandlerMap(): Record<string, (...args: unknown[]) => unknown> 
     'ai:dismissTagsBatch': (payload) =>
       ctx.dismissSuggestedTagsBatch(payload as import('../src/shared/types').DismissTagsBatchPayload),
     'ai:captionProviderStatus': () => ctx.getCaptionProviderStatus(),
+    'ai:agentProviderStatus': () => ctx.getAgentProviderStatus(),
+    'ai:assistantChat': (request) => ctx.runAssistantChat(request as import('../src/shared/types').AssistantChatRequest),
+    'ai:assistantConfirm': (request) => ctx.confirmAssistantAction(request as import('../src/shared/types').AssistantConfirmRequest),
     'ai:hardwareProfile': () => ctx.getHardwareProfile(),
     'ai:modelInstallStatus': () => ctx.getModelInstallStatus(),
     'ai:cloudFaceStatus': () => ctx.getCloudFaceStatus(),
@@ -401,6 +422,46 @@ function registerIpc(): void {
     }
     return ctx.exportPerson(personId, folder);
   });
+
+  ipcMain.handle('photos:export', async (_e, photoIds: string[], destDir?: string, title?: string) => {
+    let folder = destDir;
+    if (!folder) {
+      const picked = await dialog.showOpenDialog(mainWindow!, {
+        title: 'Choose export destination folder',
+        properties: ['openDirectory', 'createDirectory'],
+      });
+      if (picked.canceled || picked.filePaths.length === 0) {
+        return { rootDir: '', collectionTitle: '', photos: { saved: 0, failed: 0 }, errors: [] };
+      }
+      folder = picked.filePaths[0];
+    }
+    if (!photoIds?.length) {
+      return { rootDir: '', collectionTitle: '', photos: { saved: 0, failed: 0 }, errors: [] };
+    }
+    return ctx.exportPhotos(photoIds, folder, title);
+  });
+
+  ipcMain.handle(
+    'photos:exportQuery',
+    async (_e, query: PhotosQueryOptions, destDir?: string, title?: string) => {
+      let folder = destDir;
+      if (!folder) {
+        const picked = await dialog.showOpenDialog(mainWindow!, {
+          title: 'Choose export destination folder',
+          properties: ['openDirectory', 'createDirectory'],
+        });
+        if (picked.canceled || picked.filePaths.length === 0) {
+          return { rootDir: '', collectionTitle: '', photos: { saved: 0, failed: 0 }, errors: [] };
+        }
+        folder = picked.filePaths[0];
+      }
+      try {
+        return await ctx.exportPhotosFromQuery(query, folder, title);
+      } catch {
+        return { rootDir: '', collectionTitle: '', photos: { saved: 0, failed: 0 }, errors: [] };
+      }
+    },
+  );
 
   ipcMain.handle('locations:pickBackup', async () => {
     const folder = await dialog.showOpenDialog(mainWindow!, {

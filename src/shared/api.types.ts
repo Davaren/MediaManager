@@ -46,6 +46,11 @@ import type {
   OrganizeProgress,
   OrganizeResult,
   CaptionProviderStatus,
+  AgentProviderStatus,
+  AssistantChatRequest,
+  AssistantChatResponse,
+  AssistantConfirmRequest,
+  AssistantConfirmResponse,
   CleanupEmptyDirsOptions,
   CleanupEmptyDirsResult,
   ModelInstallStatus,
@@ -84,6 +89,7 @@ import type {
   PhoneBrowserHistoryEntry,
   PhoneBackupExportResult,
   PersonExportResult,
+  PhotosExportResult,
 } from './types';
 
 export interface MediaManagerApi {
@@ -154,6 +160,12 @@ export interface MediaManagerApi {
   listPersonFaces(personId: string): Promise<PersonFacesSummary>;
   getPersonDetail(personId: string): Promise<PersonDetail>;
   exportPerson(personId: string, destDir?: string): Promise<PersonExportResult>;
+  exportPhotos(photoIds: string[], destDir?: string, title?: string): Promise<PhotosExportResult>;
+  exportPhotosFromQuery(
+    query: PhotosQueryOptions,
+    destDir?: string,
+    title?: string,
+  ): Promise<PhotosExportResult>;
   createPerson(name: string, representativeFaceId?: string): Promise<Person>;
   updatePerson(personId: string, patch: PersonUpdatePatch): Promise<Person>;
   deletePerson(personId: string): Promise<void>;
@@ -173,6 +185,9 @@ export interface MediaManagerApi {
   acceptSuggestedTagsBatch(payload: AcceptTagsBatchPayload): Promise<{ updated: number }>;
   dismissSuggestedTagsBatch(payload: DismissTagsBatchPayload): Promise<{ updated: number }>;
   getCaptionProviderStatus(): Promise<CaptionProviderStatus>;
+  getAgentProviderStatus(): Promise<AgentProviderStatus>;
+  runAssistantChat(request: AssistantChatRequest): Promise<AssistantChatResponse>;
+  confirmAssistantAction(request: AssistantConfirmRequest): Promise<AssistantConfirmResponse>;
   getHardwareProfile(): Promise<AiProfileRecommendation>;
   getModelInstallStatus(): Promise<ModelInstallStatus>;
   getCloudFaceStatus(): Promise<CloudFaceStatus>;

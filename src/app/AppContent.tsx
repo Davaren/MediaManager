@@ -2,7 +2,7 @@ import { lazy, Suspense, startTransition, useCallback, useEffect, useMemo, useRe
 import { useQueryClient } from '@tanstack/react-query';
 import { checkApiHealth } from '../httpApiClient';
 import { api } from '../api';
-import { isBrowser, isCompactLayout, supportsAiAnalysis, usesStackNavigation } from '../platform';
+import { isBrowser, isCompactLayout, supportsAiAnalysis, supportsLibraryAssistant, usesStackNavigation } from '../platform';
 import type { PhoneBrowserState } from '../components/phone/PhoneBrowserView';
 import ViewLoading from '../components/ViewLoading';
 import ToolShell from '../components/ToolShell';
@@ -24,12 +24,18 @@ import { isBackupLocation, isBackupPhoto } from '../backupPhotos';
 import { locationDisplayName } from '../format';
 import { createBlankEditorPhoto } from '../editor/blankDocument';
 import type {
+  AssistantChatResponse,
   PhotoRecord,
   PhotoSummary,
   PhoneMessageLink,
+  PhotosExportResult,
+  PhotosQueryOptions,
+  ReviewQueueStats,
   ThemePreference,
 } from '../shared/types';
 import { DEFAULT_SIMILAR_THRESHOLD, DEFAULT_AI_SETTINGS } from '../shared/types';
+import { buildAssistantScreenContext } from '../shared/assistantContext';
+import { describeExportTitle } from '../shared/describeExportTitle';
 import { effectiveMediaKind } from '../shared/mediaKind';
 import { loadLayoutPrefs, requestPreviewDetails, updateLayoutPrefs } from '../shared/layoutPrefs';
 import { resolveSlideshowScope } from '../shared/slideshow';
@@ -43,6 +49,13 @@ import {
   navigateToPhoneBrowser,
 } from '../navigation/navigateFromAction';
 import { contentNavigationRef, mobileNavigationRef } from '../navigation/navigationRef';
+import {
+  closeAssistantOverlay,
+  registerAssistantOverlay,
+  toggleAssistantOverlay,
+  unregisterAssistantOverlay,
+} from '../navigation/assistantOverlayRef';
+import { shouldIgnoreAppShortcuts } from '../keyboard';
 import { isMobileFirstLevelNavigation } from '../navigation/isMobileFirstLevelNavigation';
 import { toolTitle } from '../app/nav/descriptions';
 import type { AiHubTab } from '../components/AiHubPanel';
@@ -57,6 +70,8 @@ const EditorShell = lazy(() => import('../components/editor/EditorShell'));
 const DuplicateWizard = lazy(() => import('../components/DuplicateWizard'));
 const OrganizeWizard = lazy(() => import('../components/OrganizeWizard'));
 const AiHubPanel = lazy(() => import('../components/AiHubPanel'));
+const LibraryAssistantDrawer = lazy(() => import('../components/LibraryAssistantDrawer'));
+const AssistantFab = lazy(() => import('../components/AssistantFab'));
 const ImageRepairWizard = lazy(() => import('../components/ImageRepairWizard'));
 const StraightenWizard = lazy(() => import('../components/StraightenWizard'));
 const SettingsView = lazy(() => import('../components/SettingsView'));
@@ -89,7 +104,15 @@ export default function AppContent() {
   const { data: reviewStats } = useReviewStatsQuery(supportsAiAnalysis() && settingsEnabled);
 
   const reviewBadgeCount = reviewStats?.badgeCount ?? 0;
-  const reviewQueueReady = reviewStats?.queueReady ?? false;
+
+  const handleReviewBadgeChange = useCallback(
+    (count: number) => {
+      queryClient.setQueryData<ReviewQueueStats>(['reviewStats'], (prev) =>
+        prev ? { ...prev, badgeCount: count } : prev,
+      );
+    },
+    [queryClient],
+  );
 
   const setSettings = useCallback(
     (value: import('../shared/types').Settings | ((prev: import('../shared/types').Settings) => import('../shared/types').Settings)) => {
@@ -116,12 +139,28 @@ export default function AppContent() {
     setLocationFilter,
     backupSourceFilter,
     setBackupSourceFilter,
-    personFilter,
+    personFilters,
+    setPersonFilters,
     setPersonFilter,
-    tagFilter,
+    addPersonFilter,
+    removePersonFilter,
+    personMatch,
+    setPersonMatch,
+    tagFilters,
+    setTagFilters,
     setTagFilter,
+    addTagFilter,
+    removeTagFilter,
+    hasFacesFilter,
+    setHasFacesFilter,
+    personFilter,
+    tagFilter,
     searchQuery,
     setSearchQuery,
+    dateFromMs,
+    setDateFromMs,
+    dateToMs,
+    setDateToMs,
     libraryViewMode,
     handleLibraryViewMode,
   } = useLibraryFilters();
@@ -170,6 +209,7 @@ export default function AppContent() {
     matchIds: { id: string; distance: number }[];
   } | null>(null);
   const [similarLoading, setSimilarLoading] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const { layout: viewportLayout, touchPrimary } = useViewport();
   const stackNavLayout = usesStackNavigation(viewportLayout);
   const compactLayout = isCompactLayout(viewportLayout);
@@ -178,8 +218,36 @@ export default function AppContent() {
   const [aiHubTab, setAiHubTab] = useState<AiHubTab>('people');
   const [selectedPersonId, setSelectedPersonId] = useState<string | undefined>();
   const [contentNavLeafId, setContentNavLeafId] = useState<string | null>(null);
+  const [assistantOpen, setAssistantOpen] = useState(false);
   const [resumeTaskId, setResumeTaskId] = useState<string | null>(null);
   const clearResumeTask = useCallback(() => setResumeTaskId(null), []);
+
+  const assistantOpenRef = useRef(false);
+  assistantOpenRef.current = assistantOpen;
+
+  useEffect(() => {
+    if (!supportsLibraryAssistant()) return undefined;
+    registerAssistantOverlay({
+      open: () => setAssistantOpen(true),
+      close: () => setAssistantOpen(false),
+      toggle: () => setAssistantOpen((open) => !open),
+      isOpen: () => assistantOpenRef.current,
+    });
+    return () => unregisterAssistantOverlay();
+  }, []);
+
+  useEffect(() => {
+    if (!supportsLibraryAssistant()) return undefined;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (shouldIgnoreAppShortcuts(e)) return;
+      if ((e.ctrlKey || e.metaKey) && e.key === '/') {
+        e.preventDefault();
+        toggleAssistantOverlay();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const goToLibrary = useCallback(
     (locationId: 'all' | string = 'all', title?: string) => {
@@ -398,9 +466,13 @@ export default function AppContent() {
       sort: sortMode,
       groupBy: similarFilter ? ('none' as const) : groupBy,
       photoIds,
-      personIds: personFilter ? [personFilter] : undefined,
-      tags: tagFilter ? [tagFilter] : undefined,
+      personIds: personFilters.length > 0 ? personFilters : undefined,
+      personMatch: personFilters.length > 1 ? personMatch : undefined,
+      tags: tagFilters.length > 0 ? tagFilters : undefined,
+      hasFaces: hasFacesFilter || undefined,
       search: debouncedSearch.trim() || undefined,
+      dateFromMs,
+      dateToMs,
       backupSource,
     };
   }, [
@@ -410,9 +482,13 @@ export default function AppContent() {
     sortMode,
     groupBy,
     similarFilter,
-    personFilter,
-    tagFilter,
+    personFilters,
+    personMatch,
+    tagFilters,
+    hasFacesFilter,
     debouncedSearch,
+    dateFromMs,
+    dateToMs,
     backupSourceFilter,
   ]);
 
@@ -439,7 +515,7 @@ export default function AppContent() {
     (delta: import('../shared/types').PhotosSyncResult) => {
       for (const id of delta.removed) removedFromLibraryRef.current.add(id);
 
-      if (delta.removed.length > 0 || tagFilter != null) {
+      if (delta.removed.length > 0 || tagFilters.length > 0) {
         void refreshLibrary();
         return;
       }
@@ -453,7 +529,7 @@ export default function AppContent() {
         patchSparsePhotos(patches);
       }
     },
-    [tagFilter, refreshLibrary, refreshLibraryInPlace, patchSparsePhotos],
+    [tagFilters, refreshLibrary, refreshLibraryInPlace, patchSparsePhotos],
   );
 
   applyLibrarySyncDeltaRef.current = applyLibrarySyncDelta;
@@ -795,6 +871,108 @@ export default function AppContent() {
     [setTagFilter, goToLibrary, locationFilter],
   );
 
+  const applyAssistantFilters = useCallback(
+    (filters: Partial<import('../shared/types').PhotosQueryOptions>, _count?: number, suggestedSimilar?: import('../shared/types').AssistantChatResponse['suggestedSimilar']) => {
+      closeAssistantOverlay();
+      setSearchQuery(filters.search ?? '');
+      setPersonFilters(filters.personIds ?? []);
+      setPersonMatch(filters.personMatch ?? 'any');
+      setTagFilters(filters.tags ?? []);
+      setHasFacesFilter(filters.hasFaces === true);
+      setDateFromMs(filters.dateFromMs);
+      setDateToMs(filters.dateToMs);
+      if (filters.sort) setSortMode(filters.sort);
+      if (filters.kind && filters.kind !== 'all') {
+        setKindFilter(filters.kind);
+      } else if (filters.kind === 'all') {
+        setKindFilter('all');
+      }
+      if (suggestedSimilar) {
+        setSimilarFilter({
+          anchorId: suggestedSimilar.anchorId,
+          anchorName: suggestedSimilar.anchorName,
+          matchIds: suggestedSimilar.matchIds,
+        });
+      }
+      const locId =
+        filters.locationIds?.length === 1 ? filters.locationIds[0]! : locationFilter;
+      setLocationFilter(locId);
+      goToLibrary(locId, locId === 'all' ? 'All' : undefined);
+    },
+    [
+      setSearchQuery,
+      setPersonFilters,
+      setPersonMatch,
+      setTagFilters,
+      setHasFacesFilter,
+      setDateFromMs,
+      setDateToMs,
+      setSortMode,
+      setKindFilter,
+      setLocationFilter,
+      setSimilarFilter,
+      goToLibrary,
+      locationFilter,
+    ],
+  );
+
+  const getAssistantContext = useCallback(
+    () =>
+      buildAssistantScreenContext({
+        contentNavLeafId,
+        locationFilter,
+        locations,
+        searchQuery,
+        personFilters,
+        personMatch,
+        tagFilters,
+        hasFacesFilter,
+        kindFilter,
+        dateFromMs,
+        dateToMs,
+        selectedIds: selectedIds,
+        previewPhotoId,
+        lightboxPhotoId,
+        editorPhotoId: editorPhoto?.id ?? null,
+        similarFilter,
+        aiHubTab,
+        selectedPersonId,
+        people,
+        phoneBrowser: phoneBrowser
+          ? {
+              location: phoneBrowser.location,
+              category: phoneBrowser.category,
+              chatId: phoneBrowser.chatId,
+              itemId: phoneBrowser.itemId,
+            }
+          : null,
+        getPhotoName: (id) => resolvePhotoById(id)?.name,
+      }),
+    [
+      contentNavLeafId,
+      locationFilter,
+      locations,
+      searchQuery,
+      personFilters,
+      personMatch,
+      tagFilters,
+      hasFacesFilter,
+      kindFilter,
+      dateFromMs,
+      dateToMs,
+      selectedIds,
+      previewPhotoId,
+      lightboxPhotoId,
+      editorPhoto?.id,
+      similarFilter,
+      aiHubTab,
+      selectedPersonId,
+      people,
+      phoneBrowser,
+      resolvePhotoById,
+    ],
+  );
+
   const openMessageFromPhoto = useCallback(
     (link: PhoneMessageLink) => {
       const loc = locations.find((l) => l.id === link.locationId);
@@ -1017,12 +1195,117 @@ export default function AppContent() {
     invalidateReviewStats();
   }, [syncPhotos, invalidateReviewStats]);
 
-  const handleFilterPerson = useCallback(
-    (id: string | null) => {
-      setPersonFilter(id);
-      if (id) goToLibrary(locationFilter);
+  const personFilterLabels = useMemo(
+    () =>
+      personFilters.map((id) => ({
+        id,
+        name: people.find((p) => p.id === id)?.name ?? 'Person',
+      })),
+    [personFilters, people],
+  );
+
+  const hasActiveLibraryFilters =
+    personFilters.length > 0 ||
+    tagFilters.length > 0 ||
+    hasFacesFilter ||
+    debouncedSearch.trim().length > 0 ||
+    dateFromMs != null ||
+    dateToMs != null ||
+    similarFilter != null;
+
+  const reportExportResult = useCallback(
+    (result: PhotosExportResult) => {
+      if (!result.rootDir) {
+        showToast('Export cancelled.');
+        return;
+      }
+      const errorLine =
+        result.errors.length > 0 ? ` ${result.errors.length} photo(s) failed.` : '';
+      if (result.photos.failed > 0) {
+        showError(`Exported ${result.photos.saved} photo(s) to ${result.rootDir}.${errorLine}`);
+      } else {
+        showSuccess(
+          `Exported ${result.photos.saved} photo(s) to ${result.rootDir}. Open index.html to browse offline.`,
+        );
+      }
     },
-    [setPersonFilter, goToLibrary, locationFilter],
+    [showError, showSuccess, showToast],
+  );
+
+  const exportPhotosHandler = useCallback(
+    async (photoIds: string[], title?: string) => {
+      if (photoIds.length === 0 || exporting) return;
+      if (typeof api.exportPhotos !== 'function') {
+        showError('Export is unavailable. Restart the app to load the latest version.');
+        return;
+      }
+      setExporting(true);
+      showToast(`Exporting ${photoIds.length.toLocaleString()} photo(s)…`);
+      try {
+        const result = await api.exportPhotos(photoIds, undefined, title);
+        reportExportResult(result);
+      } catch (err) {
+        showError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setExporting(false);
+      }
+    },
+    [exporting, reportExportResult, showError, showToast],
+  );
+
+  const exportQueryHandler = useCallback(
+    async (query: PhotosQueryOptions, title?: string) => {
+      if (exporting) return;
+      if (typeof api.exportPhotosFromQuery !== 'function') {
+        showError('Export is unavailable. Restart the app to load the latest version.');
+        return;
+      }
+      setExporting(true);
+      const resolvedTitle = title ?? describeExportTitle(query, people);
+      showToast(`Exporting matching photos…`);
+      try {
+        const result = await api.exportPhotosFromQuery(query, undefined, resolvedTitle);
+        reportExportResult(result);
+      } catch (err) {
+        showError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setExporting(false);
+      }
+    },
+    [exporting, people, reportExportResult, showError, showToast],
+  );
+
+  const exportAssistantResultsHandler = useCallback(
+    async (response: Pick<AssistantChatResponse, 'suggestedFilters' | 'suggestedSimilar' | 'resultCount'>) => {
+      if (response.suggestedSimilar) {
+        const ids = [
+          response.suggestedSimilar.anchorId,
+          ...response.suggestedSimilar.matchIds.map((m) => m.id),
+        ];
+        await exportPhotosHandler(ids, `Similar to ${response.suggestedSimilar.anchorName}`);
+        return;
+      }
+      if (response.suggestedFilters) {
+        await exportQueryHandler(
+          response.suggestedFilters,
+          describeExportTitle(response.suggestedFilters, people),
+        );
+      }
+    },
+    [exportPhotosHandler, exportQueryHandler, people],
+  );
+
+  const handleFilterPerson = useCallback(
+    (id: string | null, addToFilter = false) => {
+      if (!id) {
+        setPersonFilters([]);
+        return;
+      }
+      if (addToFilter) addPersonFilter(id);
+      else setPersonFilters([id]);
+      goToLibrary(locationFilter);
+    },
+    [addPersonFilter, setPersonFilters, goToLibrary, locationFilter],
   );
 
   const exportToEditor = useCallback(
@@ -1227,10 +1510,32 @@ export default function AppContent() {
           backupSourceFilter={backupSourceFilter}
           onBackupSourceFilterChange={setBackupSourceFilter}
           showBackupSourceFilter={showBackupSourceFilter}
+          personFilters={personFilters}
+          personFilterLabels={personFilterLabels}
+          personMatch={personMatch}
+          onPersonMatchChange={setPersonMatch}
+          onRemovePersonFilter={removePersonFilter}
+          onClearPersonFilters={() => setPersonFilters([])}
           personFilter={personFilter}
           onClearPersonFilter={() => setPersonFilter(null)}
+          tagFilters={tagFilters}
+          onRemoveTagFilter={removeTagFilter}
+          onClearTagFilters={() => setTagFilters([])}
           tagFilter={tagFilter}
           onClearTagFilter={() => setTagFilter(null)}
+          hasFacesFilter={hasFacesFilter}
+          onClearHasFacesFilter={() => setHasFacesFilter(false)}
+          dateFromMs={dateFromMs}
+          dateToMs={dateToMs}
+          onClearDateFilter={() => {
+            setDateFromMs(undefined);
+            setDateToMs(undefined);
+          }}
+          onExportAll={
+            hasActiveLibraryFilters && visibleTotal > 0
+              ? () => void exportQueryHandler(libraryQueryOptions)
+              : undefined
+          }
           searchQuery={searchQuery}
           onSearchQueryChange={setSearchQuery}
           similarFilter={similarFilter}
@@ -1241,6 +1546,9 @@ export default function AppContent() {
           selectedHasDeletable={selectedHasDeletable}
           onSendToFolder={openSendToFolder}
           onDownloadBackup={(ids) => void downloadBackupPhotos(ids)}
+          onExportSelected={
+            selectedIds.size > 0 ? () => void exportPhotosHandler([...selectedIds]) : undefined
+          }
           onDeleteSelected={deleteSelectedPhotos}
           onClearSelection={clearSelection}
           visibleTotal={visibleTotal}
@@ -1317,8 +1625,10 @@ export default function AppContent() {
       togglePreviewPanel,
       backupSourceFilter,
       showBackupSourceFilter,
-      personFilter,
-      tagFilter,
+      personFilters,
+      personMatch,
+      tagFilters,
+      hasFacesFilter,
       searchQuery,
       similarFilter,
       clearSimilarFilter,
@@ -1403,6 +1713,7 @@ export default function AppContent() {
                 forceReanalyze={aiForceReanalyze}
                 onForceReanalyzeChange={setAiForceReanalyze}
                 reviewBadgeCount={reviewBadgeCount}
+                onReviewBadgeChange={handleReviewBadgeChange}
                 onPhotosChanged={handleAiPhotosChanged}
                 onSettingsUpdated={(ai) => updateSettings((s) => (s ? { ...s, ai } : s))}
                 onOpenPhoto={openContextPhoto}
@@ -1582,6 +1893,7 @@ export default function AppContent() {
       setPeopleTab,
       aiForceReanalyze,
       handleAiPhotosChanged,
+      handleReviewBadgeChange,
       updateSettings,
       openContextPhoto,
       personPhotoPreviewHandlers,
@@ -1600,6 +1912,7 @@ export default function AppContent() {
       analyzePhotos,
       downloadBackupPhotos,
       openMessageFromPhoto,
+      applyAssistantFilters,
       theme,
       setTheme,
       phoneBrowser,
@@ -1770,6 +2083,21 @@ export default function AppContent() {
             onAdd={(path) => handleAddLocation(path)}
           />
         </Suspense>
+
+      {supportsLibraryAssistant() && (
+        <Suspense fallback={null}>
+          <LibraryAssistantDrawer
+            open={assistantOpen}
+            onClose={() => setAssistantOpen(false)}
+            onApplyFilters={applyAssistantFilters}
+            onExportResults={(response) => void exportAssistantResultsHandler(response)}
+            getAssistantContext={getAssistantContext}
+          />
+          <AssistantFab
+            hidden={assistantOpen || !!lightboxPhotoId || !!editorPhoto}
+          />
+        </Suspense>
+      )}
 
     </div>
   );

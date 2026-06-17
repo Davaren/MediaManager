@@ -330,6 +330,14 @@ export function buildToolbarActions(opts: PhotoActionOptions): ResolvedPhotoActi
       run: () => handlers.onRepair!(photo.id),
     });
   }
+  if (supportsImageStraighten() && isRepairablePhoto(photo) && handlers.onStraighten) {
+    actions.push({
+      id: 'straighten',
+      label: 'Straighten',
+      group: 'organize',
+      run: handlers.onStraighten,
+    });
+  }
   if (supportsRevealInExplorer()) {
     actions.push({
       id: 'reveal',
@@ -378,7 +386,7 @@ export function buildPreviewActions(
   return toolbar;
 }
 
-export const SELECTION_ACTION_ORDER = ['download', 'sendToFolder', 'delete', 'clear'] as const;
+export const SELECTION_ACTION_ORDER = ['download', 'export', 'sendToFolder', 'delete', 'clear'] as const;
 
 export function selectionActionLabel(
   id: (typeof SELECTION_ACTION_ORDER)[number],
@@ -387,6 +395,8 @@ export function selectionActionLabel(
   switch (id) {
     case 'download':
       return 'Download';
+    case 'export':
+      return 'Export…';
     case 'sendToFolder':
       return copyOnly ? 'Copy to Folder' : 'Send to Folder';
     case 'delete':

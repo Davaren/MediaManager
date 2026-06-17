@@ -28,7 +28,9 @@ describe('PersonPicker', () => {
 
   it('filters people by search query', () => {
     render(<PersonPicker people={people} onSelect={() => undefined} />);
-    fireEvent.change(screen.getByPlaceholderText('Search people…'), { target: { value: 'bob' } });
+    const input = screen.getByPlaceholderText('Search or add a person…');
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: 'bob' } });
     expect(screen.getByText('Bob Baker')).toBeTruthy();
     expect(screen.queryByText('Alice Adams')).toBeNull();
   });
@@ -37,9 +39,9 @@ describe('PersonPicker', () => {
     const onSelect = vi.fn();
     const { container } = render(<PersonPicker people={people} onSelect={onSelect} />);
     const picker = container.querySelector('.person-picker')!;
-    fireEvent.change(within(picker).getByPlaceholderText('Search people…'), {
-      target: { value: 'bob' },
-    });
+    const input = within(picker).getByPlaceholderText('Search or add a person…');
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: 'bob' } });
     fireEvent.mouseDown(within(picker).getByText('Bob Baker'));
     expect(onSelect).toHaveBeenCalledWith(people[1]);
   });
@@ -48,9 +50,42 @@ describe('PersonPicker', () => {
     const onSelect = vi.fn();
     const { container } = render(<PersonPicker people={people} onSelect={onSelect} />);
     const picker = container.querySelector('.person-picker')!;
-    const search = within(picker).getByPlaceholderText('Search people…');
+    const search = within(picker).getByPlaceholderText('Search or add a person…');
+    fireEvent.focus(search);
     fireEvent.change(search, { target: { value: 'alice' } });
     fireEvent.keyDown(search, { key: 'Enter' });
     expect(onSelect).toHaveBeenCalledWith(people[0]);
+  });
+
+  it('offers to create a new person when no match exists', () => {
+    const onCreateNew = vi.fn();
+    render(
+      <PersonPicker people={people} onSelect={() => undefined} onCreateNew={onCreateNew} />,
+    );
+    const search = screen.getByPlaceholderText('Search or add a person…');
+    fireEvent.focus(search);
+    fireEvent.change(search, { target: { value: 'Charlie Chen' } });
+    expect(screen.getByText(/Add/)).toBeTruthy();
+    expect(screen.getByText('Charlie Chen')).toBeTruthy();
+    fireEvent.keyDown(search, { key: 'Enter' });
+    expect(onCreateNew).toHaveBeenCalledWith('Charlie Chen');
+  });
+
+  it('shows rename option when renaming an existing person', () => {
+    const onRename = vi.fn();
+    render(
+      <PersonPicker
+        people={people}
+        onSelect={() => undefined}
+        onCreateNew={() => undefined}
+        onRename={onRename}
+        renameFromName="Alice Adams"
+      />,
+    );
+    const search = screen.getByPlaceholderText('Search or add a person…');
+    fireEvent.focus(search);
+    fireEvent.change(search, { target: { value: 'Alice A.' } });
+    fireEvent.mouseDown(screen.getByText(/Rename/));
+    expect(onRename).toHaveBeenCalledWith('Alice A.');
   });
 });

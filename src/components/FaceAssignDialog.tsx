@@ -40,9 +40,7 @@ export default function FaceAssignDialog({
   onClose,
   onSkip,
 }: FaceAssignDialogProps) {
-  const [nameInput, setNameInput] = useState(initialName);
   const [saving, setSaving] = useState(false);
-  const [showPicker, setShowPicker] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [peopleList, setPeopleList] = useState(people);
 
@@ -63,7 +61,7 @@ export default function FaceAssignDialog({
   const currentPerson = currentPersonId ? peopleList.find((p) => p.id === currentPersonId) : undefined;
   const thumbs = sampleFaceIds?.length
     ? sampleFaceIds
-  : representativeFaceId
+    : representativeFaceId
       ? [representativeFaceId]
       : faceIds.slice(0, 5);
 
@@ -73,6 +71,8 @@ export default function FaceAssignDialog({
       : faceIds.length === 1
         ? '1 face on this photo'
         : `${faceIds.length} faces`;
+
+  const pickerInitialQuery = currentPerson?.name ?? initialName ?? suggestedPersonName ?? '';
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -136,21 +136,6 @@ export default function FaceAssignDialog({
       }
     });
 
-  const handleSaveName = () => {
-    if (currentPersonId) {
-      void renamePerson(nameInput);
-    } else {
-      void assignNewPerson(nameInput);
-    }
-  };
-
-  const handleSplitToNew = () => {
-    void assignNewPerson(nameInput);
-  };
-
-  const nameChanged =
-    currentPersonId && nameInput.trim() && nameInput.trim() !== currentPerson?.name;
-
   return createPortal(
     <div
       className="editor-dialog-backdrop"
@@ -177,10 +162,15 @@ export default function FaceAssignDialog({
 
         {suggestedPersonId && suggestedPersonName && !currentPersonId && (
           <div className="face-assign-suggestion">
-            <span>
-              Looks like <strong>{suggestedPersonName}</strong>
-              {matchScore != null ? ` (${Math.round(matchScore * 100)}%)` : ''}
-            </span>
+            <div className="face-assign-suggestion-copy">
+              <span className="face-assign-suggestion-label">Best match</span>
+              <strong>{suggestedPersonName}</strong>
+              {matchScore != null && (
+                <span className="face-assign-suggestion-score">
+                  {Math.round(matchScore * 100)}% confidence
+                </span>
+              )}
+            </div>
             <button
               type="button"
               className="button-primary"
@@ -192,72 +182,20 @@ export default function FaceAssignDialog({
           </div>
         )}
 
-        {!showPicker ? (
-          <button
-            type="button"
-            className="button-secondary face-assign-picker-toggle"
-            disabled={saving}
-            onClick={() => setShowPicker(true)}
-          >
-            Assign to someone…
-          </button>
-        ) : (
+        <div className="face-assign-field">
           <PersonPicker
-            people={peopleList}
+            people={peopleList.filter((p) => !p.isPlaceholder)}
             suggestedId={suggestedPersonId}
             selectedId={currentPersonId}
-            autoFocus
-            onSelect={(person) => void assignToPerson(person.id)}
-          />
-        )}
-
-        <div className="face-assign-new">
-          <label className="face-assign-new-label">
-            {currentPersonId ? 'Rename person' : 'Or create new person'}
-          </label>
-          <input
-            type="text"
-            value={nameInput}
-            placeholder="Person name"
+            initialQuery={pickerInitialQuery}
+            renameFromName={currentPerson?.name}
+            autoFocus={!suggestedPersonId}
             disabled={saving}
-            onChange={(e) => setNameInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') handleSaveName();
-            }}
+            label={currentPersonId ? 'Person' : 'Assign to'}
+            onSelect={(person) => void assignToPerson(person.id)}
+            onCreateNew={(name) => void assignNewPerson(name)}
+            onRename={currentPersonId ? (name) => void renamePerson(name) : undefined}
           />
-          <div className="face-name-actions">
-            {currentPersonId ? (
-              <>
-                <button
-                  type="button"
-                  className="button-primary"
-                  disabled={saving || !nameInput.trim() || nameInput.trim() === currentPerson?.name}
-                  onClick={() => void renamePerson(nameInput)}
-                >
-                  Save name
-                </button>
-                {nameChanged && (
-                  <button
-                    type="button"
-                    className="button-secondary"
-                    disabled={saving || !nameInput.trim()}
-                    onClick={() => void handleSplitToNew()}
-                  >
-                    Save as new person
-                  </button>
-                )}
-              </>
-            ) : (
-              <button
-                type="button"
-                className="button-primary"
-                disabled={saving || !nameInput.trim()}
-                onClick={() => void assignNewPerson(nameInput)}
-              >
-                Save name
-              </button>
-            )}
-          </div>
         </div>
 
         {error && <p className="face-assign-error">{error}</p>}

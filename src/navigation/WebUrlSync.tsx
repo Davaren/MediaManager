@@ -14,6 +14,7 @@ import {
   type ParsedAppPath,
 } from './linkingPaths';
 import { navigateFromAction } from './navigateFromAction';
+import { openAssistantOverlay } from './assistantOverlayRef';
 import {
   contentNavigationRef,
   desktopMenuPathRef,
@@ -79,6 +80,10 @@ function applyParsedPath(parsed: ParsedAppPath, stackNav: boolean): void {
   }
 
   if (parsed.content) {
+    if (parsed.content.screen === 'Assistant') {
+      openAssistantOverlay();
+      return;
+    }
     const action = contentRouteToNavAction(parsed.content);
     if (stackNav && mobileNavigationRef.isReady()) {
       navigateFromAction(mobileNavigationRef as never, action);

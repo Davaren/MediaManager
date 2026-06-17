@@ -237,17 +237,7 @@ export class ScanService {
   removeLocation(id: string, options?: { purgeArtifacts?: boolean }): Settings {
     const { settings, index, passwordStore, emit } = this.deps;
     const current = settings.get();
-    const idsToRemove = new Set<string>([id]);
-    let foundChild = true;
-    while (foundChild) {
-      foundChild = false;
-      for (const loc of current.locations) {
-        if (loc.parentId && idsToRemove.has(loc.parentId) && !idsToRemove.has(loc.id)) {
-          idsToRemove.add(loc.id);
-          foundChild = true;
-        }
-      }
-    }
+    const idsToRemove = collectLocationIdsToRemove(id, current.locations);
 
     let beforeCount = 0;
     for (const removeId of idsToRemove) {
@@ -567,4 +557,22 @@ export class ScanService {
       });
     this.scanChains.set(location.id, next);
   }
+}
+
+export function collectLocationIdsToRemove(
+  rootId: string,
+  locations: ManagedLocation[],
+): Set<string> {
+  const idsToRemove = new Set<string>([rootId]);
+  let foundChild = true;
+  while (foundChild) {
+    foundChild = false;
+    for (const loc of locations) {
+      if (loc.parentId && idsToRemove.has(loc.parentId) && !idsToRemove.has(loc.id)) {
+        idsToRemove.add(loc.id);
+        foundChild = true;
+      }
+    }
+  }
+  return idsToRemove;
 }

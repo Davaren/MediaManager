@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api';
-import { supportsImageStraighten, supportsOpenExternal } from '../platform';
+import { supportsOpenExternal } from '../platform';
 import { mediaUrl } from '../mediaUrls';
 import {
   loadLayoutPrefs,
@@ -204,7 +204,7 @@ export default function PreviewPane({
                 disabled={shell.rotating || shell.tagMode}
                 onRotate={(direction) => void shell.handleRotate(direction)}
                 onStraighten={
-                  supportsImageStraighten() ? () => void shell.handleStraighten() : undefined
+                  shell.canStraighten ? () => void shell.handleStraighten() : undefined
                 }
               />
             )}

@@ -38,6 +38,8 @@ export const repairSemaphore = new AsyncSemaphore(3);
 export const onnxInferenceSemaphore = new AsyncSemaphore(1);
 export const clipInferenceSemaphore = new AsyncSemaphore(1);
 export const captionSemaphore = new AsyncSemaphore(2);
+/** Serializes Library Assistant LLM calls — separate from batch captions. */
+export const agentSemaphore = new AsyncSemaphore(1);
 /** Serializes analysis store writes when photos are processed in parallel. */
 export const analysisStoreSemaphore = new AsyncSemaphore(1);
 

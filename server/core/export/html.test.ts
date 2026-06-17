@@ -132,19 +132,7 @@ describe('formatPhotoDetail', () => {
       'person-a',
       { hasVideo: false },
     );
-    const html = formatPhotoDetail(
-      {
-        id: 'person-a',
-        name: 'Alice',
-        createdAt: 1,
-        photoCount: 1,
-        faceCount: 1,
-        sampleFaceIds: [],
-      },
-      entry,
-      [entry],
-      0,
-    );
+    const html = formatPhotoDetail('Alice', entry, [entry], 0);
     assert.match(html, /left:10%;top:20%;width:30%;height:40%/);
     assert.match(html, /face-box highlighted/);
     assert.match(html, /Hello/);

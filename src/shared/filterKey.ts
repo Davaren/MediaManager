@@ -9,6 +9,7 @@ export function photosFilterKey(options: PhotosQueryOptions): string {
     locationIds: rest.locationIds?.slice().sort(),
     photoIds: rest.photoIds?.slice().sort(),
     personIds: rest.personIds?.slice().sort(),
+    personMatch: rest.personMatch,
     tags: rest.tags?.map((t) => t.toLowerCase()).sort(),
   };
   return JSON.stringify(normalized);

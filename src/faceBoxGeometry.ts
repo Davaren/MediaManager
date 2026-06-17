@@ -144,6 +144,13 @@ export function rotateFaceBox(box: FaceBox, direction: RotateDirection): FaceBox
   });
 }
 
+/** Transform a normalized face box when the image is rotated in place by a right angle. */
+export function rotateFaceBoxDegrees(box: FaceBox, degreesCw: 90 | 180 | 270): FaceBox {
+  if (degreesCw === 90) return rotateFaceBox(box, 'cw');
+  if (degreesCw === 270) return rotateFaceBox(box, 'ccw');
+  return rotateFaceBox(rotateFaceBox(box, 'cw'), 'cw');
+}
+
 export interface OverlayBoxStyle {
   left: string;
   top: string;

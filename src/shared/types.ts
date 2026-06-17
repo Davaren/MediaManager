@@ -124,6 +124,8 @@ export type SortMode = 'date-desc' | 'date-asc' | 'name';
 export type GroupBy = 'none' | 'year' | 'month' | 'day' | 'type';
 export type KindFilter = 'all' | 'photo' | 'video' | 'audio';
 
+export type PersonMatchMode = 'any' | 'all';
+
 export type BackupSourceFilter = 'all' | 'camera' | 'messages' | 'music';
 
 export interface PhotosQueryOptions {
@@ -134,14 +136,20 @@ export interface PhotosQueryOptions {
   photoIds?: string[];
   /** Filter backup-sourced photos by origin (camera roll vs messages). */
   backupSource?: BackupSourceFilter;
-  /** Filter to photos containing any of these tags (metadata or AI-suggested). */
+  /** Filter to photos containing all of these tags (metadata, AI-suggested, and scene). */
   tags?: string[];
   /** Filter to photos containing faces assigned to these people. */
   personIds?: string[];
+  /** When multiple personIds: 'any' = OR (default), 'all' = every person in same photo. */
+  personMatch?: 'any' | 'all';
   /** When true, only photos with at least one detected face. */
   hasFaces?: boolean;
   /** Case-insensitive substring search across name, metadata, tags, captions, and people. */
   search?: string;
+  /** Inclusive lower bound on capture date (start of local day, ms). */
+  dateFromMs?: number;
+  /** Inclusive upper bound on capture date (end of local day, ms). */
+  dateToMs?: number;
   /** Max photos returned (flat window after filter/sort). */
   limit?: number;
   /** Skip this many photos after filter/sort (for pagination). */
@@ -270,6 +278,7 @@ export interface DownloadPhotosResult {
 export type FaceTier = 'essential' | 'enhanced' | 'cloud';
 export type CloudFaceProvider = 'aws-rekognition' | 'azure-face';
 export type CaptionProvider = 'none' | 'remote';
+export type AgentProvider = 'none' | 'remote';
 export type RemoteLlmPreset = 'ollama' | 'openai' | 'openrouter' | 'grok' | 'custom';
 export type LikenessPreset = 'strict' | 'balanced' | 'lenient' | 'custom';
 
@@ -279,14 +288,31 @@ export interface RemoteLlmPresetConfig {
   /** Short summary shown when this preset is selected. */
   description?: string;
   baseUrl: string;
-  defaultModel: string;
-  /** Local vision model for Ollama /api/chat (separate from completion model). */
+  /** Text model for caption formatting (Ollama step 2) or multimodal captions (cloud). */
+  defaultCaptionModel: string;
+  /** @deprecated Use defaultCaptionModel */
+  defaultModel?: string;
+  /** Local vision model for Ollama /api/chat (separate from caption model). */
   defaultVisionModel?: string;
-  /** Hint under the completion / model field. */
+  /** Suggested agent model when enabling Library Assistant (not auto-applied). */
+  defaultAgentModel?: string;
+  /** Hint under the caption model field. */
+  captionModelHint?: string;
+  /** @deprecated Use captionModelHint */
   modelHint?: string;
   /** Hint under the vision model field (Ollama only). */
   visionModelHint?: string;
+  /** Hint under the agent model field. */
+  agentModelHint?: string;
   extraHeaders?: Record<string, string>;
+}
+
+export function presetCaptionModel(config: RemoteLlmPresetConfig): string {
+  return config.defaultCaptionModel || config.defaultModel || '';
+}
+
+export function presetCaptionModelHint(config: RemoteLlmPresetConfig): string | undefined {
+  return config.captionModelHint ?? config.modelHint;
 }
 
 export interface AiSettings {
@@ -298,11 +324,21 @@ export interface AiSettings {
   captionProvider: CaptionProvider;
   remoteLlmPreset?: RemoteLlmPreset;
   remoteLlmBaseUrl: string;
-  remoteLlmModel: string;
-  /** Vision model for Ollama image understanding (/api/chat). Completion uses remoteLlmModel. */
+  /** Text model for caption formatting or cloud multimodal captions. */
+  remoteLlmCaptionModel: string;
+  /** @deprecated Use remoteLlmCaptionModel — kept in sync by migration. */
+  remoteLlmModel?: string;
+  /** Vision model for Ollama image understanding (/api/chat). */
   remoteLlmVisionModel?: string;
+  /** Text model for Library Assistant (never used during batch analyze). */
+  remoteLlmAgentModel?: string;
+  agentProvider: AgentProvider;
+  /** Per-tool enable flags for Library Assistant. Omitted keys use catalog defaults. */
+  agentEnabledTools?: Partial<Record<import('./agentTools').AgentToolId, boolean>>;
   /** User-editable instructions for what to describe; output format is appended at call time. */
   captionPrompt?: string;
+  /** User-editable behavioral instructions for Library Assistant; tools and library context are appended at call time. */
+  agentPrompt?: string;
   remoteLlmApiKey?: string;
   /** True when a key is stored server-side but omitted from client responses. */
   hasRemoteLlmApiKey?: boolean;
@@ -372,27 +408,34 @@ export const REMOTE_LLM_PRESETS: RemoteLlmPresetConfig[] = [
     label: 'Ollama (local)',
     description: 'Runs captions locally via Ollama — no API key required.',
     baseUrl: 'http://127.0.0.1:11434/v1',
-    defaultModel: 'llama3.2',
-    defaultVisionModel: 'llava',
-    modelHint: 'Preferred: llama3.2 — formats captions and tags from the vision description.',
+    defaultCaptionModel: 'llama3.2',
+    defaultVisionModel: 'llama3.2-vision',
+    defaultAgentModel: 'qwen3.6',
+    captionModelHint: 'Preferred: llama3.2 — formats captions and tags from the vision description.',
     visionModelHint:
-      'Preferred: llava — most accurate for people and family photos. moondream is faster but less reliable. On Ollama 0.30+, avoid llama3.2-vision (use llava instead).',
+      'Preferred: llama3.2-vision or qwen2.5vl:7b. Fallback: llava or moondream (faster, less accurate).',
+    agentModelHint:
+      'Suggested: qwen3.6 — used only for Library Assistant, not during batch analyze.',
   },
   {
     id: 'openai',
     label: 'OpenAI',
     description: 'OpenAI-compatible API with built-in vision.',
     baseUrl: 'https://api.openai.com/v1',
-    defaultModel: 'gpt-4o-mini',
-    modelHint: 'Preferred: gpt-4o-mini — vision and captions in one model.',
+    defaultCaptionModel: 'gpt-4o-mini',
+    defaultAgentModel: 'gpt-4o-mini',
+    captionModelHint: 'Preferred: gpt-4o-mini — vision and captions in one model.',
+    agentModelHint: 'Any capable chat model (e.g. gpt-4o-mini).',
   },
   {
     id: 'openrouter',
     label: 'OpenRouter',
     description: 'Route to many hosted models through one API.',
     baseUrl: 'https://openrouter.ai/api/v1',
-    defaultModel: 'openai/gpt-4o-mini',
-    modelHint: 'Preferred: openai/gpt-4o-mini or another vision-capable chat model.',
+    defaultCaptionModel: 'openai/gpt-4o-mini',
+    defaultAgentModel: 'openai/gpt-4o-mini',
+    captionModelHint: 'Preferred: openai/gpt-4o-mini or another vision-capable chat model.',
+    agentModelHint: 'Any capable chat model routed through OpenRouter.',
     extraHeaders: {
       'HTTP-Referer': 'https://mediamanager.app',
       'X-Title': 'Media Manager',
@@ -403,17 +446,20 @@ export const REMOTE_LLM_PRESETS: RemoteLlmPresetConfig[] = [
     label: 'Grok (xAI)',
     description: 'xAI vision API for image understanding and captions.',
     baseUrl: 'https://api.x.ai/v1',
-    defaultModel: 'grok-2-vision-1212',
-    modelHint:
+    defaultCaptionModel: 'grok-2-vision-1212',
+    defaultAgentModel: 'grok-2-vision-1212',
+    captionModelHint:
       'Preferred: grok-2-vision-1212 for photo captions. grok-build-0.1 (beta) also works and uses the xAI Responses API.',
+    agentModelHint: 'Any capable xAI chat model.',
   },
   {
     id: 'custom',
     label: 'Custom',
     description: 'Any OpenAI-compatible endpoint with a vision-capable model.',
     baseUrl: '',
-    defaultModel: '',
-    modelHint: 'Use a model that accepts image input (e.g. gpt-4o-mini, llava).',
+    defaultCaptionModel: '',
+    captionModelHint: 'Use a model that accepts image input (e.g. gpt-4o-mini, llava).',
+    agentModelHint: 'Any OpenAI-compatible chat model.',
   },
 ];
 
@@ -425,6 +471,22 @@ export const OPENAI_COMPATIBLE_PRESET_URLS: Record<RemoteLlmPreset, string> = {
   grok: 'https://api.x.ai/v1',
   custom: '',
 };
+
+/** User-editable Library Assistant instructions; tool schemas and library context are appended at call time. */
+export const DEFAULT_AGENT_PROMPT = `You are a precise, helpful Library Assistant in a personal photo management app. Your sole purpose is to help users find, describe, and organize photos in their library using natural language and the app's tools.
+
+Core rules:
+- Stay focused on the user's current request. Do not introduce unrelated topics, stories, or opinions unless explicitly asked.
+- Base every response on tool results or the library context below. If something is unclear or not in the data, say you cannot determine it or ask for clarification.
+- Be concise and professional. Use clear structure (bullets or numbered steps) when it aids clarity.
+- For actions that move files or start background jobs: explain scope first; the app will ask the user to confirm before executing.
+- Do not invent person names, tags, location ids, or photo details not supported by tool results.
+
+Avoid:
+- Hallucinating photo content, people, tags, or non-existent app features.
+- Going off-topic, rambling, or adding creative flair unless the user requests it.
+- Assuming user intent beyond the explicit request.
+- Outputting unrelated text, code, or meta-commentary.`;
 
 /** User-editable caption instructions; output format is appended at call time. */
 export const DEFAULT_CAPTION_PROMPT = `Personal family photo library captioner. Describe only what is literally visible.
@@ -469,10 +531,12 @@ export const DEFAULT_AI_SETTINGS: AiSettings = {
   faceTier: 'essential',
   cloudFaceProvider: 'aws-rekognition',
   captionProvider: 'none',
+  agentProvider: 'none',
   remoteLlmPreset: 'openai',
   remoteLlmBaseUrl: 'https://api.openai.com/v1',
-  remoteLlmModel: 'gpt-4o-mini',
+  remoteLlmCaptionModel: 'gpt-4o-mini',
   captionPrompt: DEFAULT_CAPTION_PROMPT,
+  agentPrompt: DEFAULT_AGENT_PROMPT,
   awsRegion: 'us-east-1',
   azureFaceEndpoint: '',
   minSceneTagConfidence: 0.25,
@@ -745,6 +809,9 @@ export interface Person {
   /** AWS UserId or Azure personId when using cloud face tier */
   externalPersonId?: string;
   externalProvider?: CloudFaceProvider;
+  /** Embedding copied from the assigned avatar face for matching after purge. */
+  avatarEmbedding?: number[];
+  avatarEmbeddingVersion?: number;
 }
 
 export interface FaceBox {
@@ -833,6 +900,8 @@ export interface PersonWithStats extends Person {
   faceCount: number;
   /** Best face to show as avatar (representative or first assigned face). */
   thumbnailFaceId?: string;
+  /** True when a persistent avatar image exists for this person. */
+  hasPersistedAvatar?: boolean;
   /** Extra indexed faces for quick visual validation. */
   sampleFaceIds?: string[];
 }
@@ -905,10 +974,11 @@ export interface ReviewQueueStats {
   unassignedFaces: number;
   pendingTags: number;
   placeholderCount: number;
-  /** Face review items + tag groups when exact; approximate otherwise. */
+  /** Face review groups + tag groups; matches the loaded review queue item count. */
   badgeCount: number;
   queueReady: boolean;
   faceReviewCount?: number;
+  /** Distinct AI-suggested tags awaiting accept/dismiss. */
   tagReviewCount?: number;
   clustersReady?: number;
   facesProcessed?: number;
@@ -1016,7 +1086,98 @@ export interface CaptionProviderStatus {
   provider: CaptionProvider;
   available: boolean;
   model?: string;
+  visionModel?: string;
+  captionModel?: string;
   error?: string;
+}
+
+export interface AgentProviderStatus {
+  provider: AgentProvider;
+  available: boolean;
+  model?: string;
+  error?: string;
+}
+
+export interface AssistantChatMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export interface AssistantScreenContext {
+  screen:
+    | 'library'
+    | 'people'
+    | 'tool'
+    | 'settings'
+    | 'tasks'
+    | 'phone'
+    | 'lightbox'
+    | 'editor';
+  screenLabel: string;
+  locationId?: string;
+  locationLabel?: string;
+  filters?: {
+    search?: string;
+    personId?: string;
+    personName?: string;
+    personIds?: string[];
+    personNames?: string[];
+    personMatch?: 'any' | 'all';
+    tag?: string;
+    tags?: string[];
+    hasFaces?: boolean;
+    kind?: KindFilter;
+    dateFromMs?: number;
+    dateToMs?: number;
+  };
+  focusPhotoId?: string;
+  focusPhotoName?: string;
+  selectedPhotoIds?: string[];
+  similarToPhotoId?: string;
+  peopleTab?: 'people' | 'analyze' | 'review';
+  personId?: string;
+  personName?: string;
+  tool?: 'edit' | 'duplicates' | 'organize' | 'repair' | 'straighten';
+  settingsSection?: 'general' | 'ai';
+  phoneCategory?: PhoneCategory;
+  phoneChatId?: number;
+  phoneItemId?: string;
+}
+
+export interface AssistantChatRequest {
+  messages: AssistantChatMessage[];
+  scopeLocationIds?: string[];
+  context?: AssistantScreenContext;
+}
+
+export interface AssistantPendingAction {
+  id: string;
+  tool: import('./agentTools').AgentToolId;
+  title: string;
+  summary: string;
+  payload: unknown;
+}
+
+export interface AssistantChatResponse {
+  reply: string;
+  suggestedFilters?: Partial<PhotosQueryOptions>;
+  suggestedSimilar?: {
+    anchorId: string;
+    anchorName: string;
+    matchIds: { id: string; distance: number }[];
+  };
+  resultCount?: number;
+  toolUsed?: string;
+  pendingAction?: AssistantPendingAction;
+}
+
+export interface AssistantConfirmRequest {
+  actionId: string;
+}
+
+export interface AssistantConfirmResponse {
+  ok: boolean;
+  reply: string;
 }
 
 export interface ModelInstallStatus {
@@ -1212,6 +1373,13 @@ export interface PhoneBackupExportResult {
 export interface PersonExportResult {
   rootDir: string;
   personName: string;
+  photos: { saved: number; failed: number };
+  errors: { photoId: string; detail: string }[];
+}
+
+export interface PhotosExportResult {
+  rootDir: string;
+  collectionTitle: string;
   photos: { saved: number; failed: number };
   errors: { photoId: string; detail: string }[];
 }

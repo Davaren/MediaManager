@@ -256,6 +256,37 @@ App sandbox via Capacitor Preferences.
 
 Trash wording: **Recycle Bin** on Windows, **Trash** on macOS Electron.
 
+## AI models (desktop / server)
+
+Batch photo analysis and the **Library Assistant** use separate model roles when configured with **Ollama**:
+
+| Role | Purpose | Recommended default |
+| --- | --- | --- |
+| **Vision** | Describe photo pixels (`/api/chat` + images) | `llama3.2-vision` |
+| **Caption** | Format `CAPTION:` / `TAGS:` after vision | `llama3.2` |
+| **Agent** | Natural language library search (Assistant only) | e.g. `qwen3.6` (opt-in) |
+
+Cloud presets (OpenAI, Grok, etc.) use a **single multimodal model** for captions; vision and agent fields are hidden or optional.
+
+Configure models under **Settings → AI**. Enable **Library Assistant** separately — the agent model is never loaded during batch analyze.
+
+Open **Assistant** in the root nav to search your library in plain language (e.g. “photos of Sarah”, “beach vacation 2019”). Matching filters apply to Browse when you tap **View N photos**.
+
+### Assistant tools
+
+Under **Settings → AI → Assistant tools**, enable or disable individual capabilities:
+
+| Category | Examples | Default |
+| --- | --- | --- |
+| Search | Search photos, find similar | On |
+| Library info | List people/locations, describe a photo | On |
+| Organize | Preview organize plan | On |
+| Duplicates / Analysis | Start duplicate scan, start AI analysis | **Off** |
+
+**Action** tools (organize apply, duplicate scan, analysis) require an explicit **Confirm** step in the Assistant chat before anything runs. The agent model is never used during batch photo analysis.
+
+**Library Assistant** is desktop/server-only; the mobile app does not expose it.
+
 ## Architecture
 
 ```text

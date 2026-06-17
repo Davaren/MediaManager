@@ -228,7 +228,7 @@ export default function PeoplePanel({
                       className="people-merge-target"
                       onClick={() => void mergePerson(mergingPerson, target.id)}
                     >
-                      <FaceThumb faceId={target.thumbnailFaceId} fallback={target.name} size="lg" />
+                      <FaceThumb personId={target.id} faceId={target.thumbnailFaceId} fallback={target.name} size="lg" />
                       <div className="people-item-body">
                         <span className="people-name">{target.name}</span>
                         <span className="people-count">

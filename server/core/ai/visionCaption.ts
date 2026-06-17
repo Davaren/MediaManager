@@ -2,7 +2,7 @@ import type { AiSettings, CaptionProviderStatus } from '../../../src/shared/type
 import { normalizeAiSettings } from './aiSettingsMigration';
 import type { DecodedImage } from './imageDecode';
 import {
-  checkRemoteLlmStatus,
+  checkCaptionLlmStatus,
   describePhotoWithRemoteLlm,
   describePhotoWithRemoteLlmFromBase64,
   type CaptionOptions,
@@ -24,11 +24,13 @@ export async function checkCaptionProviderStatus(settings: AiSettings): Promise<
     return { provider: 'none', available: true };
   }
 
-  const status = await checkRemoteLlmStatus(ai);
+  const status = await checkCaptionLlmStatus(ai);
   return {
     provider: 'remote',
     available: status.available,
     model: status.model,
+    visionModel: status.visionModel,
+    captionModel: status.captionModel,
     error: status.error,
   };
 }

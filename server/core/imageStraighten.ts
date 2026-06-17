@@ -38,6 +38,11 @@ import { getPerformanceLimits } from './ai/hardwareProfile';
 import { applySemaphoreLimits } from './semaphore';
 import { isTiffPath } from './tiff';
 import { deleteThumbnail } from './thumbnails';
+import { rotateFaceBoxDegrees } from '../../src/faceBoxGeometry';
+import { getFaceCropFromDecoded, deleteFaceCrop } from './ai/faceCrop';
+import { rebuildAiSummaryForPhoto } from './ai/aiSummaryCompute';
+import type { FaceProviderContext } from './ai/faceProvider';
+import { getFacesStore } from './ai/facesStore';
 import type { MediaManagerDeps } from './services/deps';
 import type { ScanService } from './services/ScanService';
 import { runPool } from './workPool';
@@ -218,6 +223,29 @@ async function decodeForDetection(
   return decodeImageRaw(diskPath, photo.id);
 }
 
+export async function rotateFacesForPhoto(
+  deps: MediaManagerDeps,
+  photo: PhotoRecord,
+  diskPath: string,
+  degreesCw: 90 | 180 | 270,
+): Promise<void> {
+  const facesStore = getFacesStore();
+  const existing = facesStore.getByPhoto(photo.id);
+  if (existing.length === 0) return;
+
+  const sourcePath = resolveEffectivePhotoPath(photo.id, diskPath);
+  const decoded = await decodePhotoForFacePipeline(sourcePath, photo.id);
+  if (!decoded) return;
+
+  for (const face of existing) {
+    const rotatedBox = rotateFaceBoxDegrees(face.box, degreesCw);
+    deleteFaceCrop(face.id);
+    facesStore.updateFace(face.id, { box: rotatedBox });
+    await getFaceCropFromDecoded(face.id, decoded, rotatedBox);
+  }
+  rebuildAiSummaryForPhoto(photo.id);
+}
+
 export async function refreshFacesForPhoto(
   deps: MediaManagerDeps,
   photo: PhotoRecord,
@@ -241,10 +269,9 @@ export async function refreshPhotoAfterStraighten(
   deps: MediaManagerDeps,
   photo: PhotoRecord,
   diskPath: string,
-  ai: AiSettings,
-  providerCtx?: FaceProviderContext,
+  degreesCw: 90 | 180 | 270,
 ): Promise<void> {
-  await refreshFacesForPhoto(deps, photo, diskPath, ai, providerCtx);
+  await rotateFacesForPhoto(deps, photo, diskPath, degreesCw);
 }
 
 export async function straightenSinglePhoto(
@@ -352,7 +379,7 @@ export async function straightenSinglePhoto(
       }
     }
 
-    await refreshPhotoAfterStraighten(deps, photo, diskPath, ai, options.providerCtx);
+    await refreshPhotoAfterStraighten(deps, index.get(photoId) ?? photo, diskPath, degreesCw);
 
     index.flush();
     scan.refreshPhotosInIndex([photoId]);

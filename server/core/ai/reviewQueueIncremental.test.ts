@@ -165,6 +165,21 @@ describe('reviewQueueIncremental', () => {
     assert.equal(stats.placeholderCount, 2);
   });
 
+  it('recomputes review stats using only indexed faces when provided', () => {
+    const allFaces = [
+      makeFace('a1', [1, 0, 0]),
+      makeFace('a2', [0, 1, 0]),
+    ];
+    const stats = recomputeReviewStats(
+      allFaces,
+      [],
+      [],
+      0,
+      (faceId) => faceId === 'a1',
+    );
+    assert.equal(stats.unassignedFaces, 1);
+  });
+
   it('buildTopMatches reflects profile quality used by incremental patch', () => {
     const query = l2Normalize([0.97, 0.03, 0]);
     const profile: PersonProfile = {

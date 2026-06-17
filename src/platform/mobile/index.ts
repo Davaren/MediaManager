@@ -413,6 +413,8 @@ export function createMobileApi(): MediaManagerApi {
     listPersonFaces: () => unsupported('People'),
     getPersonDetail: () => unsupported('People'),
     exportPerson: () => unsupported('Person export'),
+    exportPhotos: () => unsupported('Photo export'),
+    exportPhotosFromQuery: () => unsupported('Photo export'),
     createPerson: () => unsupported('People'),
     updatePerson: () => unsupported('People'),
     deletePerson: () => unsupported('People'),
@@ -440,6 +442,9 @@ export function createMobileApi(): MediaManagerApi {
     acceptSuggestedTagsBatch: () => unsupported('AI tags'),
     dismissSuggestedTagsBatch: () => unsupported('AI tags'),
     getCaptionProviderStatus: async () => ({ provider: 'none' as const, available: false }),
+    getAgentProviderStatus: async () => ({ provider: 'none' as const, available: false }),
+    runAssistantChat: () => unsupported('Library Assistant'),
+    confirmAssistantAction: () => unsupported('Library Assistant'),
     getHardwareProfile: async () => ({
       profile: { totalRamGb: 0, freeRamGb: 0, cpuCount: 0, platform: 'mobile' },
       recommendedFaceTier: 'essential' as const,

@@ -30,6 +30,10 @@ interface Props {
   embedded?: boolean;
 }
 
+function reviewItemCount(queue: Pick<UnifiedReviewQueue, 'faces' | 'tags'>): number {
+  return queue.faces.length + queue.tags.length;
+}
+
 function mergeFaceItems(existing: FaceReviewItem[], incoming: FaceReviewItem[]): FaceReviewItem[] {
   if (incoming.length === 0) return existing;
   const byId = new Map(existing.map((item) => [item.id, item]));
@@ -87,7 +91,7 @@ export default function ReviewPanel({
     (next: UnifiedReviewQueue, building: boolean) => {
       setQueue(next);
       setQueueBuilding(building);
-      onQueueUpdated?.(next.faces.length + next.tags.length);
+      onQueueUpdated?.(reviewItemCount(next));
     },
     [onQueueUpdated],
   );
@@ -182,7 +186,7 @@ export default function ReviewPanel({
             },
             partial: event.partial,
           };
-          onQueueUpdated?.(next.faces.length + next.tags.length);
+          onQueueUpdated?.(reviewItemCount(next));
           return next;
         });
         setLoading(false);

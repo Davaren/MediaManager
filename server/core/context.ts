@@ -37,6 +37,7 @@ import type {
   PhoneNote,
   PhoneBackupExportResult,
   PersonExportResult,
+  PhotosExportResult,
   PhotoAnalysisDetail,
   PhotoMetadata,
   PhotoMetadataUpdate,
@@ -57,7 +58,13 @@ import type {
   CacheStats,
   ClearCacheRequest,
   ClearCacheResult,
+  AssistantChatRequest,
+  AssistantChatResponse,
+  AssistantConfirmRequest,
+  AssistantConfirmResponse,
 } from '../../src/shared/types';
+import { normalizeAiSettings } from './ai/aiSettingsMigration';
+import { runLibraryAssistantTurn, confirmAssistantAction } from './ai/libraryAssistant';
 import { hasEdits } from './edits';
 import { rotatePhoto as rotatePhotoCore } from './rotatePhoto';
 import { getMetadataStore } from './metadata';
@@ -71,7 +78,7 @@ import { BackupService } from './services/BackupService';
 import { MediaService } from './services/MediaService';
 import { OrganizeService } from './services/OrganizeService';
 import { QueryService } from './services/QueryService';
-import { ScanService } from './services/ScanService';
+import { ScanService, collectLocationIdsToRemove } from './services/ScanService';
 import { purgePhotoArtifacts } from './purgeArtifacts';
 import { clearCacheCategories, getCacheStats } from './cacheManagement';
 import type { MediaManagerDeps } from './services/deps';
@@ -191,6 +198,39 @@ export class MediaManagerContext {
     return this.aiService.getCaptionProviderStatus();
   }
 
+  getAgentProviderStatus() {
+    return this.aiService.getAgentProviderStatus();
+  }
+
+  async runAssistantChat(request: AssistantChatRequest): Promise<AssistantChatResponse> {
+    const ai = normalizeAiSettings(this.getSettings().ai);
+    return runLibraryAssistantTurn(request, ai, this.assistantDeps());
+  }
+
+  async confirmAssistantAction(
+    request: AssistantConfirmRequest,
+  ): Promise<AssistantConfirmResponse> {
+    const ai = normalizeAiSettings(this.getSettings().ai);
+    return confirmAssistantAction(request, ai, this.assistantDeps());
+  }
+
+  private assistantDeps() {
+    return {
+      queryPhotosCount: (options: PhotosQueryOptions) => this.queryService.queryPhotosCount(options),
+      queryPhotos: (options: PhotosQueryOptions) => this.queryService.queryPhotos(options),
+      listPeople: () => this.listPeople(),
+      getLocations: () => this.getSettings().locations,
+      findSimilar: (photoId: string, options?: FindSimilarOptions) =>
+        this.findSimilar(photoId, options),
+      getPhotoAnalysis: (photoId: string) => this.getPhotoAnalysis(photoId),
+      getPhotoMetadata: (photoId: string) => this.getPhotoMetadata(photoId),
+      planOrganize: (options: OrganizeOptions) => this.planOrganize(options),
+      applyOrganize: (plan: OrganizePlan) => this.applyOrganize(plan),
+      scanDupes: (options: DupeScanOptions) => this.scanDupes(options),
+      startAnalysis: (options: AnalyzeOptions) => this.startAnalysis(options),
+    };
+  }
+
   getHardwareProfile() {
     return this.aiService.getHardwareProfile();
   }
@@ -249,12 +289,16 @@ export class MediaManagerContext {
 
   removeLocation(id: string, options?: { purgeArtifacts?: boolean }): Settings {
     if (options?.purgeArtifacts) {
-      for (const photoId of this.deps.index.getIdsByLocation(id)) {
-        purgePhotoArtifacts(photoId, this.deps.metadataStore);
+      const locations = this.deps.settings.get().locations;
+      for (const removeId of collectLocationIdsToRemove(id, locations)) {
+        for (const photoId of this.deps.index.getIdsByLocation(removeId)) {
+          purgePhotoArtifacts(photoId, this.deps.metadataStore);
+        }
       }
-      this.aiService.invalidateCaches();
     }
-    return this.scanService.removeLocation(id, options);
+    const updated = this.scanService.removeLocation(id, options);
+    this.aiService.invalidateCaches();
+    return updated;
   }
 
   rescanLocation(id: string): void {
@@ -421,6 +465,43 @@ export class MediaManagerContext {
     return this.aiService.exportPerson(personId, destDir);
   }
 
+  exportPhotos(
+    photoIds: string[],
+    destDir: string,
+    title?: string,
+    highlightPersonId?: string,
+  ): Promise<PhotosExportResult> {
+    if (photoIds.length === 0) {
+      throw new Error('No photos to export.');
+    }
+    return this.aiService.exportPhotos(
+      photoIds,
+      destDir,
+      title ?? 'Library export',
+      highlightPersonId,
+    );
+  }
+
+  exportPhotosFromQuery(
+    query: PhotosQueryOptions,
+    destDir: string,
+    title?: string,
+  ): Promise<PhotosExportResult> {
+    const snapshot = this.queryService.queryPhotosSnapshot({
+      ...query,
+      limit: undefined,
+      offset: undefined,
+    });
+    if (snapshot.sortedIds.length === 0) {
+      throw new Error('No photos match this query.');
+    }
+    return this.aiService.exportPhotos(
+      snapshot.sortedIds,
+      destDir,
+      title ?? `${snapshot.sortedIds.length} photos`,
+    );
+  }
+
   clearAllPlaceholders(): ClearPlaceholdersResult {
     return this.aiService.clearAllPlaceholders();
   }
@@ -515,6 +596,10 @@ export class MediaManagerContext {
 
   async resolveFaceCrop(faceId: string): Promise<MediaFileResult | null> {
     return this.mediaService.resolveFaceCrop(faceId);
+  }
+
+  async resolvePersonAvatar(personId: string): Promise<MediaFileResult | null> {
+    return this.mediaService.resolvePersonAvatar(personId);
   }
 
   async downloadBackupPhotos(photoIds: string[], destDir: string): Promise<DownloadPhotosResult> {

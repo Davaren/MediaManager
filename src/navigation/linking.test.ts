@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { buildAppPath, parseAppPath } from './linkingPaths';
 
 describe('parseAppPath', () => {
-  it('parses root as empty menu path', () => {
-    expect(parseAppPath('/')).toEqual({ menuPath: [] });
-    expect(parseAppPath('')).toEqual({ menuPath: [] });
+  it('parses root as People content', () => {
+    expect(parseAppPath('/')).toEqual({ menuPath: [], content: { screen: 'People' } });
+    expect(parseAppPath('')).toEqual({ menuPath: [], content: { screen: 'People' } });
   });
 
   it('parses browse menu branch', () => {
@@ -61,18 +61,23 @@ describe('parseAppPath', () => {
       menuPath: [],
       content: { screen: 'Tasks' },
     });
+    expect(parseAppPath('/assistant')).toEqual({
+      menuPath: [],
+      content: { screen: 'Assistant' },
+    });
   });
 });
 
 describe('buildAppPath', () => {
   it('round-trips common routes', () => {
     const cases = [
-      '/',
+      '/people',
       '/browse',
       '/browse/all',
       '/browse/root-1',
       '/people',
       '/people/analyze',
+      '/assistant',
       '/tools/repair',
       '/settings/general',
       '/tasks',

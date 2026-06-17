@@ -240,4 +240,27 @@ describe('personMatching', () => {
     assert.equal(belowConfirmThreshold[0]?.certain, false);
     assert.ok((belowConfirmThreshold[0]?.score ?? 0) < 0.7 || belowConfirmThreshold[0]?.certain === false);
   });
+
+  it('matches using avatar-only person profile', () => {
+    const base = l2Normalize([1, 0, 0]);
+    const query = l2Normalize([0.98, 0.2, 0]);
+    const person = {
+      id: 'alice',
+      name: 'Alice',
+      createdAt: 0,
+      avatarEmbedding: base,
+      avatarEmbeddingVersion: CURRENT_EMBEDDING_VERSION,
+    };
+
+    const profiles = buildPersonProfiles([], [person], CURRENT_EMBEDDING_VERSION);
+    assert.equal(profiles.length, 1);
+    assert.equal(profiles[0]!.personId, 'alice');
+
+    const match = findBestPersonMatchWithMargin(query, profiles, {
+      minScore: 0.5,
+      minMargin: 0.05,
+      minMatchRatio: 1.05,
+    });
+    assert.equal(match?.personId, 'alice');
+  });
 });

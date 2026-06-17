@@ -6,7 +6,7 @@ import {
   REMOTE_LLM_PRESETS,
   stripCaptionOutputFormatSuffix,
 } from '../../../src/shared/types';
-import { normalizeAiSettings, toOpenAiCompatibleBaseUrl } from './aiSettingsMigration';
+import { normalizeAiSettings, resolveCaptionModel, resolveVisionModel, resolveAgentModel, toOpenAiCompatibleBaseUrl } from './aiSettingsMigration';
 import { imagePathToBase64Jpeg } from './imageDecode';
 
 function resolveCaptionPrompt(ai: AiSettings): string {
@@ -56,7 +56,7 @@ function resolveVisionDescribePrompt(ai: AiSettings): string {
   const editable =
     stripCaptionOutputFormatSuffix(ai.captionPrompt ?? DEFAULT_CAPTION_PROMPT) ||
     DEFAULT_CAPTION_PROMPT;
-  return `${VISION_DESCRIBE_PROMPT}\n\n${editable}`;
+  return `${VISION_DESCRIBE_PROMPT}\n\n${editable}\n\n${CAPTION_OUTPUT_FORMAT_SUFFIX}`;
 }
 
 function captionContextSuffix(options?: CaptionOptions): string {
@@ -339,8 +339,8 @@ async function describePhotoWithOllamaPipeline(
 ): Promise<{ caption: string; tags: string[] } | null> {
   const openAiBaseUrl = resolveOpenAiBaseUrl(ai);
   const nativeBaseUrl = resolveOllamaNativeBaseUrl(openAiBaseUrl);
-  const visionModel = ai.remoteLlmVisionModel ?? DEFAULT_OLLAMA_VISION_MODEL;
-  const textModel = ai.remoteLlmModel;
+  const visionModel = resolveVisionModel(ai);
+  const textModel = resolveCaptionModel(ai);
   const headers = buildRequestHeaders(ai);
   const sceneHints = options?.sceneHints ?? [];
 
@@ -378,7 +378,7 @@ export async function describePhotoWithRemoteLlmFromBase64(
 ): Promise<{ caption: string; tags: string[] } | null> {
   const ai = normalizeAiSettings(settings);
   const baseUrl = resolveOpenAiBaseUrl(ai);
-  const model = ai.remoteLlmModel;
+  const model = resolveCaptionModel(ai);
   if (!baseUrl || !model) return null;
 
   if (ai.remoteLlmPreset === 'ollama') {
@@ -439,19 +439,65 @@ export async function describePhotoWithRemoteLlm(
   return describePhotoWithRemoteLlmFromBase64(base64, settings, options);
 }
 
-export async function checkRemoteLlmStatus(settings: AiSettings): Promise<{
+export interface AgentTextMessage {
+  role: 'system' | 'user' | 'assistant';
+  content: string;
+}
+
+export async function completeAgentText(
+  messages: AgentTextMessage[],
+  settings: AiSettings,
+): Promise<string | null> {
+  const ai = normalizeAiSettings(settings);
+  const model = resolveAgentModel(ai);
+  if (!model) return null;
+
+  const baseUrl = resolveOpenAiBaseUrl(ai);
+  if (!baseUrl) return null;
+
+  const headers = buildRequestHeaders(ai);
+  const body: Record<string, unknown> = {
+    model,
+    messages,
+    max_tokens: 2048,
+  };
+
+  if (ai.remoteLlmPreset === 'ollama' && /qwen3/i.test(model)) {
+    body.options = { think: false };
+  }
+
+  try {
+    const res = await fetch(`${baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(120_000),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      choices?: { message?: { content?: string } }[];
+    };
+    return data.choices?.[0]?.message?.content?.trim() ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function checkCaptionLlmStatus(settings: AiSettings): Promise<{
   available: boolean;
   model?: string;
+  visionModel?: string;
+  captionModel?: string;
   error?: string;
 }> {
   const ai = normalizeAiSettings(settings);
   const baseUrl = resolveOpenAiBaseUrl(ai);
-  const model = ai.remoteLlmModel;
+  const captionModel = resolveCaptionModel(ai);
   if (!baseUrl) {
     return { available: false, error: 'Base URL is required' };
   }
-  if (!model) {
-    return { available: false, error: 'Model is required' };
+  if (!captionModel) {
+    return { available: false, error: 'Caption model is required' };
   }
 
   const headers = buildRequestHeaders(ai);
@@ -465,7 +511,8 @@ export async function checkRemoteLlmStatus(settings: AiSettings): Promise<{
         if (probe.status === 404) {
           return {
             available: false,
-            model,
+            model: captionModel,
+            captionModel,
             error:
               'Ollama OpenAI API not found — use base URL http://127.0.0.1:11434/v1 (include /v1)',
           };
@@ -474,22 +521,24 @@ export async function checkRemoteLlmStatus(settings: AiSettings): Promise<{
       }
     }
 
-    const resolvedTextModel = resolveModelName(models, model);
+    const resolvedCaptionModel = resolveModelName(models, captionModel);
     const missing: string[] = [];
 
-    if (models.length > 0 && !models.some((m) => modelMatches(m, model))) {
-      missing.push(`completion model "${model}"`);
+    if (models.length > 0 && !models.some((m) => modelMatches(m, captionModel))) {
+      missing.push(`caption model "${captionModel}"`);
     }
 
     if (ai.remoteLlmPreset === 'ollama') {
-      const visionModel = ai.remoteLlmVisionModel ?? DEFAULT_OLLAMA_VISION_MODEL;
+      const visionModel = resolveVisionModel(ai);
       if (models.length > 0 && !models.some((m) => modelMatches(m, visionModel))) {
         missing.push(`vision model "${visionModel}"`);
       }
       if (missing.length > 0) {
         return {
           available: false,
-          model: `${visionModel} + ${model}`,
+          model: `${visionModel} + ${captionModel}`,
+          visionModel,
+          captionModel,
           error: `${missing.join(' and ')} not found on server`,
         };
       }
@@ -498,22 +547,89 @@ export async function checkRemoteLlmStatus(settings: AiSettings): Promise<{
       if (visionProbeError) {
         return {
           available: false,
-          model: `${visionModel} + ${model}`,
+          model: `${visionModel} → ${captionModel}`,
+          visionModel,
+          captionModel,
           error: visionProbeError,
         };
       }
-      return { available: true, model: `${visionModel} → ${resolvedTextModel}` };
-    }
-
-    if (models.length > 0 && !models.some((m) => modelMatches(m, model))) {
       return {
-        available: false,
-        model,
-        error: `Model "${model}" not found on server`,
+        available: true,
+        model: `${visionModel} → ${resolvedCaptionModel}`,
+        visionModel,
+        captionModel: resolvedCaptionModel,
       };
     }
-    return { available: true, model: resolvedTextModel };
+
+    if (models.length > 0 && !models.some((m) => modelMatches(m, captionModel))) {
+      return {
+        available: false,
+        model: captionModel,
+        captionModel,
+        error: `Model "${captionModel}" not found on server`,
+      };
+    }
+    return {
+      available: true,
+      model: resolvedCaptionModel,
+      captionModel: resolvedCaptionModel,
+    };
   } catch (err) {
     return { available: false, error: String((err as Error)?.message ?? err) };
+  }
+}
+
+/** @deprecated Use checkCaptionLlmStatus */
+export async function checkRemoteLlmStatus(settings: AiSettings): Promise<{
+  available: boolean;
+  model?: string;
+  error?: string;
+}> {
+  const status = await checkCaptionLlmStatus(settings);
+  return {
+    available: status.available,
+    model: status.model,
+    error: status.error,
+  };
+}
+
+export async function checkAgentLlmStatus(settings: AiSettings): Promise<{
+  provider: import('../../../src/shared/types').AgentProvider;
+  available: boolean;
+  model?: string;
+  error?: string;
+}> {
+  const ai = normalizeAiSettings(settings);
+  if (ai.agentProvider !== 'remote') {
+    return { provider: 'none', available: false, error: 'Library Assistant is disabled' };
+  }
+
+  const model = resolveAgentModel(ai);
+  if (!model) {
+    return { provider: 'remote', available: false, error: 'Agent model is required' };
+  }
+
+  const baseUrl = resolveOpenAiBaseUrl(ai);
+  if (!baseUrl) {
+    return { provider: 'remote', available: false, error: 'Base URL is required' };
+  }
+
+  const headers = buildRequestHeaders(ai);
+  delete headers['Content-Type'];
+
+  try {
+    const models = await listRemoteModels(baseUrl, headers);
+    if (models.length > 0 && !models.some((m) => modelMatches(m, model))) {
+      return {
+        provider: 'remote',
+        available: false,
+        model,
+        error: `Agent model "${model}" not found on server`,
+      };
+    }
+    const resolved = models.length > 0 ? resolveModelName(models, model) : model;
+    return { provider: 'remote', available: true, model: resolved };
+  } catch (err) {
+    return { provider: 'remote', available: false, error: String((err as Error)?.message ?? err) };
   }
 }

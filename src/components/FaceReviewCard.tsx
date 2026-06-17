@@ -40,8 +40,6 @@ export default function FaceReviewCard({
   }, [items, filter]);
 
   const [index, setIndex] = useState(0);
-  const [nameInput, setNameInput] = useState('');
-  const [showPicker, setShowPicker] = useState(false);
   const [saving, setSaving] = useState(false);
   const [pickerPeople, setPickerPeople] = useState(people);
   const advanceAfterAssignIdRef = useRef<string | null>(null);
@@ -72,12 +70,6 @@ export default function FaceReviewCard({
 
   const current = queue[index] ?? null;
 
-  useEffect(() => {
-    if (!current) return;
-    setNameInput(current.topMatches[0]?.personName ?? '');
-    setShowPicker(false);
-  }, [current?.id]);
-
   const goFirst = useCallback(() => setIndex(0), []);
   const goPrev = useCallback(() => setIndex((i) => Math.max(0, i - 1)), []);
   const goNext = useCallback(
@@ -99,7 +91,6 @@ export default function FaceReviewCard({
     setSaving(true);
     try {
       const result = await api.assignFacesBatch({ faceIds: current.faceIds, personId });
-      setShowPicker(false);
       advanceAfterAssign(itemId);
       onAssigned(result.reviewDelta);
       if (!result.reviewDelta) {
@@ -113,18 +104,24 @@ export default function FaceReviewCard({
     }
   };
 
-  const nameAsNew = async () => {
+  const nameAsNew = async (name: string) => {
     if (!current || saving) return;
-    const trimmed = nameInput.trim();
+    const trimmed = name.trim();
     if (!trimmed) return;
+    const itemId = current.id;
     setSaving(true);
     try {
       const result = await api.assignFacesBatch({
         faceIds: current.faceIds,
         createPersonName: trimmed,
       });
+      advanceAfterAssign(itemId);
       onAssigned(result.reviewDelta);
+      if (!result.reviewDelta) {
+        setIndex((i) => Math.min(i + 1, Math.max(0, queue.length - 1)));
+      }
     } catch (err) {
+      advanceAfterAssignIdRef.current = null;
       toastError(err instanceof Error ? err.message : String(err));
     } finally {
       setSaving(false);
@@ -154,7 +151,6 @@ export default function FaceReviewCard({
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
       if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') return;
-      if (showPicker) return;
       if (e.key === 'ArrowRight' || e.key === 'n' || e.key === 'N') {
         e.preventDefault();
         goNext();
@@ -174,7 +170,7 @@ export default function FaceReviewCard({
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [current, showPicker, goFirst, goPrev, goNext, goLast]);
+  }, [current, goFirst, goPrev, goNext, goLast]);
 
   if (queue.length === 0) {
     return (
@@ -201,14 +197,23 @@ export default function FaceReviewCard({
       highlightFaceIds: current.faceIds,
       scopePhotoIds: current.photoIds,
     });
+  const pickerInitialQuery = topMatch?.personName ?? '';
 
   return (
     <div className="face-review-card">
       <div className="face-review-progress-wrap">
-        <span className="face-review-progress-label">
-          {index + 1} / {queue.length}
-          {current.kind === 'suggested_match' ? ' · suggested match' : ' · unassigned'}
-        </span>
+        <div className="face-review-progress-header">
+          <span className="face-review-progress-label">
+            {index + 1} of {queue.length}
+          </span>
+          <span
+            className={`face-review-kind-badge${
+              current.kind === 'suggested_match' ? ' face-review-kind-badge--suggested' : ''
+            }`}
+          >
+            {current.kind === 'suggested_match' ? 'Suggested match' : 'Unassigned'}
+          </span>
+        </div>
         <div
           className="face-review-progress"
           role="progressbar"
@@ -259,114 +264,98 @@ export default function FaceReviewCard({
         </div>
       </div>
 
-      <div className="face-review-actions">
+      <div className="face-review-assign-panel">
         {topMatch?.certain && (
-          <button
-            type="button"
-            className="button-primary"
-            disabled={saving}
-            onClick={() => void assignToPerson(topMatch.personId)}
-          >
-            Confirm {topMatch.personName}
-          </button>
+          <div className="face-review-quick-confirm">
+            <button
+              type="button"
+              className="button-primary face-review-confirm-btn"
+              disabled={saving}
+              onClick={() => void assignToPerson(topMatch.personId)}
+            >
+              Confirm {topMatch.personName}
+              <span className="face-review-confirm-score">
+                {Math.round(topMatch.score * 100)}%
+              </span>
+            </button>
+          </div>
         )}
-        <button
-          type="button"
-          className="button-secondary"
+
+        <PersonPicker
+          key={current.id}
+          people={pickerPeople.filter((p) => !p.isPlaceholder)}
+          suggestedId={topMatch?.personId}
+          initialQuery={pickerInitialQuery}
+          autoFocus={!topMatch?.certain}
           disabled={saving}
-          onClick={() => {
-            setShowPicker((v) => {
-              const next = !v;
-              if (next) void api.listPeople().then(setPickerPeople);
-              return next;
-            });
-          }}
-        >
-          Assign to someone…
-        </button>
+          onSelect={(person) => void assignToPerson(person.id)}
+          onCreateNew={(name) => void nameAsNew(name)}
+        />
+
+        {current.topMatches.length > 0 && (
+          <div className="face-review-matches">
+            <span className="review-section-label">Other matches</span>
+            <div className="face-review-match-chips">
+              {current.topMatches.map((m, i) => (
+                <button
+                  key={m.personId}
+                  type="button"
+                  className={`tag-chip tag-chip--suggested${m.certain ? '' : ' tag-chip--uncertain'}`}
+                  disabled={saving}
+                  onClick={() => void assignToPerson(m.personId)}
+                >
+                  {m.personName} {Math.round(m.score * 100)}%
+                  {i === 0 && m.margin !== undefined ? ` (+${Math.round(m.margin * 100)}%)` : ''}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="face-review-nav">
         <button
           type="button"
-          className="button-secondary"
+          className="face-review-nav-btn"
           disabled={saving || index === 0}
           onClick={goFirst}
+          aria-label="First"
+          title="First (Home)"
         >
-          First
+          «
         </button>
         <button
           type="button"
-          className="button-secondary"
+          className="face-review-nav-btn"
           disabled={saving || index === 0}
           onClick={goPrev}
+          aria-label="Previous"
+          title="Previous (← or P)"
         >
-          Prev
+          ‹
         </button>
+        <span className="face-review-nav-position">
+          {index + 1} / {queue.length}
+        </span>
         <button
           type="button"
-          className="button-secondary"
+          className="face-review-nav-btn"
           disabled={saving || index >= queue.length - 1}
           onClick={goNext}
+          aria-label="Next"
+          title="Next (→ or N)"
         >
-          Next
+          ›
         </button>
         <button
           type="button"
-          className="button-secondary"
+          className="face-review-nav-btn"
           disabled={saving || index >= queue.length - 1}
           onClick={goLast}
+          aria-label="Last"
+          title="Last (End)"
         >
-          Last
-        </button>
-      </div>
-
-      {showPicker && (
-        <PersonPicker
-          people={pickerPeople.filter((p) => !p.isPlaceholder)}
-          suggestedId={topMatch?.personId}
-          autoFocus
-          onSelect={(person) => void assignToPerson(person.id)}
-        />
-      )}
-
-      {current.topMatches.length > 0 && (
-        <div className="face-review-matches">
-          <span className="review-section-label">Suggested:</span>
-          {current.topMatches.map((m, i) => (
-            <button
-              key={m.personId}
-              type="button"
-              className={`tag-chip tag-chip--suggested${m.certain ? '' : ' tag-chip--uncertain'}`}
-              disabled={saving}
-              onClick={() => void assignToPerson(m.personId)}
-            >
-              {m.personName} {Math.round(m.score * 100)}%
-              {i === 0 && m.margin !== undefined ? ` (+${Math.round(m.margin * 100)}%)` : ''}
-            </button>
-          ))}
-        </div>
-      )}
-
-      <div className="face-review-new">
-        <label>Name as new person</label>
-        <input
-          type="text"
-          value={nameInput}
-          placeholder="Person name"
-          disabled={saving}
-          onChange={(e) => setNameInput(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') void nameAsNew();
-          }}
-        />
-        <button
-          type="button"
-          className="button-primary"
-          disabled={saving || !nameInput.trim()}
-          onClick={() => void nameAsNew()}
-        >
-          Save name
+          »
         </button>
       </div>
 

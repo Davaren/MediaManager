@@ -5,6 +5,7 @@ import type { NavPath, SettingsSection } from '../app/nav/types';
 export type AppContentRoute =
   | { screen: 'Library'; locationId: 'all' | string; title?: string }
   | { screen: 'People'; tab?: AiHubTab; personId?: string }
+  | { screen: 'Assistant' }
   | { screen: 'Tool'; tool: ToolId }
   | { screen: 'Settings'; section: SettingsSection }
   | { screen: 'Tasks' }
@@ -89,6 +90,8 @@ export function parseAppPath(
       }
       return { menuPath: [], content: { screen: 'People' } };
     }
+    case 'assistant':
+      return { menuPath: [], content: { screen: 'Assistant' } };
     case 'tools': {
       const tool = (rest[0] ?? 'duplicates') as ToolId;
       return {
@@ -137,6 +140,8 @@ export function buildAppPath(parsed: ParsedAppPath): string {
         }
         return content.personId ? `/people/people/${content.personId}` : '/people';
       }
+      case 'Assistant':
+        return '/assistant';
       case 'Tool':
         return `/tools/${content.tool}`;
       case 'Settings':
@@ -172,6 +177,8 @@ export function contentRouteToNavAction(
       };
     case 'People':
       return { type: 'people', tab: content.tab, personId: content.personId };
+    case 'Assistant':
+      return { type: 'assistant' };
     case 'Tool':
       return { type: 'tool', tool: content.tool };
     case 'Settings':

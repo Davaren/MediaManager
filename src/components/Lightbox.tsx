@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { mediaUrl } from '../mediaUrls';
-import { supportsImageStraighten, supportsOpenExternal } from '../platform';
+import { supportsOpenExternal } from '../platform';
 import { loadLayoutPrefs, type PreviewDetailsTab } from '../shared/layoutPrefs';
 import type { PhoneMessageLink, PhotoSummary } from '../shared/types';
 import {
@@ -294,7 +294,7 @@ export default function Lightbox({
                 disabled={shell.rotating || shell.tagMode}
                 onRotate={(direction) => void shell.handleRotate(direction)}
                 onStraighten={
-                  supportsImageStraighten() ? () => void shell.handleStraighten() : undefined
+                  shell.canStraighten ? () => void shell.handleStraighten() : undefined
                 }
               />
             )}

@@ -3,15 +3,13 @@ import { photosFilterKey } from '../../src/shared/filterKey';
 import { PhotoSearchIndex } from '../../src/shared/searchIndex';
 import { computeSectionBoundaries } from '../../src/shared/sectionLayout';
 import { effectiveMediaKind } from '../../src/shared/mediaKind';
-import { resolveDateTakenMs } from '../../src/shared/photoDate';
 import { enrichSummary } from './ai/queryFilter';
-import { getAnalysisStore } from './ai/analysisStore';
-import { getFacesStore } from './ai/facesStore';
 import { listEditedPhotoIds } from './edits';
-import { collectSearchFieldsForRecord } from './searchFields';
+import { intersectSets, type FilterIndex } from './filterIndex';
 import { toSummary } from './photosQuery';
 import type { PhotoIndex } from './store';
 import type { getMetadataStore } from './metadata';
+import { resolveDateTakenMs } from '../../src/shared/photoDate';
 
 type MetadataStore = ReturnType<typeof getMetadataStore>;
 
@@ -23,6 +21,7 @@ export interface QuerySnapshot {
   builtAt: number;
   indexRevision: number;
   searchIndexRevision: number;
+  filterIndexRevision: number;
 }
 
 export interface SnapshotBuildDeps {
@@ -31,11 +30,17 @@ export interface SnapshotBuildDeps {
   activeLocationIds: Set<string>;
   hideLivePhotoCompanions: boolean;
   searchIndex: PhotoSearchIndex;
+  filterIndex: FilterIndex;
+}
+
+export interface SnapshotBuildOptions {
+  countOnly?: boolean;
 }
 
 const snapshotCache = new Map<string, QuerySnapshot>();
 let cachedIndexRevision = -1;
 let cachedSearchRevision = -1;
+let cachedFilterRevision = -1;
 
 export function invalidateQuerySnapshots(): void {
   snapshotCache.clear();
@@ -45,11 +50,20 @@ export function getQuerySnapshotCacheSize(): number {
   return snapshotCache.size;
 }
 
-export function invalidateQuerySnapshotsIfStale(indexRevision: number, searchRevision: number): void {
-  if (indexRevision !== cachedIndexRevision || searchRevision !== cachedSearchRevision) {
+export function invalidateQuerySnapshotsIfStale(
+  indexRevision: number,
+  searchRevision: number,
+  filterRevision: number,
+): void {
+  if (
+    indexRevision !== cachedIndexRevision ||
+    searchRevision !== cachedSearchRevision ||
+    filterRevision !== cachedFilterRevision
+  ) {
     snapshotCache.clear();
     cachedIndexRevision = indexRevision;
     cachedSearchRevision = searchRevision;
+    cachedFilterRevision = filterRevision;
   }
 }
 
@@ -66,44 +80,9 @@ function passesRecordFilters(
     const summary = { kind: record.kind, ext: record.ext } as PhotoSummary;
     if (effectiveMediaKind(summary) !== options.kind) return false;
   }
-  if (options.photoIds?.length) {
-    if (!options.photoIds.includes(record.id)) return false;
-  }
   if (options.backupSource && options.backupSource !== 'all') {
     if (record.backupRef?.source !== options.backupSource) return false;
   }
-  return true;
-}
-
-function passesAiFilters(
-  record: PhotoRecord,
-  options: PhotosQueryOptions,
-  metadataStore: MetadataStore,
-): boolean {
-  const analysisStore = getAnalysisStore();
-  const facesStore = getFacesStore();
-
-  if (options.hasFaces) {
-    if (facesStore.getByPhoto(record.id).length === 0) return false;
-  }
-
-  if (options.personIds?.length) {
-    const personSet = new Set(options.personIds);
-    const faces = facesStore.getByPhoto(record.id);
-    if (!faces.some((f) => f.personId && personSet.has(f.personId))) return false;
-  }
-
-  if (options.tags?.length) {
-    const tagSet = new Set(options.tags.map((t) => t.toLowerCase()));
-    const metadata = metadataStore.getForSummary(record.id);
-    const metaTags = metadata?.tags?.map((t) => t.toLowerCase()) ?? [];
-    const analysis = analysisStore.get(record.id);
-    const suggested = analysis?.suggestedTags.map((t) => t.toLowerCase()) ?? [];
-    const scene = analysis?.sceneTags.map((t) => t.tag.toLowerCase()) ?? [];
-    const all = [...metaTags, ...suggested, ...scene];
-    if (![...tagSet].every((t) => all.includes(t))) return false;
-  }
-
   return true;
 }
 
@@ -111,10 +90,13 @@ function sortRecords(
   records: PhotoRecord[],
   options: PhotosQueryOptions,
   metadataStore: MetadataStore,
+  filterIndex: FilterIndex,
 ): PhotoRecord[] {
   const sort = options.sort ?? 'date-desc';
   const sorted = [...records];
   const sortDate = (record: PhotoRecord) => {
+    const fromIndex = filterIndex.getDateTakenMs(record.id);
+    if (fromIndex !== undefined) return fromIndex;
     const metadata = metadataStore.getForSummary(record.id);
     return resolveDateTakenMs(record, metadata);
   };
@@ -130,47 +112,146 @@ function minimalSummary(record: PhotoRecord, metadataStore: MetadataStore): Phot
   return toSummary(record, { hasEdits: edited.has(record.id), metadata });
 }
 
+function locationSeed(
+  deps: SnapshotBuildDeps,
+  options: PhotosQueryOptions,
+): Set<string> | null {
+  const locationIds =
+    options.locationIds?.length
+      ? options.locationIds.filter((id) => deps.activeLocationIds.has(id))
+      : [...deps.activeLocationIds];
+  if (locationIds.length === 0) return new Set();
+  const ids = new Set<string>();
+  for (const locationId of locationIds) {
+    deps.index.forEachByLocation(locationId, (record) => {
+      if (deps.activeLocationIds.has(record.locationId)) ids.add(record.id);
+    });
+  }
+  return ids;
+}
+
+function collectPlannerSeeds(
+  options: PhotosQueryOptions,
+  deps: SnapshotBuildDeps,
+): Set<string>[] {
+  const seeds: Set<string>[] = [];
+  const { filterIndex, searchIndex } = deps;
+
+  if (options.photoIds?.length) {
+    seeds.push(new Set(options.photoIds));
+  }
+
+  if (options.personIds?.length) {
+    const personMatch = options.personMatch ?? 'any';
+    seeds.push(filterIndex.getPhotosForPersonFilter(options.personIds, personMatch));
+  }
+
+  if (options.tags?.length) {
+    seeds.push(filterIndex.getPhotosForTags(options.tags));
+  }
+
+  if (options.hasFaces) {
+    seeds.push(filterIndex.getPhotosWithFaces());
+  }
+
+  if (options.dateFromMs !== undefined || options.dateToMs !== undefined) {
+    seeds.push(filterIndex.getPhotosInDateRange(options.dateFromMs, options.dateToMs));
+  }
+
+  const loc = locationSeed(deps, options);
+  if (loc) seeds.push(loc);
+
+  if (options.search?.trim()) {
+    const scope = loc ?? locationSeed(deps, { ...options, search: undefined }) ?? new Set<string>();
+    seeds.push(searchIndex.search(scope, options.search));
+  }
+
+  return seeds;
+}
+
+function resolveCandidateIds(
+  options: PhotosQueryOptions,
+  deps: SnapshotBuildDeps,
+): Set<string> {
+  if (options.photoIds?.length) {
+    const ids = new Set<string>();
+    for (const id of options.photoIds) {
+      const record = deps.index.get(id);
+      if (record && deps.activeLocationIds.has(record.locationId)) ids.add(id);
+    }
+    return ids;
+  }
+
+  const seeds = collectPlannerSeeds(options, deps);
+  if (seeds.length === 0) {
+    const all = locationSeed(deps, options) ?? new Set<string>();
+    return all;
+  }
+
+  const sorted = [...seeds].sort((a, b) => a.size - b.size);
+  return intersectSets(sorted);
+}
+
+function materializeCandidates(
+  candidateIds: Set<string>,
+  options: PhotosQueryOptions,
+  deps: SnapshotBuildDeps,
+): PhotoRecord[] {
+  const hideCompanions = deps.hideLivePhotoCompanions;
+  const records: PhotoRecord[] = [];
+  for (const id of candidateIds) {
+    const record = deps.index.get(id);
+    if (!record) continue;
+    if (!deps.activeLocationIds.has(record.locationId)) continue;
+    if (!passesRecordFilters(record, options, hideCompanions)) continue;
+    records.push(record);
+  }
+  return records;
+}
+
 export function buildQuerySnapshot(
   options: PhotosQueryOptions,
   deps: SnapshotBuildDeps,
+  buildOptions: SnapshotBuildOptions = {},
 ): QuerySnapshot {
   const filterKey = photosFilterKey(options);
   const indexRevision = deps.index.getRevision();
-  invalidateQuerySnapshotsIfStale(indexRevision, deps.searchIndex.revision);
+  invalidateQuerySnapshotsIfStale(
+    indexRevision,
+    deps.searchIndex.revision,
+    deps.filterIndex.revision,
+  );
 
   const cached = snapshotCache.get(filterKey);
-  if (cached) return cached;
-
-  const hideCompanions = deps.hideLivePhotoCompanions;
-  let candidates: PhotoRecord[] = [];
-
-  if (options.photoIds?.length) {
-    for (const id of options.photoIds) {
-      const record = deps.index.get(id);
-      if (record && deps.activeLocationIds.has(record.locationId)) {
-        candidates.push(record);
-      }
+  if (cached) {
+    if (buildOptions.countOnly) {
+      return {
+        ...cached,
+        sortedIds: [],
+        sectionBoundaries: [],
+        builtAt: Date.now(),
+      };
     }
-  } else {
-    for (const locationId of deps.activeLocationIds) {
-      deps.index.forEachByLocation(locationId, (record) => {
-        if (passesRecordFilters(record, options, hideCompanions)) {
-          candidates.push(record);
-        }
-      });
-    }
+    return cached;
   }
 
-  if (options.search?.trim()) {
-    const allowed = deps.searchIndex.search(
-      candidates.map((c) => c.id),
-      options.search,
-    );
-    candidates = candidates.filter((c) => allowed.has(c.id));
+  const candidateIds = resolveCandidateIds(options, deps);
+  const candidates = materializeCandidates(candidateIds, options, deps);
+
+  if (buildOptions.countOnly) {
+    return {
+      filterKey,
+      sortedIds: [],
+      sectionBoundaries: [],
+      total: candidates.length,
+      builtAt: Date.now(),
+      indexRevision,
+      searchIndexRevision: deps.searchIndex.revision,
+      filterIndexRevision: deps.filterIndex.revision,
+    };
   }
 
-  candidates = candidates.filter((c) => passesAiFilters(c, options, deps.metadataStore));
-  const sorted = sortRecords(candidates, options, deps.metadataStore);
+  const sorted = sortRecords(candidates, options, deps.metadataStore, deps.filterIndex);
   const sortedIds = sorted.map((r) => r.id);
 
   const groupBy = options.groupBy ?? 'none';
@@ -188,6 +269,7 @@ export function buildQuerySnapshot(
     builtAt: Date.now(),
     indexRevision,
     searchIndexRevision: deps.searchIndex.revision,
+    filterIndexRevision: deps.filterIndex.revision,
   };
   snapshotCache.set(filterKey, snapshot);
   return snapshot;
@@ -217,31 +299,7 @@ export function enrichWindowSummaries(
   return map;
 }
 
-export function rebuildSearchIndex(
-  index: PhotoIndex,
-  metadataStore: MetadataStore,
-  activeLocationIds: Set<string>,
-): PhotoSearchIndex {
-  const searchIndex = new PhotoSearchIndex();
-  for (const locationId of activeLocationIds) {
-    index.forEachByLocation(locationId, (record) => {
-      if (record.livePhotoRole === 'companion') return;
-      const fields = collectSearchFieldsForRecord(record, metadataStore);
-      searchIndex.indexPhoto(record.id, fields);
-    });
-  }
-  return searchIndex;
-}
-
-export function reindexPhotoInSearch(
-  searchIndex: PhotoSearchIndex,
-  record: PhotoRecord,
-  metadataStore: MetadataStore,
-): void {
-  if (record.livePhotoRole === 'companion') {
-    searchIndex.removePhoto(record.id);
-    return;
-  }
-  const fields = collectSearchFieldsForRecord(record, metadataStore);
-  searchIndex.indexPhoto(record.id, fields);
-}
+export {
+  rebuildSearchIndex,
+  reindexPhotoInSearch,
+} from './querySnapshotSearch';

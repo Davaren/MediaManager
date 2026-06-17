@@ -1,4 +1,5 @@
 import type { GroupBy, KindFilter, PhotoSection, PhotoSummary, PhotosQueryOptions } from './types';
+import { photoDateInRange } from './dateRangeQuery';
 import { resolveDateTakenMs } from './photoDate';
 import { effectiveMediaKind } from './mediaKind';
 
@@ -18,7 +19,15 @@ export function queryPhotos(
   all: PhotoSummary[],
   options: Pick<
     PhotosQueryOptions,
-    'locationIds' | 'kind' | 'sort' | 'groupBy' | 'photoIds' | 'backupSource' | 'hideLivePhotoCompanions'
+    | 'locationIds'
+    | 'kind'
+    | 'sort'
+    | 'groupBy'
+    | 'photoIds'
+    | 'backupSource'
+    | 'hideLivePhotoCompanions'
+    | 'dateFromMs'
+    | 'dateToMs'
   >,
 ): PhotoSummary[] | PhotoSection[] {
   let filtered = all;
@@ -38,6 +47,11 @@ export function queryPhotos(
   }
   if (options.backupSource && options.backupSource !== 'all') {
     filtered = filtered.filter((p) => p.backupSource === options.backupSource);
+  }
+  if (options.dateFromMs !== undefined || options.dateToMs !== undefined) {
+    filtered = filtered.filter((p) =>
+      photoDateInRange(resolveDateTakenMs(p, p.metadata), options),
+    );
   }
 
   const sort = options.sort ?? 'date-desc';

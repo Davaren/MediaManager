@@ -8,6 +8,7 @@ export interface PlatformCapabilities {
   openExternal: boolean;
   recycleBin: boolean;
   videoThumbnails: boolean;
+  libraryAssistant: boolean;
 }
 
 declare global {
@@ -63,6 +64,7 @@ function electronCapabilities(): PlatformCapabilities {
     openExternal: true,
     recycleBin: true,
     videoThumbnails: true,
+    libraryAssistant: true,
   };
 }
 
@@ -75,6 +77,7 @@ function browserCapabilities(): PlatformCapabilities {
     openExternal: false,
     recycleBin: false,
     videoThumbnails: true,
+    libraryAssistant: true,
   };
 }
 
@@ -87,6 +90,7 @@ function mobileCapabilities(): PlatformCapabilities {
     openExternal: false,
     recycleBin: true,
     videoThumbnails: false,
+    libraryAssistant: false,
   };
 }
 
@@ -114,6 +118,10 @@ export function supportsOrganizeFiles(): boolean {
 
 export function supportsAiAnalysis(): boolean {
   return getCapabilities().aiAnalysis;
+}
+
+export function supportsLibraryAssistant(): boolean {
+  return getCapabilities().libraryAssistant;
 }
 
 export function supportsImageRepair(): boolean {

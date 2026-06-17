@@ -69,7 +69,16 @@ export class PeopleStore {
   update(
     id: string,
     patch: Partial<
-      Pick<Person, 'name' | 'representativeFaceId' | 'isPlaceholder' | 'externalPersonId' | 'externalProvider'>
+      Pick<
+        Person,
+        | 'name'
+        | 'representativeFaceId'
+        | 'isPlaceholder'
+        | 'externalPersonId'
+        | 'externalProvider'
+        | 'avatarEmbedding'
+        | 'avatarEmbeddingVersion'
+      >
     >,
   ): Person {
     const person = this.data.people[id];
@@ -91,6 +100,17 @@ export class PeopleStore {
     }
     if (patch.externalProvider !== undefined) {
       person.externalProvider = patch.externalProvider;
+    }
+    if (patch.avatarEmbedding !== undefined) {
+      if (patch.avatarEmbedding.length === 0) {
+        delete person.avatarEmbedding;
+        delete person.avatarEmbeddingVersion;
+      } else {
+        person.avatarEmbedding = patch.avatarEmbedding;
+      }
+    }
+    if (patch.avatarEmbeddingVersion !== undefined && patch.avatarEmbedding?.length !== 0) {
+      person.avatarEmbeddingVersion = patch.avatarEmbeddingVersion;
     }
     this.save();
     return person;
@@ -127,4 +147,9 @@ let shared: PeopleStore | null = null;
 export function getPeopleStore(): PeopleStore {
   if (!shared) shared = new PeopleStore();
   return shared;
+}
+
+/** Test-only: reset singleton so configurePaths takes effect. */
+export function resetPeopleStoreForTests(): void {
+  shared = null;
 }

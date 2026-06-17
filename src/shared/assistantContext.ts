@@ -1,0 +1,248 @@
+import { toolTitle, type ToolId } from '../app/nav/descriptions';
+import type {
+  AssistantScreenContext,
+  KindFilter,
+  ManagedLocation,
+  PersonWithStats,
+  PhoneCategory,
+} from './types';
+
+const MAX_SELECTED_IDS = 20;
+
+export interface AssistantContextInput {
+  contentNavLeafId: string | null;
+  locationFilter: string;
+  locations: ManagedLocation[];
+  searchQuery: string;
+  personFilters: string[];
+  personMatch: 'any' | 'all';
+  tagFilters: string[];
+  hasFacesFilter: boolean;
+  kindFilter: KindFilter;
+  dateFromMs?: number;
+  dateToMs?: number;
+  selectedIds: Iterable<string>;
+  previewPhotoId: string | null;
+  lightboxPhotoId: string | null;
+  editorPhotoId: string | null;
+  similarFilter: { anchorId: string } | null;
+  aiHubTab: 'people' | 'analyze' | 'review';
+  selectedPersonId?: string;
+  people: PersonWithStats[];
+  phoneBrowser: {
+    location: ManagedLocation;
+    category?: PhoneCategory;
+    chatId?: number;
+    itemId?: string;
+  } | null;
+  getPhotoName: (id: string) => string | undefined;
+}
+
+function locationLabelForId(
+  locations: ManagedLocation[],
+  locationId: string,
+): string | undefined {
+  if (locationId === 'all') return 'All photos';
+  const loc = locations.find((l) => l.id === locationId);
+  if (!loc) return undefined;
+  return loc.label || loc.path;
+}
+
+function personNameForId(people: PersonWithStats[], personId: string | null | undefined): string | undefined {
+  if (!personId) return undefined;
+  return people.find((p) => p.id === personId)?.name;
+}
+
+function detectScreen(input: AssistantContextInput): AssistantScreenContext['screen'] {
+  if (input.editorPhotoId) return 'editor';
+  if (input.lightboxPhotoId) return 'lightbox';
+  if (input.phoneBrowser) return 'phone';
+  const leaf = input.contentNavLeafId;
+  if (leaf === 'people') return 'people';
+  if (leaf === 'tasks') return 'tasks';
+  if (leaf?.startsWith('tool:')) return 'tool';
+  if (leaf?.startsWith('settings:')) return 'settings';
+  return 'library';
+}
+
+function resolveFocusPhotoId(input: AssistantContextInput): string | undefined {
+  if (input.lightboxPhotoId) return input.lightboxPhotoId;
+  if (input.editorPhotoId) return input.editorPhotoId;
+  if (input.previewPhotoId) return input.previewPhotoId;
+  const ids = [...input.selectedIds];
+  if (ids.length === 1) return ids[0];
+  return undefined;
+}
+
+function toolFromLeaf(leaf: string | null): ToolId | undefined {
+  if (!leaf?.startsWith('tool:')) return undefined;
+  return leaf.slice(5) as ToolId;
+}
+
+function settingsSectionFromLeaf(leaf: string | null): 'general' | 'ai' | undefined {
+  if (!leaf?.startsWith('settings:')) return undefined;
+  const section = leaf.slice(9);
+  return section === 'ai' ? 'ai' : section === 'general' ? 'general' : undefined;
+}
+
+function buildScreenLabel(
+  screen: AssistantScreenContext['screen'],
+  input: AssistantContextInput,
+  focusPhotoName?: string,
+): string {
+  switch (screen) {
+    case 'editor':
+      return focusPhotoName ? `Editor · ${focusPhotoName}` : 'Editor';
+    case 'lightbox':
+      return focusPhotoName ? `Lightbox · ${focusPhotoName}` : 'Lightbox';
+    case 'phone': {
+      const loc = input.phoneBrowser?.location;
+      const locName = loc ? loc.label || loc.path : 'Phone';
+      const category = input.phoneBrowser?.category;
+      return category ? `Phone · ${locName} · ${category}` : `Phone · ${locName}`;
+    }
+    case 'people': {
+      const tab = input.aiHubTab;
+      const personName = personNameForId(input.people, input.selectedPersonId);
+      if (personName) return `People · ${personName}`;
+      if (tab !== 'people') return `People · ${tab}`;
+      return 'People';
+    }
+    case 'tool': {
+      const tool = toolFromLeaf(input.contentNavLeafId);
+      return tool ? `Tools · ${toolTitle(tool)}` : 'Tools';
+    }
+    case 'settings': {
+      const section = settingsSectionFromLeaf(input.contentNavLeafId) ?? 'general';
+      return section === 'ai' ? 'Settings · AI' : 'Settings · General';
+    }
+    case 'tasks':
+      return 'Tasks';
+    case 'library':
+    default: {
+      const label = locationLabelForId(input.locations, input.locationFilter) ?? 'All photos';
+      return `Browse · ${label}`;
+    }
+  }
+}
+
+function buildLibraryFilters(input: AssistantContextInput): AssistantScreenContext['filters'] | undefined {
+  const personNames = input.personFilters
+    .map((id) => personNameForId(input.people, id))
+    .filter((n): n is string => Boolean(n));
+  const hasFilters =
+    input.searchQuery.trim() ||
+    input.personFilters.length > 0 ||
+    input.tagFilters.length > 0 ||
+    input.hasFacesFilter ||
+    (input.kindFilter && input.kindFilter !== 'all') ||
+    input.dateFromMs != null ||
+    input.dateToMs != null;
+
+  if (!hasFilters) return undefined;
+
+  return {
+    search: input.searchQuery.trim() || undefined,
+    personIds: input.personFilters.length > 0 ? input.personFilters : undefined,
+    personNames: personNames.length > 0 ? personNames : undefined,
+    personMatch: input.personFilters.length > 1 ? input.personMatch : undefined,
+    personId: input.personFilters[0],
+    personName: personNames[0],
+    tags: input.tagFilters.length > 0 ? input.tagFilters : undefined,
+    tag: input.tagFilters[0],
+    hasFaces: input.hasFacesFilter || undefined,
+    kind: input.kindFilter !== 'all' ? input.kindFilter : undefined,
+    dateFromMs: input.dateFromMs,
+    dateToMs: input.dateToMs,
+  };
+}
+
+export function buildAssistantScreenContext(input: AssistantContextInput): AssistantScreenContext {
+  const screen = detectScreen(input);
+  const focusPhotoId = resolveFocusPhotoId(input);
+  const focusPhotoName = focusPhotoId ? input.getPhotoName(focusPhotoId) : undefined;
+  const selectedPhotoIds = [...input.selectedIds].slice(0, MAX_SELECTED_IDS);
+
+  let locationId: string | undefined;
+  let locationLabel: string | undefined;
+
+  if (input.phoneBrowser) {
+    locationId = input.phoneBrowser.location.id;
+    locationLabel = input.phoneBrowser.location.label || input.phoneBrowser.location.path;
+  } else if (input.locationFilter !== 'all') {
+    locationId = input.locationFilter;
+    locationLabel = locationLabelForId(input.locations, input.locationFilter);
+  }
+
+  const ctx: AssistantScreenContext = {
+    screen,
+    screenLabel: buildScreenLabel(screen, input, focusPhotoName),
+    locationId,
+    locationLabel,
+    focusPhotoId,
+    focusPhotoName,
+    selectedPhotoIds: selectedPhotoIds.length > 0 ? selectedPhotoIds : undefined,
+    similarToPhotoId: input.similarFilter?.anchorId,
+  };
+
+  if (screen === 'library' || screen === 'lightbox') {
+    const filters = buildLibraryFilters(input);
+    if (filters) ctx.filters = filters;
+  }
+
+  if (screen === 'people') {
+    ctx.peopleTab = input.aiHubTab;
+    if (input.selectedPersonId) {
+      ctx.personId = input.selectedPersonId;
+      ctx.personName = personNameForId(input.people, input.selectedPersonId);
+    }
+  }
+
+  if (screen === 'tool') {
+    ctx.tool = toolFromLeaf(input.contentNavLeafId);
+  }
+
+  if (screen === 'settings') {
+    ctx.settingsSection = settingsSectionFromLeaf(input.contentNavLeafId);
+  }
+
+  if (screen === 'phone' && input.phoneBrowser) {
+    ctx.phoneCategory = input.phoneBrowser.category;
+    ctx.phoneChatId = input.phoneBrowser.chatId;
+    ctx.phoneItemId = input.phoneBrowser.itemId;
+  }
+
+  return ctx;
+}
+
+export function formatAssistantContextLabel(ctx: AssistantScreenContext): string {
+  const parts: string[] = [ctx.screenLabel];
+
+  if (ctx.selectedPhotoIds && ctx.selectedPhotoIds.length > 1) {
+    parts.push(`${ctx.selectedPhotoIds.length} selected`);
+  }
+
+  if (ctx.filters?.search) {
+    parts.push(`"${ctx.filters.search}"`);
+  } else if (ctx.filters?.personName) {
+    parts.push(ctx.filters.personName);
+  } else if (ctx.filters?.tag) {
+    parts.push(`#${ctx.filters.tag}`);
+  }
+
+  if (ctx.focusPhotoId && ctx.selectedPhotoIds && ctx.selectedPhotoIds.length <= 1) {
+    if (ctx.focusPhotoName && !parts.some((p) => p.includes(ctx.focusPhotoName!))) {
+      // screenLabel may already include photo name for lightbox/editor
+      if (ctx.screen !== 'lightbox' && ctx.screen !== 'editor') {
+        parts.push(ctx.focusPhotoName);
+      }
+    }
+  }
+
+  return parts.join(' · ');
+}
+
+export function scopeLocationIdsFromContext(ctx: AssistantScreenContext): string[] | undefined {
+  if (ctx.locationId) return [ctx.locationId];
+  return undefined;
+}

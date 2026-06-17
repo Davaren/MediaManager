@@ -49,3 +49,10 @@ export function faceUrl(faceId: string): string {
     ? `face://face/${encoded}`
     : `${API_BASE}/media/face/${encoded}`;
 }
+
+export function personAvatarUrl(personId: string): string {
+  const encoded = encodeURIComponent(personId);
+  return isElectron()
+    ? `person-avatar://person/${encoded}`
+    : `${API_BASE}/media/person-avatar/${encoded}`;
+}

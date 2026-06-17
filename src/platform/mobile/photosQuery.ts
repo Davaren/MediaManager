@@ -1,4 +1,8 @@
 import type { PhotoSection, PhotoSummary, PhotosQueryOptions } from '../../shared/types';
+import { collectDateSearchFields } from '../../shared/dateSearchFields';
+import { photoDateInRange } from '../../shared/dateRangeQuery';
+import { resolveDateTakenMs } from '../../shared/photoDate';
+import { applyPhotoAiFilters } from '../../shared/photoAiFilters';
 import { PhotoSearchIndex } from '../../shared/searchIndex';
 import { computeSectionBoundaries } from '../../shared/sectionLayout';
 import { queryPhotos } from '../../shared/photosQuery';
@@ -13,6 +17,7 @@ function collectMobileSearchFields(photo: PhotoSummary): string[] {
   for (const tag of photo.metadata?.tags ?? []) parts.push(tag);
   for (const name of photo.analysis?.personNames ?? []) parts.push(name);
   for (const tag of photo.analysis?.sceneTags ?? []) parts.push(tag);
+  parts.push(...collectDateSearchFields(resolveDateTakenMs(photo, photo.metadata)));
   return parts.map((p) => p.toLowerCase());
 }
 
@@ -42,13 +47,22 @@ export function queryMobilePhotos(
     | 'search'
     | 'tags'
     | 'personIds'
+    | 'personMatch'
     | 'hasFaces'
+    | 'dateFromMs'
+    | 'dateToMs'
   >,
 ): PhotoSection[] {
   let filtered = all;
   if (options.search?.trim()) {
     filtered = filterBySearch(filtered, options.search);
   }
+  if (options.dateFromMs !== undefined || options.dateToMs !== undefined) {
+    filtered = filtered.filter((p) =>
+      photoDateInRange(resolveDateTakenMs(p, p.metadata), options),
+    );
+  }
+  filtered = applyPhotoAiFilters(filtered, options);
   const result = queryPhotos(filtered, options);
   if (Array.isArray(result) && result.length > 0 && 'photos' in result[0]!) {
     return result as PhotoSection[];

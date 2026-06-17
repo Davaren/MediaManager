@@ -11,7 +11,9 @@ import {
   type PhotoViewerKeyboardHandlers,
 } from '../../hooks/usePhotoViewerKeyboard';
 import { loadLayoutPrefs, updateLayoutPrefs, type PreviewDetailsTab } from '../../shared/layoutPrefs';
+import { isRepairablePhoto } from '../../shared/imageRepair';
 import { effectiveMediaKind, isPlayableMedia } from '../../shared/mediaKind';
+import { supportsImageStraighten } from '../../platform';
 import type { PhoneMessageLink, PhotoSummary, RotateDirection } from '../../shared/types';
 import type { PhotoActionHandlers } from '../../shared/photoActions';
 import type { PhotoActionBarSurface } from '../PhotoActionBar';
@@ -98,6 +100,7 @@ export interface PhotoViewerShellState {
   toggleFaceBoxes: (() => void) | undefined;
   showStageTools: boolean;
   canRotate: boolean;
+  canStraighten: boolean;
   rotating: boolean;
   handleRotate: (direction: RotateDirection) => Promise<void>;
   handleStraighten: () => Promise<void>;
@@ -169,6 +172,8 @@ export function usePhotoViewerShell({
   const isAudio = photo ? effectiveMediaKind(photo) === 'audio' : false;
   const canAnalyze = isPhoto && !!onAiAnalyze && !!photo;
   const canRotate = isPhoto && !isPlayable && !!photo;
+  const canStraighten =
+    !!photo && canRotate && supportsImageStraighten() && isRepairablePhoto(photo);
   const edited = !!(photo && (trackEdits ? hasEdits || photo.hasEdits : photo.hasEdits));
   const displayPhoto = photo ? (trackEdits ? { ...photo, hasEdits: edited } : photo) : ({} as PhotoSummary);
 
@@ -317,7 +322,11 @@ export function usePhotoViewerShell({
       onSendToFolder: onSendToFolder ? () => onSendToFolder([photo.id]) : undefined,
       onDelete: onDelete ? () => onDelete([photo.id]) : undefined,
       onRepair,
-      onStraighten: onStraighten ? () => onStraighten([photo.id]) : undefined,
+      onStraighten: canStraighten
+        ? onStraighten
+          ? () => onStraighten([photo.id])
+          : () => void handleStraighten()
+        : undefined,
       onRevert: (photoId) => {
         void (async () => {
           const ok = await confirmAsync({
@@ -342,6 +351,8 @@ export function usePhotoViewerShell({
     onDelete,
     onRepair,
     onStraighten,
+    canStraighten,
+    handleStraighten,
     onMetadataSaved,
     trackEdits,
   ]);
@@ -418,6 +429,7 @@ export function usePhotoViewerShell({
     toggleFaceBoxes: faceBoxPreference === 'lightbox' ? toggleFaceBoxes : undefined,
     showStageTools: isPhoto && edited,
     canRotate,
+    canStraighten,
     rotating,
     handleRotate,
     handleStraighten,

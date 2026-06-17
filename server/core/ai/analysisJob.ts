@@ -23,6 +23,7 @@ import {
   getAutoAssignMatchOptionsFromSettings,
 } from './personMatching';
 import { getPeopleStore } from './peopleStore';
+import { syncAllPersonAvatarEmbeddings } from './personAvatarEmbedding';
 import { ensureSceneClassifier } from './sceneClassification';
 import { normalizeAiSettings, getExpectedEmbeddingVersion } from './aiSettingsMigration';
 import { triggerAzureTrainIfNeeded } from './cloud/azureFaceProvider';
@@ -430,6 +431,10 @@ export async function runAnalysisJob(
   if (isCancelled()) {
     onProgress({ phase: 'done', done: 0, total: candidates.length, label: 'Cancelled' });
     return result;
+  }
+
+  if (ai.faceTier !== 'cloud') {
+    await syncAllPersonAvatarEmbeddings(ai);
   }
 
   const useCaptions = shouldUseCaptions(ai, options);

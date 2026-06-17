@@ -348,10 +348,11 @@ export function formatIndexSearchScript(): string {
 })();`;
 }
 
-export function formatPersonIndex(
-  person: PersonWithStats,
+export function formatCollectionIndex(
+  title: string,
   entries: PhotoExportEntry[],
   exportedAt: Date,
+  subtitle?: string,
 ): string {
   const cards = entries
     .map((entry) => {
@@ -369,18 +370,20 @@ export function formatPersonIndex(
     })
     .join('\n');
 
+  const sub = subtitle ?? `${entries.length} photo${entries.length === 1 ? '' : 's'} · Exported ${escapeHtml(formatDate(exportedAt.getTime()))}`;
+
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>${escapeHtml(person.name)} – Media Manager Export</title>
+  <title>${escapeHtml(title)} – Media Manager Export</title>
   <link rel="stylesheet" href="assets/style.css">
 </head>
 <body>
   <header>
-    <h1>${escapeHtml(person.name)}</h1>
-    <p>${entries.length} photo${entries.length === 1 ? '' : 's'} · Exported ${escapeHtml(formatDate(exportedAt.getTime()))}</p>
+    <h1>${escapeHtml(title)}</h1>
+    <p>${escapeHtml(sub)}</p>
   </header>
   <main>
     <div class="search-bar">
@@ -397,6 +400,14 @@ ${cards}
 `;
 }
 
+export function formatPersonIndex(
+  person: PersonWithStats,
+  entries: PhotoExportEntry[],
+  exportedAt: Date,
+): string {
+  return formatCollectionIndex(person.name, entries, exportedAt);
+}
+
 function renderPhotoMedia(entry: PhotoExportEntry): string {
   if (entry.videoRelPath) {
     return (
@@ -408,7 +419,7 @@ function renderPhotoMedia(entry: PhotoExportEntry): string {
 }
 
 export function formatPhotoDetail(
-  person: PersonWithStats,
+  collectionTitle: string,
   entry: PhotoExportEntry,
   entries: PhotoExportEntry[],
   index: number,
@@ -480,12 +491,12 @@ export function formatPhotoDetail(
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>${escapeHtml(entry.photo.name)} – ${escapeHtml(person.name)}</title>
+  <title>${escapeHtml(entry.photo.name)} – ${escapeHtml(collectionTitle)}</title>
   <link rel="stylesheet" href="../assets/style.css">
 </head>
 <body>
   <header>
-    <h1>${escapeHtml(person.name)}</h1>
+    <h1>${escapeHtml(collectionTitle)}</h1>
     <p>${escapeHtml(entry.photo.name)}</p>
   </header>
   <main>
@@ -512,17 +523,17 @@ export function formatPhotoDetail(
 `;
 }
 
-export function formatExportReadme(
-  person: PersonWithStats,
+export function formatCollectionReadme(
+  title: string,
   entries: PhotoExportEntry[],
   exportedAt: Date,
   failed: number,
 ): string {
   const lines = [
-    'Media Manager – Person Export',
+    'Media Manager – Photo Export',
     '================================',
     '',
-    `Person: ${person.name}`,
+    `Collection: ${title}`,
     `Exported: ${exportedAt.toISOString()}`,
     `Photos: ${entries.length}`,
   ];
@@ -534,4 +545,13 @@ export function formatExportReadme(
     '',
   );
   return lines.join('\n');
+}
+
+export function formatExportReadme(
+  person: PersonWithStats,
+  entries: PhotoExportEntry[],
+  exportedAt: Date,
+  failed: number,
+): string {
+  return formatCollectionReadme(person.name, entries, exportedAt, failed);
 }

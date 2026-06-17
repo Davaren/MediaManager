@@ -36,8 +36,12 @@ export default function SettingsView({
         {section === 'general' && (
           <section className="settings-section" aria-label="General">
             <div className="settings-card">
-              <h3>Appearance</h3>
-              <p className="settings-section-desc">Choose how Media Manager looks on this device.</p>
+              <div className="settings-card-header">
+                <h3>Appearance</h3>
+                <p className="settings-section-desc">
+                  Choose how Media Manager looks on this device.
+                </p>
+              </div>
               <SegmentedControl
                 value={theme}
                 options={THEME_OPTIONS}
@@ -46,13 +50,15 @@ export default function SettingsView({
               />
             </div>
             <div className="settings-card">
-              <h3>Cache</h3>
-              <p className="settings-section-desc">
-                Media Manager stores generated thumbnails, conversions, and other derived data
-                separately from your original photos. Clearing caches is safe — files are rebuilt
-                when needed.
-              </p>
-              <CacheManagementPanel />
+              <div className="settings-card-header">
+                <h3>Cache</h3>
+                <p className="settings-section-desc">
+                  Media Manager stores generated thumbnails, conversions, and other derived data
+                  separately from your original photos. Clearing caches is safe — files are rebuilt
+                  when needed.
+                </p>
+              </div>
+              <CacheManagementPanel embedded />
             </div>
           </section>
         )}

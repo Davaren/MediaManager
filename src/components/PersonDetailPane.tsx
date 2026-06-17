@@ -214,7 +214,7 @@ export default function PersonDetailPane({
     <div className="people-detail-pane">
       <div className="person-detail-header-card">
         <div className="person-detail-header">
-          <FaceThumb faceId={person.thumbnailFaceId} fallback={person.name} size="lg" />
+          <FaceThumb personId={person.id} faceId={person.thumbnailFaceId} fallback={person.name} size="lg" />
           <div className="person-detail-heading">
             {editingName ? (
               <input

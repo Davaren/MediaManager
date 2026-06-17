@@ -24,6 +24,7 @@ interface Props {
   forceReanalyze: boolean;
   onForceReanalyzeChange: (value: boolean) => void;
   reviewBadgeCount?: number;
+  onReviewBadgeChange?: (count: number) => void;
   onPhotosChanged: () => void;
   onSettingsUpdated?: (ai: AiSettings) => void;
   onOpenPhoto?: (
@@ -52,6 +53,7 @@ export default function AiHubPanel({
   forceReanalyze,
   onForceReanalyzeChange,
   reviewBadgeCount = 0,
+  onReviewBadgeChange,
   onPhotosChanged,
   onSettingsUpdated,
   onOpenPhoto,
@@ -71,8 +73,6 @@ export default function AiHubPanel({
     setLocalReviewCount(reviewBadgeCount);
   }, [reviewBadgeCount]);
 
-  const reviewCount = Math.max(localReviewCount, reviewBadgeCount);
-
   const resolvedTitle =
     activeTab === 'people' && toolbarTitle ? toolbarTitle : AI_HUB_TAB_LABELS[activeTab];
 
@@ -80,7 +80,7 @@ export default function AiHubPanel({
     <AiHubShell
       activeTab={activeTab}
       onTabChange={onTabChange}
-      reviewBadgeCount={reviewCount}
+      reviewBadgeCount={localReviewCount}
       title={resolvedTitle}
       leadingSlot={leadingSlot}
     >
@@ -116,7 +116,10 @@ export default function AiHubPanel({
           onSettingsUpdated={onSettingsUpdated}
           onPhotosChanged={onPhotosChanged}
           onOpenPhoto={onOpenPhoto}
-          onQueueUpdated={setLocalReviewCount}
+          onQueueUpdated={(count) => {
+            setLocalReviewCount(count);
+            onReviewBadgeChange?.(count);
+          }}
           embedded
         />
       )}

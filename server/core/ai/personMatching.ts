@@ -16,6 +16,7 @@ import {
 } from '../../../src/shared/types';
 import type { FacesStore } from './facesStore';
 import type { PeopleStore } from './peopleStore';
+import { avatarFaceId, syntheticAvatarFace } from './personAvatarEmbedding';
 
 /** Minimum faces in a similar-unknown cluster before creating a placeholder person. */
 export const PLACEHOLDER_CLUSTER_MIN_SIZE = 5;
@@ -215,6 +216,17 @@ export function buildPersonProfiles(
     const list = byPerson.get(face.personId) ?? [];
     list.push(face);
     byPerson.set(face.personId, list);
+  }
+
+  for (const person of people) {
+    if (person.isPlaceholder || !confirmedIds.has(person.id)) continue;
+    const avatarFace = syntheticAvatarFace(person, forEmbeddingVersion);
+    if (!avatarFace || !isUsableReferenceFace(avatarFace, forEmbeddingVersion)) continue;
+    const list = byPerson.get(person.id) ?? [];
+    if (!list.some((f) => f.id === avatarFaceId(person.id))) {
+      list.push(avatarFace);
+      byPerson.set(person.id, list);
+    }
   }
 
   const profiles: PersonProfile[] = [];

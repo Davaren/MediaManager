@@ -4,19 +4,16 @@ import sharp from 'sharp';
 import type { FaceBox } from '../../../src/shared/types';
 import { resolveDecodeInput, cleanupDecodeTempPath, type DecodedImage } from './imageDecode';
 import { getUserDataDir } from '../paths';
+import { preservePersonAvatarsForFaces } from './personAvatar';
 import { decodeSemaphore } from '../semaphore';
 
 const CROP_SIZE = 96;
 const PADDING = 0.15;
 
-let cropDir: string | null = null;
-
 function getCropDir(): string {
-  if (!cropDir) {
-    cropDir = path.join(getUserDataDir(), 'face-crops');
-    fs.mkdirSync(cropDir, { recursive: true });
-  }
-  return cropDir;
+  const dir = path.join(getUserDataDir(), 'face-crops');
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
 }
 
 export function faceCropPath(faceId: string): string {
@@ -118,6 +115,7 @@ export async function getFaceCrop(
 }
 
 export function deleteFaceCrop(faceId: string): void {
+  preservePersonAvatarsForFaces([faceId]);
   try {
     fs.unlinkSync(faceCropPath(faceId));
   } catch {}

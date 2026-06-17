@@ -209,7 +209,7 @@ export default function PeopleListPane({
                   }
                 : {})}
             >
-              <FaceThumb faceId={person.thumbnailFaceId} fallback={person.name} size="md" />
+              <FaceThumb personId={person.id} faceId={person.thumbnailFaceId} fallback={person.name} size="md" />
               <div className="people-item-body">
                 <span className="people-name">{person.name}</span>
                 <span className="people-count">

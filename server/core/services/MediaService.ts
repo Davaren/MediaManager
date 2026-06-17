@@ -23,6 +23,12 @@ import { deleteHeicCache, getHeicDisplayPath, isHeicPath } from '../heic';
 import { getTiffDisplayPath, isTiffPath } from '../tiff';
 import { getFaceCrop } from '../ai/faceCrop';
 import { getFacesStore } from '../ai/facesStore';
+import {
+  hasPersonAvatar,
+  persistPersonAvatarFromFaceCrop,
+  personAvatarPath,
+} from '../ai/personAvatar';
+import { getPeopleStore } from '../ai/peopleStore';
 import { normalizeAiSettings } from '../ai/aiSettingsMigration';
 import { refreshFacesForPhoto } from '../imageStraighten';
 import { purgePhotoArtifacts } from '../purgeArtifacts';
@@ -264,6 +270,26 @@ export class MediaService {
     } catch {
       return null;
     }
+  }
+
+  async resolvePersonAvatar(personId: string): Promise<MediaFileResult | null> {
+    const avatarPath = personAvatarPath(personId);
+    if (hasPersonAvatar(personId)) {
+      return { path: avatarPath, contentType: 'image/jpeg' };
+    }
+
+    const person = getPeopleStore().get(personId);
+    const repFaceId = person?.representativeFaceId;
+    if (!repFaceId) return null;
+
+    const faceResult = await this.resolveFaceCrop(repFaceId);
+    if (!faceResult) return null;
+
+    persistPersonAvatarFromFaceCrop(personId, repFaceId);
+    if (hasPersonAvatar(personId)) {
+      return { path: avatarPath, contentType: 'image/jpeg' };
+    }
+    return faceResult;
   }
 
   async trashPhotos(ids: string[], options?: TrashOptions): Promise<TrashResult> {

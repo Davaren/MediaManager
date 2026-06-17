@@ -19,8 +19,7 @@ import { isTiffPath } from './tiff';
 import { deleteThumbnail } from './thumbnails';
 import type { MediaManagerDeps } from './services/deps';
 import type { ScanService } from './services/ScanService';
-import { normalizeAiSettings } from './ai/aiSettingsMigration';
-import { refreshFacesForPhoto } from './imageStraighten';
+import { rotateFacesForPhoto } from './imageStraighten';
 import { createDefaultTrashItem } from './trashFile';
 
 async function rotateImageFile(
@@ -181,12 +180,8 @@ export async function rotatePhoto(
 
   const updatedPhoto = index.get(photoId);
   if (updatedPhoto) {
-    await refreshFacesForPhoto(
-      deps,
-      updatedPhoto,
-      diskPath,
-      normalizeAiSettings(settings.get().ai),
-    );
+    const degreesCw = direction === 'cw' ? 90 : 270;
+    await rotateFacesForPhoto(deps, updatedPhoto, diskPath, degreesCw);
   }
 
   // Re-upsert so changelog/summaries pick up hasEdits, editUpdatedAt, or mtimeMs.

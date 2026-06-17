@@ -8,6 +8,8 @@ interface Props {
   count: number;
   onSendToFolder?: () => void;
   onDownload?: () => void;
+  onExport?: () => void;
+  onStraighten?: () => void;
   onDelete?: () => void;
   onClear: () => void;
   copyOnly?: boolean;
@@ -17,6 +19,8 @@ export default function SelectionActionBar({
   count,
   onSendToFolder,
   onDownload,
+  onExport,
+  onStraighten,
   onDelete,
   onClear,
   copyOnly,
@@ -36,6 +40,16 @@ export default function SelectionActionBar({
           {selectionActionLabel('download', copyOnly)}
         </button>
       )}
+      {onExport && (
+        <button
+          type="button"
+          className="button-secondary"
+          aria-label={selectionActionLabel('export', copyOnly)}
+          onClick={onExport}
+        >
+          {selectionActionLabel('export', copyOnly)}
+        </button>
+      )}
       {onSendToFolder && (
         <button
           type="button"
@@ -44,6 +58,11 @@ export default function SelectionActionBar({
           onClick={onSendToFolder}
         >
           {selectionActionLabel('sendToFolder', copyOnly)}
+        </button>
+      )}
+      {onStraighten && count === 1 && (
+        <button type="button" className="button-secondary" aria-label="Straighten" onClick={onStraighten}>
+          Straighten
         </button>
       )}
       {onDelete && (
@@ -76,12 +95,18 @@ export default function SelectionActionBar({
               {selectionActionLabel('download', copyOnly)}
             </button>
           ) : null}
-          {onSendToFolder || onDelete ? (
+          {onSendToFolder || onExport || onStraighten || onDelete ? (
             <ToolbarOverflowButton label="More selection actions" align="right">
               {onSendToFolder ? (
                 <MenuItem onSelect={onSendToFolder}>
                   {selectionActionLabel('sendToFolder', copyOnly)}
                 </MenuItem>
+              ) : null}
+              {onExport ? (
+                <MenuItem onSelect={onExport}>{selectionActionLabel('export', copyOnly)}</MenuItem>
+              ) : null}
+              {onStraighten && count === 1 ? (
+                <MenuItem onSelect={onStraighten}>Straighten</MenuItem>
               ) : null}
               {onDelete ? (
                 <MenuItem onSelect={onDelete} className="menu-item-danger">

@@ -1,8 +1,15 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { MediaManagerApi } from '../src/shared/api.types';
 import type {
+  AgentProviderStatus,
+  AssistantChatRequest,
+  AssistantChatResponse,
+  AssistantConfirmRequest,
+  AssistantConfirmResponse,
   DownloadPhotosResult,
   PersonExportResult,
+  PhotosExportResult,
+  PhotosQueryOptions,
   PhoneBackupExportResult,
   Settings,
 } from '../src/shared/types';
@@ -41,6 +48,10 @@ const api: MediaManagerApi = {
     invoke('phone:exportBackup', locationId, destDir) as Promise<PhoneBackupExportResult>,
   exportPerson: (personId, destDir) =>
     invoke('people:export', personId, destDir) as Promise<PersonExportResult>,
+  exportPhotos: (photoIds, destDir, title) =>
+    invoke('photos:export', photoIds, destDir, title) as Promise<PhotosExportResult>,
+  exportPhotosFromQuery: (query, destDir, title) =>
+    invoke('photos:exportQuery', query, destDir, title) as Promise<PhotosExportResult>,
   downloadBackupPhotos: (photoIds, destDir) =>
     invoke('photos:downloadBackup', photoIds, destDir) as Promise<DownloadPhotosResult>,
   revealPhoto: (id) => invoke('photos:reveal', id).then(() => undefined),
@@ -52,6 +63,12 @@ const api: MediaManagerApi = {
   straightenPhoto: (photoId) => invoke('photos:straighten', photoId),
   deleteFace: (faceId) => invoke('ai:deleteFace', faceId).then(() => undefined),
   deletePerson: (personId) => invoke('ai:deletePerson', personId).then(() => undefined),
+  getAgentProviderStatus: () =>
+    invoke('ai:agentProviderStatus') as Promise<AgentProviderStatus>,
+  runAssistantChat: (request: AssistantChatRequest) =>
+    invoke('ai:assistantChat', request) as Promise<AssistantChatResponse>,
+  confirmAssistantAction: (request: AssistantConfirmRequest) =>
+    invoke('ai:assistantConfirm', request) as Promise<AssistantConfirmResponse>,
 
   onScanProgress: (cb) => subscribeEvent('scan:progress', cb),
   onDupeProgress: (cb) => subscribeEvent('dupes:progress', cb),

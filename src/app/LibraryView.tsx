@@ -8,9 +8,10 @@ import ResizeHandle from '../components/ResizeHandle';
 import ViewLoading from '../components/ViewLoading';
 import { ToolbarGroup } from '../components/ui/Toolbar';
 import { useViewport } from '../hooks/useViewport';
-import { isCompactLayout } from '../platform';
+import { isCompactLayout, supportsImageStraighten } from '../platform';
 import { api } from '../api';
 import { isBackupPhoto } from '../backupPhotos';
+import { isRepairablePhoto } from '../shared/imageRepair';
 import { locationDisplayName } from '../format';
 import type {
   BackupSourceFilter,
@@ -46,6 +47,21 @@ export interface LibraryViewProps {
   backupSourceFilter: BackupSourceFilter;
   onBackupSourceFilterChange: (filter: BackupSourceFilter) => void;
   showBackupSourceFilter: boolean;
+  personFilters: string[];
+  personFilterLabels: { id: string; name: string }[];
+  personMatch: import('../shared/types').PersonMatchMode;
+  onPersonMatchChange: (mode: import('../shared/types').PersonMatchMode) => void;
+  onRemovePersonFilter: (id: string) => void;
+  onClearPersonFilters: () => void;
+  tagFilters: string[];
+  onRemoveTagFilter: (tag: string) => void;
+  onClearTagFilters: () => void;
+  hasFacesFilter: boolean;
+  onClearHasFacesFilter: () => void;
+  dateFromMs?: number;
+  dateToMs?: number;
+  onClearDateFilter?: () => void;
+  onExportAll?: () => void;
   personFilter: string | null;
   onClearPersonFilter: () => void;
   tagFilter: string | null;
@@ -64,6 +80,7 @@ export interface LibraryViewProps {
   selectedHasDeletable: boolean;
   onSendToFolder: (ids: string[]) => void;
   onDownloadBackup: (ids: string[]) => void;
+  onExportSelected?: () => void;
   onDeleteSelected: (ids: string[]) => void;
   onClearSelection: () => void;
   visibleTotal: number;
@@ -134,10 +151,25 @@ export default function LibraryView({
   backupSourceFilter,
   onBackupSourceFilterChange,
   showBackupSourceFilter,
+  personFilters,
+  personFilterLabels,
+  personMatch,
+  onPersonMatchChange,
+  onRemovePersonFilter,
+  onClearPersonFilters,
   personFilter,
   onClearPersonFilter,
+  tagFilters,
+  onRemoveTagFilter,
+  onClearTagFilters,
   tagFilter,
   onClearTagFilter,
+  hasFacesFilter,
+  onClearHasFacesFilter,
+  dateFromMs,
+  dateToMs,
+  onClearDateFilter,
+  onExportAll,
   searchQuery,
   onSearchQueryChange,
   similarFilter,
@@ -148,6 +180,7 @@ export default function LibraryView({
   selectedHasDeletable,
   onSendToFolder,
   onDownloadBackup,
+  onExportSelected,
   onDeleteSelected,
   onClearSelection,
   visibleTotal,
@@ -209,19 +242,66 @@ export default function LibraryView({
     [locations],
   );
 
+  const singleStraightenSelection = useMemo(() => {
+    if (selectedIds.size !== 1 || !supportsImageStraighten()) return undefined;
+    const id = [...selectedIds][0]!;
+    const photo =
+      previewPhoto?.id === id
+        ? previewPhoto
+        : sections.flatMap((section) => section.photos).find((p) => p.id === id);
+    if (!photo || !isRepairablePhoto(photo)) return undefined;
+    return id;
+  }, [selectedIds, previewPhoto, sections]);
+
   const filterChips = useMemo(() => {
     const chips: React.ReactNode[] = [];
-    if (personFilter && onClearPersonFilter) {
+    for (const person of personFilterLabels) {
       chips.push(
-        <button key="person" type="button" className="filter-chip" onClick={onClearPersonFilter}>
-          Person ×
+        <button
+          key={`person-${person.id}`}
+          type="button"
+          className="filter-chip"
+          onClick={() => onRemovePersonFilter(person.id)}
+        >
+          {person.name} ×
         </button>,
       );
     }
-    if (tagFilter && onClearTagFilter) {
+    if (personFilters.length > 1) {
       chips.push(
-        <button key="tag" type="button" className="filter-chip" onClick={onClearTagFilter}>
-          Tag ×
+        <button
+          key="person-match"
+          type="button"
+          className="filter-chip filter-chip--toggle"
+          onClick={() => onPersonMatchChange(personMatch === 'all' ? 'any' : 'all')}
+        >
+          {personMatch === 'all' ? 'All people' : 'Any people'}
+        </button>,
+      );
+    }
+    for (const tag of tagFilters) {
+      chips.push(
+        <button
+          key={`tag-${tag}`}
+          type="button"
+          className="filter-chip"
+          onClick={() => onRemoveTagFilter(tag)}
+        >
+          {tag} ×
+        </button>,
+      );
+    }
+    if (hasFacesFilter) {
+      chips.push(
+        <button key="faces" type="button" className="filter-chip" onClick={onClearHasFacesFilter}>
+          Has faces ×
+        </button>,
+      );
+    }
+    if (dateFromMs != null || dateToMs != null) {
+      chips.push(
+        <button key="date" type="button" className="filter-chip" onClick={onClearDateFilter}>
+          Date ×
         </button>,
       );
     }
@@ -234,11 +314,19 @@ export default function LibraryView({
     }
     return chips.length > 0 ? chips : null;
   }, [
-    personFilter,
-    tagFilter,
+    personFilterLabels,
+    personFilters.length,
+    personMatch,
+    onPersonMatchChange,
+    onRemovePersonFilter,
+    tagFilters,
+    onRemoveTagFilter,
+    hasFacesFilter,
+    onClearHasFacesFilter,
+    dateFromMs,
+    dateToMs,
+    onClearDateFilter,
     similarFilter,
-    onClearPersonFilter,
-    onClearTagFilter,
     onClearSimilarFilter,
   ]);
 
@@ -281,13 +369,22 @@ export default function LibraryView({
         filterChips={filterChips}
         startSlot={toolbarStatusSlot}
         endSlot={
-          onOpenPhoneBrowser ? (
-            <ToolbarGroup label="Backup views">
-              <button type="button" className="button-secondary" onClick={onOpenPhoneBrowser}>
-                Phone data
-              </button>
-            </ToolbarGroup>
-          ) : undefined
+          <>
+            {onExportAll ? (
+              <ToolbarGroup label="Export">
+                <button type="button" className="button-secondary" onClick={onExportAll}>
+                  Export all ({visibleTotal.toLocaleString()})
+                </button>
+              </ToolbarGroup>
+            ) : null}
+            {onOpenPhoneBrowser ? (
+              <ToolbarGroup label="Backup views">
+                <button type="button" className="button-secondary" onClick={onOpenPhoneBrowser}>
+                  Phone data
+                </button>
+              </ToolbarGroup>
+            ) : null}
+          </>
         }
       />
 
@@ -310,6 +407,12 @@ export default function LibraryView({
           copyOnly={selectedAllBackup}
           onSendToFolder={() => onSendToFolder([...selectedIds])}
           onDownload={selectedReadOnly ? () => onDownloadBackup([...selectedIds]) : undefined}
+          onExport={onExportSelected}
+          onStraighten={
+            singleStraightenSelection
+              ? () => onStraightenPhotos([singleStraightenSelection])
+              : undefined
+          }
           onDelete={selectedHasDeletable ? () => onDeleteSelected([...selectedIds]) : undefined}
           onClear={onClearSelection}
         />

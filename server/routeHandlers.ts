@@ -5,6 +5,9 @@ import type {
   DismissTagsBatchPayload,
   AiSettings,
   AnalyzeOptions,
+  AssistantChatRequest,
+  AssistantChatResponse,
+  AssistantConfirmRequest,
   DupeScanOptions,
   EditorSavePayload,
   ExportOptions,
@@ -194,6 +197,36 @@ export function createManifestHttpHandlers(): Record<string, HttpRouteHandler> {
     queryPhotosSnapshot: async ({ ctx, readJsonBody, sendJson }) => {
       const body = await readJsonBody<PhotosQueryOptions>();
       sendJson(200, ctx.queryPhotosSnapshot(body));
+    },
+
+    exportPhotos: async ({ ctx, readJsonBody, sendJson }) => {
+      const body = await readJsonBody<{ photoIds: string[]; destDir: string; title?: string }>();
+      if (!body.photoIds?.length) {
+        sendJson(400, { error: 'No photos to export.' });
+        return;
+      }
+      if (!body.destDir) {
+        sendJson(400, { error: 'destDir is required.' });
+        return;
+      }
+      sendJson(200, await ctx.exportPhotos(body.photoIds, body.destDir, body.title));
+    },
+
+    exportPhotosFromQuery: async ({ ctx, readJsonBody, sendJson }) => {
+      const body = await readJsonBody<{ query: PhotosQueryOptions; destDir: string; title?: string }>();
+      if (!body.query) {
+        sendJson(400, { error: 'query is required.' });
+        return;
+      }
+      if (!body.destDir) {
+        sendJson(400, { error: 'destDir is required.' });
+        return;
+      }
+      try {
+        sendJson(200, await ctx.exportPhotosFromQuery(body.query, body.destDir, body.title));
+      } catch (err) {
+        sendJson(400, { error: err instanceof Error ? err.message : String(err) });
+      }
     },
 
     getPhoto: ({ ctx, params, sendJson }) => {
@@ -437,6 +470,30 @@ export function createManifestHttpHandlers(): Record<string, HttpRouteHandler> {
       sendJson(200, await ctx.getCaptionProviderStatus());
     },
 
+    getAgentProviderStatus: async ({ ctx, sendJson }) => {
+      sendJson(200, await ctx.getAgentProviderStatus());
+    },
+
+    runAssistantChat: async ({ ctx, readJsonBody, sendJson }) => {
+      const body = await readJsonBody<AssistantChatRequest>();
+      try {
+        sendJson(200, await ctx.runAssistantChat(body));
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        sendJson(503, { error: message });
+      }
+    },
+
+    confirmAssistantAction: async ({ ctx, readJsonBody, sendJson }) => {
+      const body = await readJsonBody<AssistantConfirmRequest>();
+      try {
+        sendJson(200, await ctx.confirmAssistantAction(body));
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        sendJson(503, { error: message });
+      }
+    },
+
     getHardwareProfile: async ({ ctx, sendJson }) => {
       sendJson(200, await ctx.getHardwareProfile());
     },
@@ -618,6 +675,20 @@ export async function handleMediaRoute(
       await streamFileToHttpResponse(req, res, result.path, result.contentType, undefined, {
         'Cache-Control': 'public, max-age=31536000, immutable',
         ETag: `"face-${params.id}-${stat.mtimeMs}"`,
+      });
+      return true;
+    }
+
+    case 'mediaPersonAvatar': {
+      const result = await ctx.resolvePersonAvatar(params.id);
+      if (!result) {
+        sendJson(404, { error: 'Not found' });
+        return true;
+      }
+      const stat = await fs.promises.stat(result.path);
+      await streamFileToHttpResponse(req, res, result.path, result.contentType, undefined, {
+        'Cache-Control': 'public, max-age=31536000, immutable',
+        ETag: `"person-avatar-${params.id}-${stat.mtimeMs}"`,
       });
       return true;
     }

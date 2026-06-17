@@ -39,7 +39,7 @@ function formatGroupMeta(category: CacheCategoryStats, group: CacheGroupStats): 
   return `${group.fileCount} file${group.fileCount === 1 ? '' : 's'} · ${formatBytes(group.bytes)}`;
 }
 
-export default function CacheManagementPanel() {
+export default function CacheManagementPanel({ embedded = false }: { embedded?: boolean }) {
   const queryClient = useQueryClient();
   const { confirm } = useConfirm();
   const [stats, setStats] = useState<CacheStats | null>(null);
@@ -210,7 +210,7 @@ export default function CacheManagementPanel() {
   const clientHasData = clientRows.some((c) => c.fileCount > 0 || c.bytes > 0);
 
   return (
-    <div className="cache-management-panel">
+    <div className={`cache-management-panel${embedded ? ' cache-management-panel--embedded' : ''}`}>
       {stats && (
         <p className="metadata-hint cache-data-dir">
           Data directory: <code>{stats.userDataDir}</code>

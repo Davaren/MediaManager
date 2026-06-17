@@ -209,6 +209,38 @@ export function createHttpApi(): MediaManagerApi {
         body: JSON.stringify({ destDir: folder }),
       });
     },
+    exportPhotos: async (photoIds, destDir, title) => {
+      if (isElectron() && typeof window.api.exportPhotos === 'function') {
+        return window.api.exportPhotos(photoIds, destDir, title);
+      }
+      let folder = destDir;
+      if (!folder) {
+        folder = await pickExportDestinationFolder();
+        if (!folder) {
+          return { rootDir: '', collectionTitle: '', photos: { saved: 0, failed: 0 }, errors: [] };
+        }
+      }
+      return request('/photos/export', {
+        method: 'POST',
+        body: JSON.stringify({ photoIds, destDir: folder, title }),
+      });
+    },
+    exportPhotosFromQuery: async (query, destDir, title) => {
+      if (isElectron() && typeof window.api.exportPhotosFromQuery === 'function') {
+        return window.api.exportPhotosFromQuery(query, destDir, title);
+      }
+      let folder = destDir;
+      if (!folder) {
+        folder = await pickExportDestinationFolder();
+        if (!folder) {
+          return { rootDir: '', collectionTitle: '', photos: { saved: 0, failed: 0 }, errors: [] };
+        }
+      }
+      return request('/photos/export-query', {
+        method: 'POST',
+        body: JSON.stringify({ query, destDir: folder, title }),
+      });
+    },
     syncPhotos: (sinceRevision) => request(`/photos/sync?since=${sinceRevision}`),
     syncAiData: (sinceRevision) => request(`/ai/sync?since=${sinceRevision}`),
     revealPhoto: async () => undefined,
@@ -226,6 +258,18 @@ export function createHttpApi(): MediaManagerApi {
     cancelImageStraighten: () =>
       request('/images/straighten/cancel', { method: 'POST', body: '{}' }).then(() => undefined),
     cancelAnalysis: () => request('/ai/cancel', { method: 'POST', body: '{}' }).then(() => undefined),
+    getAgentProviderStatus: () =>
+      request<import('./shared/types').AgentProviderStatus>('/ai/agent-provider-status'),
+    runAssistantChat: (request) =>
+      request<import('./shared/types').AssistantChatResponse>('/ai/assistant/chat', {
+        method: 'POST',
+        body: JSON.stringify(request),
+      }),
+    confirmAssistantAction: (request) =>
+      request<import('./shared/types').AssistantConfirmResponse>('/ai/assistant/confirm', {
+        method: 'POST',
+        body: JSON.stringify(request),
+      }),
     deletePerson: (personId) =>
       request(`/ai/people/${encodeURIComponent(personId)}`, { method: 'DELETE' }).then(() => undefined),
     deleteFace: (faceId) =>

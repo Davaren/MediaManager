@@ -11,6 +11,7 @@ export type NavAction =
   | { type: 'menu'; path: NavPath }
   | { type: 'library'; locationId?: 'all' | string; title?: string }
   | { type: 'people'; tab?: AiHubTab; personId?: string }
+  | { type: 'assistant' }
   | { type: 'tool'; tool: ToolId }
   | { type: 'settings'; section: SettingsSection }
   | { type: 'tasks' };

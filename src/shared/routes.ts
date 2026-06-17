@@ -84,6 +84,8 @@ export const API_ROUTE_MANIFEST: readonly ApiRouteDefinition[] = [
   // Photos
   { name: 'queryPhotos', httpMethod: 'POST', httpPath: '/photos/query', ipcChannel: 'photos:query' },
   { name: 'queryPhotosSnapshot', httpMethod: 'POST', httpPath: '/photos/snapshot', ipcChannel: 'photos:snapshot' },
+  { name: 'exportPhotos', httpMethod: 'POST', httpPath: '/photos/export', ipcChannel: 'photos:export', ipcCustom: true, clientCustom: true },
+  { name: 'exportPhotosFromQuery', httpMethod: 'POST', httpPath: '/photos/export-query', ipcChannel: 'photos:exportQuery', ipcCustom: true, clientCustom: true },
   { name: 'getPhoto', httpMethod: 'GET', httpPath: '/photos/:id', ipcChannel: 'photos:get' },
   { name: 'getPhotoMetadata', httpMethod: 'GET', httpPath: '/photos/:id/metadata', ipcChannel: 'photos:getMetadata' },
   { name: 'updatePhotoMetadata', httpMethod: 'PATCH', httpPath: '/photos/:id/metadata', ipcChannel: 'photos:updateMetadata' },
@@ -141,6 +143,9 @@ export const API_ROUTE_MANIFEST: readonly ApiRouteDefinition[] = [
   { name: 'acceptSuggestedTagsBatch', httpMethod: 'POST', httpPath: '/ai/tags/accept-batch', ipcChannel: 'ai:acceptTagsBatch' },
   { name: 'dismissSuggestedTagsBatch', httpMethod: 'POST', httpPath: '/ai/tags/dismiss-batch', ipcChannel: 'ai:dismissTagsBatch' },
   { name: 'getCaptionProviderStatus', httpMethod: 'GET', httpPath: '/ai/caption-provider-status', ipcChannel: 'ai:captionProviderStatus' },
+  { name: 'getAgentProviderStatus', httpMethod: 'GET', httpPath: '/ai/agent-provider-status', ipcChannel: 'ai:agentProviderStatus' },
+  { name: 'runAssistantChat', httpMethod: 'POST', httpPath: '/ai/assistant/chat', ipcChannel: 'ai:assistantChat' },
+  { name: 'confirmAssistantAction', httpMethod: 'POST', httpPath: '/ai/assistant/confirm', ipcChannel: 'ai:assistantConfirm' },
   { name: 'getHardwareProfile', httpMethod: 'GET', httpPath: '/ai/hardware-profile', ipcChannel: 'ai:hardwareProfile' },
   { name: 'getModelInstallStatus', httpMethod: 'GET', httpPath: '/ai/model-install-status', ipcChannel: 'ai:modelInstallStatus' },
   { name: 'getCloudFaceStatus', httpMethod: 'GET', httpPath: '/ai/cloud-face-status', ipcChannel: 'ai:cloudFaceStatus' },
@@ -174,6 +179,7 @@ export const MEDIA_ROUTES: readonly MediaRoute[] = [
   { name: 'mediaFull', httpMethod: 'GET', httpPath: '/media/full/:id' },
   { name: 'mediaEditBase', httpMethod: 'GET', httpPath: '/media/edit-base/:id' },
   { name: 'mediaFace', httpMethod: 'GET', httpPath: '/media/face/:id' },
+  { name: 'mediaPersonAvatar', httpMethod: 'GET', httpPath: '/media/person-avatar/:id' },
 ];
 
 /** Push channels broadcast from main/server to renderer clients. */

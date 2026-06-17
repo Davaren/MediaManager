@@ -173,9 +173,10 @@ export function recomputeReviewStats(
   items: FaceReviewItem[],
   tags: TagReviewGroup[],
   placeholderCount: number,
+  isFaceIndexed: (faceId: string) => boolean = () => true,
 ): UnifiedReviewQueue['stats'] {
   return {
-    unassignedFaces: allFaces.filter((f) => !f.personId).length,
+    unassignedFaces: allFaces.filter((f) => !f.personId && isFaceIndexed(f.id)).length,
     suggestedMatches: items.filter((i) => i.kind === 'suggested_match').length,
     pendingTags: tags.reduce((sum, g) => sum + g.photoCount, 0),
     placeholderCount,
