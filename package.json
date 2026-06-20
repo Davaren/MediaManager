@@ -31,7 +31,8 @@
     "lint": "eslint src electron server",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test server/**/*.test.ts && vitest run",
-    "test:client": "vitest run"
+    "test:client": "vitest run",
+    "check:licenses": "tsx scripts/check-licenses.ts"
   },
   "build": {
     "appId": "com.mediamanager.app",
