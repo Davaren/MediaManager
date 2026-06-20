@@ -16,11 +16,25 @@ function tryBetterSqlite(): typeof Database | null {
   }
 }
 
+function canUseBetterSqlite(): boolean {
+  const BetterSqlite = tryBetterSqlite();
+  if (!BetterSqlite) return false;
+  try {
+    const probe = new BetterSqlite(':memory:');
+    probe.close();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function initReadonlySqliteBackend(): Promise<void> {
   if (useSqlJs !== null) return;
-  // Electron's ABI differs from system Node; better-sqlite3 native bindings are unreliable here.
-  useSqlJs = !!process.versions.electron;
+  useSqlJs = !canUseBetterSqlite();
   if (useSqlJs) {
+    console.warn(
+      '[PhotoManager] better-sqlite3 unavailable for readonly DB — using sql.js. Run: npx electron-rebuild -f -w better-sqlite3',
+    );
     sqlJsModule = await initSqlJs({
       locateFile: (file) => require.resolve(`sql.js/dist/${file}`),
     });
@@ -65,7 +79,7 @@ class SqlJsReadonlyDb implements ReadonlyDb {
 
 function openReadonlyDb(source: string | Buffer): ReadonlyDb {
   if (useSqlJs === null) {
-    useSqlJs = !!process.versions.electron;
+    useSqlJs = !canUseBetterSqlite();
   }
   if (useSqlJs) {
     if (!sqlJsModule) {

@@ -6,6 +6,7 @@ import type {
   UnifiedReviewQueue,
 } from '../../../src/shared/types';
 import type { FacesStore } from './facesStore';
+import { isFaceEligibleForReview } from './faceReviewEligibility';
 import {
   buildPersonProfiles,
   computeClusterQueryEmbedding,
@@ -95,7 +96,7 @@ export function patchReviewItemsAfterAssignment(
 
     const clusterFaces = remainingFaceIds
       .map((id) => getFace(id))
-      .filter((f): f is FaceRecord => !!f && !f.personId);
+      .filter((f): f is FaceRecord => !!f && isFaceEligibleForReview(f, () => true));
 
     if (clusterFaces.length === 0) {
       removedIds.push(item.id);
@@ -125,7 +126,7 @@ export function patchReviewItemsAfterAssignment(
   if (options.spawnSingletons) {
     for (const faceId of removedFromCluster) {
       const face = getFace(faceId);
-      if (!face || face.personId) continue;
+      if (!face || face.personId || face.reviewSkipped) continue;
       if (nextItems.some((item) => item.faceIds.includes(faceId))) continue;
 
       const cluster: ClusterWithCentroid = {
@@ -169,14 +170,13 @@ export function patchReviewItemsAfterAssignmentFromStore(
 }
 
 export function recomputeReviewStats(
-  allFaces: FaceRecord[],
+  unassignedFaces: number,
   items: FaceReviewItem[],
   tags: TagReviewGroup[],
   placeholderCount: number,
-  isFaceIndexed: (faceId: string) => boolean = () => true,
 ): UnifiedReviewQueue['stats'] {
   return {
-    unassignedFaces: allFaces.filter((f) => !f.personId && isFaceIndexed(f.id)).length,
+    unassignedFaces,
     suggestedMatches: items.filter((i) => i.kind === 'suggested_match').length,
     pendingTags: tags.reduce((sum, g) => sum + g.photoCount, 0),
     placeholderCount,

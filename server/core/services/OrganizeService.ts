@@ -11,9 +11,10 @@ import type {
   OrganizeOptions,
   OrganizePlan,
   PhotoRecord,
+  RestoreStraightenResult,
   StraightenPhotoResult,
 } from '../../../src/shared/types';
-import { findDuplicates } from '../duplicates';
+import { findDuplicates, resolveDupeScanLocationIds } from '../duplicates';
 import {
   applyInPlaceRepair,
   isRepairablePath,
@@ -25,6 +26,8 @@ import { removeEmptyDirs } from '../emptyDirs';
 import { resolvePhotoDiskPath } from '../backups/resolve';
 import {
   postFileContentUpdate,
+  hasStraightenBackup,
+  restoreStraightenBackup,
   scanAndStraightenImages,
   straightenSinglePhoto,
 } from '../imageStraighten';
@@ -119,12 +122,15 @@ export class OrganizeService {
   }
 
   async scanDupes(options: DupeScanOptions) {
-    const { index, emit } = this.deps;
+    const { index, settings, emit } = this.deps;
     const run = async () => {
       this.dupeScanCancelled = false;
-      const photos = this.getDupesCandidates(options.locationIds);
+      const locationIds = resolveDupeScanLocationIds(
+        settings.get().locations,
+        options.locationIds,
+      );
       return findDuplicates(
-        photos,
+        locationIds,
         index,
         options.includeSimilar,
         options.threshold,
@@ -206,6 +212,7 @@ export class OrganizeService {
   async straightenPhoto(photoId: string): Promise<StraightenPhotoResult> {
     const entry = await straightenSinglePhoto(this.deps, this.scan, photoId, {
       allowEdits: true,
+      allowReapply: true,
     });
     if (entry.status === 'straightened') {
       this.deps.emit('photos:changed', null);
@@ -214,6 +221,8 @@ export class OrganizeService {
         status: entry.status,
         degreesCw: entry.degreesCw,
         method: entry.method,
+        confidence: entry.confidence,
+        warning: entry.warning,
       };
     }
     return {
@@ -221,6 +230,18 @@ export class OrganizeService {
       status: entry.status,
       reason: entry.reason,
     };
+  }
+
+  async restoreStraightenBackup(photoId: string): Promise<RestoreStraightenResult> {
+    const result = await restoreStraightenBackup(this.deps, this.scan, photoId);
+    if (result.ok) {
+      this.deps.emit('photos:changed', null);
+    }
+    return result;
+  }
+
+  async hasStraightenBackup(photoId: string): Promise<boolean> {
+    return hasStraightenBackup(this.deps, photoId);
   }
 
   async straightenImages(options: ImageStraightenOptions = {}): Promise<ImageStraightenResult> {
@@ -269,25 +290,6 @@ export class OrganizeService {
 
   cancelImageStraighten(): void {
     this.imageStraightenCancelled = true;
-  }
-
-  private getDupesCandidates(locationIds: string[]): PhotoRecord[] {
-    const scannableIds = new Set(
-      this.deps.settings
-        .get()
-        .locations.filter((l) => !isBackupLocation(l.kind))
-        .map((l) => l.id),
-    );
-    const targetIds =
-      locationIds.length === 0
-        ? [...scannableIds]
-        : locationIds.filter((id) => scannableIds.has(id));
-    if (targetIds.length === 0) return [];
-    const result: PhotoRecord[] = [];
-    for (const locationId of targetIds) {
-      this.deps.index.forEachByLocation(locationId, (p) => result.push(p));
-    }
-    return result;
   }
 
   private getRepairCandidates(locationIds: string[]): PhotoRecord[] {

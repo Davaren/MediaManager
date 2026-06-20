@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { Readable } from 'stream';
 import { modelsDir } from '../paths';
+import { createThrottledDownloadProgress } from '../progressReporting';
 
 const HF_BASE = 'https://huggingface.co/fal/AuraFace-v1/resolve/main';
 
@@ -37,6 +38,7 @@ export function isAuraFaceModelPresent(spec: AuraFaceModelSpec): boolean {
 }
 
 export async function downloadAuraFaceModels(onProgress?: DownloadProgressCallback): Promise<void> {
+  const report = onProgress ? createThrottledDownloadProgress(onProgress) : undefined;
   const models = AURAFACE_MODELS.filter((m) => m.filename !== 'LICENSE.md' || !isAuraFaceModelPresent(m));
   const required = AURAFACE_MODELS.filter((m) => m.expectedBytes > 0);
   const missing = required.filter((m) => !isAuraFaceModelPresent(m));
@@ -55,7 +57,7 @@ export async function downloadAuraFaceModels(onProgress?: DownloadProgressCallba
     const tmp = `${dest}.part`;
     const url = `${HF_BASE}/${spec.filename}`;
 
-    onProgress?.(`Downloading ${spec.filename}`, doneBytes, totalBytes);
+    report?.(`Downloading ${spec.filename}`, doneBytes, totalBytes);
 
     const response = await fetch(url);
     if (!response.ok || !response.body) {
@@ -72,7 +74,7 @@ export async function downloadAuraFaceModels(onProgress?: DownloadProgressCallba
       chunks.push(buf);
       fileBytes += buf.length;
       if (spec.expectedBytes > 0) {
-        onProgress?.(
+        report?.(
           `Downloading ${spec.filename}`,
           doneBytes + fileBytes,
           totalBytes,
@@ -91,5 +93,5 @@ export async function downloadAuraFaceModels(onProgress?: DownloadProgressCallba
     doneBytes += contentLength || fileBytes;
   }
 
-  onProgress?.('Face models ready', totalBytes, totalBytes);
+  report?.('Face models ready', totalBytes, totalBytes);
 }

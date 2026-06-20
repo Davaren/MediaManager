@@ -12,8 +12,26 @@ export function describeExportTitle(
       .map((id) => people.find((p) => p.id === id)?.name ?? id)
       .filter(Boolean);
     if (names.length > 0) {
-      const joiner = filters.personMatch === 'all' ? ' and ' : ' or ';
+      const joiner =
+        filters.personMatch === 'any'
+          ? ' or '
+          : names.length > 1 || filters.personMatch === 'all'
+            ? ' and '
+            : ' or ';
       parts.push(names.join(joiner));
+    }
+  }
+
+  if (filters.excludePersonIds?.length) {
+    const excluded = filters.excludePersonIds
+      .map((id) => people.find((p) => p.id === id)?.name ?? id)
+      .filter(Boolean);
+    if (excluded.length > 0) {
+      if (parts.length > 0) {
+        parts[parts.length - 1] = `${parts[parts.length - 1]} without ${excluded.join(' & ')}`;
+      } else {
+        parts.push(`without ${excluded.join(' & ')}`);
+      }
     }
   }
 

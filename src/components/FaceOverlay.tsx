@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
+import { usePhotoChangeEffect } from '../context/PhotoChangeCoordinator';
 import { useInvalidatePeopleQuery, usePeopleQuery } from '../hooks/useDataQueries';
 import { confirmAsync, toastError } from '../lib/globalFeedback';
+import { faceCropLoader } from '../media/faceCropLoader';
 import FaceAssignDialog from './FaceAssignDialog';
 import {
   boxFromPoints,
@@ -16,7 +18,13 @@ import {
   resizeFaceBox,
   type ResizeHandle,
 } from '../faceBoxGeometry';
-import type { FaceBox, FaceRecord, PhotoAnalysisDetail } from '../shared/types';
+import type { FaceBox, FaceRecord, PersonMatchCandidate, PhotoAnalysisDetail } from '../shared/types';
+
+interface MatchPrefetch {
+  faceId: string;
+  loading: boolean;
+  matches?: PersonMatchCandidate[];
+}
 
 interface Props {
   photoId: string;
@@ -66,6 +74,7 @@ export default function FaceOverlay({
   const { data: allPeople = [] } = usePeopleQuery();
   const invalidatePeople = useInvalidatePeopleQuery();
   const [editingFace, setEditingFace] = useState<FaceRecord | null>(null);
+  const [matchPrefetch, setMatchPrefetch] = useState<MatchPrefetch | null>(null);
   const [selectedFaceId, setSelectedFaceId] = useState<string | null>(null);
   const [internalTagMode, setInternalTagMode] = useState(false);
   const [draftBox, setDraftBox] = useState<DraftBox | null>(null);
@@ -98,7 +107,11 @@ export default function FaceOverlay({
     void load();
   }, [load]);
 
-  useEffect(() => api.onPhotosChanged(() => void load()), [load]);
+  const reloadAnalysis = useCallback(() => {
+    void load();
+  }, [load]);
+
+  usePhotoChangeEffect(reloadAnalysis, 300);
 
   useEffect(() => {
     onTagModeChange?.(false);
@@ -134,13 +147,39 @@ export default function FaceOverlay({
     };
   }, [photoId]);
 
-  const peopleById = new Map(allPeople.map((p) => [p.id, p]));
-  const faces = (detail?.faces ?? []).filter((f) => isValidFaceBox(f.box));
+  const peopleById = useMemo(() => new Map(allPeople.map((p) => [p.id, p])), [allPeople]);
+  const faces = useMemo(
+    () => (detail?.faces ?? []).filter((f) => isValidFaceBox(f.box)),
+    [detail?.faces],
+  );
 
   const displayBox = (face: FaceRecord): FaceBox => previewBoxes[face.id] ?? face.box;
 
+  const prefetchFaceAssign = useCallback((face: FaceRecord) => {
+    void faceCropLoader.request(face.id, 'critical').catch(() => undefined);
+    if (face.personId) {
+      setMatchPrefetch(null);
+      return;
+    }
+    setMatchPrefetch({ faceId: face.id, loading: true });
+    void api
+      .getFaceMatchSuggestions(face.id)
+      .then((matches) => setMatchPrefetch({ faceId: face.id, loading: false, matches }))
+      .catch(() => setMatchPrefetch({ faceId: face.id, loading: false, matches: [] }));
+  }, []);
+
+  const openFaceAssign = useCallback(
+    (face: FaceRecord) => {
+      setSelectedFaceId(face.id);
+      prefetchFaceAssign(face);
+      setEditingFace(face);
+    },
+    [prefetchFaceAssign],
+  );
+
   const handleAssigned = async () => {
     setEditingFace(null);
+    setMatchPrefetch(null);
     invalidatePeople();
     await load();
     onNamed?.();
@@ -162,8 +201,7 @@ export default function FaceOverlay({
     try {
       const face = await api.createManualFace(photoId, normalized);
       await load();
-      setEditingFace(face);
-      setSelectedFaceId(face.id);
+      openFaceAssign(face);
       setTagMode(false);
     } catch (err) {
       toastError(err instanceof Error ? err.message : String(err));
@@ -369,9 +407,7 @@ export default function FaceOverlay({
               className={`face-box-label${face.personId ? ' named' : ''}`}
               onClick={(e) => {
                 e.stopPropagation();
-                setSelectedFaceId(face.id);
-                invalidatePeople();
-                setEditingFace(face);
+                openFaceAssign(face);
               }}
               onPointerDown={(e) => e.stopPropagation()}
             >
@@ -444,12 +480,24 @@ export default function FaceOverlay({
           faceIds={[editingFace.id]}
           representativeFaceId={editingFace.id}
           currentPersonId={editingFace.personId}
+          reviewSkipped={editingFace.reviewSkipped}
           initialName={
             editingFace.personId ? peopleById.get(editingFace.personId)?.name ?? '' : ''
           }
+          initialTopMatches={
+            matchPrefetch?.faceId === editingFace.id && !matchPrefetch.loading
+              ? matchPrefetch.matches
+              : undefined
+          }
+          matchesPrefetchLoading={
+            matchPrefetch?.faceId === editingFace.id ? matchPrefetch.loading : false
+          }
           people={allPeople}
           onAssigned={() => void handleAssigned()}
-          onClose={() => setEditingFace(null)}
+          onClose={() => {
+            setEditingFace(null);
+            setMatchPrefetch(null);
+          }}
         />
       )}
     </div>

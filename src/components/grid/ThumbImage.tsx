@@ -5,6 +5,8 @@ interface Props {
   photoId: string;
   cacheVersion?: number;
   priority?: ThumbPriority;
+  /** Skip IntersectionObserver when parent already virtualizes visibility. */
+  eager?: boolean;
   className?: string;
   style?: React.CSSProperties;
 }
@@ -13,6 +15,7 @@ const ThumbImage = memo(function ThumbImage({
   photoId,
   cacheVersion,
   priority = 'visible',
+  eager = false,
   className,
   style,
 }: Props) {
@@ -20,9 +23,13 @@ const ThumbImage = memo(function ThumbImage({
     thumbLoader.getCachedUrl(photoId, cacheVersion),
   );
   const ref = useRef<HTMLDivElement>(null);
-  const [visible, setVisible] = useState(false);
+  const [visible, setVisible] = useState(eager);
 
   useEffect(() => {
+    if (eager) {
+      setVisible(true);
+      return;
+    }
     const el = ref.current;
     if (!el) return;
     const observer = new IntersectionObserver(
@@ -33,7 +40,7 @@ const ThumbImage = memo(function ThumbImage({
     );
     observer.observe(el);
     return () => observer.disconnect();
-  }, []);
+  }, [eager]);
 
   useEffect(() => {
     if (!visible) return;

@@ -2,27 +2,10 @@ import sharp from 'sharp';
 import { getPerformanceLimits } from './ai/hardwareProfile';
 import { WorkerPool } from './workerPool';
 import { resolveWorkerPath } from './workerPath';
+import { computeDhashFromPath } from './photoDhashSharp';
 
 function resolveDhashWorkerPath(): string | null {
   return resolveWorkerPath(['dhashWorkerThread.js']);
-}
-
-async function computeDhashInline(inputPath: string): Promise<string> {
-  const buf = await sharp(inputPath, { sequentialRead: true })
-    .grayscale()
-    .resize(9, 8, { fit: 'fill' })
-    .raw()
-    .toBuffer();
-
-  let bits = 0n;
-  for (let row = 0; row < 8; row++) {
-    for (let col = 0; col < 8; col++) {
-      const left = buf[row * 9 + col];
-      const right = buf[row * 9 + col + 1];
-      bits = (bits << 1n) | (left > right ? 1n : 0n);
-    }
-  }
-  return bits.toString(16).padStart(16, '0');
 }
 
 let pool: WorkerPool<string, string> | null = null;
@@ -69,7 +52,7 @@ export function resetDhashWorkerPool(): void {
 export function computeDhashInWorker(inputPath: string): Promise<string> {
   const activePool = getDhashPool();
   if (!activePool) {
-    return computeDhashInline(inputPath);
+    return computeDhashFromPath(inputPath);
   }
   return activePool.run(inputPath);
 }

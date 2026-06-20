@@ -1,5 +1,6 @@
 import type {
   AiProgress,
+  AnalysisSteps,
   AnalyzeOptions,
   AnalyzeResult,
   FaceRecord,
@@ -7,10 +8,15 @@ import type {
   SceneTagScore,
 } from '../../../src/shared/types';
 import type { Settings } from '../../../src/shared/types';
-import { detectFaces, ensureFaceModels, type DetectedFace } from './faceAnalysis';
+import { resolveAnalysisSteps } from '../../../src/shared/analysisSteps';
+import { shouldReportItemProgress } from '../../../src/shared/progressReporting';
+import {
+  DETECTION_ONLY_EMBEDDING_VERSION,
+} from '../../../src/shared/types';
+import { detectFaces, embedExistingFaces, ensureFaceModels, type DetectedFace } from './faceAnalysis';
 import { classifySceneFromDecoded } from './sceneClassification';
-import { describePhotoWithCaptionFromDecoded, shouldUseCaptions } from './visionCaption';
-import { getAnalysisStore, buildSuggestedTags } from './analysisStore';
+import { describePhotoWithCaptionFromDecoded } from './visionCaption';
+import { getAnalysisStore, buildSuggestedTags, mergeNsfwSuggestedTag } from './analysisStore';
 import { getFacesStore } from './facesStore';
 import { flushAiStores } from './aiStores';
 import { getFaceCrop, getFaceCropFromDecoded } from './faceCrop';
@@ -29,23 +35,41 @@ import { normalizeAiSettings, getExpectedEmbeddingVersion } from './aiSettingsMi
 import { triggerAzureTrainIfNeeded } from './cloud/azureFaceProvider';
 import type { FaceProviderContext } from './faceProvider';
 import { sanitizeFaceDetections } from './faceBox';
-import { decodePhotoForFacePipeline, type DecodedImage } from './imageDecode';
+import { decodePhotoForFacePipeline, resolveDecodeInput, type DecodedImage } from './imageDecode';
+import { opportunisticDhashFromResolvedInput } from '../photoContentHash';
+import type { HashStore } from '../hashStore';
 import { getPerformanceLimits } from './hardwareProfile';
 import { analysisStoreSemaphore, applySemaphoreLimits, captionSemaphore } from '../semaphore';
 import { resetDhashWorkerPool } from '../dhashWorkerRunner';
 import { runPool } from '../workPool';
 import { yieldEventLoop } from '../asyncUtils';
 import { rebuildAiSummaryForPhoto } from './aiSummaryCompute';
+import { detectNsfwFromDecoded, ensureDedicatedNsfwModel, type NsfwDetectionResult } from './nsfwDetection';
+import { checkCaptionLlmStatus } from './remoteLlmClient';
+import { isNsfwModelPresent } from './nsfwModelDownload';
+import { createThrottledDownloadProgress } from '../progressReporting';
 
 const MAX_FILE_BYTES = 80 * 1024 * 1024;
 /** Max photos whose compute results are held in memory before persisting. */
 const ANALYZE_STORE_BATCH_SIZE = 50;
+
+/** Parallel photo analysis with face + scene + NSFW ONNX stacks can crash native runtimes on Windows. */
+function effectiveAnalyzeConcurrency(
+  steps: AnalysisSteps,
+  ai: ReturnType<typeof normalizeAiSettings>,
+  requested: number,
+): number {
+  const heavyNative =
+    (steps.faceDetection || steps.faceEmbeddings) && steps.sceneTags && ai.nsfwCheckEnabled;
+  return heavyNative ? 1 : requested;
+}
 
 interface StepTimings {
   decodeMs: number;
   facesMs: number;
   sceneMs: number;
   captionsMs: number;
+  nsfwMs: number;
   storeMs: number;
   cropsMs: number;
 }
@@ -55,6 +79,7 @@ function photoNeedsAnalysis(
   photoId: string,
   mtimeMs: number,
   force: boolean | undefined,
+  steps: AnalysisSteps,
   expectedEmbeddingVersion: number,
   analysisStore: ReturnType<typeof getAnalysisStore>,
   facesStore: ReturnType<typeof getFacesStore>,
@@ -68,15 +93,20 @@ function photoNeedsAnalysis(
   const editUpdatedAt = getEditUpdatedAt(photoId);
   if (editUpdatedAt !== undefined && editUpdatedAt > entry.analyzedAt) return true;
 
+  if (!steps.faceEmbeddings) return false;
+
   const faces = facesStore.getByPhoto(photoId);
   if (faces.length === 0) return false;
 
-  return faces.some((face) => (face.embeddingVersion ?? 0) !== expectedEmbeddingVersion);
+  return faces.some(
+    (face) =>
+      face.embedding.length === 0 || (face.embeddingVersion ?? 0) !== expectedEmbeddingVersion,
+  );
 }
 
 function logStepTimings(photo: PhotoRecord, timings: StepTimings): void {
   console.info(
-    `[analyze] ${photo.name}: decode=${timings.decodeMs}ms faces=${timings.facesMs}ms scene=${timings.sceneMs}ms captions=${timings.captionsMs}ms store=${timings.storeMs}ms crops=${timings.cropsMs}ms`,
+    `[analyze] ${photo.name}: decode=${timings.decodeMs}ms faces=${timings.facesMs}ms scene=${timings.sceneMs}ms captions=${timings.captionsMs}ms nsfw=${timings.nsfwMs}ms store=${timings.storeMs}ms crops=${timings.cropsMs}ms`,
   );
 }
 
@@ -87,6 +117,7 @@ interface PhotoComputeResult {
   sceneTags: SceneTagScore[];
   llmCaption?: string;
   llmTags: string[];
+  nsfwResult?: NsfwDetectionResult;
   step: string;
   error?: string;
   timings: StepTimings;
@@ -96,6 +127,7 @@ interface PhotoComputeResult {
 interface StoreContext {
   ai: ReturnType<typeof normalizeAiSettings>;
   settings: Settings;
+  steps: AnalysisSteps;
   embeddingVersion: number;
   retagKnownPeople: boolean;
   confirmedPersonIds: Set<string>;
@@ -114,7 +146,7 @@ async function storePhotoResult(
   computed: PhotoComputeResult,
   ctx: StoreContext,
 ): Promise<void> {
-  const { photo, detected, sceneTags, llmCaption, llmTags, step, error, timings, decoded } = computed;
+  const { photo, detected, sceneTags, llmCaption, llmTags, nsfwResult, step, error, timings, decoded } = computed;
   const {
     ai,
     settings,
@@ -150,9 +182,10 @@ async function storePhotoResult(
   try {
     await analysisStoreSemaphore.acquire(async () => {
       const storeStart = Date.now();
+      const priorEntry = analysisStore.get(photo.id);
       const queryEmbeddingLength = detected.find((d) => d.embedding.length > 0)?.embedding.length;
       let matchProfiles: ReturnType<typeof buildPersonProfiles> = [];
-      if (ai.faceAutoAssignEnabled && ai.faceTier !== 'cloud') {
+      if (ctx.steps.faceEmbeddings && ai.faceAutoAssignEnabled && ai.faceTier !== 'cloud') {
         const cacheKey = `${embeddingVersion}:${queryEmbeddingLength ?? 'none'}`;
         if (cacheKey !== ctx.matchProfilesCacheKey) {
           ctx.matchProfilesCache = buildAutoAssignProfiles(peopleStore, {
@@ -166,10 +199,39 @@ async function storePhotoResult(
       }
 
       const dedupedDetected = sanitizeFaceDetections(detected);
-      const faceRecords = facesStore.replaceForPhoto(
-        photo.id,
-        dedupedDetected.map((d) => {
-          let personId = d.personId;
+      let faceRecords: FaceRecord[];
+      if (ctx.steps.faceDetection) {
+        faceRecords = facesStore.replaceForPhoto(
+          photo.id,
+          dedupedDetected.map((d) => {
+            let personId = d.personId;
+            if (ctx.steps.faceEmbeddings && ai.faceAutoAssignEnabled && ai.faceTier !== 'cloud' && d.embedding.length > 0) {
+              if (retagKnownPeople || !personId) {
+                const match = findBestPersonMatchWithMargin(
+                  d.embedding,
+                  matchProfiles,
+                  getAutoAssignMatchOptionsFromSettings(ai),
+                );
+                if (match) personId = match.personId;
+              }
+            }
+            return {
+              box: d.box,
+              embedding: ctx.steps.faceEmbeddings ? d.embedding : [],
+              confidence: d.confidence,
+              embeddingVersion: ctx.steps.faceEmbeddings ? d.embeddingVersion : DETECTION_ONLY_EMBEDDING_VERSION,
+              ...(d.externalFaceId ? { externalFaceId: d.externalFaceId } : {}),
+              ...(d.externalProvider ? { externalProvider: d.externalProvider } : {}),
+              ...(personId ? { personId } : {}),
+            };
+          }),
+          { preservePriorAssignments: !retagKnownPeople, skipSummaryRebuild: true },
+        );
+      } else if (ctx.steps.faceEmbeddings && dedupedDetected.length > 0) {
+        const existing = facesStore.getByPhoto(photo.id);
+        for (let i = 0; i < dedupedDetected.length && i < existing.length; i++) {
+          const d = dedupedDetected[i];
+          let personId = d.personId ?? existing[i].personId;
           if (ai.faceAutoAssignEnabled && ai.faceTier !== 'cloud' && d.embedding.length > 0) {
             if (retagKnownPeople || !personId) {
               const match = findBestPersonMatchWithMargin(
@@ -180,18 +242,19 @@ async function storePhotoResult(
               if (match) personId = match.personId;
             }
           }
-          return {
-            box: d.box,
+          facesStore.updateFace(existing[i].id, {
             embedding: d.embedding,
-            confidence: d.confidence,
             embeddingVersion: d.embeddingVersion,
-            ...(d.externalFaceId ? { externalFaceId: d.externalFaceId } : {}),
-            ...(d.externalProvider ? { externalProvider: d.externalProvider } : {}),
-            ...(personId ? { personId } : {}),
-          };
-        }),
-        { preservePriorAssignments: !retagKnownPeople, skipSummaryRebuild: true },
-      );
+            confidence: d.confidence,
+          });
+          if (personId && personId !== existing[i].personId) {
+            facesStore.assignPerson(existing[i].id, personId);
+          }
+        }
+        faceRecords = facesStore.getByPhoto(photo.id);
+      } else {
+        faceRecords = facesStore.getByPhoto(photo.id);
+      }
 
       const hadReferenceForPhoto = ctx.referenceFaces.some((f) => f.photoId === photo.id);
       ctx.referenceFaces = ctx.referenceFaces.filter((f) => f.photoId !== photo.id);
@@ -206,18 +269,44 @@ async function storePhotoResult(
         ctx.matchProfilesCacheKey = '';
       }
 
-      const suggestedFromScene = buildSuggestedTags(sceneTags, ai.minSceneTagConfidence);
-      const suggestedTags = [...new Set([...suggestedFromScene, ...llmTags])];
+      const effectiveSceneTags = ctx.steps.sceneTags ? sceneTags : (priorEntry?.sceneTags ?? []);
+      const effectiveCaption = ctx.steps.captions ? llmCaption : priorEntry?.ollamaCaption;
+      const effectiveLlmTags = ctx.steps.captions ? llmTags : [];
+      const nsfwDismissed = priorEntry?.nsfwDismissed === true;
+      const effectiveIsNsfw = nsfwDismissed
+        ? false
+        : (nsfwResult?.isNsfw ?? priorEntry?.isNsfw);
+      const suggestedFromScene = buildSuggestedTags(effectiveSceneTags, ai.minSceneTagConfidence);
+      const suggestedTags = mergeNsfwSuggestedTag(
+        [...new Set([...suggestedFromScene, ...effectiveLlmTags])],
+        effectiveIsNsfw,
+        nsfwDismissed,
+      );
 
       analysisStore.upsert(
         {
           photoId: photo.id,
-          sceneTags,
+          sceneTags: effectiveSceneTags,
           suggestedTags,
           faceIds: faceRecords.map((f) => f.id),
           analyzedAt: Date.now(),
           sourceMtimeMs: photo.mtimeMs,
-          ...(llmCaption ? { ollamaCaption: llmCaption } : {}),
+          ...(effectiveCaption ? { ollamaCaption: effectiveCaption } : {}),
+          ...(nsfwDismissed
+            ? { isNsfw: false, nsfwDismissed: true }
+            : nsfwResult
+              ? {
+                  isNsfw: nsfwResult.isNsfw,
+                  nsfwScore: nsfwResult.score,
+                  nsfwMethod: nsfwResult.method,
+                }
+              : priorEntry?.isNsfw !== undefined
+                ? {
+                    isNsfw: priorEntry.isNsfw,
+                    nsfwScore: priorEntry.nsfwScore,
+                    nsfwMethod: priorEntry.nsfwMethod,
+                  }
+                : {}),
           status: 'done',
         },
         { skipSummaryRebuild: true },
@@ -228,17 +317,19 @@ async function storePhotoResult(
 
       try {
         const cropsStart = Date.now();
-        if (decoded) {
-          await Promise.all(
-            faceRecords.map((face) => getFaceCropFromDecoded(face.id, decoded, face.box)),
-          );
-        } else {
-          const location = settings.locations.find((l) => l.id === photo.locationId);
-          const diskPath = await resolvePhotoDiskPath(photo, location);
-          const sourcePath = resolveEffectivePhotoPath(photo.id, diskPath);
-          await Promise.all(
-            faceRecords.map((face) => getFaceCrop(face.id, sourcePath, face.box, photo.id)),
-          );
+        if (ctx.steps.faceDetection && faceRecords.length > 0) {
+          if (decoded) {
+            await Promise.all(
+              faceRecords.map((face) => getFaceCropFromDecoded(face.id, decoded, face.box)),
+            );
+          } else {
+            const location = settings.locations.find((l) => l.id === photo.locationId);
+            const diskPath = await resolvePhotoDiskPath(photo, location);
+            const sourcePath = resolveEffectivePhotoPath(photo.id, diskPath);
+            await Promise.all(
+              faceRecords.map((face) => getFaceCrop(face.id, sourcePath, face.box, photo.id)),
+            );
+          }
         }
         timings.cropsMs = Date.now() - cropsStart;
       } catch {
@@ -271,51 +362,108 @@ async function computePhotoAnalysis(
   photo: PhotoRecord,
   index: number,
   ai: ReturnType<typeof normalizeAiSettings>,
-  useCaptions: boolean,
+  steps: AnalysisSteps,
   providerCtx: FaceProviderContext | undefined,
-  facesOnly = false,
+  facesStore: ReturnType<typeof getFacesStore>,
+  llmNsfwAvailable = false,
+  hashStore?: HashStore,
 ): Promise<PhotoComputeResult> {
   const timings: StepTimings = {
     decodeMs: 0,
     facesMs: 0,
     sceneMs: 0,
     captionsMs: 0,
+    nsfwMs: 0,
     storeMs: 0,
     cropsMs: 0,
   };
   let step = 'decode';
 
+  const runFaces = steps.faceDetection || steps.faceEmbeddings;
+
   try {
     const sourcePath = resolveEffectivePhotoPath(photo.id, photo.path);
+    const runDecode = runFaces || steps.sceneTags || steps.captions || ai.nsfwCheckEnabled;
+    if (hashStore && photo.kind !== 'video' && photo.kind !== 'audio') {
+      const { input } = await resolveDecodeInput(sourcePath, photo.id);
+      await opportunisticDhashFromResolvedInput(
+        hashStore,
+        {
+          photoId: photo.id,
+          locationId: photo.locationId,
+          size: photo.size,
+          mtimeMs: photo.mtimeMs,
+          kind: photo.kind,
+        },
+        input,
+      );
+    }
     const decodeStart = Date.now();
-    const decoded = await decodePhotoForFacePipeline(sourcePath, photo.id);
+    const decoded = runDecode
+      ? await decodePhotoForFacePipeline(sourcePath, photo.id)
+      : null;
     timings.decodeMs = Date.now() - decodeStart;
-    if (!decoded) throw new Error('Cannot decode image');
+    if ((runFaces || steps.sceneTags || steps.captions || ai.nsfwCheckEnabled) && !decoded) {
+      throw new Error('Cannot decode image');
+    }
 
     step = 'faces';
     const facesStart = Date.now();
+    let detected: DetectedFace[] = [];
+    if (runFaces) {
+      if (steps.faceDetection) {
+        detected = await detectFaces(sourcePath, photo.id, ai, providerCtx, decoded, {
+          embed: steps.faceEmbeddings,
+        });
+      } else {
+        const existing = facesStore.getByPhoto(photo.id);
+        detected =
+          existing.length === 0
+            ? []
+            : await embedExistingFaces(sourcePath, photo.id, existing, ai);
+      }
+    }
+    timings.facesMs = Date.now() - facesStart;
+
+    step = 'scene';
     const sceneStart = Date.now();
     const captionsStart = Date.now();
+    const nsfwStart = Date.now();
 
-    const facesPromise = detectFaces(sourcePath, photo.id, ai, providerCtx, decoded).then((r) => {
-      timings.facesMs = Date.now() - facesStart;
-      return r;
-    });
-    const scenePromise = facesOnly
-      ? Promise.resolve([] as SceneTagScore[])
-      : classifySceneFromDecoded(decoded, ai.minSceneTagConfidence).then((r) => {
+    const scenePromise = steps.sceneTags && decoded
+      ? classifySceneFromDecoded(decoded, ai.minSceneTagConfidence).then((r) => {
           timings.sceneMs = Date.now() - sceneStart;
           return r;
-        });
+        })
+      : Promise.resolve([] as SceneTagScore[]);
+
     const captionPromise =
-      useCaptions && !facesOnly
+      steps.captions && decoded
         ? captionSemaphore.acquire(() => describePhotoWithCaptionFromDecoded(decoded, ai))
         : Promise.resolve(null);
 
-    const [detected, sceneTags, captionResult] = await Promise.all([
-      facesPromise,
+    const nsfwPromise =
+      ai.nsfwCheckEnabled && decoded
+        ? (() => {
+            const run = () =>
+              detectNsfwFromDecoded(decoded, ai, { llmAvailable: llmNsfwAvailable });
+            if (!isNsfwModelPresent() && llmNsfwAvailable && ai.captionProvider !== 'none') {
+              return captionSemaphore.acquire(run).then((r) => {
+                timings.nsfwMs = Date.now() - nsfwStart;
+                return r;
+              });
+            }
+            return run().then((r) => {
+              timings.nsfwMs = Date.now() - nsfwStart;
+              return r;
+            });
+          })()
+        : Promise.resolve(null);
+
+    const [sceneTags, captionResult, nsfwResult] = await Promise.all([
       scenePromise,
       captionPromise,
+      nsfwPromise,
     ]);
 
     step = 'captions';
@@ -334,9 +482,10 @@ async function computePhotoAnalysis(
       sceneTags,
       llmCaption,
       llmTags,
+      nsfwResult: nsfwResult ?? undefined,
       step,
       timings,
-      decoded,
+      decoded: decoded ?? undefined,
     };
   } catch (err) {
     return {
@@ -359,8 +508,10 @@ export async function runAnalysisJob(
   onProgress: (p: AiProgress) => void,
   isCancelled: () => boolean,
   providerCtx?: FaceProviderContext,
+  hashStore?: HashStore,
 ): Promise<AnalyzeResult> {
   const ai = normalizeAiSettings(settings.ai);
+  const steps = resolveAnalysisSteps(ai, options);
   const limits = getPerformanceLimits(ai);
   applySemaphoreLimits(limits);
   resetDhashWorkerPool();
@@ -381,6 +532,7 @@ export async function runAnalysisJob(
       p.id,
       p.mtimeMs,
       options.force,
+      steps,
       embeddingVersion,
       analysisStore,
       facesStore,
@@ -408,21 +560,34 @@ export async function runAnalysisJob(
   }
 
   try {
-    await Promise.all([
-      ensureFaceModels(
-        (label, done, total) => {
-          onProgress({
-            phase: 'loading-models',
-            done,
-            total: Math.max(total, 1),
-            label,
-          });
-        },
-        ai,
-        providerCtx,
-      ),
-      ensureSceneClassifier(),
-    ]);
+    const reportModelLoad = createThrottledDownloadProgress((label, done, total) => {
+      onProgress({
+        phase: 'loading-models',
+        done,
+        total: Math.max(total, 1),
+        label,
+      });
+    });
+    const faceLoadPromise =
+      steps.faceDetection || steps.faceEmbeddings
+        ? ensureFaceModels(
+            (label, done, total) => reportModelLoad(label, done, total),
+            ai,
+            providerCtx,
+            { embed: steps.faceEmbeddings },
+          )
+        : Promise.resolve();
+
+    const needsSceneClassifier =
+      steps.sceneTags || (ai.nsfwCheckEnabled && !isNsfwModelPresent());
+    if (needsSceneClassifier) {
+      await ensureSceneClassifier();
+    }
+    await faceLoadPromise;
+    // Dedicated NSFW sets env.allowRemoteModels=false; load after CLIP can download.
+    if (ai.nsfwCheckEnabled && isNsfwModelPresent()) {
+      await ensureDedicatedNsfwModel();
+    }
   } catch (err) {
     const message = String((err as Error)?.message ?? err);
     onProgress({ phase: 'done', done: 0, total: candidates.length, label: `Failed: ${message}` });
@@ -433,13 +598,22 @@ export async function runAnalysisJob(
     return result;
   }
 
-  if (ai.faceTier !== 'cloud') {
+  if (ai.faceTier !== 'cloud' && steps.faceEmbeddings) {
     await syncAllPersonAvatarEmbeddings(ai);
   }
 
-  const useCaptions = shouldUseCaptions(ai, options);
-  if (useCaptions) {
+  if (steps.captions) {
     console.info('[analyze] Captions enabled — remote LLM will run in parallel with face/scene detection');
+  }
+
+  let llmNsfwAvailable = false;
+  if (steps.sceneTags && ai.nsfwCheckEnabled && !isNsfwModelPresent() && ai.captionProvider !== 'none') {
+    try {
+      const captionStatus = await checkCaptionLlmStatus(ai);
+      llmNsfwAvailable = captionStatus.available;
+    } catch {
+      llmNsfwAvailable = false;
+    }
   }
   const retagKnownPeople = options.force === true && ai.faceAutoAssignEnabled === true;
   const confirmedPeople = peopleStore.getAll().filter((p) => !p.isPlaceholder);
@@ -447,6 +621,7 @@ export async function runAnalysisJob(
   const storeCtx: StoreContext = {
     ai,
     settings,
+    steps,
     embeddingVersion,
     retagKnownPeople,
     confirmedPersonIds,
@@ -464,6 +639,7 @@ export async function runAnalysisJob(
   };
 
   let completedCount = 0;
+  let reportedDone = 0;
 
   for (let offset = 0; offset < candidates.length; offset += ANALYZE_STORE_BATCH_SIZE) {
     if (isCancelled()) break;
@@ -471,7 +647,7 @@ export async function runAnalysisJob(
     const chunk = candidates.slice(offset, offset + ANALYZE_STORE_BATCH_SIZE);
     const chunkResults = await runPool(
       chunk,
-      limits.analyzePhotoConcurrency,
+      effectiveAnalyzeConcurrency(steps, ai, limits.analyzePhotoConcurrency),
       async (photo, chunkIndex) => {
         const index = offset + chunkIndex;
         if (isCancelled()) {
@@ -487,21 +663,34 @@ export async function runAnalysisJob(
               facesMs: 0,
               sceneMs: 0,
               captionsMs: 0,
+              nsfwMs: 0,
               storeMs: 0,
               cropsMs: 0,
             },
           } satisfies PhotoComputeResult;
         }
 
-        onProgress({
-          phase: 'analyzing',
-          done: completedCount,
-          total: candidates.length,
-          label: `Analyzing ${photo.name}`,
-          photoId: photo.id,
-        });
+        reportedDone = Math.max(reportedDone, index + 1);
+        if (shouldReportItemProgress(reportedDone, candidates.length, 10)) {
+          onProgress({
+            phase: 'analyzing',
+            done: Math.max(completedCount, reportedDone),
+            total: candidates.length,
+            label: `Analyzing ${photo.name}`,
+            photoId: photo.id,
+          });
+        }
 
-        return computePhotoAnalysis(photo, index, ai, useCaptions, providerCtx, options.facesOnly === true);
+        return computePhotoAnalysis(
+          photo,
+          index,
+          ai,
+          steps,
+          providerCtx,
+          facesStore,
+          llmNsfwAvailable,
+          hashStore,
+        );
       },
       { isCancelled },
     );
@@ -514,9 +703,10 @@ export async function runAnalysisJob(
       await storePhotoResult(computed, storeCtx);
 
       completedCount++;
+      reportedDone = Math.max(reportedDone, completedCount);
       onProgress({
         phase: 'photo-done',
-        done: completedCount,
+        done: reportedDone,
         total: candidates.length,
         photoId: computed.photo.id,
         label: computed.photo.name,
@@ -528,7 +718,7 @@ export async function runAnalysisJob(
     await yieldEventLoop();
   }
 
-  if (ai.faceTier === 'cloud' && ai.cloudFaceProvider === 'azure-face') {
+  if (steps.faceEmbeddings && ai.faceTier === 'cloud' && ai.cloudFaceProvider === 'azure-face') {
     try {
       await triggerAzureTrainIfNeeded(ai);
     } catch {
@@ -537,6 +727,7 @@ export async function runAnalysisJob(
   }
 
   await flushAiStores();
+  if (hashStore) hashStore.flush();
 
   onProgress({
     phase: 'done',
@@ -563,7 +754,11 @@ export async function runReembedJob(
   return runAnalysisJob(
     photos,
     settings,
-    { photoIds: analyzed.map((p) => p.id), force: true, useCaptions: false, facesOnly: true },
+    {
+      photoIds: analyzed.map((p) => p.id),
+      force: true,
+      steps: { faceDetection: false, faceEmbeddings: true, sceneTags: false, captions: false },
+    },
     onProgress,
     isCancelled,
     providerCtx,

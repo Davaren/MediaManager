@@ -30,15 +30,20 @@ describe('normalizeAiSettings', () => {
     assert.equal(ai.remoteLlmVisionModel, 'llava');
   });
 
-  it('defaults agentProvider to none', () => {
+  it('defaults agentProvider to embedded when library assistant is enabled', () => {
     const ai = normalizeAiSettings({});
-    assert.equal(ai.agentProvider, 'none');
+    assert.equal(ai.agentProvider, 'embedded');
+  });
+
+  it('infers agentProvider remote when remoteLlmAgentModel is set', () => {
+    const ai = normalizeAiSettings({ remoteLlmAgentModel: 'gpt-4o-mini' });
+    assert.equal(ai.agentProvider, 'remote');
   });
 
   it('merges agentEnabledTools defaults', () => {
     const ai = normalizeAiSettings({});
-    assert.equal(ai.agentEnabledTools?.searchPhotos, true);
-    assert.equal(ai.agentEnabledTools?.startAnalysis, false);
+    assert.equal(ai.agentEnabledTools?.queryLibrary, true);
+    assert.equal(ai.agentEnabledTools?.libraryAction, true);
   });
 
   it('moves vision-named legacy model to vision field', () => {
@@ -55,10 +60,11 @@ describe('looksLikeVisionModel', () => {
   it('matches qwen vl models', () => {
     assert.equal(looksLikeVisionModel('qwen2.5vl:7b'), true);
     assert.equal(looksLikeVisionModel('qwen3-vl:8b'), true);
-    assert.equal(looksLikeVisionModel('qwen3.6'), true);
   });
 
-  it('does not match text-only models', () => {
+  it('does not match text-only chat models', () => {
     assert.equal(looksLikeVisionModel('llama3.2'), false);
+    assert.equal(looksLikeVisionModel('qwen3.6'), false);
+    assert.equal(looksLikeVisionModel('qwen3.6:27b'), false);
   });
 });

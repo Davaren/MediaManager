@@ -18,8 +18,7 @@ export interface ReviewStatsSnapshot {
 interface Props {
   settings: AiSettings;
   savedStats?: ReviewStatsSnapshot | null;
-  onApply: (ai: AiSettings) => Promise<void>;
-  onPreviewChange?: (queue: UnifiedReviewQueue) => void;
+  onApply: (patch: Partial<AiSettings>) => Promise<void>;
   onClose?: () => void;
 }
 
@@ -31,7 +30,6 @@ export default function LikenessTuningPanel({
   settings,
   savedStats,
   onApply,
-  onPreviewChange,
   onClose,
 }: Props) {
   const merged = { ...DEFAULT_AI_SETTINGS, ...settings };
@@ -44,8 +42,18 @@ export default function LikenessTuningPanel({
   const [applying, setApplying] = useState(false);
   const [applied, setApplied] = useState(false);
   const previewRequestRef = useRef(0);
+  const skipSettingsSyncRef = useRef(false);
+  const hasPreviewStatsRef = useRef(false);
 
   useEffect(() => {
+    hasPreviewStatsRef.current = previewStats !== null;
+  }, [previewStats]);
+
+  useEffect(() => {
+    if (skipSettingsSyncRef.current) {
+      skipSettingsSyncRef.current = false;
+      return;
+    }
     const next = likenessStateFromSettings({ ...DEFAULT_AI_SETTINGS, ...settings });
     setPreset(next.preset);
     setDraft(next.values);
@@ -60,8 +68,10 @@ export default function LikenessTuningPanel({
   useEffect(() => {
     const requestId = ++previewRequestRef.current;
     const timer = window.setTimeout(() => {
-      setPreviewLoading(true);
       setPreviewError(null);
+      if (!hasPreviewStatsRef.current) {
+        setPreviewLoading(true);
+      }
       const preview: ReviewPreviewOptions = {
         clusterThreshold: draft.faceClusterThreshold,
         matchMinScore: draft.faceMatchMinScore,
@@ -73,7 +83,6 @@ export default function LikenessTuningPanel({
           if (requestId !== previewRequestRef.current) return;
           const snapshot = { stats: queue.stats, faceGroups: queue.faces.length };
           setPreviewStats(snapshot);
-          onPreviewChange?.(queue);
         })
         .catch((err) => {
           if (requestId !== previewRequestRef.current) return;
@@ -86,7 +95,7 @@ export default function LikenessTuningPanel({
         });
     }, 300);
     return () => window.clearTimeout(timer);
-  }, [draft, onPreviewChange]);
+  }, [draft]);
 
   const handlePresetChange = (nextPreset: LikenessPreset, values: LikenessValues) => {
     setApplied(false);
@@ -110,14 +119,13 @@ export default function LikenessTuningPanel({
   const apply = async () => {
     setApplying(true);
     setApplied(false);
+    skipSettingsSyncRef.current = true;
     try {
-      await onApply({
-        ...merged,
-        ...likenessSettingsPatch(preset, draft),
-      });
+      await onApply(likenessSettingsPatch(preset, draft));
       setApplied(true);
       toastSuccess('Likeness settings saved');
     } catch (err) {
+      skipSettingsSyncRef.current = false;
       toastError(err instanceof Error ? err.message : String(err));
     } finally {
       setApplying(false);
@@ -157,10 +165,10 @@ export default function LikenessTuningPanel({
           <strong>Preview:</strong>{' '}
           {previewError ? (
             <span className="likeness-preview-error">{previewError}</span>
-          ) : previewLoading ? (
-            'Estimating…'
           ) : previewStats ? (
             formatReviewStats(previewStats)
+          ) : previewLoading ? (
+            'Estimating…'
           ) : (
             '—'
           )}

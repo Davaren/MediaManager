@@ -5,10 +5,12 @@ export type EventChannel =
   | 'ai:progress'
   | 'repair:progress'
   | 'straighten:progress'
+  | 'metadata-embed:progress'
   | 'photos:changed'
   | 'ai:reviewQueueReady'
   | 'ai:reviewDelta'
-  | 'ai:clusterProgress';
+  | 'ai:clusterProgress'
+  | 'ai:autoAssignProgress';
 
 export type TrashItemFn = (filePath: string) => Promise<void>;
 

@@ -27,6 +27,7 @@ import type {
   OrganizeOptions,
   OrganizePlan,
   PhotoMetadataUpdate,
+  MetadataEmbedScope,
   PhotosQueryOptions,
   PhoneCalendarQuery,
   PhoneMessagesQuery,
@@ -42,8 +43,16 @@ import { sanitizeSettingsForClient } from '../server/settingsSanitize';
 import { serveMediaFetchResponse } from '../server/core/mediaServe';
 import { configurePaths } from '../server/core/paths';
 import { initReadonlySqliteBackend } from '../server/core/sqlite/readonlyDb';
+import { initWritableSqliteBackend } from '../server/core/sqlite/writableDb';
+import { initLibraryStore } from '../server/core/library/init';
 import { createDefaultSecretCrypto } from '../server/core/secretCrypto';
 import { listenHttpApi } from '../server/index';
+import {
+  downloadGeneratedImageBuffer,
+  suggestGeneratedMediaFilename,
+  writeGeneratedImageFile,
+} from '../server/core/ai/saveGeneratedImage';
+import type { SaveAssistantGeneratedImageResult } from '../src/shared/types';
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -230,12 +239,49 @@ function clientSettings(settings: Settings): Settings {
   return sanitizeSettingsForClient(settings);
 }
 
+async function saveAssistantGeneratedImage(body: {
+  url: string;
+  prompt?: string;
+  kind?: 'image' | 'video';
+}): Promise<SaveAssistantGeneratedImageResult> {
+  try {
+    const kind = body.kind ?? 'image';
+    const { buffer, ext } = await downloadGeneratedImageBuffer(body.url, kind);
+    const defaultPath = suggestGeneratedMediaFilename(body.prompt, ext, kind);
+    const result = await dialog.showSaveDialog(mainWindow!, {
+      title: kind === 'video' ? 'Save generated video' : 'Save generated image',
+      defaultPath,
+      filters: [
+        kind === 'video'
+          ? { name: 'Videos', extensions: ['mp4', 'webm', 'mov'] }
+          : { name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif'] },
+      ],
+    });
+    if (result.canceled || !result.filePath) {
+      return { ok: false, canceled: true };
+    }
+    writeGeneratedImageFile(result.filePath, buffer);
+    return { ok: true, path: result.filePath };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
 function createIpcHandlerMap(): Record<string, (...args: unknown[]) => unknown> {
   return {
     'settings:get': () => clientSettings(ctx.getSettings()),
     'settings:setTheme': (theme) => clientSettings(ctx.setTheme(theme as ThemePreference)),
     'settings:updateAi': (patch) =>
       clientSettings(ctx.updateAiSettings(patch as Partial<AiSettings>)),
+    'settings:updateGeneral': (patch) =>
+      clientSettings(
+        ctx.updateGeneralSettings(
+          patch as Pick<Settings, 'embedMetadataOnSave' | 'hideLivePhotoCompanions'>,
+        ),
+      ),
     'cache:stats': () => ctx.getCacheStats(),
     'cache:clear': (request) => ctx.clearCache(request as ClearCacheRequest),
     'locations:unlock': (id, password, rememberPassword) =>
@@ -275,7 +321,14 @@ function createIpcHandlerMap(): Record<string, (...args: unknown[]) => unknown> 
     'photos:snapshot': (options) => ctx.queryPhotosSnapshot(options as PhotosQueryOptions),
     'photos:get': (id) => ctx.getPhoto(id as string),
     'photos:getMetadata': (id) => ctx.getPhotoMetadata(id as string),
-    'photos:updateMetadata': (id, patch) => ctx.updatePhotoMetadata(id as string, patch as PhotoMetadataUpdate),
+    'photos:updateMetadata': (id, patch) =>
+      ctx.updatePhotoMetadata(id as string, patch as PhotoMetadataUpdate),
+    'photos:embedMetadata': (id) => ctx.embedPhotoMetadata(id as string),
+    'photos:planEmbedMetadata': (scope) => ctx.planEmbedMetadata(scope as MetadataEmbedScope),
+    'photos:embedMetadataBatch': (scope) => ctx.embedPhotos(scope as MetadataEmbedScope),
+    'photos:embedMetadataCancel': () => {
+      ctx.cancelEmbedMetadata();
+    },
     'photos:sync': (sinceRevision) => ctx.syncPhotos(sinceRevision as number),
     'ai:sync': (sinceRevision) => ctx.syncAiData(sinceRevision as number),
     'photos:findSimilar': (targetPhotoId, options) =>
@@ -302,12 +355,15 @@ function createIpcHandlerMap(): Record<string, (...args: unknown[]) => unknown> 
       ctx.cancelImageStraighten();
     },
     'photos:straighten': (photoId) => ctx.straightenPhoto(photoId as string),
+    'photos:straightenBackup': (photoId) => ctx.hasStraightenBackup(photoId as string),
+    'photos:straightenRestore': (photoId) => ctx.restoreStraightenBackup(photoId as string),
     'ai:analyze': (options) => ctx.startAnalysis(options as AnalyzeOptions | undefined),
     'ai:reembed': () => ctx.startReembedFaces(),
     'ai:cancel': () => {
       ctx.cancelAnalysis();
     },
     'ai:getPhotoAnalysis': (id) => ctx.getPhotoAnalysis(id as string),
+    'ai:listPeopleBasic': () => ctx.listPeopleBasic(),
     'ai:listPeople': () => ctx.listPeople(),
     'ai:listPersonFaces': (personId) => ctx.listPersonFaces(personId as string),
     'ai:getPersonDetail': (personId) => ctx.getPersonDetail(personId as string),
@@ -323,6 +379,13 @@ function createIpcHandlerMap(): Record<string, (...args: unknown[]) => unknown> 
     'ai:assignFacesBatch': (payload) => ctx.assignFacesBatch(payload as FaceAssignBatchPayload),
     'ai:excludeFacesFromReview': (payload) =>
       ctx.excludeFacesFromReviewCluster(payload as import('../src/shared/types').ExcludeFacesFromReviewPayload),
+    'ai:skipFacesFromReview': (payload) =>
+      ctx.skipFacesFromReview(payload as import('../src/shared/types').SkipFacesFromReviewPayload),
+    'ai:deleteFacesBatch': (payload) =>
+      ctx.deleteFacesBatch(payload as import('../src/shared/types').DeleteFacesBatchPayload),
+    'ai:includeFacesInReview': (payload) =>
+      ctx.includeFacesInReview(payload as import('../src/shared/types').IncludeFacesInReviewPayload),
+    'ai:getFaceMatchSuggestions': (faceId) => ctx.getFaceMatchSuggestions(faceId as string),
     'ai:createManualFace': (photoId, box) => ctx.createManualFace(photoId as string, box as FaceBox),
     'ai:deleteFace': (faceId) => {
       ctx.deleteFace(faceId as string);
@@ -332,20 +395,49 @@ function createIpcHandlerMap(): Record<string, (...args: unknown[]) => unknown> 
       ctx.getFaceReviewQueue(
         preview as import('../src/shared/types').ReviewPreviewOptions | undefined,
       ),
+    'ai:reviewRefresh': () => ctx.refreshFaceReviewQueue(),
+    'ai:reviewAutoAssignPreview': (options) =>
+      ctx.previewAutoAssignPass(
+        options as import('../src/shared/types').AutoAssignPassOptions | undefined,
+      ),
+    'ai:reviewAutoAssign': (options) =>
+      ctx.runAutoAssignPass(
+        options as import('../src/shared/types').AutoAssignPassOptions | undefined,
+      ),
     'ai:reviewQueueStats': () => ctx.getReviewQueueStats(),
     'ai:acceptTags': (payload) => ctx.acceptSuggestedTags(payload as AcceptTagsPayload),
     'ai:acceptTagsBatch': (payload) =>
       ctx.acceptSuggestedTagsBatch(payload as import('../src/shared/types').AcceptTagsBatchPayload),
     'ai:dismissTagsBatch': (payload) =>
       ctx.dismissSuggestedTagsBatch(payload as import('../src/shared/types').DismissTagsBatchPayload),
+    'ai:clearNsfwFlag': (payload) =>
+      ctx.clearNsfwFlag(payload as import('../src/shared/types').ClearNsfwFlagPayload),
     'ai:captionProviderStatus': () => ctx.getCaptionProviderStatus(),
     'ai:agentProviderStatus': () => ctx.getAgentProviderStatus(),
+    'ai:capabilityStatus': () => ctx.getAiCapabilityStatus(),
+    'ai:ollamaModels': (baseUrl) => ctx.getOllamaModels(baseUrl as string | undefined),
     'ai:assistantChat': (request) => ctx.runAssistantChat(request as import('../src/shared/types').AssistantChatRequest),
     'ai:assistantConfirm': (request) => ctx.confirmAssistantAction(request as import('../src/shared/types').AssistantConfirmRequest),
+    'ai:assistantTts': (payload) =>
+      ctx.synthesizeAssistantTts((payload as { text: string }).text),
+    'ai:assistantVoiceSession': (payload) =>
+      ctx.createAssistantVoiceSession(
+        (payload as import('../src/shared/types').AssistantVoiceSessionRequest) ?? {},
+      ),
+    'ai:assistantVoiceTool': (payload) =>
+      ctx.runAssistantVoiceTool(payload as import('../src/shared/types').AssistantVoiceToolRequest),
+    'ai:assistantSaveImage': (payload) =>
+      saveAssistantGeneratedImage(payload as { url: string; prompt?: string }),
+    'ai:startGeneration': (payload) =>
+      ctx.startGeneration(payload as import('../src/shared/types').StartGenerationRequest),
+    'ai:getGenerationStatus': (jobId) => ctx.getGenerationStatus(jobId as string),
     'ai:hardwareProfile': () => ctx.getHardwareProfile(),
     'ai:modelInstallStatus': () => ctx.getModelInstallStatus(),
     'ai:cloudFaceStatus': () => ctx.getCloudFaceStatus(),
     'ai:downloadEnhancedModels': () => ctx.downloadEnhancedModels(),
+    'ai:downloadNsfwModel': () => ctx.downloadNsfwModel(),
+    'ai:downloadEmbeddedChatModel': (...args: unknown[]) =>
+      ctx.downloadEmbeddedChatModel(Boolean(args[0])),
     'edits:has': (photoId) => ctx.hasEdits(photoId as string),
     'edits:get': (photoId) => ctx.getEditProject(photoId as string),
     'edits:save': (payload) => ctx.saveEditProject(payload as EditorSavePayload),
@@ -543,6 +635,8 @@ app.whenReady().then(async () => {
   });
 
   await initReadonlySqliteBackend();
+  await initWritableSqliteBackend();
+  initLibraryStore();
 
   ctx = new MediaManagerContext({
     trashItem: (filePath) => shell.trashItem(filePath),

@@ -2,7 +2,12 @@ import type {
   AcceptTagsPayload,
   AcceptTagsBatchPayload,
   DismissTagsBatchPayload,
+  ClearNsfwFlagPayload,
   ClearPlaceholdersResult,
+  AutoAssignPassOptions,
+  AutoAssignPassPreview,
+  AutoAssignPassResult,
+  AutoAssignProgress,
   CacheStats,
   ClearCacheRequest,
   ClearCacheResult,
@@ -23,6 +28,13 @@ import type {
   FaceAssignBatchResult,
   ExcludeFacesFromReviewPayload,
   ExcludeFacesFromReviewResult,
+  SkipFacesFromReviewPayload,
+  SkipFacesFromReviewResult,
+  DeleteFacesBatchPayload,
+  DeleteFacesBatchResult,
+  IncludeFacesInReviewPayload,
+  IncludeFacesInReviewResult,
+  PersonMatchCandidate,
   FaceBox,
   PersonUpdatePatch,
   UnifiedReviewQueue,
@@ -40,6 +52,7 @@ import type {
   ImageStraightenOptions,
   ImageStraightenProgress,
   ImageStraightenResult,
+  RestoreStraightenResult,
   StraightenPhotoResult,
   OrganizeOptions,
   OrganizePlan,
@@ -90,12 +103,20 @@ import type {
   PhoneBackupExportResult,
   PersonExportResult,
   PhotosExportResult,
+  MetadataEmbedPlan,
+  MetadataEmbedResult,
+  MetadataEmbedScope,
+  MetadataEmbedProgress,
+  EmbedPhotoMetadataResult,
 } from './types';
 
 export interface MediaManagerApi {
   getSettings(): Promise<Settings>;
   setTheme(theme: ThemePreference): Promise<Settings>;
   updateAiSettings(patch: Partial<AiSettings>): Promise<Settings>;
+  updateGeneralSettings(
+    patch: Pick<Settings, 'embedMetadataOnSave' | 'hideLivePhotoCompanions'>,
+  ): Promise<Settings>;
   getCacheStats(): Promise<CacheStats>;
   clearCache(request: ClearCacheRequest): Promise<ClearCacheResult>;
 
@@ -127,6 +148,10 @@ export interface MediaManagerApi {
   getPhoto(id: string): Promise<(PhotoRecord & { hasEdits?: boolean; metadata?: PhotoMetadata }) | null>;
   getPhotoMetadata(id: string): Promise<PhotoMetadata | null>;
   updatePhotoMetadata(id: string, patch: PhotoMetadataUpdate): Promise<PhotoMetadata>;
+  embedPhotoMetadata(photoId: string): Promise<EmbedPhotoMetadataResult>;
+  planEmbedMetadata(scope: MetadataEmbedScope): Promise<MetadataEmbedPlan>;
+  embedPhotos(scope: MetadataEmbedScope): Promise<MetadataEmbedResult>;
+  cancelEmbedMetadata(): Promise<void>;
   syncPhotos(sinceRevision: number): Promise<PhotosSyncResult>;
   syncAiData(sinceRevision: number): Promise<AiSyncResult>;
   revealPhoto(id: string): Promise<void>;
@@ -151,11 +176,14 @@ export interface MediaManagerApi {
   straightenImages(options?: ImageStraightenOptions): Promise<ImageStraightenResult>;
   cancelImageStraighten(): Promise<void>;
   straightenPhoto(photoId: string): Promise<StraightenPhotoResult>;
+  hasStraightenBackup(photoId: string): Promise<boolean>;
+  restoreStraightenBackup(photoId: string): Promise<RestoreStraightenResult>;
 
   startAnalysis(options?: AnalyzeOptions): Promise<AnalyzeResult>;
   reembedFaces(): Promise<AnalyzeResult>;
   cancelAnalysis(): Promise<void>;
   getPhotoAnalysis(id: string): Promise<PhotoAnalysisDetail | null>;
+  listPeopleBasic(): Promise<PersonWithStats[]>;
   listPeople(): Promise<PersonWithStats[]>;
   listPersonFaces(personId: string): Promise<PersonFacesSummary>;
   getPersonDetail(personId: string): Promise<PersonDetail>;
@@ -176,22 +204,48 @@ export interface MediaManagerApi {
   excludeFacesFromReviewCluster(
     payload: ExcludeFacesFromReviewPayload,
   ): Promise<ExcludeFacesFromReviewResult>;
+  skipFacesFromReview(payload: SkipFacesFromReviewPayload): Promise<SkipFacesFromReviewResult>;
+  deleteFacesBatch(payload: DeleteFacesBatchPayload): Promise<DeleteFacesBatchResult>;
+  includeFacesInReview(payload: IncludeFacesInReviewPayload): Promise<IncludeFacesInReviewResult>;
+  getFaceMatchSuggestions(faceId: string): Promise<PersonMatchCandidate[]>;
   createManualFace(photoId: string, box: FaceBox): Promise<FaceRecord>;
   deleteFace(faceId: string): Promise<void>;
   updateFaceBox(faceId: string, box: FaceBox): Promise<FaceRecord>;
   getFaceReviewQueue(preview?: ReviewPreviewOptions): Promise<UnifiedReviewQueue>;
+  refreshFaceReviewQueue(): Promise<UnifiedReviewQueue>;
+  previewAutoAssignPass(options?: AutoAssignPassOptions): Promise<AutoAssignPassPreview>;
+  runAutoAssignPass(options?: AutoAssignPassOptions): Promise<AutoAssignPassResult>;
   getReviewQueueStats(): Promise<ReviewQueueStats>;
   acceptSuggestedTags(payload: AcceptTagsPayload): Promise<PhotoMetadata>;
   acceptSuggestedTagsBatch(payload: AcceptTagsBatchPayload): Promise<{ updated: number }>;
   dismissSuggestedTagsBatch(payload: DismissTagsBatchPayload): Promise<{ updated: number }>;
+  clearNsfwFlag(payload: ClearNsfwFlagPayload): Promise<{ updated: number }>;
   getCaptionProviderStatus(): Promise<CaptionProviderStatus>;
   getAgentProviderStatus(): Promise<AgentProviderStatus>;
+  getAiCapabilityStatus(): Promise<import('./types').AiCapabilityStatus>;
+  getOllamaModels(baseUrl?: string): Promise<import('./types').OllamaModelsResult>;
   runAssistantChat(request: AssistantChatRequest): Promise<AssistantChatResponse>;
   confirmAssistantAction(request: AssistantConfirmRequest): Promise<AssistantConfirmResponse>;
+  synthesizeAssistantTts(text: string): Promise<{ audioBase64: string; mimeType: string }>;
+  createAssistantVoiceSession(
+    request?: import('./types').AssistantVoiceSessionRequest,
+  ): Promise<import('./types').AssistantVoiceSessionResponse>;
+  runAssistantVoiceTool(
+    payload: import('./types').AssistantVoiceToolRequest,
+  ): Promise<AssistantChatResponse>;
+  saveAssistantGeneratedImage(
+    request: import('./types').SaveAssistantGeneratedImageRequest,
+  ): Promise<import('./types').SaveAssistantGeneratedImageResult>;
+  startGeneration(
+    request: import('./types').StartGenerationRequest,
+  ): Promise<import('./types').StartGenerationResult>;
+  getGenerationStatus(jobId: string): Promise<import('./types').GenerationStatusResult>;
   getHardwareProfile(): Promise<AiProfileRecommendation>;
   getModelInstallStatus(): Promise<ModelInstallStatus>;
   getCloudFaceStatus(): Promise<CloudFaceStatus>;
   downloadEnhancedModels(): Promise<{ ok: boolean; error?: string }>;
+  downloadNsfwModel(): Promise<{ ok: boolean; error?: string }>;
+  downloadEmbeddedChatModel(isMobile?: boolean): Promise<{ ok: boolean; error?: string }>;
 
   hasEdits(photoId: string): Promise<boolean>;
   getEditProject(photoId: string): Promise<EditorLoadResult | null>;
@@ -209,8 +263,10 @@ export interface MediaManagerApi {
   onAiProgress(cb: (p: AiProgress) => void): () => void;
   onRepairProgress(cb: (p: ImageRepairProgress) => void): () => void;
   onStraightenProgress(cb: (p: ImageStraightenProgress) => void): () => void;
+  onMetadataEmbedProgress(cb: (p: MetadataEmbedProgress) => void): () => void;
   onPhotosChanged(cb: () => void): () => void;
   onReviewQueueReady(cb: (payload: ReviewQueueReadyEvent) => void): () => void;
   onReviewDelta(cb: (payload: ReviewDeltaEvent) => void): () => void;
   onClusterProgress(cb: (payload: ClusterProgressEvent) => void): () => void;
+  onAutoAssignProgress(cb: (payload: AutoAssignProgress) => void): () => void;
 }

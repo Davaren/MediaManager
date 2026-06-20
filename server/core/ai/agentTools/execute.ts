@@ -1,12 +1,13 @@
 import type { AgentToolId } from '../../../../src/shared/agentTools';
-import {
-  agentToolDefinition,
-  isAgentToolEnabled,
-} from '../../../../src/shared/agentTools';
+import type { AssistantTurnContext } from '../../../../src/shared/assistantRunner';
+import { agentToolDefinition, isAgentToolEnabled } from '../../../../src/shared/agentTools';
+import { toolIdFromName } from '../../../../src/shared/agentToolsRegistry';
 import type {
   AiSettings,
   AnalyzeOptions,
   AssistantChatResponse,
+  AssistantScreenContext,
+  AssistantSessionState,
   DupeScanOptions,
   FindSimilarOptions,
   ManagedLocation,
@@ -17,16 +18,44 @@ import type {
   PhotoAnalysisDetail,
   PhotoMetadata,
   PhotosQueryOptions,
+  PhotosQueryResult,
 } from '../../../../src/shared/types';
 import { DEFAULT_SIMILAR_THRESHOLD } from '../../../../src/shared/types';
-import { completeAgentText, type AgentTextMessage } from '../remoteLlmClient';
+import type { AnalysisSteps } from '../../../../src/shared/types';
+import { analysisStepsSummary, resolveAnalysisSteps } from '../../../../src/shared/analysisSteps';
+import {
+  buildActiveFiltersSummary,
+  computeSuggestedFollowUps,
+  formatSearchReply,
+  formatRequestPhotosReply,
+  formatPersonFilteredZeroReply,
+  fuzzySuggestPersonNames,
+  pushSearchHistory,
+  resolvePersonNames,
+  unresolvedPersonReply,
+  buildPersonDisambiguationResponse,
+} from '../../../../src/shared/assistantSearch';
 import { createPendingAction, consumePendingAction } from './pendingActions';
-import { buildSearchOptionsFromToolArgs } from '../libraryAssistant';
-import { describeDateRange } from '../../../../src/shared/dateRangeQuery';
+import { buildSearchOptionsFromToolArgs } from '../../../../src/shared/buildSearchOptions';
+import { isAiCapabilityEnabled } from '../../../../src/shared/aiCapabilities';
+import { imagePathToBase64Jpeg } from '../imageDecode';
+import { startGenerationJob, getGenerationJobPreview } from '../generationJobs';
+import {
+  type AgentSamplePhoto,
+  resolveReferencePhotoId,
+} from './agentLoop';
+import { buildBlocksFromResponse, type PresentationContext } from './presentation';
+import {
+  enrichGenerationPrompt,
+  resolvePersonReference,
+  type PersonReferenceArgs,
+} from './personReference';
+import { personAvatarPath } from '../personAvatar';
+import * as fs from 'fs';
 
 export interface LibraryAssistantDeps {
   queryPhotosCount(options: PhotosQueryOptions): number;
-  queryPhotos(options: PhotosQueryOptions): { total: number };
+  queryPhotos(options: PhotosQueryOptions): PhotosQueryResult;
   listPeople(): PersonWithStats[];
   getLocations(): ManagedLocation[];
   findSimilar(
@@ -35,10 +64,12 @@ export interface LibraryAssistantDeps {
   ): Promise<{ anchorId: string; matches: { id: string; distance: number }[] }>;
   getPhotoAnalysis(photoId: string): PhotoAnalysisDetail | null;
   getPhotoMetadata(photoId: string): PhotoMetadata | null;
+  getPhotoFilePath?(photoId: string): string | null;
   planOrganize(options: OrganizeOptions): OrganizePlan;
   applyOrganize(plan: OrganizePlan): Promise<unknown>;
   scanDupes(options: DupeScanOptions): Promise<unknown>;
   startAnalysis(options: AnalyzeOptions): Promise<unknown>;
+  getPersonAvatarPath?(personId: string): string | null;
 }
 
 interface ToolCall {
@@ -72,46 +103,491 @@ function validOrganizePattern(value: unknown): OrganizePattern {
   return 'year-month';
 }
 
-async function summarizeSearchResult(
-  ai: AiSettings,
-  userQuery: string,
-  options: PhotosQueryOptions,
-  total: number,
-): Promise<string> {
-  const filters: string[] = [];
-  if (options.search) filters.push(`search "${options.search}"`);
-  if (options.personIds?.length) {
-    const match = options.personMatch === 'all' ? 'all' : 'any';
-    filters.push(`${options.personIds.length} person(s), match ${match}`);
-  }
-  if (options.tags?.length) filters.push(`tags: ${options.tags.join(', ')}`);
-  if (options.hasFaces) filters.push('has faces');
-  if (options.dateFromMs !== undefined || options.dateToMs !== undefined) {
-    filters.push(`date ${describeDateRange(options)}`);
-  }
-
-  const summaryPrompt: AgentTextMessage[] = [
-    {
-      role: 'system',
-      content:
-        'Summarize photo search results in one or two friendly sentences. Be concise. Do not invent photo details.',
-    },
-    {
-      role: 'user',
-      content: `User asked: ${userQuery}\nFilters: ${filters.join('; ') || 'none'}\nMatching photos: ${total}`,
-    },
-  ];
-
-  const text = await completeAgentText(summaryPrompt, ai);
-  if (text) return text;
-  if (total === 0) return 'No photos matched those criteria.';
-  return `Found ${total} photo${total === 1 ? '' : 's'} matching your request.`;
-}
-
 function locationLabels(ids: string[], locations: ManagedLocation[]): string {
   return ids
     .map((id) => locations.find((l) => l.id === id)?.label || id)
     .join(', ');
+}
+
+interface GenerationReference {
+  photoId?: string;
+  referenceImageBase64?: string;
+  personReference?: boolean;
+}
+
+async function runAssistantGeneration(
+  kind: 'image' | 'video',
+  prompt: string,
+  ai: AiSettings,
+  deps: LibraryAssistantDeps,
+  ref?: GenerationReference,
+): Promise<{ jobId: string } | { error: string }> {
+  const { jobId } = startGenerationJob(
+    {
+      kind,
+      prompt,
+      referencePhotoId: ref?.photoId,
+      referenceImageBase64: ref?.referenceImageBase64,
+      personReference: ref?.personReference,
+    },
+    ai,
+    deps.getPhotoFilePath,
+  );
+  return { jobId };
+}
+
+function defaultGetPersonAvatarPath(personId: string): string | null {
+  const path = personAvatarPath(personId);
+  try {
+    return fs.existsSync(path) ? path : null;
+  } catch {
+    return null;
+  }
+}
+
+async function resolveGenerationReference(
+  args: Record<string, unknown>,
+  people: PersonWithStats[],
+  deps: LibraryAssistantDeps,
+  session?: AssistantSessionState,
+  context?: AssistantScreenContext,
+): Promise<
+  | {
+      refId?: string;
+      referenceImageBase64?: string;
+      personId?: string;
+      personName?: string;
+      fromGeneratedImage?: boolean;
+      error?: string;
+    }
+> {
+  if (args.referenceGeneratedImage === true && session?.lastGeneratedImage?.jobId) {
+    const preview = await getGenerationJobPreview(session.lastGeneratedImage.jobId);
+    if (!preview) {
+      return {
+        error:
+          'Could not load the generated image from the previous step. Try generating the image again.',
+      };
+    }
+    return { referenceImageBase64: preview.buffer.toString('base64'), fromGeneratedImage: true };
+  }
+
+  const hasPerson =
+    typeof args.personId === 'string' ||
+    (Array.isArray(args.personNames) && args.personNames.length > 0);
+
+  const getAvatar = deps.getPersonAvatarPath ?? defaultGetPersonAvatarPath;
+
+  if (hasPerson) {
+    const personArgs: PersonReferenceArgs = {
+      personId: typeof args.personId === 'string' ? args.personId : undefined,
+      personNames: Array.isArray(args.personNames)
+        ? args.personNames.filter((n): n is string => typeof n === 'string')
+        : undefined,
+      referenceSource:
+        args.referenceSource === 'avatar' ||
+        args.referenceSource === 'photo' ||
+        args.referenceSource === 'auto'
+          ? args.referenceSource
+          : 'photo',
+      referencePhotoId:
+        typeof args.referencePhotoId === 'string' ? args.referencePhotoId : undefined,
+      year: typeof args.year === 'number' ? args.year : undefined,
+      dateFrom: typeof args.dateFrom === 'string' ? args.dateFrom : undefined,
+      dateTo: typeof args.dateTo === 'string' ? args.dateTo : undefined,
+      relativeDate: typeof args.relativeDate === 'string' ? args.relativeDate : undefined,
+      search: typeof args.search === 'string' ? args.search : undefined,
+    };
+    const resolved = await resolvePersonReference(personArgs, people, deps, getAvatar);
+    if ('error' in resolved) return { error: resolved.error };
+    return {
+      refId: resolved.photoId,
+      referenceImageBase64: resolved.referenceImageBase64,
+      personId: resolved.personId,
+      personName: resolved.personName,
+    };
+  }
+
+  const refId = resolveReferencePhotoId(args, session, context);
+  return { refId: refId || undefined };
+}
+
+function withPresentationBlocks(
+  response: AssistantChatResponse,
+  toolId: AgentToolId,
+  ctx: PresentationContext,
+  extra?: { people?: PersonWithStats[] },
+): AssistantChatResponse {
+  const blocks = buildBlocksFromResponse(response, toolId, ctx);
+  if (toolId === 'listLibrary' && extra?.people) {
+    blocks.push({
+      type: 'person_list',
+      people: extra.people.slice(0, 50).map((p) => ({
+        id: p.id,
+        name: p.name,
+        photoCount: p.photoCount,
+      })),
+    });
+  }
+  return { ...response, blocks };
+}
+
+function parseAnalysisSteps(raw: unknown): Partial<AnalysisSteps> | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const source = raw as Record<string, unknown>;
+  const steps: Partial<AnalysisSteps> = {};
+  for (const key of ['faceDetection', 'faceEmbeddings', 'sceneTags', 'captions'] as const) {
+    if (typeof source[key] === 'boolean') steps[key] = source[key];
+  }
+  return Object.keys(steps).length > 0 ? steps : undefined;
+}
+
+const MAX_REQUEST_PHOTOS = 50;
+
+function resolveSearchPersonGate(
+  toolCall: ToolCall,
+  people: PersonWithStats[],
+  session: AssistantSessionState | undefined,
+  toolUsed: AgentToolId,
+): { ok: true; personNames: string[] } | { ok: false; response: AssistantChatResponse } {
+  const personNames = Array.isArray(toolCall.args.personNames)
+    ? toolCall.args.personNames.filter((n): n is string => typeof n === 'string')
+    : [];
+
+  if (personNames.length === 0) {
+    return { ok: true, personNames };
+  }
+
+  const resolution = resolvePersonNames(personNames, people);
+  if (resolution.ambiguous.length > 0) {
+    const first = resolution.ambiguous[0]!;
+    return {
+      ok: false,
+      response: buildPersonDisambiguationResponse(
+        first.name,
+        first.matches.map((p) => p.id),
+        people,
+        session,
+        toolUsed,
+      ),
+    };
+  }
+  if (resolution.unresolved.length > 0 && resolution.ids.length === 0 && !toolCall.args.personIds) {
+    const suggestions = resolution.unresolved.flatMap((n) =>
+      fuzzySuggestPersonNames(n, people),
+    );
+    return {
+      ok: false,
+      response: {
+        reply: unresolvedPersonReply(resolution.unresolved, people),
+        toolUsed,
+        didYouMean: suggestions.length > 0 ? { personNames: [...new Set(suggestions)] } : undefined,
+        sessionState: session,
+      },
+    };
+  }
+
+  return { ok: true, personNames };
+}
+
+async function handleSearchPhotos(
+  toolCall: ToolCall,
+  deps: LibraryAssistantDeps,
+  people: PersonWithStats[],
+  locations: ManagedLocation[],
+  userQuery: string,
+  scopeLocationIds: string[] | undefined,
+  session: AssistantSessionState | undefined,
+  context: AssistantScreenContext | undefined,
+  toolUsed: AgentToolId = 'queryLibrary',
+): Promise<AssistantChatResponse> {
+  const personGate = resolveSearchPersonGate(toolCall, people, session, toolUsed);
+  if (!personGate.ok) return personGate.response;
+  const personNames = personGate.personNames;
+
+  const built = buildSearchOptionsFromToolArgs(
+    toolCall.args,
+    people,
+    scopeLocationIds,
+    locations,
+  );
+  if ('error' in built) {
+    return { reply: built.error, toolUsed, sessionState: session };
+  }
+
+  const options = built;
+  const countOnly = toolCall.args.countOnly === true;
+  const total = deps.queryPhotosCount(options);
+  let reply =
+    total === 0
+      ? formatPersonFilteredZeroReply(options, people, locations) ??
+        formatSearchReply(options, total, people, countOnly)
+      : formatSearchReply(options, total, people, countOnly);
+  const activeFiltersSummary = buildActiveFiltersSummary(options, people, locations);
+  const suggestedFollowUps = computeSuggestedFollowUps(options, total, context);
+
+  let samplePhotos: AgentSamplePhoto[] | undefined;
+  if (!countOnly && total > 0) {
+    const sampleLimit = Math.min(10, options.limit ?? 50);
+    const sampleResult = deps.queryPhotos({ ...options, limit: sampleLimit, offset: options.offset ?? 0 });
+    samplePhotos = sampleResult.sections
+      .flatMap((section) => section.photos)
+      .slice(0, 10)
+      .map((photo) => ({ id: photo.id, name: photo.name }));
+  }
+
+  let didYouMean: AssistantChatResponse['didYouMean'];
+  if (total === 0 && personNames.length > 0) {
+    const suggestions = personNames.flatMap((n) => fuzzySuggestPersonNames(n, people));
+    if (suggestions.length > 0) {
+      didYouMean = { personNames: [...new Set(suggestions)] };
+    }
+  }
+
+  const sessionState = pushSearchHistory(session, {
+    filters: options,
+    intent: userQuery,
+    resultCount: total,
+  }, samplePhotos);
+
+  return {
+    reply,
+    suggestedFilters: countOnly ? undefined : options,
+    resultCount: total,
+    toolUsed,
+    sessionState,
+    activeFiltersSummary,
+    suggestedFollowUps,
+    didYouMean,
+    countOnly,
+  };
+}
+
+async function handleRequestPhotos(
+  toolCall: ToolCall,
+  deps: LibraryAssistantDeps,
+  people: PersonWithStats[],
+  locations: ManagedLocation[],
+  userQuery: string,
+  scopeLocationIds: string[] | undefined,
+  session: AssistantSessionState | undefined,
+  context: AssistantScreenContext | undefined,
+  toolUsed: AgentToolId = 'queryLibrary',
+): Promise<AssistantChatResponse> {
+  const countRaw = toolCall.args.count;
+  if (typeof countRaw !== 'number' || !Number.isFinite(countRaw) || countRaw < 1) {
+    return {
+      reply: `Please specify count (1–${MAX_REQUEST_PHOTOS}) for how many photos to return.`,
+      toolUsed,
+      sessionState: session,
+    };
+  }
+  const requested = Math.min(MAX_REQUEST_PHOTOS, Math.floor(countRaw));
+
+  const personGate = resolveSearchPersonGate(toolCall, people, session, toolUsed);
+  if (!personGate.ok) return personGate.response;
+  const personNames = personGate.personNames;
+
+  const built = buildSearchOptionsFromToolArgs(
+    toolCall.args,
+    people,
+    scopeLocationIds,
+    locations,
+  );
+  if ('error' in built) {
+    return { reply: built.error, toolUsed, sessionState: session };
+  }
+
+  const options = built;
+  const total = deps.queryPhotosCount(options);
+  const fetchCount = Math.min(requested, total);
+  let reply =
+    total === 0
+      ? formatPersonFilteredZeroReply(options, people, locations) ??
+        formatRequestPhotosReply(options, total, requested, fetchCount, people)
+      : formatRequestPhotosReply(options, total, requested, fetchCount, people);
+  const activeFiltersSummary = buildActiveFiltersSummary(options, people, locations);
+  const suggestedFollowUps = computeSuggestedFollowUps(options, total, context);
+
+  let samplePhotos: AgentSamplePhoto[] | undefined;
+  if (fetchCount > 0) {
+    const sampleResult = deps.queryPhotos({
+      ...options,
+      limit: fetchCount,
+      offset: options.offset ?? 0,
+    });
+    samplePhotos = sampleResult.sections
+      .flatMap((section) => section.photos)
+      .slice(0, fetchCount)
+      .map((photo) => ({ id: photo.id, name: photo.name }));
+  }
+
+  let didYouMean: AssistantChatResponse['didYouMean'];
+  if (total === 0 && personNames.length > 0) {
+    const suggestions = personNames.flatMap((n) => fuzzySuggestPersonNames(n, people));
+    if (suggestions.length > 0) {
+      didYouMean = { personNames: [...new Set(suggestions)] };
+    }
+  }
+
+  const sessionState = pushSearchHistory(
+    session,
+    {
+      filters: options,
+      intent: userQuery,
+      resultCount: total,
+    },
+    samplePhotos,
+    toolUsed,
+  );
+
+  return {
+    reply,
+    suggestedFilters: options,
+    resultCount: total,
+    toolUsed,
+    sessionState,
+    activeFiltersSummary,
+    suggestedFollowUps,
+    didYouMean,
+  };
+}
+
+async function handlePlanOrganize(
+  toolCall: ToolCall,
+  ai: AiSettings,
+  deps: LibraryAssistantDeps,
+  locations: ManagedLocation[],
+): Promise<AssistantChatResponse> {
+  const locationIds = validLocationIds(toolCall.args, locations);
+  if (locationIds.length === 0) {
+    return {
+      reply: 'Specify valid locationIds from the mounted locations list.',
+      toolUsed: 'libraryAction',
+    };
+  }
+  const plan = deps.planOrganize({
+    locationIds,
+    pattern: validOrganizePattern(toolCall.args.pattern),
+    cleanupEmptyDirs: toolCall.args.cleanupEmptyDirs === true,
+  });
+  const moveCount = plan.moves.length;
+  const reply = `Organize preview (${plan.pattern}): ${moveCount} photo${moveCount === 1 ? '' : 's'} would move, ${plan.alreadyOrganized} already in place.${plan.copyOnly ? ' (Copy-only location.)' : ''}`;
+
+  if (moveCount === 0) {
+    return { reply, toolUsed: 'libraryAction' };
+  }
+
+  if (isAgentToolEnabled(ai, 'libraryAction')) {
+    const pending = createPendingAction(
+      'libraryAction',
+      'Apply organize plan',
+      `Move ${moveCount} photo${moveCount === 1 ? '' : 's'} in ${locationLabels(locationIds, locations)} using pattern "${plan.pattern}".`,
+      { action: 'applyOrganize', plan },
+    );
+    return {
+      reply: `${reply} You can confirm applying this plan in the assistant.`,
+      toolUsed: 'libraryAction',
+      pendingAction: {
+        id: pending.id,
+        tool: pending.tool,
+        title: pending.title,
+        summary: pending.summary,
+        payload: pending.payload,
+      },
+    };
+  }
+
+  return { reply, toolUsed: 'libraryAction' };
+}
+
+async function handleDuplicateScan(
+  toolCall: ToolCall,
+  deps: LibraryAssistantDeps,
+  locations: ManagedLocation[],
+): Promise<AssistantChatResponse> {
+  const locationIds = validLocationIds(toolCall.args, locations);
+  if (locationIds.length === 0) {
+    return {
+      reply: 'Specify valid locationIds for duplicate scan.',
+      toolUsed: 'libraryAction',
+    };
+  }
+  const includeSimilar = toolCall.args.includeSimilar !== false;
+  const threshold =
+    typeof toolCall.args.threshold === 'number'
+      ? Math.min(16, Math.max(0, Math.floor(toolCall.args.threshold)))
+      : DEFAULT_SIMILAR_THRESHOLD;
+  const { total } = deps.queryPhotos({ locationIds, limit: 1 });
+  const options: DupeScanOptions = { locationIds, includeSimilar, threshold };
+  const pending = createPendingAction(
+    'libraryAction',
+    'Scan for duplicates',
+    `Scan ${total} photo${total === 1 ? '' : 's'} in ${locationLabels(locationIds, locations)} for duplicates${includeSimilar ? ' (including similar)' : ''}.`,
+    { action: 'scanDuplicates', options, estimatedPhotos: total },
+  );
+  return {
+    reply: `I can start a duplicate scan for ${locationLabels(locationIds, locations)}. Confirm below to begin.`,
+    toolUsed: 'libraryAction',
+    pendingAction: {
+      id: pending.id,
+      tool: pending.tool,
+      title: pending.title,
+      summary: pending.summary,
+      payload: pending.payload,
+    },
+  };
+}
+
+async function handleStartAnalysis(
+  toolCall: ToolCall,
+  ai: AiSettings,
+  deps: LibraryAssistantDeps,
+  locations: ManagedLocation[],
+): Promise<AssistantChatResponse> {
+  const locationIds = validLocationIds(toolCall.args, locations);
+  const photoIds = stringArray(toolCall.args.photoIds);
+  const steps = parseAnalysisSteps(toolCall.args.steps);
+  const options: AnalyzeOptions = {
+    locationIds: locationIds.length > 0 ? locationIds : undefined,
+    photoIds: photoIds.length > 0 ? photoIds : undefined,
+    steps,
+    facesOnly: toolCall.args.facesOnly === true,
+    force: toolCall.args.force === true,
+  };
+  const resolvedSteps = resolveAnalysisSteps(ai, options);
+  let estimated = 0;
+  if (photoIds.length > 0) {
+    estimated = photoIds.length;
+  } else if (locationIds.length > 0) {
+    estimated = deps.queryPhotos({ locationIds, limit: 1 }).total;
+  } else {
+    estimated = deps.queryPhotos({ limit: 1 }).total;
+  }
+  const scope =
+    photoIds.length > 0
+      ? `${photoIds.length} selected photo(s)`
+      : locationIds.length > 0
+        ? locationLabels(locationIds, locations)
+        : 'the entire library';
+  const stepLabel = analysisStepsSummary(resolvedSteps);
+  const pending = createPendingAction(
+    'libraryAction',
+    'Start AI analysis',
+    `Analyze ${estimated > 0 ? `~${estimated}` : ''} photos in ${scope} (${stepLabel}).`,
+    { action: 'analyze', options, estimatedPhotos: estimated },
+  );
+  return {
+    reply: `I can start AI analysis for ${scope}. Confirm below to begin (check Tasks for progress).`,
+    toolUsed: 'libraryAction',
+    pendingAction: {
+      id: pending.id,
+      tool: pending.tool,
+      title: pending.title,
+      summary: pending.summary,
+      payload: pending.payload,
+    },
+  };
 }
 
 export async function executeTool(
@@ -120,8 +596,46 @@ export async function executeTool(
   deps: LibraryAssistantDeps,
   userQuery: string,
   scopeLocationIds: string[] | undefined,
+  session?: AssistantSessionState,
+  context?: AssistantScreenContext,
+  turn?: AssistantTurnContext,
 ): Promise<AssistantChatResponse> {
-  const toolId = toolCall.tool as AgentToolId;
+  const people = turn?.people ?? deps.listPeople();
+  const locations = turn?.locations ?? deps.getLocations();
+  const effectiveScope = scopeLocationIds ?? turn?.scopeLocationIds;
+  const screenContext = context ?? turn?.screenContext;
+
+  return executeToolInner(
+    toolCall,
+    ai,
+    deps,
+    userQuery,
+    effectiveScope,
+    session,
+    screenContext,
+    people,
+    locations,
+  );
+}
+
+async function executeToolInner(
+  toolCall: ToolCall,
+  ai: AiSettings,
+  deps: LibraryAssistantDeps,
+  userQuery: string,
+  scopeLocationIds: string[] | undefined,
+  session: AssistantSessionState | undefined,
+  context: AssistantScreenContext | undefined,
+  people: PersonWithStats[],
+  locations: ManagedLocation[],
+): Promise<AssistantChatResponse> {
+  if (toolCall.tool === 'searchPhotosByDate') {
+    toolCall = { tool: 'queryLibrary', args: { ...toolCall.args, mode: 'browse' } };
+  }
+
+  const mappedId = toolIdFromName(toolCall.tool);
+  const toolId = (mappedId ?? toolCall.tool) as AgentToolId;
+  toolCall = { ...toolCall, tool: toolId };
   const def = agentToolDefinition(toolId);
 
   if (!def) {
@@ -135,101 +649,104 @@ export async function executeTool(
     return disabledToolReply(toolId);
   }
 
-  const people = deps.listPeople();
-  const locations = deps.getLocations();
-
   switch (toolId) {
-    case 'reply': {
-      const message = toolCall.args.message;
-      if (typeof message === 'string') {
-        return { reply: message, toolUsed: 'reply' };
+    case 'queryLibrary': {
+      const mode =
+        toolCall.args.mode ??
+        (toolCall.args.countOnly === true || /\bhow many\b/i.test(userQuery) ? 'count' : 'browse');
+      if (mode === 'sample') {
+        return handleRequestPhotos(
+          { tool: 'requestPhotos', args: { ...toolCall.args, count: toolCall.args.count ?? 6 } },
+          deps,
+          people,
+          locations,
+          userQuery,
+          scopeLocationIds,
+          session,
+          context,
+          'queryLibrary',
+        );
       }
-      return { reply: userQuery, toolUsed: 'reply' };
+      const searchArgs = {
+        ...toolCall.args,
+        countOnly: mode === 'count' || toolCall.args.countOnly === true,
+      };
+      return handleSearchPhotos(
+        { tool: 'searchPhotos', args: searchArgs },
+        deps,
+        people,
+        locations,
+        userQuery,
+        scopeLocationIds,
+        session,
+        context,
+        'queryLibrary',
+      );
     }
 
-    case 'listPeople': {
+    case 'listLibrary': {
+      const what = toolCall.args.what;
+      if (what === 'locations') {
+        const labels = locations.map((l) => l.label || l.path);
+        const reply =
+          labels.length > 0
+            ? `Mounted locations: ${labels.join(', ')}.`
+            : 'No folders are mounted yet.';
+        return { reply, toolUsed: 'listLibrary' };
+      }
       const names = people.slice(0, 50).map((p) => `${p.name} (${p.photoCount})`);
       const reply =
         names.length > 0
           ? `Known people: ${names.join(', ')}.`
           : 'No named people in the library yet. Run AI analysis and name faces in the People hub.';
-      return { reply, toolUsed: 'listPeople' };
-    }
-
-    case 'listLocations': {
-      const labels = locations.map((l) => l.label || l.path);
-      const reply =
-        labels.length > 0
-          ? `Mounted locations: ${labels.join(', ')}.`
-          : 'No folders are mounted yet.';
-      return { reply, toolUsed: 'listLocations' };
-    }
-
-    case 'searchPhotos':
-    case 'searchPhotosByDate': {
-      const built = buildSearchOptionsFromToolArgs(
-        toolCall.args,
-        people,
-        scopeLocationIds,
-        locations,
+      const ctx: PresentationContext = { deps, people };
+      return withPresentationBlocks(
+        { reply, toolUsed: 'listLibrary' },
+        'listLibrary',
+        ctx,
+        { people },
       );
-      if ('error' in built) {
-        return { reply: built.error, toolUsed: toolId };
-      }
-      const options = built;
-      const total = deps.queryPhotosCount(options);
-      const reply = await summarizeSearchResult(ai, userQuery, options, total);
-      return {
-        reply,
-        suggestedFilters: options,
-        resultCount: total,
-        toolUsed: 'searchPhotos',
-      };
     }
 
-    case 'findSimilar': {
+    case 'describeMedia': {
       const photoId = typeof toolCall.args.photoId === 'string' ? toolCall.args.photoId.trim() : '';
+      const mode = toolCall.args.mode === 'similar' ? 'similar' : 'describe';
       if (!photoId) {
-        return { reply: 'Please specify a photoId for findSimilar.', toolUsed: 'findSimilar' };
+        return { reply: 'Please specify a photoId.', toolUsed: 'describeMedia' };
       }
-      const threshold =
-        typeof toolCall.args.threshold === 'number'
-          ? Math.min(16, Math.max(0, Math.floor(toolCall.args.threshold)))
-          : DEFAULT_SIMILAR_THRESHOLD;
-      const result = await deps.findSimilar(photoId, {
-        threshold,
-        excludeExact: true,
-        locationIds: scopeLocationIds,
-      });
-      const count = result.matches.length;
-      const anchorName =
-        deps.getPhotoMetadata(photoId)?.caption?.trim() ||
-        deps.getPhotoAnalysis(photoId)?.analysis?.ollamaCaption?.slice(0, 40) ||
-        photoId;
-      return {
-        reply:
-          count === 0
-            ? 'No similar photos found for that image.'
-            : `Found ${count} similar photo${count === 1 ? '' : 's'} to the selected image.`,
-        resultCount: count + 1,
-        suggestedSimilar: {
-          anchorId: result.anchorId,
-          anchorName,
-          matchIds: result.matches,
-        },
-        toolUsed: 'findSimilar',
-      };
-    }
-
-    case 'describePhoto': {
-      const photoId = typeof toolCall.args.photoId === 'string' ? toolCall.args.photoId.trim() : '';
-      if (!photoId) {
-        return { reply: 'Please specify a photoId to describe.', toolUsed: 'describePhoto' };
+      if (mode === 'similar') {
+        const threshold =
+          typeof toolCall.args.threshold === 'number'
+            ? Math.min(16, Math.max(0, Math.floor(toolCall.args.threshold)))
+            : DEFAULT_SIMILAR_THRESHOLD;
+        const result = await deps.findSimilar(photoId, {
+          threshold,
+          excludeExact: true,
+          locationIds: scopeLocationIds,
+        });
+        const count = result.matches.length;
+        const anchorName =
+          deps.getPhotoMetadata(photoId)?.caption?.trim() ||
+          deps.getPhotoAnalysis(photoId)?.analysis?.ollamaCaption?.slice(0, 40) ||
+          photoId;
+        return {
+          reply:
+            count === 0
+              ? 'No similar photos found for that image.'
+              : `Found ${count} similar photo${count === 1 ? '' : 's'} to the selected image.`,
+          resultCount: count + 1,
+          suggestedSimilar: {
+            anchorId: result.anchorId,
+            anchorName,
+            matchIds: result.matches,
+          },
+          toolUsed: 'describeMedia',
+        };
       }
       const analysis = deps.getPhotoAnalysis(photoId);
       const metadata = deps.getPhotoMetadata(photoId);
       if (!analysis && !metadata) {
-        return { reply: 'Photo not found or has no metadata.', toolUsed: 'describePhoto' };
+        return { reply: 'Photo not found or has no metadata.', toolUsed: 'describeMedia' };
       }
       const parts: string[] = [];
       if (metadata?.caption) parts.push(`Caption: ${metadata.caption}`);
@@ -241,143 +758,112 @@ export async function executeTool(
         parts.push(`Suggested tags: ${analysis.analysis.suggestedTags.join(', ')}`);
       }
       if (analysis?.analysis?.sceneTags?.length) {
-        parts.push(
-          `Scene: ${analysis.analysis.sceneTags.map((t) => t.tag).join(', ')}`,
-        );
+        parts.push(`Scene: ${analysis.analysis.sceneTags.map((t) => t.tag).join(', ')}`);
       }
       if (analysis?.people?.length) {
         parts.push(`People: ${analysis.people.map((p) => p.name).join(', ')}`);
       }
       const reply =
         parts.length > 0 ? parts.join('\n') : 'No AI analysis or metadata for this photo yet.';
-      return { reply, toolUsed: 'describePhoto' };
+      return { reply, toolUsed: 'describeMedia' };
     }
 
-    case 'planOrganize': {
-      const locationIds = validLocationIds(toolCall.args, locations);
-      if (locationIds.length === 0) {
+    case 'generateMedia': {
+      const kind = toolCall.args.kind === 'video' ? 'video' : 'image';
+      const capability = kind === 'video' ? 'videoGeneration' : 'imageGeneration';
+      if (!isAiCapabilityEnabled(ai, capability)) {
         return {
-          reply: 'Specify valid locationIds from the mounted locations list.',
-          toolUsed: 'planOrganize',
+          reply: `${kind === 'video' ? 'Video' : 'Image'} generation is disabled in Settings → AI → Library Assistant.`,
+          toolUsed: 'generateMedia',
         };
       }
-      const plan = deps.planOrganize({
-        locationIds,
-        pattern: validOrganizePattern(toolCall.args.pattern),
-        cleanupEmptyDirs: toolCall.args.cleanupEmptyDirs === true,
+      const prompt = typeof toolCall.args.prompt === 'string' ? toolCall.args.prompt.trim() : '';
+      if (!prompt) {
+        return { reply: 'Please provide a prompt for generation.', toolUsed: 'generateMedia' };
+      }
+      const ref = await resolveGenerationReference(
+        toolCall.args,
+        people,
+        deps,
+        session,
+        context,
+      );
+      if (ref.error) {
+        return { reply: ref.error, toolUsed: 'generateMedia' };
+      }
+      const refId = ref.refId ?? resolveReferencePhotoId(toolCall.args, session, context);
+      const referenceImageBase64 = ref.referenceImageBase64;
+      if (!referenceImageBase64 && refId && deps.getPhotoFilePath) {
+        const filePath = deps.getPhotoFilePath(refId);
+        if (filePath) {
+          const loaded = await imagePathToBase64Jpeg(filePath, refId);
+          if (!loaded) {
+            return {
+              reply: `Could not load reference photo "${refId}". Try a library search first or pick another id.`,
+              toolUsed: 'generateMedia',
+            };
+          }
+        }
+      }
+      const finalPrompt = ref.personName
+        ? enrichGenerationPrompt(ref.personName, prompt)
+        : prompt;
+      const result = await runAssistantGeneration(kind, finalPrompt, ai, deps, {
+        photoId: refId || undefined,
+        referenceImageBase64,
+        personReference: Boolean(ref.personId && referenceImageBase64 && kind === 'image'),
       });
-      const moveCount = plan.moves.length;
-      const reply = `Organize preview (${plan.pattern}): ${moveCount} photo${moveCount === 1 ? '' : 's'} would move, ${plan.alreadyOrganized} already in place.${plan.copyOnly ? ' (Copy-only location.)' : ''}`;
-
-      if (moveCount === 0) {
-        return { reply, toolUsed: 'planOrganize' };
+      if ('error' in result) {
+        return { reply: result.error, toolUsed: 'generateMedia' };
       }
-
-      if (isAgentToolEnabled(ai, 'applyOrganize')) {
-        const pending = createPendingAction(
-          'applyOrganize',
-          'Apply organize plan',
-          `Move ${moveCount} photo${moveCount === 1 ? '' : 's'} in ${locationLabels(locationIds, locations)} using pattern "${plan.pattern}".`,
-          { plan },
-        );
-        return {
-          reply: `${reply} You can confirm applying this plan in the assistant.`,
-          toolUsed: 'planOrganize',
-          pendingAction: {
-            id: pending.id,
-            tool: pending.tool,
-            title: pending.title,
-            summary: pending.summary,
-            payload: pending.payload,
+      const reply =
+        kind === 'video'
+          ? `Generating video… (${prompt})`
+          : `Generating image… (${prompt})`;
+      const nextSession =
+        kind === 'image'
+          ? {
+              ...session,
+              lastGeneratedImage: {
+                jobId: result.jobId,
+                url: '',
+                prompt,
+              },
+            }
+          : session;
+      return {
+        reply,
+        toolUsed: 'generateMedia',
+        pendingGeneration: { jobId: result.jobId, kind, prompt },
+        sessionState: nextSession,
+        blocks: [
+          {
+            type: 'pending_generation',
+            jobId: result.jobId,
+            kind,
+            prompt,
           },
-        };
-      }
-
-      return { reply, toolUsed: 'planOrganize' };
-    }
-
-    case 'startDuplicateScan': {
-      const locationIds = validLocationIds(toolCall.args, locations);
-      if (locationIds.length === 0) {
-        return {
-          reply: 'Specify valid locationIds for duplicate scan.',
-          toolUsed: 'startDuplicateScan',
-        };
-      }
-      const includeSimilar = toolCall.args.includeSimilar !== false;
-      const threshold =
-        typeof toolCall.args.threshold === 'number'
-          ? Math.min(16, Math.max(0, Math.floor(toolCall.args.threshold)))
-          : DEFAULT_SIMILAR_THRESHOLD;
-      const { total } = deps.queryPhotos({ locationIds, limit: 1 });
-      const options: DupeScanOptions = { locationIds, includeSimilar, threshold };
-      const pending = createPendingAction(
-        'startDuplicateScan',
-        'Scan for duplicates',
-        `Scan ${total} photo${total === 1 ? '' : 's'} in ${locationLabels(locationIds, locations)} for duplicates${includeSimilar ? ' (including similar)' : ''}.`,
-        { options, estimatedPhotos: total },
-      );
-      return {
-        reply: `I can start a duplicate scan for ${locationLabels(locationIds, locations)}. Confirm below to begin.`,
-        toolUsed: 'startDuplicateScan',
-        pendingAction: {
-          id: pending.id,
-          tool: pending.tool,
-          title: pending.title,
-          summary: pending.summary,
-          payload: pending.payload,
-        },
+        ],
       };
     }
 
-    case 'startAnalysis': {
-      const locationIds = validLocationIds(toolCall.args, locations);
-      const photoIds = stringArray(toolCall.args.photoIds);
-      const options: AnalyzeOptions = {
-        locationIds: locationIds.length > 0 ? locationIds : undefined,
-        photoIds: photoIds.length > 0 ? photoIds : undefined,
-        facesOnly: toolCall.args.facesOnly === true,
-        force: toolCall.args.force === true,
-      };
-      let estimated = 0;
-      if (photoIds.length > 0) {
-        estimated = photoIds.length;
-      } else if (locationIds.length > 0) {
-        estimated = deps.queryPhotos({ locationIds, limit: 1 }).total;
-      } else {
-        estimated = deps.queryPhotos({ limit: 1 }).total;
+    case 'libraryAction': {
+      const action = toolCall.args.action;
+      if (action === 'plan') {
+        return handlePlanOrganize(toolCall, ai, deps, locations);
       }
-      const scope =
-        photoIds.length > 0
-          ? `${photoIds.length} selected photo(s)`
-          : locationIds.length > 0
-            ? locationLabels(locationIds, locations)
-            : 'the entire library';
-      const pending = createPendingAction(
-        'startAnalysis',
-        'Start AI analysis',
-        `Analyze ${estimated > 0 ? `~${estimated}` : ''} photos in ${scope}${options.facesOnly ? ' (faces only)' : ''}.`,
-        { options, estimatedPhotos: estimated },
-      );
-      return {
-        reply: `I can start AI analysis for ${scope}. Confirm below to begin (check Tasks for progress).`,
-        toolUsed: 'startAnalysis',
-        pendingAction: {
-          id: pending.id,
-          tool: pending.tool,
-          title: pending.title,
-          summary: pending.summary,
-          payload: pending.payload,
-        },
-      };
-    }
-
-    case 'applyOrganize':
+      if (action === 'scanDuplicates') {
+        return handleDuplicateScan(toolCall, deps, locations);
+      }
+      if (action === 'analyze') {
+        return handleStartAnalysis(toolCall, ai, deps, locations);
+      }
       return {
         reply:
-          'Use planOrganize first, then confirm the apply action when prompted. Direct applyOrganize is not supported from chat.',
-        toolUsed: 'applyOrganize',
+          'Use libraryAction plan first, then confirm apply when prompted.',
+        toolUsed: 'libraryAction',
       };
+    }
 
     default:
       return {
@@ -403,38 +889,42 @@ export async function confirmPendingAction(
     };
   }
 
-  switch (entry.tool) {
+  const payload = entry.payload as { action?: string; plan?: OrganizePlan; options?: DupeScanOptions | AnalyzeOptions };
+  const action = payload?.action ?? entry.tool;
+
+  switch (action) {
     case 'applyOrganize': {
-      const payload = entry.payload as { plan?: OrganizePlan };
       if (!payload?.plan?.moves) {
         return { reply: 'Invalid organize plan payload.' };
       }
       void deps.applyOrganize(payload.plan);
       return {
         reply: `Organize started — moving ${payload.plan.moves.length} photo${payload.plan.moves.length === 1 ? '' : 's'}. Check Tasks for progress.`,
-        toolUsed: 'applyOrganize',
+        toolUsed: 'libraryAction',
       };
     }
+    case 'scanDuplicates':
     case 'startDuplicateScan': {
-      const payload = entry.payload as { options?: DupeScanOptions };
-      if (!payload?.options) {
+      const scanOptions = payload?.options as DupeScanOptions | undefined;
+      if (!scanOptions) {
         return { reply: 'Invalid duplicate scan payload.' };
       }
-      void deps.scanDupes(payload.options);
+      void deps.scanDupes(scanOptions);
       return {
         reply: 'Duplicate scan started — see Tasks for progress.',
-        toolUsed: 'startDuplicateScan',
+        toolUsed: 'libraryAction',
       };
     }
+    case 'analyze':
     case 'startAnalysis': {
-      const payload = entry.payload as { options?: AnalyzeOptions };
-      if (!payload?.options) {
+      const analyzeOptions = payload?.options as AnalyzeOptions | undefined;
+      if (!analyzeOptions) {
         return { reply: 'Invalid analysis payload.' };
       }
-      void deps.startAnalysis(payload.options);
+      void deps.startAnalysis(analyzeOptions);
       return {
         reply: 'AI analysis started — see Tasks for progress.',
-        toolUsed: 'startAnalysis',
+        toolUsed: 'libraryAction',
       };
     }
     default:

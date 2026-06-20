@@ -1,14 +1,22 @@
 import * as fs from 'fs';
-import type { PhotoRecord, PhotoMetadata, PhotoSummary, PhotosSyncResult, Settings } from '../../src/shared/types';
+import type {
+  PhotoChangeScope,
+  PhotoMetadata,
+  PhotoRecord,
+  PhotoSummary,
+  PhotosSyncResult,
+  Settings,
+} from '../../src/shared/types';
 import { DEFAULT_AI_SETTINGS } from '../../src/shared/types';
 import { userDataFile } from './paths';
 import { mediaKind } from './scanner';
 import { HashStore } from './hashStore';
 import { toSummary } from './photosQuery';
 import { getEditUpdatedAt } from './edits';
-
 import { readJson, writeJsonAtomic } from '../../src/shared/jsonStore';
-import { normalizeAiSettings } from './ai/aiSettingsMigration';
+import { ensurePhotoRow } from './library/ensurePhotoRow';
+import { useSqliteLibrary } from './library/storePlan';
+import { migratedAiSettingsNeedPersist, normalizeAiSettings } from './ai/aiSettingsMigration';
 
 const DEFAULT_SETTINGS: Settings = { theme: 'system', locations: [], ai: DEFAULT_AI_SETTINGS };
 
@@ -18,6 +26,11 @@ export class SettingsStore {
 
   constructor() {
     this.data = readJson(this.file, DEFAULT_SETTINGS);
+    const normalizedAi = normalizeAiSettings(this.data.ai);
+    if (migratedAiSettingsNeedPersist(this.data.ai, normalizedAi)) {
+      this.data = { ...this.data, ai: normalizedAi };
+      writeJsonAtomic(this.file, this.data);
+    }
   }
 
   get(): Settings {
@@ -29,9 +42,13 @@ export class SettingsStore {
   }
 
   update(patch: Partial<Settings>): Settings {
-    this.data = { ...this.data, ...patch };
+    const nextPatch = { ...patch };
+    if (nextPatch.ai) {
+      nextPatch.ai = normalizeAiSettings(nextPatch.ai);
+    }
+    this.data = { ...this.data, ...nextPatch };
     writeJsonAtomic(this.file, this.data);
-    return this.data;
+    return this.get();
   }
 }
 
@@ -47,6 +64,7 @@ interface ChangeLogEntry {
   type: ChangeType;
   id: string;
   summary?: PhotoSummary;
+  changeHints?: PhotoChangeScope[];
 }
 
 export type IndexChangeEntry = ChangeLogEntry;
@@ -79,6 +97,15 @@ export class PhotoIndex {
 
     const migrated = hashStore.migrateFromRecords(
       this.data.photos as Record<string, PhotoRecord & { sha256?: string; dhash?: string }>,
+    );
+    hashStore.syncMetaBatch?.(
+      Object.values(this.data.photos).map((photo) => ({
+        photoId: photo.id,
+        locationId: photo.locationId,
+        size: photo.size,
+        mtimeMs: photo.mtimeMs,
+        kind: photo.kind,
+      })),
     );
     if (migrated > 0) {
       this.flush();
@@ -132,11 +159,19 @@ export class PhotoIndex {
     }
   }
 
-  private bump(type: ChangeType, id: string, record?: PhotoRecord): void {
+  private bump(
+    type: ChangeType,
+    id: string,
+    record?: PhotoRecord,
+    changeHints?: PhotoChangeScope[],
+  ): void {
     this.revision++;
     const entry: ChangeLogEntry = { revision: this.revision, type, id };
     if (record && type !== 'remove') {
       entry.summary = toSummary(record, this.summaryExtras(id));
+    }
+    if (changeHints && changeHints.length > 0) {
+      entry.changeHints = [...new Set(changeHints)];
     }
     this.changelog.push(entry);
     if (this.changelog.length > 10_000) {
@@ -177,26 +212,40 @@ export class PhotoIndex {
     return this.data.photos[id];
   }
 
-  upsert(record: PhotoRecord, skipChangelog = false): void {
+  upsert(record: PhotoRecord, skipChangelog = false, changeHints?: PhotoChangeScope[]): void {
     const existing = this.data.photos[record.id];
     if (existing && existing.locationId !== record.locationId) {
       this.untrackLocation(existing.locationId, record.id);
     }
     this.data.photos[record.id] = record;
     this.trackLocation(record.locationId, record.id);
+    this.hashStore.syncMeta({
+      photoId: record.id,
+      locationId: record.locationId,
+      size: record.size,
+      mtimeMs: record.mtimeMs,
+      kind: record.kind,
+    });
     if (!skipChangelog) {
-      this.bump(existing ? 'update' : 'add', record.id, record);
+      this.bump(existing ? 'update' : 'add', record.id, record, changeHints);
+    }
+    if (useSqliteLibrary()) {
+      try {
+        ensurePhotoRow(record.id, record.locationId, record);
+      } catch {
+        // library.db may not be initialized yet during early startup
+      }
     }
     this.scheduleSave();
   }
 
-  remove(id: string): void {
+  remove(id: string, changeHints?: PhotoChangeScope[]): void {
     const existing = this.data.photos[id];
     if (existing) {
       this.untrackLocation(existing.locationId, id);
       delete this.data.photos[id];
       this.hashStore.remove(id);
-      this.bump('remove', id);
+      this.bump('remove', id, undefined, changeHints);
       this.scheduleSave();
     }
   }
@@ -217,12 +266,22 @@ export class PhotoIndex {
     const added: PhotoSummary[] = [];
     const updated: PhotoSummary[] = [];
     const removed: string[] = [];
+    const changeHints: Partial<Record<string, PhotoChangeScope[]>> = {};
     for (const c of changes) {
       if (c.type === 'add' && c.summary) added.push(c.summary);
       else if (c.type === 'update' && c.summary) updated.push(c.summary);
       else if (c.type === 'remove') removed.push(c.id);
+      if (c.changeHints && c.changeHints.length > 0) {
+        changeHints[c.id] = [...new Set([...(changeHints[c.id] ?? []), ...c.changeHints])];
+      }
     }
-    return { revision: this.revision, added, updated, removed };
+    return {
+      revision: this.revision,
+      added,
+      updated,
+      removed,
+      ...(Object.keys(changeHints).length > 0 ? { changeHints } : {}),
+    };
   }
 
   getChangesSince(sinceRevision: number): ReadonlyArray<ChangeLogEntry> {

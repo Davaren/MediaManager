@@ -4,6 +4,8 @@ import * as path from 'path';
 import type { IncomingMessage, ServerResponse } from 'http';
 import { MediaManagerContext, type EventChannel } from './core/context';
 import { configurePaths, getDefaultUserDataDir } from './core/paths';
+import { initWritableSqliteBackend } from './core/sqlite/writableDb';
+import { initLibraryStore } from './core/library/init';
 import {
   IPC_EVENT_CHANNELS,
   matchHttpOnlyRoute,
@@ -269,6 +271,8 @@ export async function listenHttpApi(
 
 export async function startServer(): Promise<http.Server> {
   configurePaths({ userDataDir: getDefaultUserDataDir() });
+  await initWritableSqliteBackend();
+  initLibraryStore();
 
   const context = new MediaManagerContext();
   await context.autoUnlockSavedBackups();

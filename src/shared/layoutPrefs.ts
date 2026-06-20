@@ -12,6 +12,7 @@ export interface PreviewSectionCollapsed {
 export interface LayoutPrefs {
   sidebarWidth: number;
   previewWidth: number;
+  likenessTuningWidth: number;
   previewPanelOpen: boolean;
   /** @deprecated Kept for migration only */
   previewSectionsCollapsed: PreviewSectionCollapsed;
@@ -31,6 +32,7 @@ export interface LayoutPrefs {
 const DEFAULTS: LayoutPrefs = {
   sidebarWidth: 264,
   previewWidth: 340,
+  likenessTuningWidth: 320,
   previewPanelOpen: false,
   previewSectionsCollapsed: { metadata: true },
   previewDetailsExpanded: false,
@@ -115,6 +117,11 @@ function sanitize(raw: unknown): LayoutPrefs {
   return {
     sidebarWidth: clamp(Number(data.sidebarWidth) || DEFAULTS.sidebarWidth, 200, 480),
     previewWidth: clamp(Number(data.previewWidth) || DEFAULTS.previewWidth, 260, Number.MAX_SAFE_INTEGER),
+    likenessTuningWidth: clamp(
+      Number(data.likenessTuningWidth) || DEFAULTS.likenessTuningWidth,
+      260,
+      480,
+    ),
     previewPanelOpen: Boolean(data.previewPanelOpen),
     previewSectionsCollapsed,
     previewDetailsExpanded: previewDetails.expanded,

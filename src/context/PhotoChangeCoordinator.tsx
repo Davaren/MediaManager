@@ -20,6 +20,7 @@ const PhotoChangeCoordinatorContext = createContext<PhotoChangeCoordinatorValue 
 
 export function PhotoChangeCoordinatorProvider({ children }: { children: ReactNode }) {
   const listenersRef = useRef(new Map<PhotoChangeListener, number>());
+  const timersRef = useRef(new Map<PhotoChangeListener, ReturnType<typeof setTimeout>>());
 
   const notify = useCallback(() => {
     for (const listener of listenersRef.current.keys()) {
@@ -31,32 +32,34 @@ export function PhotoChangeCoordinatorProvider({ children }: { children: ReactNo
     listenersRef.current.set(listener, debounceMs);
     return () => {
       listenersRef.current.delete(listener);
+      const timer = timersRef.current.get(listener);
+      if (timer) {
+        clearTimeout(timer);
+        timersRef.current.delete(listener);
+      }
     };
   }, []);
 
   useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const pending = new Set<PhotoChangeListener>();
-
-    const flush = () => {
-      timer = null;
-      for (const listener of pending) listener();
-      pending.clear();
-    };
-
+    const timers = timersRef.current;
     const unsub = api.onPhotosChanged(() => {
-      for (const listener of listenersRef.current.keys()) {
-        pending.add(listener);
+      for (const [listener, debounceMs] of listenersRef.current.entries()) {
+        const existing = timers.get(listener);
+        if (existing) clearTimeout(existing);
+        const timer = setTimeout(() => {
+          timers.delete(listener);
+          listener();
+        }, Math.max(0, debounceMs));
+        timers.set(listener, timer);
       }
-      if (pending.size === 0) return;
-      if (timer) clearTimeout(timer);
-      const maxDebounce = Math.max(200, ...[...listenersRef.current.values()]);
-      timer = setTimeout(flush, maxDebounce);
     });
 
     return () => {
       unsub();
-      if (timer) clearTimeout(timer);
+      for (const timer of timers.values()) {
+        clearTimeout(timer);
+      }
+      timers.clear();
     };
   }, []);
 

@@ -4,7 +4,6 @@ import type {
   AnalyzeOptions,
   AiSyncResult,
   DupeGroup,
-  DupeProgress,
   DupeScanOptions,
   EditorSavePayload,
   ExportOptions,
@@ -26,7 +25,12 @@ import type {
 } from '../../shared/types';
 import { DEFAULT_AI_SETTINGS, DEFAULT_SIMILAR_THRESHOLD } from '../../shared/types';
 import { deleteGalleryAssets, scanGalleryLocation } from './gallery';
-import { dhashFromUri, hammingDistance, sha256FromUri } from './dupes';
+import { dhashFromUri, sha256FromUri } from './dupes';
+import { getMobileHashStore, wrapMobileHashStore } from './hashStore';
+import { findDuplicateGroups } from '../../shared/duplicateScan';
+import { runPool } from '../../shared/workPool';
+import { hammingDistance } from '../../shared/duplicateGrouping';
+import { adjacentBucketKeys, dhashBucketKeyFromHex } from '../../shared/dhashCodec';
 import {
   getMobileEditProject,
   getMobileEditUpdatedAt,
@@ -38,13 +42,15 @@ import {
 import { emitMobileEvent, subscribeMobileEvent } from './events';
 import { clearMobileMediaUrl, ensureMediaBlobUrl } from './mediaUrls';
 import { queryMobilePhotos, mobilePhotosSnapshot } from './photosQuery';
+import { runMobileAssistantChat, confirmMobileAssistantAction } from './assistantRun';
+import { preloadEmbeddedWorker } from '../../ai/embedded/gemmaClient';
+import { EMBEDDED_GEMMA_PROFILES } from '../../shared/embeddedLlm/profiles';
 import {
   allSummaries,
   backfillMobileDateTaken,
   getMobileStoreSync,
   loadMobileStore,
   saveEditFlags,
-  saveHashes,
   saveIndex,
   saveMetadataMap,
   saveSettings,
@@ -112,6 +118,7 @@ export function createMobileApi(): MediaManagerApi {
       return store.settings;
     },
     updateAiSettings: async () => getMobileStoreSync().settings,
+    updateGeneralSettings: async () => getMobileStoreSync().settings,
 
     addLocation: async () => {
       await ensureGalleryIndexed();
@@ -145,7 +152,8 @@ export function createMobileApi(): MediaManagerApi {
       for (const [photoId, photo] of Object.entries(store.index.photos)) {
         if (photo.locationId === id) {
           delete store.index.photos[photoId];
-          delete store.hashes[photoId];
+          const hashStore = await getMobileHashStore();
+          await hashStore.removeAsync(photoId);
           if (purgeArtifacts) {
             delete store.metadata[photoId];
             delete store.editFlags[photoId];
@@ -154,7 +162,7 @@ export function createMobileApi(): MediaManagerApi {
         }
       }
       store.index.revision += 1;
-      const saves = [saveSettings(store.settings), saveIndex(store.index), saveHashes(store.hashes)];
+      const saves = [saveSettings(store.settings), saveIndex(store.index)];
       if (purgeArtifacts) {
         saves.push(saveMetadataMap(store.metadata), saveEditFlags(store.editFlags));
       }
@@ -268,23 +276,49 @@ export function createMobileApi(): MediaManagerApi {
     findSimilar: async (photoId, options?: FindSimilarOptions): Promise<FindSimilarResult> => {
       await ensureGalleryIndexed();
       const store = getMobileStoreSync();
+      const hashStore = await getMobileHashStore();
       const anchor = store.index.photos[photoId];
       if (!anchor || anchor.kind === 'video' || anchor.kind === 'audio') return { anchorId: photoId, matches: [] };
       const threshold = options?.threshold ?? DEFAULT_SIMILAR_THRESHOLD;
-      const anchorHash = store.hashes[photoId]?.dhash ?? (await dhashFromUri(anchor.assetUri));
-      store.hashes[photoId] = { ...store.hashes[photoId], dhash: anchorHash };
-      await saveHashes(store.hashes);
+
+      let anchorHash = (await hashStore.getAsync(photoId, anchor))?.dhash;
+      if (!anchorHash) {
+        anchorHash = await dhashFromUri(anchor.assetUri);
+        await hashStore.upsertAsync(photoId, { dhash: anchorHash }, {
+          photoId: anchor.id,
+          locationId: anchor.locationId,
+          size: anchor.size,
+          mtimeMs: anchor.mtimeMs,
+          kind: anchor.kind,
+        });
+      }
+
+      const bucketKeys = adjacentBucketKeys(dhashBucketKeyFromHex(anchorHash));
+      const bucketIds = new Set(
+        await hashStore.getIdsInDhashBucketsAsync(bucketKeys, [anchor.locationId]),
+      );
 
       const matches: FindSimilarResult['matches'] = [];
       for (const candidate of Object.values(store.index.photos)) {
         if (candidate.id === photoId || candidate.kind === 'video' || candidate.kind === 'audio') continue;
         if (options?.locationIds && !options.locationIds.includes(candidate.locationId)) continue;
-        const hash = store.hashes[candidate.id]?.dhash ?? (await dhashFromUri(candidate.assetUri));
-        store.hashes[candidate.id] = { ...store.hashes[candidate.id], dhash: hash };
+        if (bucketIds.size > 0 && !bucketIds.has(candidate.id)) continue;
+
+        let hash = (await hashStore.getAsync(candidate.id, candidate))?.dhash;
+        if (!hash) {
+          hash = await dhashFromUri(candidate.assetUri);
+          await hashStore.upsertAsync(candidate.id, { dhash: hash }, {
+            photoId: candidate.id,
+            locationId: candidate.locationId,
+            size: candidate.size,
+            mtimeMs: candidate.mtimeMs,
+            kind: candidate.kind,
+          });
+        }
         const distance = hammingDistance(anchorHash, hash);
         if (distance <= threshold) matches.push({ id: candidate.id, distance });
       }
-      await saveHashes(store.hashes);
+      await hashStore.flushAsync();
       matches.sort((a, b) => a.distance - b.distance);
       return { anchorId: photoId, matches };
     },
@@ -300,64 +334,44 @@ export function createMobileApi(): MediaManagerApi {
       await ensureGalleryIndexed();
       dupeCancel = false;
       const store = getMobileStoreSync();
-      const photos = Object.values(store.index.photos).filter((p) =>
-        options.locationIds.includes(p.locationId),
-      );
-      const total = photos.length;
-      let done = 0;
-      const hashed: Array<{ id: string; sha256?: string; dhash?: string; kind: string }> = [];
+      const locationIds = options.locationIds.length > 0 ? options.locationIds : [GALLERY_LOCATION_ID];
+      const mobileStore = await getMobileHashStore();
+      const hashStore = wrapMobileHashStore(mobileStore);
 
-      for (const photo of photos) {
-        if (dupeCancel) break;
-        const cached = store.hashes[photo.id] ?? {};
-        const entry = { ...cached };
-        if (!entry.sha256) entry.sha256 = await sha256FromUri(photo.assetUri);
-        if (options.includeSimilar && photo.kind !== 'video' && !entry.dhash) {
-          entry.dhash = await dhashFromUri(photo.assetUri);
-        }
-        store.hashes[photo.id] = entry;
-        hashed.push({ id: photo.id, sha256: entry.sha256, dhash: entry.dhash, kind: photo.kind });
-        done++;
-        const progress: DupeProgress = { phase: 'hashing', done, total, workTotal: total, workDone: done };
-        emitMobileEvent('dupes:progress', progress);
-      }
-      await saveHashes(store.hashes);
-
-      const groups: DupeGroup[] = [];
-      const bySha = new Map<string, string[]>();
-      for (const item of hashed) {
-        if (!item.sha256) continue;
-        const list = bySha.get(item.sha256) ?? [];
-        list.push(item.id);
-        bySha.set(item.sha256, list);
-      }
-      for (const [sha, ids] of bySha) {
-        if (ids.length > 1) groups.push({ id: `exact-${sha.slice(0, 12)}`, type: 'exact', photoIds: ids });
-      }
-
-      if (options.includeSimilar) {
-        const similarCandidates = hashed.filter((p) => p.dhash && p.kind !== 'video');
-        const used = new Set<string>();
-        for (let i = 0; i < similarCandidates.length; i++) {
-          const anchor = similarCandidates[i];
-          if (used.has(anchor.id)) continue;
-          const cluster = [anchor.id];
-          for (let j = i + 1; j < similarCandidates.length; j++) {
-            const other = similarCandidates[j];
-            if (hammingDistance(anchor.dhash!, other.dhash!) <= options.threshold) {
-              cluster.push(other.id);
-              used.add(other.id);
-            }
+      return findDuplicateGroups({
+        hashStore,
+        locationIds,
+        includeSimilar: options.includeSimilar,
+        threshold: options.threshold,
+        onProgress: (p) => emitMobileEvent('dupes:progress', p),
+        isCancelled: () => dupeCancel,
+        concurrency: 2,
+        runPool,
+        iterateCandidates: function* () {
+          for (const photo of Object.values(store.index.photos)) {
+            if (!locationIds.includes(photo.locationId)) continue;
+            yield {
+              photoId: photo.id,
+              locationId: photo.locationId,
+              size: photo.size,
+              mtimeMs: photo.mtimeMs,
+              kind: photo.kind,
+            };
           }
-          if (cluster.length > 1) {
-            cluster.forEach((id) => used.add(id));
-            groups.push({ id: `similar-${anchor.id.slice(0, 8)}`, type: 'similar', photoIds: cluster });
+        },
+        computeHashes: async (candidate, cached, needsSha256) => {
+          const patch: { sha256?: string; dhash?: string } = {};
+          const photo = store.index.photos[candidate.photoId];
+          if (!photo) return patch;
+          if (!cached.sha256 && needsSha256) {
+            patch.sha256 = await sha256FromUri(photo.assetUri);
           }
-        }
-      }
-
-      emitMobileEvent('dupes:progress', { phase: 'done', done: total, total });
-      return groups;
+          if (options.includeSimilar && photo.kind !== 'video' && photo.kind !== 'audio' && !cached.dhash) {
+            patch.dhash = await dhashFromUri(photo.assetUri);
+          }
+          return patch;
+        },
+      });
     },
     cancelDupes: async () => {
       dupeCancel = true;
@@ -382,14 +396,15 @@ export function createMobileApi(): MediaManagerApi {
         for (const id of ids) {
           if (!store.index.photos[id]) continue;
           delete store.index.photos[id];
-          delete store.hashes[id];
+          const hashStore = await getMobileHashStore();
+          await hashStore.removeAsync(id);
           delete store.metadata[id];
           delete store.editFlags[id];
           clearMobileMediaUrl(id);
           trashed.push(id);
         }
         store.index.revision += 1;
-        await Promise.all([saveIndex(store.index), saveHashes(store.hashes), saveMetadataMap(store.metadata)]);
+        await Promise.all([saveIndex(store.index), saveMetadataMap(store.metadata)]);
         emitMobileEvent('photos:changed', undefined);
       } catch (err) {
         for (const id of ids) {
@@ -404,11 +419,18 @@ export function createMobileApi(): MediaManagerApi {
     straightenImages: () => unsupported('Image straighten'),
     cancelImageStraighten: async () => undefined,
     straightenPhoto: async () => ({ ok: false, status: 'failed' as const, reason: 'unsupported' }),
+    hasStraightenBackup: async () => false,
+    restoreStraightenBackup: async () => ({ ok: false, reason: 'unsupported' }),
+    embedPhotoMetadata: () => unsupported('Metadata embed'),
+    planEmbedMetadata: () => unsupported('Metadata embed'),
+    embedPhotos: () => unsupported('Metadata embed'),
+    cancelEmbedMetadata: async () => undefined,
 
     startAnalysis: (_options?: AnalyzeOptions) => unsupported('AI analysis'),
     reembedFaces: () => unsupported('AI analysis'),
     cancelAnalysis: async () => undefined,
     getPhotoAnalysis: async () => null,
+    listPeopleBasic: async () => [],
     listPeople: async () => [],
     listPersonFaces: () => unsupported('People'),
     getPersonDetail: () => unsupported('People'),
@@ -423,6 +445,10 @@ export function createMobileApi(): MediaManagerApi {
     assignFace: () => unsupported('People'),
     assignFacesBatch: () => unsupported('People'),
     excludeFacesFromReviewCluster: () => unsupported('People'),
+    skipFacesFromReview: () => unsupported('People'),
+    deleteFacesBatch: () => unsupported('People'),
+    includeFacesInReview: () => unsupported('People'),
+    getFaceMatchSuggestions: async () => [],
     createManualFace: () => unsupported('People'),
     deleteFace: () => unsupported('People'),
     updateFaceBox: () => unsupported('People'),
@@ -430,6 +456,21 @@ export function createMobileApi(): MediaManagerApi {
       faces: [],
       tags: [],
       stats: { unassignedFaces: 0, suggestedMatches: 0, pendingTags: 0, placeholderCount: 0 },
+    }),
+    refreshFaceReviewQueue: async () => ({
+      faces: [],
+      tags: [],
+      stats: { unassignedFaces: 0, suggestedMatches: 0, pendingTags: 0, placeholderCount: 0 },
+    }),
+    previewAutoAssignPass: async () => ({ scanned: 0, wouldAssign: 0 }),
+    runAutoAssignPass: async () => ({
+      scanned: 0,
+      assigned: 0,
+      queue: {
+        faces: [],
+        tags: [],
+        stats: { unassignedFaces: 0, suggestedMatches: 0, pendingTags: 0, placeholderCount: 0 },
+      },
     }),
     getReviewQueueStats: async () => ({
       unassignedFaces: 0,
@@ -441,10 +482,33 @@ export function createMobileApi(): MediaManagerApi {
     acceptSuggestedTags: () => unsupported('AI tags'),
     acceptSuggestedTagsBatch: () => unsupported('AI tags'),
     dismissSuggestedTagsBatch: () => unsupported('AI tags'),
+    clearNsfwFlag: () => unsupported('AI tags'),
     getCaptionProviderStatus: async () => ({ provider: 'none' as const, available: false }),
     getAgentProviderStatus: async () => ({ provider: 'none' as const, available: false }),
-    runAssistantChat: () => unsupported('Library Assistant'),
-    confirmAssistantAction: () => unsupported('Library Assistant'),
+    getAiCapabilityStatus: async () => ({}),
+    getOllamaModels: async () => ({ models: [] }),
+    synthesizeAssistantTts: async () => ({ audioBase64: '', mimeType: 'audio/mpeg' }),
+    createAssistantVoiceSession: async () => ({
+      clientSecret: '',
+      expiresAt: 0,
+      model: '',
+      session: {
+        instructions: '',
+        tools: [],
+        voice: 'eve',
+        turn_detection: { type: 'server_vad' },
+        audio: {
+          input: { format: { type: 'audio/pcm', rate: 24000 } },
+          output: { format: { type: 'audio/pcm', rate: 24000 } },
+        },
+      },
+    }),
+    runAssistantVoiceTool: async () => ({ reply: 'Unavailable on mobile' }),
+    saveAssistantGeneratedImage: async () => unsupported('Save generated image'),
+    startGeneration: async () => unsupported('Image generation'),
+    getGenerationStatus: async () => unsupported('Image generation'),
+    runAssistantChat: (request) => runMobileAssistantChat(request),
+    confirmAssistantAction: (request) => confirmMobileAssistantAction(request),
     getHardwareProfile: async () => ({
       profile: { totalRamGb: 0, freeRamGb: 0, cpuCount: 0, platform: 'mobile' },
       recommendedFaceTier: 'essential' as const,
@@ -467,12 +531,18 @@ export function createMobileApi(): MediaManagerApi {
       essentialReady: false,
       enhancedReady: false,
       clipReady: false,
+      nsfwModelReady: false,
+      embeddedChatReady: false,
+      embeddedChatModel: EMBEDDED_GEMMA_PROFILES.mobile.label,
+      embeddedChatBytes: EMBEDDED_GEMMA_PROFILES.mobile.estimatedBytes,
     }),
     getCloudFaceStatus: async () => ({
       provider: 'aws-rekognition' as const,
       available: false,
     }),
     downloadEnhancedModels: async () => ({ ok: false, error: 'unsupported' }),
+    downloadNsfwModel: async () => ({ ok: false, error: 'unsupported' }),
+    downloadEmbeddedChatModel: async () => preloadEmbeddedWorker(),
 
     getCacheStats: async () => ({
       userDataDir: '',
@@ -525,11 +595,13 @@ export function createMobileApi(): MediaManagerApi {
     onOrganizeProgress: (cb) => subscribeMobileEvent('organize:progress', cb),
     onAiProgress: (cb) => subscribeMobileEvent('ai:progress', cb),
     onStraightenProgress: (cb) => subscribeMobileEvent('straighten:progress', cb),
+    onMetadataEmbedProgress: (cb) => subscribeMobileEvent('metadata-embed:progress', cb),
     onRepairProgress: (cb) => subscribeMobileEvent('repair:progress', cb),
     onPhotosChanged: (cb) => subscribeMobileEvent('photos:changed', () => cb()),
     onReviewQueueReady: () => () => undefined,
     onReviewDelta: () => () => undefined,
     onClusterProgress: () => () => undefined,
+    onAutoAssignProgress: () => () => undefined,
   };
 }
 

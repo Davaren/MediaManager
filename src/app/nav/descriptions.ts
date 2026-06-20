@@ -1,19 +1,21 @@
-export type ToolId = 'edit' | 'duplicates' | 'organize' | 'repair' | 'straighten';
+export type ToolId = 'edit' | 'repair' | 'straighten' | 'duplicates' | 'organize' | 'analyze' | 'embed-metadata';
 
 export const ROOT_NAV_ITEMS = [
   { id: 'people', label: 'People', description: 'People, analyze, and review tabs' },
   { id: 'browse', label: 'Browse', description: 'All media and mounted locations' },
-  { id: 'tools', label: 'Tools', description: 'Duplicate removal, organize, repair, straighten, and edit' },
+  { id: 'tools', label: 'Tools', description: 'Image editor, repair, straighten, deduplicate, organize, and AI analysis' },
   { id: 'settings', label: 'Settings', description: 'General and AI preferences' },
   { id: 'tasks', label: 'Tasks', description: 'Background tasks and progress' },
 ] as const;
 
 export const TOOL_ITEMS: { id: ToolId; label: string; description: string }[] = [
-  { id: 'duplicates', label: 'Duplicate removal', description: 'Find and remove duplicate photos' },
-  { id: 'organize', label: 'Organize files', description: 'Move photos into dated folders' },
+  { id: 'edit', label: 'Image editor', description: 'Pick a photo to edit' },
   { id: 'repair', label: 'Repair photos', description: 'Fix corrupted JPEG files' },
   { id: 'straighten', label: 'Straighten photos', description: 'Auto-detect and fix sideways photos' },
-  { id: 'edit', label: 'Image editor', description: 'Pick a photo to edit' },
+  { id: 'duplicates', label: 'Duplicate removal', description: 'Find and remove duplicate photos' },
+  { id: 'organize', label: 'Organize files', description: 'Move photos into dated folders' },
+  { id: 'analyze', label: 'AI analysis', description: 'Detect faces, scenes, and captions' },
+  { id: 'embed-metadata', label: 'Embed metadata', description: 'Write app metadata into original files' },
 ];
 
 export const SETTINGS_ITEMS = [
@@ -37,13 +39,17 @@ export function toolTitle(tool: ToolId): string {
   switch (tool) {
     case 'edit':
       return 'Image editor';
-    case 'duplicates':
-      return 'Duplicate removal';
-    case 'organize':
-      return 'Organize files';
     case 'repair':
       return 'Repair photos';
     case 'straighten':
       return 'Straighten photos';
+    case 'duplicates':
+      return 'Duplicate removal';
+    case 'organize':
+      return 'Organize files';
+    case 'analyze':
+      return 'AI analysis';
+    case 'embed-metadata':
+      return 'Embed metadata';
   }
 }

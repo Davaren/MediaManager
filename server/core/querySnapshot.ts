@@ -1,15 +1,23 @@
+import { LruCache } from './lruCache';
 import type { PhotoRecord, PhotosQueryOptions, PhotoSummary, SectionBoundary } from '../../src/shared/types';
 import { photosFilterKey } from '../../src/shared/filterKey';
 import { PhotoSearchIndex } from '../../src/shared/searchIndex';
-import { computeSectionBoundaries } from '../../src/shared/sectionLayout';
-import { effectiveMediaKind } from '../../src/shared/mediaKind';
+import { computeSectionBoundariesFromRecords } from '../../src/shared/sectionLayout';
 import { enrichSummary } from './ai/queryFilter';
 import { listEditedPhotoIds } from './edits';
-import { intersectSets, type FilterIndex } from './filterIndex';
+import type { FilterIndex } from './filterIndex';
+import type { SqliteFilterIndex, SqliteSearchIndex } from './library/queryIndex';
 import { toSummary } from './photosQuery';
 import type { PhotoIndex } from './store';
 import type { getMetadataStore } from './metadata';
-import { resolveDateTakenMs } from '../../src/shared/photoDate';
+import { recordSortDateMs } from '../../src/shared/recordSortDate';
+import { useSqliteQueryIndex } from './library/storePlan';
+import type { QueryFilterIndex, QuerySearchIndex } from './query/queryFilterIndex';
+import {
+  materializeCandidates,
+  resolveCandidateIds,
+  type PlannerBuildDeps,
+} from './query/queryPlanner';
 
 type MetadataStore = ReturnType<typeof getMetadataStore>;
 
@@ -29,15 +37,16 @@ export interface SnapshotBuildDeps {
   metadataStore: MetadataStore;
   activeLocationIds: Set<string>;
   hideLivePhotoCompanions: boolean;
-  searchIndex: PhotoSearchIndex;
-  filterIndex: FilterIndex;
+  searchIndex: QuerySearchIndex;
+  filterIndex: QueryFilterIndex;
 }
 
 export interface SnapshotBuildOptions {
   countOnly?: boolean;
 }
 
-const snapshotCache = new Map<string, QuerySnapshot>();
+const MAX_SNAPSHOT_CACHE_ENTRIES = 64;
+const snapshotCache = new LruCache<string, QuerySnapshot>(MAX_SNAPSHOT_CACHE_ENTRIES);
 let cachedIndexRevision = -1;
 let cachedSearchRevision = -1;
 let cachedFilterRevision = -1;
@@ -67,146 +76,47 @@ export function invalidateQuerySnapshotsIfStale(
   }
 }
 
-function passesRecordFilters(
-  record: PhotoRecord,
-  options: PhotosQueryOptions,
-  hideCompanions: boolean,
-): boolean {
-  if (hideCompanions && record.livePhotoRole === 'companion') return false;
-  if (options.locationIds?.length) {
-    if (!options.locationIds.includes(record.locationId)) return false;
-  }
-  if (options.kind && options.kind !== 'all') {
-    const summary = { kind: record.kind, ext: record.ext } as PhotoSummary;
-    if (effectiveMediaKind(summary) !== options.kind) return false;
-  }
-  if (options.backupSource && options.backupSource !== 'all') {
-    if (record.backupRef?.source !== options.backupSource) return false;
-  }
-  return true;
-}
-
 function sortRecords(
   records: PhotoRecord[],
   options: PhotosQueryOptions,
   metadataStore: MetadataStore,
-  filterIndex: FilterIndex,
+  filterIndex: QueryFilterIndex,
 ): PhotoRecord[] {
   const sort = options.sort ?? 'date-desc';
-  const sorted = [...records];
-  const sortDate = (record: PhotoRecord) => {
-    const fromIndex = filterIndex.getDateTakenMs(record.id);
-    if (fromIndex !== undefined) return fromIndex;
-    const metadata = metadataStore.getForSummary(record.id);
-    return resolveDateTakenMs(record, metadata);
-  };
-  if (sort === 'date-desc') sorted.sort((a, b) => sortDate(b) - sortDate(a));
-  else if (sort === 'date-asc') sorted.sort((a, b) => sortDate(a) - sortDate(b));
-  else sorted.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
-  return sorted;
-}
+  const sortDate = (record: PhotoRecord) =>
+    recordSortDateMs(
+      record,
+      metadataStore.getForSummary(record.id),
+      filterIndex.getDateTakenMs(record.id),
+      !useSqliteQueryIndex(),
+    );
 
-function minimalSummary(record: PhotoRecord, metadataStore: MetadataStore): PhotoSummary {
-  const edited = listEditedPhotoIds();
-  const metadata = metadataStore.getForSummary(record.id);
-  return toSummary(record, { hasEdits: edited.has(record.id), metadata });
-}
+  if (sort === 'name') {
+    return [...records].sort((a, b) =>
+      a.name.localeCompare(b.name, undefined, { numeric: true }),
+    );
+  }
 
-function locationSeed(
-  deps: SnapshotBuildDeps,
-  options: PhotosQueryOptions,
-): Set<string> | null {
-  const locationIds =
-    options.locationIds?.length
-      ? options.locationIds.filter((id) => deps.activeLocationIds.has(id))
-      : [...deps.activeLocationIds];
-  if (locationIds.length === 0) return new Set();
-  const ids = new Set<string>();
-  for (const locationId of locationIds) {
-    deps.index.forEachByLocation(locationId, (record) => {
-      if (deps.activeLocationIds.has(record.locationId)) ids.add(record.id);
+  if (sort === 'rating-desc') {
+    const keyed = records.map((record) => ({
+      record,
+      rating: metadataStore.getForSummary(record.id)?.rating ?? 0,
+      dateMs: sortDate(record),
+    }));
+    keyed.sort((a, b) => {
+      if (b.rating !== a.rating) return b.rating - a.rating;
+      return b.dateMs - a.dateMs;
     });
-  }
-  return ids;
-}
-
-function collectPlannerSeeds(
-  options: PhotosQueryOptions,
-  deps: SnapshotBuildDeps,
-): Set<string>[] {
-  const seeds: Set<string>[] = [];
-  const { filterIndex, searchIndex } = deps;
-
-  if (options.photoIds?.length) {
-    seeds.push(new Set(options.photoIds));
+    return keyed.map((entry) => entry.record);
   }
 
-  if (options.personIds?.length) {
-    const personMatch = options.personMatch ?? 'any';
-    seeds.push(filterIndex.getPhotosForPersonFilter(options.personIds, personMatch));
+  const keyed = records.map((record) => ({ record, dateMs: sortDate(record) }));
+  if (sort === 'date-desc') {
+    keyed.sort((a, b) => b.dateMs - a.dateMs);
+  } else {
+    keyed.sort((a, b) => a.dateMs - b.dateMs);
   }
-
-  if (options.tags?.length) {
-    seeds.push(filterIndex.getPhotosForTags(options.tags));
-  }
-
-  if (options.hasFaces) {
-    seeds.push(filterIndex.getPhotosWithFaces());
-  }
-
-  if (options.dateFromMs !== undefined || options.dateToMs !== undefined) {
-    seeds.push(filterIndex.getPhotosInDateRange(options.dateFromMs, options.dateToMs));
-  }
-
-  const loc = locationSeed(deps, options);
-  if (loc) seeds.push(loc);
-
-  if (options.search?.trim()) {
-    const scope = loc ?? locationSeed(deps, { ...options, search: undefined }) ?? new Set<string>();
-    seeds.push(searchIndex.search(scope, options.search));
-  }
-
-  return seeds;
-}
-
-function resolveCandidateIds(
-  options: PhotosQueryOptions,
-  deps: SnapshotBuildDeps,
-): Set<string> {
-  if (options.photoIds?.length) {
-    const ids = new Set<string>();
-    for (const id of options.photoIds) {
-      const record = deps.index.get(id);
-      if (record && deps.activeLocationIds.has(record.locationId)) ids.add(id);
-    }
-    return ids;
-  }
-
-  const seeds = collectPlannerSeeds(options, deps);
-  if (seeds.length === 0) {
-    const all = locationSeed(deps, options) ?? new Set<string>();
-    return all;
-  }
-
-  const sorted = [...seeds].sort((a, b) => a.size - b.size);
-  return intersectSets(sorted);
-}
-
-function materializeCandidates(
-  candidateIds: Set<string>,
-  options: PhotosQueryOptions,
-  deps: SnapshotBuildDeps,
-): PhotoRecord[] {
-  const hideCompanions = deps.hideLivePhotoCompanions;
-  const records: PhotoRecord[] = [];
-  for (const id of candidateIds) {
-    const record = deps.index.get(id);
-    if (!record) continue;
-    if (!deps.activeLocationIds.has(record.locationId)) continue;
-    if (!passesRecordFilters(record, options, hideCompanions)) continue;
-    records.push(record);
-  }
-  return records;
+  return keyed.map((entry) => entry.record);
 }
 
 export function buildQuerySnapshot(
@@ -235,8 +145,9 @@ export function buildQuerySnapshot(
     return cached;
   }
 
-  const candidateIds = resolveCandidateIds(options, deps);
-  const candidates = materializeCandidates(candidateIds, options, deps);
+  const plannerDeps: PlannerBuildDeps = deps;
+  const candidateIds = resolveCandidateIds(options, plannerDeps);
+  const candidates = materializeCandidates(candidateIds, options, plannerDeps);
 
   if (buildOptions.countOnly) {
     return {
@@ -257,8 +168,11 @@ export function buildQuerySnapshot(
   const groupBy = options.groupBy ?? 'none';
   let sectionBoundaries: SectionBoundary[] = [];
   if (groupBy !== 'none' && sorted.length > 0) {
-    const summaries = sorted.map((r) => minimalSummary(r, deps.metadataStore));
-    sectionBoundaries = computeSectionBoundaries(summaries, groupBy);
+    sectionBoundaries = computeSectionBoundariesFromRecords(
+      sorted,
+      (record) => deps.metadataStore.getForSummary(record.id),
+      groupBy,
+    );
   }
 
   const snapshot: QuerySnapshot = {
@@ -303,3 +217,5 @@ export {
   rebuildSearchIndex,
   reindexPhotoInSearch,
 } from './querySnapshotSearch';
+
+export type { FilterIndex, SqliteFilterIndex, SqliteSearchIndex };

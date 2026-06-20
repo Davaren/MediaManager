@@ -1,6 +1,6 @@
-import PreviewPane from './PreviewPane';
+import PreviewPane, { type PreviewPaneHandlers, type PreviewContextMenuScope } from './PreviewPane';
+import type { PersonViewerContext } from './PersonPhotoViewerContextMenu';
 import type { PhotoSummary } from '../shared/types';
-import type { PreviewPaneHandlers } from './PreviewPane';
 
 interface Props {
   photo: PhotoSummary;
@@ -11,6 +11,8 @@ interface Props {
   similarDistance?: number;
   highlightFaceIds?: string[];
   handlers: PreviewPaneHandlers;
+  personViewerContext?: PersonViewerContext;
+  contextMenuScope?: PreviewContextMenuScope;
 }
 
 export default function PreviewSheet({
@@ -22,6 +24,8 @@ export default function PreviewSheet({
   similarDistance,
   highlightFaceIds,
   handlers,
+  personViewerContext,
+  contextMenuScope,
 }: Props) {
   return (
     <div className="preview-sheet" role="dialog" aria-modal="true" aria-label="Photo preview">
@@ -41,6 +45,8 @@ export default function PreviewSheet({
           similarDistance={similarDistance}
           highlightFaceIds={highlightFaceIds}
           handlers={handlers}
+          personViewerContext={personViewerContext}
+          contextMenuScope={contextMenuScope}
         />
       </div>
     </div>

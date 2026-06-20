@@ -38,6 +38,7 @@ interface Props {
   people: PersonWithStats[];
   selectedId: string | null;
   reviewPendingCount?: number;
+  statsLoading?: boolean;
   onSelect: (personId: string) => void;
   onFilterPerson?: (personId: string) => void;
   onAddPerson: (name: string) => void;
@@ -50,6 +51,7 @@ export default function PeopleListPane({
   people,
   selectedId,
   reviewPendingCount = 0,
+  statsLoading = false,
   onSelect,
   onFilterPerson,
   onAddPerson,
@@ -137,6 +139,11 @@ export default function PeopleListPane({
 
         <Toolbar aria-label="People list controls" className="library-toolbar__controls people-toolbar__controls">
           <ToolbarGroups>
+            {statsLoading ? (
+              <span className="people-stats-loading" role="status" aria-live="polite">
+                Updating counts…
+              </span>
+            ) : null}
             <ToolbarGroup label="Sort">
               <ToolbarSelect value={sort} aria-label="Sort people" onChange={(v) => setSort(v)}>
                 <option value="photos">Photo count</option>

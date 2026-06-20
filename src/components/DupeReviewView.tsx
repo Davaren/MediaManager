@@ -468,6 +468,8 @@ export interface DupeReviewViewProps {
   onConfirmTrash: (ids: string[], options?: TrashConfirmOptions) => void;
   onGroupsChange: (groups: DupeGroup[]) => void;
   onMetadataSaved?: () => void;
+  /** When set, lightbox opens via the app overlay instead of a nested viewer. */
+  onOpenLightbox?: (photoId: string) => void;
 }
 
 export default function DupeReviewView({
@@ -486,6 +488,7 @@ export default function DupeReviewView({
   onConfirmTrash,
   onGroupsChange,
   onMetadataSaved,
+  onOpenLightbox,
 }: DupeReviewViewProps) {
   const { layout: viewportLayout } = useViewport();
   const compactLayout = isCompactLayout(viewportLayout);
@@ -506,6 +509,21 @@ export default function DupeReviewView({
   const [focusIds, setFocusIds] = useState<Set<string>>(new Set());
   const [selectionAnchorId, setSelectionAnchorId] = useState<string | null>(null);
   const [lightboxPhotoId, setLightboxPhotoId] = useState<string | null>(null);
+
+  const openReviewLightbox = useCallback(
+    (photoId: string) => {
+      if (onOpenLightbox) onOpenLightbox(photoId);
+      else setLightboxPhotoId(photoId);
+    },
+    [onOpenLightbox],
+  );
+
+  useEffect(
+    () => () => {
+      if (clickTimerRef.current) clearTimeout(clickTimerRef.current);
+    },
+    [],
+  );
 
   const exactCount = useMemo(() => groups.filter((g) => g.type === 'exact').length, [groups]);
   const similarCount = useMemo(() => groups.filter((g) => g.type === 'similar').length, [groups]);
@@ -647,8 +665,8 @@ export default function DupeReviewView({
       clickTimerRef.current = null;
     }
     setPreviewPhotoId(photoId);
-    setLightboxPhotoId(photoId);
-  }, []);
+    openReviewLightbox(photoId);
+  }, [openReviewLightbox]);
 
   const handlePreview = useCallback((photoId: string) => {
     setPreviewPhotoId(photoId);
@@ -761,13 +779,13 @@ export default function DupeReviewView({
   }, []);
 
   const handleOpenFullscreen = useCallback((photoId: string) => {
-    setLightboxPhotoId(photoId);
-  }, []);
+    openReviewLightbox(photoId);
+  }, [openReviewLightbox]);
 
   const handleLightboxNavigate = useCallback((id: string) => {
-    setLightboxPhotoId(id);
+    openReviewLightbox(id);
     setPreviewPhotoId(id);
-  }, []);
+  }, [openReviewLightbox]);
 
   const handleLightboxClose = useCallback(() => {
     setLightboxPhotoId(null);
@@ -912,7 +930,7 @@ export default function DupeReviewView({
         />
       </div>
 
-      {lightboxPhotoId && (
+      {!onOpenLightbox && lightboxPhotoId && (
         <Lightbox
           photoIds={reviewPhotoIds}
           photoId={lightboxPhotoId}

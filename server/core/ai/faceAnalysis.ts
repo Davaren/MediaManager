@@ -1,9 +1,10 @@
-import type { AiSettings, FaceBox } from '../../../src/shared/types';
+import type { AiSettings, FaceBox, FaceRecord } from '../../../src/shared/types';
 import type { DownloadProgressCallback } from './auraFaceDownload';
-import type { FaceProviderContext } from './faceProvider';
+import type { FacePipelineOptions, FaceProviderContext } from './faceProvider';
 import type { DecodedImage } from './imageDecode';
 import {
   detectFacesForTier,
+  embedExistingFacesForTier,
   embedFaceRegionForTier,
   ensureFaceModelsForTier,
 } from './faceProvider';
@@ -22,12 +23,13 @@ export async function ensureFaceModels(
   onProgress?: DownloadProgressCallback,
   ai?: AiSettings,
   ctx?: FaceProviderContext,
+  options?: FacePipelineOptions,
 ): Promise<void> {
   if (!ai) {
     const { ensureAuraFaceModels } = await import('./auraFaceBackend');
-    return ensureAuraFaceModels(onProgress);
+    return ensureAuraFaceModels(onProgress, options);
   }
-  return ensureFaceModelsForTier(ai, onProgress, ctx);
+  return ensureFaceModelsForTier(ai, onProgress, ctx, options);
 }
 
 export async function detectFaces(
@@ -36,14 +38,27 @@ export async function detectFaces(
   ai?: AiSettings,
   ctx?: FaceProviderContext,
   decoded?: DecodedImage | null,
+  options?: FacePipelineOptions,
 ): Promise<DetectedFace[]> {
   if (!ai) {
-    const { auraFaceDetectAndEmbed, ensureAuraFaceModels } = await import('./auraFaceBackend');
+    const { auraFaceDetectAndEmbed, auraFaceDetectOnly, ensureAuraFaceModels } = await import('./auraFaceBackend');
     const { decodeImageForAnalysis } = await import('./imageDecode');
-    const { AURAFACE_EMBEDDING_VERSION } = await import('../../../src/shared/types');
-    await ensureAuraFaceModels();
+    const { AURAFACE_EMBEDDING_VERSION, DETECTION_ONLY_EMBEDDING_VERSION } = await import(
+      '../../../src/shared/types'
+    );
+    const embed = options?.embed !== false;
+    await ensureAuraFaceModels(undefined, { embed });
     const image = decoded ?? (await decodeImageForAnalysis(filePath, photoId));
     if (!image) return [];
+    if (!embed) {
+      const detections = await auraFaceDetectOnly(image);
+      return detections.map((det) => ({
+        box: det.box,
+        embedding: [],
+        confidence: det.confidence,
+        embeddingVersion: DETECTION_ONLY_EMBEDDING_VERSION,
+      }));
+    }
     const detections = await auraFaceDetectAndEmbed(image);
     return detections.map((det) => ({
       box: det.box,
@@ -52,7 +67,16 @@ export async function detectFaces(
       embeddingVersion: AURAFACE_EMBEDDING_VERSION,
     }));
   }
-  return detectFacesForTier(filePath, photoId, ai, ctx, decoded);
+  return detectFacesForTier(filePath, photoId, ai, ctx, decoded, options);
+}
+
+export async function embedExistingFaces(
+  filePath: string,
+  photoId: string,
+  existingFaces: FaceRecord[],
+  ai: AiSettings,
+): Promise<DetectedFace[]> {
+  return embedExistingFacesForTier(filePath, photoId, existingFaces, ai);
 }
 
 export async function embedFaceRegion(

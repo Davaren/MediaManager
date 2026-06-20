@@ -7,6 +7,7 @@ import {
   fetchPhotosByIds,
   getPhotoFromCache,
   PHOTO_FETCH_BATCH_SIZE,
+  photosLookupRootKey,
   photosListQueryKey,
   seedPhotos,
 } from './photoCache';
@@ -54,6 +55,10 @@ describe('photoCache', () => {
   it('applySyncDelta adds, updates, removes, and invalidates list queries', () => {
     const invalidateSpy = vi.spyOn(client, 'invalidateQueries');
     seedPhotos(client, [samplePhoto('keep')]);
+    client.setQueryData<Map<string, PhotoSummary>>(
+      [...photosLookupRootKey, 'keep'],
+      new Map([['keep', samplePhoto('keep')], ['gone', samplePhoto('gone')]]),
+    );
 
     const changed = applySyncDelta(client, {
       revision: 2,
@@ -66,6 +71,9 @@ describe('photoCache', () => {
     expect(getPhotoFromCache(client, 'new')).toBeDefined();
     expect(getPhotoFromCache(client, 'gone')).toBeUndefined();
     expect(getPhotoFromCache(client, 'keep')?.name).toBe('renamed.jpg');
+    const lookup = client.getQueryData<Map<string, PhotoSummary>>([...photosLookupRootKey, 'keep']);
+    expect(lookup?.get('keep')?.name).toBe('renamed.jpg');
+    expect(lookup?.has('gone')).toBe(false);
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['photos', 'list'] });
   });
 
@@ -79,6 +87,10 @@ describe('photoCache', () => {
 
   it('applyAiPatchesToCache merges analysis into existing entries', () => {
     seedPhotos(client, [samplePhoto('a')]);
+    client.setQueryData<Map<string, PhotoSummary>>(
+      [...photosLookupRootKey, 'a'],
+      new Map([['a', samplePhoto('a')]]),
+    );
     const changed = applyAiPatchesToCache(client, [
       {
         ...samplePhoto('a'),
@@ -92,6 +104,12 @@ describe('photoCache', () => {
     ]);
     expect(changed).toBe(true);
     expect(getPhotoFromCache(client, 'a')?.analysis?.sceneTags).toEqual(['outdoor']);
+    expect(
+      client
+        .getQueryData<Map<string, PhotoSummary>>([...photosLookupRootKey, 'a'])
+        ?.get('a')
+        ?.analysis?.sceneTags,
+    ).toEqual(['outdoor']);
   });
 
   it('fetchPhotosByIds returns cached photos and batches missing ids', async () => {

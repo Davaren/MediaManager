@@ -3,6 +3,7 @@ import type {
   AcceptTagsPayload,
   AcceptTagsBatchPayload,
   DismissTagsBatchPayload,
+  ClearNsfwFlagPayload,
   AiSettings,
   AnalyzeOptions,
   AssistantChatRequest,
@@ -14,6 +15,9 @@ import type {
   FaceAssignPatch,
   FaceAssignBatchPayload,
   ExcludeFacesFromReviewPayload,
+  SkipFacesFromReviewPayload,
+  DeleteFacesBatchPayload,
+  IncludeFacesInReviewPayload,
   FaceBox,
   FindSimilarOptions,
   ImageRepairOptions,
@@ -22,10 +26,12 @@ import type {
   OrganizeOptions,
   OrganizePlan,
   PhotoMetadataUpdate,
+  MetadataEmbedScope,
   PhotosQueryOptions,
   Settings,
   ThemePreference,
   ClearCacheRequest,
+  AutoAssignPassOptions,
 } from '../src/shared/types';
 import type { ApiRouteDefinition, HttpOnlyRoute, MediaRoute } from '../src/shared/routes';
 import { MediaManagerContext } from './core/context';
@@ -70,6 +76,11 @@ export function createManifestHttpHandlers(): Record<string, HttpRouteHandler> {
     updateAiSettings: async ({ ctx, readJsonBody, sendJson }) => {
       const body = await readJsonBody<Partial<AiSettings>>();
       sendClientSettings(sendJson, ctx.updateAiSettings(body));
+    },
+
+    updateGeneralSettings: async ({ ctx, readJsonBody, sendJson }) => {
+      const body = await readJsonBody<Pick<Settings, 'embedMetadataOnSave' | 'hideLivePhotoCompanions'>>();
+      sendClientSettings(sendJson, ctx.updateGeneralSettings(body));
     },
 
     getCacheStats: async ({ ctx, sendJson }) => {
@@ -239,7 +250,42 @@ export function createManifestHttpHandlers(): Record<string, HttpRouteHandler> {
 
     updatePhotoMetadata: async ({ ctx, params, readJsonBody, sendJson }) => {
       const body = await readJsonBody<PhotoMetadataUpdate>();
-      sendJson(200, ctx.updatePhotoMetadata(params.id, body));
+      try {
+        sendJson(200, await ctx.updatePhotoMetadata(params.id, body));
+      } catch (err) {
+        sendJson(400, { error: err instanceof Error ? err.message : String(err) });
+      }
+    },
+
+    embedPhotoMetadata: async ({ ctx, params, sendJson }) => {
+      try {
+        sendJson(200, await ctx.embedPhotoMetadata(params.id));
+      } catch (err) {
+        sendJson(400, { error: err instanceof Error ? err.message : String(err) });
+      }
+    },
+
+    planEmbedMetadata: async ({ ctx, readJsonBody, sendJson }) => {
+      try {
+        const body = await readJsonBody<MetadataEmbedScope>();
+        sendJson(200, ctx.planEmbedMetadata(body));
+      } catch (err) {
+        sendJson(400, { error: err instanceof Error ? err.message : String(err) });
+      }
+    },
+
+    embedPhotos: async ({ ctx, readJsonBody, sendJson }) => {
+      try {
+        const body = await readJsonBody<MetadataEmbedScope>();
+        sendJson(200, await ctx.embedPhotos(body));
+      } catch (err) {
+        sendJson(400, { error: err instanceof Error ? err.message : String(err) });
+      }
+    },
+
+    cancelEmbedMetadata: ({ ctx, sendJson }) => {
+      ctx.cancelEmbedMetadata();
+      sendJson(200, { ok: true });
     },
 
     syncPhotos: ({ ctx, url, sendJson }) => {
@@ -345,6 +391,14 @@ export function createManifestHttpHandlers(): Record<string, HttpRouteHandler> {
       sendJson(200, await ctx.straightenPhoto(params.photoId));
     },
 
+    hasStraightenBackup: async ({ ctx, params, sendJson }) => {
+      sendJson(200, { hasStraightenBackup: await ctx.hasStraightenBackup(params.photoId) });
+    },
+
+    restoreStraightenBackup: async ({ ctx, params, sendJson }) => {
+      sendJson(200, await ctx.restoreStraightenBackup(params.photoId));
+    },
+
     startAnalysis: async ({ ctx, readJsonBody, sendJson }) => {
       const body = await readJsonBody<AnalyzeOptions>();
       sendJson(200, await ctx.startAnalysis(body));
@@ -361,6 +415,10 @@ export function createManifestHttpHandlers(): Record<string, HttpRouteHandler> {
 
     getPhotoAnalysis: ({ ctx, params, sendJson }) => {
       sendJson(200, ctx.getPhotoAnalysis(params.id));
+    },
+
+    listPeopleBasic: ({ ctx, sendJson }) => {
+      sendJson(200, ctx.listPeopleBasic());
     },
 
     listPeople: ({ ctx, sendJson }) => {
@@ -419,6 +477,25 @@ export function createManifestHttpHandlers(): Record<string, HttpRouteHandler> {
       sendJson(200, ctx.excludeFacesFromReviewCluster(body));
     },
 
+    skipFacesFromReview: async ({ ctx, readJsonBody, sendJson }) => {
+      const body = await readJsonBody<SkipFacesFromReviewPayload>();
+      sendJson(200, ctx.skipFacesFromReview(body));
+    },
+
+    deleteFacesBatch: async ({ ctx, readJsonBody, sendJson }) => {
+      const body = await readJsonBody<DeleteFacesBatchPayload>();
+      sendJson(200, ctx.deleteFacesBatch(body));
+    },
+
+    includeFacesInReview: async ({ ctx, readJsonBody, sendJson }) => {
+      const body = await readJsonBody<IncludeFacesInReviewPayload>();
+      sendJson(200, ctx.includeFacesInReview(body));
+    },
+
+    getFaceMatchSuggestions: ({ ctx, params, sendJson }) => {
+      sendJson(200, ctx.getFaceMatchSuggestions(params.faceId));
+    },
+
     createManualFace: async ({ ctx, readJsonBody, sendJson }) => {
       const body = await readJsonBody<{ photoId: string; box: FaceBox }>();
       sendJson(200, await ctx.createManualFace(body.photoId, body.box));
@@ -447,6 +524,26 @@ export function createManifestHttpHandlers(): Record<string, HttpRouteHandler> {
       sendJson(200, await ctx.getFaceReviewQueue(hasPreview ? preview : undefined));
     },
 
+    refreshFaceReviewQueue: async ({ ctx, sendJson }) => {
+      sendJson(200, await ctx.refreshFaceReviewQueue());
+    },
+
+    previewAutoAssignPass: async ({ ctx, url, sendJson }) => {
+      const options = {
+        minScore: parseOptionalFloat(url.searchParams.get('minScore')),
+        minMargin: parseOptionalFloat(url.searchParams.get('minMargin')),
+      };
+      const hasOptions =
+        options.minScore !== undefined || options.minMargin !== undefined;
+      sendJson(200, ctx.previewAutoAssignPass(hasOptions ? options : undefined));
+    },
+
+    runAutoAssignPass: async ({ ctx, readJsonBody, sendJson }) => {
+      const body = await readJsonBody<AutoAssignPassOptions>();
+      const hasOptions = body.minScore !== undefined || body.minMargin !== undefined;
+      sendJson(200, await ctx.runAutoAssignPass(hasOptions ? body : undefined));
+    },
+
     getReviewQueueStats: ({ ctx, sendJson }) => {
       sendJson(200, ctx.getReviewQueueStats());
     },
@@ -466,12 +563,53 @@ export function createManifestHttpHandlers(): Record<string, HttpRouteHandler> {
       sendJson(200, ctx.dismissSuggestedTagsBatch(body));
     },
 
+    clearNsfwFlag: async ({ ctx, readJsonBody, sendJson }) => {
+      const body = await readJsonBody<ClearNsfwFlagPayload>();
+      sendJson(200, ctx.clearNsfwFlag(body));
+    },
+
     getCaptionProviderStatus: async ({ ctx, sendJson }) => {
       sendJson(200, await ctx.getCaptionProviderStatus());
     },
 
     getAgentProviderStatus: async ({ ctx, sendJson }) => {
       sendJson(200, await ctx.getAgentProviderStatus());
+    },
+
+    getAiCapabilityStatus: async ({ ctx, sendJson }) => {
+      sendJson(200, await ctx.getAiCapabilityStatus());
+    },
+
+    getOllamaModels: async ({ ctx, url, sendJson }) => {
+      const baseUrl = url.searchParams.get('baseUrl') ?? undefined;
+      sendJson(200, await ctx.getOllamaModels(baseUrl));
+    },
+
+    synthesizeAssistantTts: async ({ ctx, readJsonBody, sendJson }) => {
+      const body = await readJsonBody<{ text: string }>();
+      try {
+        sendJson(200, await ctx.synthesizeAssistantTts(body.text ?? ''));
+      } catch (err) {
+        sendJson(503, { error: err instanceof Error ? err.message : String(err) });
+      }
+    },
+
+    createAssistantVoiceSession: async ({ ctx, readJsonBody, sendJson }) => {
+      const body = await readJsonBody<import('../../src/shared/types').AssistantVoiceSessionRequest>();
+      try {
+        sendJson(200, await ctx.createAssistantVoiceSession(body ?? {}));
+      } catch (err) {
+        sendJson(503, { error: err instanceof Error ? err.message : String(err) });
+      }
+    },
+
+    runAssistantVoiceTool: async ({ ctx, readJsonBody, sendJson }) => {
+      const body = await readJsonBody<import('../../src/shared/types').AssistantVoiceToolRequest>();
+      try {
+        sendJson(200, await ctx.runAssistantVoiceTool(body));
+      } catch (err) {
+        sendJson(503, { error: err instanceof Error ? err.message : String(err) });
+      }
     },
 
     runAssistantChat: async ({ ctx, readJsonBody, sendJson }) => {
@@ -494,6 +632,28 @@ export function createManifestHttpHandlers(): Record<string, HttpRouteHandler> {
       }
     },
 
+    saveAssistantGeneratedImage: async ({ ctx, readJsonBody, sendJson }) => {
+      const body = await readJsonBody<import('../../src/shared/types').SaveAssistantGeneratedImageRequest>();
+      sendJson(200, await ctx.saveAssistantGeneratedImage(body));
+    },
+
+    startGeneration: async ({ ctx, readJsonBody, sendJson }) => {
+      const body = await readJsonBody<import('../../src/shared/types').StartGenerationRequest>();
+      try {
+        sendJson(200, ctx.startGeneration(body));
+      } catch (err) {
+        sendJson(400, { error: err instanceof Error ? err.message : String(err) });
+      }
+    },
+
+    getGenerationStatus: async ({ ctx, params, sendJson }) => {
+      try {
+        sendJson(200, ctx.getGenerationStatus(params.jobId));
+      } catch (err) {
+        sendJson(404, { error: err instanceof Error ? err.message : String(err) });
+      }
+    },
+
     getHardwareProfile: async ({ ctx, sendJson }) => {
       sendJson(200, await ctx.getHardwareProfile());
     },
@@ -508,6 +668,16 @@ export function createManifestHttpHandlers(): Record<string, HttpRouteHandler> {
 
     downloadEnhancedModels: async ({ ctx, sendJson }) => {
       sendJson(200, await ctx.downloadEnhancedModels());
+    },
+
+    downloadNsfwModel: async ({ ctx, sendJson }) => {
+      sendJson(200, await ctx.downloadNsfwModel());
+    },
+    downloadEmbeddedChatModel: async ({ ctx, readJsonBody, sendJson }) => {
+      const body = (await readJsonBody<{ isMobile?: boolean }>().catch(() => ({}))) as {
+        isMobile?: boolean;
+      };
+      sendJson(200, await ctx.downloadEmbeddedChatModel(Boolean(body.isMobile)));
     },
 
     hasEdits: ({ ctx, params, sendJson }) => {
@@ -690,6 +860,21 @@ export async function handleMediaRoute(
         'Cache-Control': 'public, max-age=31536000, immutable',
         ETag: `"person-avatar-${params.id}-${stat.mtimeMs}"`,
       });
+      return true;
+    }
+
+    case 'generationPreview': {
+      try {
+        const preview = await ctx.getGenerationPreview(params.jobId);
+        res.writeHead(200, {
+          'Content-Type': preview.mimeType,
+          'Content-Length': preview.buffer.length,
+          'Cache-Control': 'no-cache',
+        });
+        res.end(preview.buffer);
+      } catch {
+        sendJson(404, { error: 'Preview not found' });
+      }
       return true;
     }
 

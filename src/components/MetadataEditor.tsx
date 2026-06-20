@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
+import { confirmAsync } from '../lib/globalFeedback';
 import type { PhotoAnalysisSummary, PhotoMetadata, PhotoMetadataUpdate } from '../shared/types';
 
 interface Props {
@@ -7,6 +8,8 @@ interface Props {
   initial?: PhotoMetadata;
   /** Compact analysis summary; when it changes, AI caption data is refetched. */
   analysisSummary?: PhotoAnalysisSummary;
+  embedMetadataOnSave?: boolean;
+  canEmbedToFile?: boolean;
   onSaved?: () => void;
 }
 
@@ -23,7 +26,14 @@ function fromDateInputValue(value: string): number | null {
   return Number.isFinite(ms) ? ms : null;
 }
 
-export default function MetadataEditor({ photoId, initial, analysisSummary, onSaved }: Props) {
+export default function MetadataEditor({
+  photoId,
+  initial,
+  analysisSummary,
+  embedMetadataOnSave = false,
+  canEmbedToFile = false,
+  onSaved,
+}: Props) {
   const [caption, setCaption] = useState(initial?.caption ?? '');
   const [tagsText, setTagsText] = useState(initial?.tags?.join(', ') ?? '');
   const [rating, setRating] = useState<number | undefined>(initial?.rating);
@@ -34,7 +44,35 @@ export default function MetadataEditor({ photoId, initial, analysisSummary, onSa
   const [saveError, setSaveError] = useState<string | null>(null);
   const [suggestedTags, setSuggestedTags] = useState<string[]>([]);
   const [ollamaCaption, setOllamaCaption] = useState<string | null>(null);
+  const [isNsfwFlagged, setIsNsfwFlagged] = useState(false);
+  const [clearingNsfw, setClearingNsfw] = useState(false);
+  const [embedding, setEmbedding] = useState(false);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const buildPatch = useCallback((): PhotoMetadataUpdate => {
+    const tags = tagsText
+      .split(',')
+      .map((t) => t.trim())
+      .filter(Boolean);
+    return {
+      caption,
+      tags,
+      rating: rating ?? null,
+      notes,
+      dateTakenMs: fromDateInputValue(dateTaken),
+    };
+  }, [caption, tagsText, rating, notes, dateTaken]);
+
+  const hasEmbeddableFields = useMemo(() => {
+    const patch = buildPatch();
+    return Boolean(
+      patch.caption?.trim() ||
+        patch.notes?.trim() ||
+        (patch.tags && patch.tags.length > 0) ||
+        (patch.rating !== null && patch.rating !== undefined) ||
+        patch.dateTakenMs,
+    );
+  }, [buildPatch]);
 
   useEffect(() => {
     setCaption(initial?.caption ?? '');
@@ -58,8 +96,9 @@ export default function MetadataEditor({ photoId, initial, analysisSummary, onSa
       const suggested = detail?.analysis?.suggestedTags ?? [];
       setSuggestedTags(suggested.filter((t) => !existing.has(t.toLowerCase())));
       setOllamaCaption(detail?.analysis?.ollamaCaption ?? null);
+      setIsNsfwFlagged(detail?.analysis?.isNsfw === true);
     });
-  }, [photoId, initial?.tags, analysisSummary?.analyzedAt, analysisSummary?.hasAiCaption]);
+  }, [photoId, initial?.tags, analysisSummary?.analyzedAt, analysisSummary?.hasAiCaption, analysisSummary?.isNsfw]);
 
   useEffect(
     () => () => {
@@ -67,20 +106,6 @@ export default function MetadataEditor({ photoId, initial, analysisSummary, onSa
     },
     [],
   );
-
-  const buildPatch = useCallback((): PhotoMetadataUpdate => {
-    const tags = tagsText
-      .split(',')
-      .map((t) => t.trim())
-      .filter(Boolean);
-    return {
-      caption,
-      tags,
-      rating: rating ?? null,
-      notes,
-      dateTakenMs: fromDateInputValue(dateTaken),
-    };
-  }, [caption, tagsText, rating, notes, dateTaken]);
 
   const save = useCallback(async () => {
     setSaving(true);
@@ -143,6 +168,21 @@ export default function MetadataEditor({ photoId, initial, analysisSummary, onSa
     }
   };
 
+  const clearNsfwFlag = async () => {
+    setClearingNsfw(true);
+    setSaveError(null);
+    try {
+      await api.clearNsfwFlag({ photoIds: [photoId] });
+      setIsNsfwFlagged(false);
+      setSuggestedTags((prev) => prev.filter((t) => t.toLowerCase() !== 'nsfw'));
+      onSaved?.();
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setClearingNsfw(false);
+    }
+  };
+
   const useAiCaption = async () => {
     if (!ollamaCaption) return;
     if (saveTimer.current) clearTimeout(saveTimer.current);
@@ -158,6 +198,39 @@ export default function MetadataEditor({ photoId, initial, analysisSummary, onSa
       setSaveError(err instanceof Error ? err.message : String(err));
     } finally {
       setSaving(false);
+    }
+  };
+
+  const writeToFile = async () => {
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    if (
+      !(await confirmAsync({
+        message:
+          'Embed metadata into the original file? Image files may be re-encoded, which can slightly change file size or quality.',
+        destructive: true,
+      }))
+    ) {
+      return;
+    }
+    setEmbedding(true);
+    setSaveError(null);
+    try {
+      if (!saved) {
+        await api.updatePhotoMetadata(photoId, buildPatch());
+        setSaved(true);
+      }
+      const result = await api.embedPhotoMetadata(photoId);
+      if (result.status === 'failed') {
+        throw new Error(result.error ?? 'Could not embed metadata in file.');
+      }
+      if (result.status === 'skipped') {
+        throw new Error(result.reason ?? 'Metadata could not be embedded in this file.');
+      }
+      onSaved?.();
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setEmbedding(false);
     }
   };
 
@@ -200,6 +273,20 @@ export default function MetadataEditor({ photoId, initial, analysisSummary, onSa
           </div>
         )}
       </label>
+
+      {isNsfwFlagged && (
+        <div className="metadata-field metadata-nsfw-notice">
+          <span>AI flagged this photo as NSFW</span>
+          <button
+            type="button"
+            className="button-secondary"
+            disabled={clearingNsfw}
+            onClick={() => void clearNsfwFlag()}
+          >
+            {clearingNsfw ? 'Clearing…' : 'Mark as safe'}
+          </button>
+        </div>
+      )}
 
       {suggestedTags.length > 0 && (
         <div className="metadata-field">
@@ -289,7 +376,24 @@ export default function MetadataEditor({ photoId, initial, analysisSummary, onSa
         />
       </label>
 
-      <p className="metadata-hint">Metadata is saved in the app and is not written into the file.</p>
+      <p className="metadata-hint">
+        {embedMetadataOnSave
+          ? 'Metadata is saved in the app and written to the file automatically.'
+          : 'Metadata is saved in the app. Use Write to file to embed it in the original.'}
+      </p>
+
+      {canEmbedToFile ? (
+        <div className="metadata-actions">
+          <button
+            type="button"
+            className="button-secondary"
+            disabled={!hasEmbeddableFields || saving || embedding}
+            onClick={() => void writeToFile()}
+          >
+            {embedding ? 'Writing…' : 'Write to file'}
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }

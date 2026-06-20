@@ -17,7 +17,7 @@ import {
 
 const MATCH_OPTIONS = { minScore: 0.45, minMargin: 0.1 };
 
-function makeFace(id: string, embedding: number[], personId?: string): FaceRecord {
+function makeFace(id: string, embedding: number[], personId?: string, reviewSkipped?: boolean): FaceRecord {
   return {
     id,
     photoId: `photo-${id}`,
@@ -26,6 +26,7 @@ function makeFace(id: string, embedding: number[], personId?: string): FaceRecor
     confidence: 0.9,
     embeddingVersion: CURRENT_EMBEDDING_VERSION,
     ...(personId ? { personId } : {}),
+    ...(reviewSkipped ? { reviewSkipped: true } : {}),
   };
 }
 
@@ -158,25 +159,15 @@ describe('reviewQueueIncremental', () => {
     const items: FaceReviewItem[] = [
       { ...makeReviewItem('c1', ['a1'], 'a1'), kind: 'suggested_match', topMatches: [] },
     ];
-    const stats = recomputeReviewStats(allFaces, items, [{ tag: 'outdoor', photoIds: ['p1'], photoCount: 1 }], 2);
+    const stats = recomputeReviewStats(1, items, [{ tag: 'outdoor', photoIds: ['p1'], photoCount: 1 }], 2);
     assert.equal(stats.unassignedFaces, 1);
     assert.equal(stats.suggestedMatches, 1);
     assert.equal(stats.pendingTags, 1);
     assert.equal(stats.placeholderCount, 2);
   });
 
-  it('recomputes review stats using only indexed faces when provided', () => {
-    const allFaces = [
-      makeFace('a1', [1, 0, 0]),
-      makeFace('a2', [0, 1, 0]),
-    ];
-    const stats = recomputeReviewStats(
-      allFaces,
-      [],
-      [],
-      0,
-      (faceId) => faceId === 'a1',
-    );
+  it('recomputes review stats from precomputed unassigned count', () => {
+    const stats = recomputeReviewStats(1, [], [], 0);
     assert.equal(stats.unassignedFaces, 1);
   });
 
@@ -215,5 +206,33 @@ describe('reviewQueueIncremental', () => {
     assert.equal(result.items[0].faceIds.length, 2);
     assert.deepEqual(result.items[1].faceIds, ['f2']);
     assert.equal(result.partialStructuralChange, true);
+  });
+
+  it('does not spawn singletons for review-skipped faces', () => {
+    const faces = new Map<string, FaceRecord>([
+      ['f1', makeFace('f1', [1, 0, 0])],
+      ['f2', makeFace('f2', [0, 0, 1])],
+      ['f3', makeFace('f3', [0.95, 0.05, 0], undefined, true)],
+    ]);
+    const items = [makeReviewItem('cluster-a', ['f1', 'f2', 'f3'], 'f1')];
+
+    const result = patchReviewItemsAfterAssignment(
+      items,
+      new Set(['f3']),
+      (id) => faces.get(id),
+      [],
+      MATCH_OPTIONS,
+      (faceIds, preferredId) => [preferredId ?? faceIds[0]],
+      { spawnSingletons: true },
+    );
+
+    assert.equal(result.items.length, 1);
+    assert.deepEqual(result.items[0].faceIds, ['f1', 'f2']);
+    assert.ok(!result.items.some((item) => item.faceIds.includes('f3')));
+  });
+
+  it('uses unassigned face count passed to recomputeReviewStats', () => {
+    const stats = recomputeReviewStats(1, [], [], 0);
+    assert.equal(stats.unassignedFaces, 1);
   });
 });

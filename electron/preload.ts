@@ -61,14 +61,27 @@ const api: MediaManagerApi = {
   cancelImageRepair: () => invoke('images:repairCancel').then(() => undefined),
   cancelImageStraighten: () => invoke('images:straightenCancel').then(() => undefined),
   straightenPhoto: (photoId) => invoke('photos:straighten', photoId),
+  restoreStraightenBackup: (photoId) => invoke('photos:straightenRestore', photoId),
   deleteFace: (faceId) => invoke('ai:deleteFace', faceId).then(() => undefined),
   deletePerson: (personId) => invoke('ai:deletePerson', personId).then(() => undefined),
   getAgentProviderStatus: () =>
     invoke('ai:agentProviderStatus') as Promise<AgentProviderStatus>,
+  getAiCapabilityStatus: () =>
+    invoke('ai:capabilityStatus') as Promise<import('./shared/types').AiCapabilityStatus>,
+  getOllamaModels: (baseUrl?: string) =>
+    invoke('ai:ollamaModels', baseUrl) as Promise<import('./shared/types').OllamaModelsResult>,
   runAssistantChat: (request: AssistantChatRequest) =>
     invoke('ai:assistantChat', request) as Promise<AssistantChatResponse>,
   confirmAssistantAction: (request: AssistantConfirmRequest) =>
     invoke('ai:assistantConfirm', request) as Promise<AssistantConfirmResponse>,
+  synthesizeAssistantTts: (text: string) =>
+    invoke('ai:assistantTts', { text }) as Promise<{ audioBase64: string; mimeType: string }>,
+  createAssistantVoiceSession: (request?: import('./shared/types').AssistantVoiceSessionRequest) =>
+    invoke('ai:assistantVoiceSession', request ?? {}) as Promise<
+      import('./shared/types').AssistantVoiceSessionResponse
+    >,
+  runAssistantVoiceTool: (payload: import('./shared/types').AssistantVoiceToolRequest) =>
+    invoke('ai:assistantVoiceTool', payload) as Promise<AssistantChatResponse>,
 
   onScanProgress: (cb) => subscribeEvent('scan:progress', cb),
   onDupeProgress: (cb) => subscribeEvent('dupes:progress', cb),
@@ -76,10 +89,12 @@ const api: MediaManagerApi = {
   onAiProgress: (cb) => subscribeEvent('ai:progress', cb),
   onRepairProgress: (cb) => subscribeEvent('repair:progress', cb),
   onStraightenProgress: (cb) => subscribeEvent('straighten:progress', cb),
+  onMetadataEmbedProgress: (cb) => subscribeEvent('metadata-embed:progress', cb),
   onPhotosChanged: (cb) => subscribeEvent('photos:changed', () => cb()),
   onReviewQueueReady: (cb) => subscribeEvent('ai:reviewQueueReady', cb),
   onReviewDelta: (cb) => subscribeEvent('ai:reviewDelta', cb),
   onClusterProgress: (cb) => subscribeEvent('ai:clusterProgress', cb),
+  onAutoAssignProgress: (cb) => subscribeEvent('ai:autoAssignProgress', cb),
 };
 
 export type Api = MediaManagerApi;

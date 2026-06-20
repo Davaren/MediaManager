@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, memo } from 'react';
 import PhotoGrid from '../components/PhotoGrid';
 import PreviewPane from '../components/PreviewPane';
 import PreviewSheet from '../components/PreviewSheet';
@@ -12,12 +12,16 @@ import { isCompactLayout, supportsImageStraighten } from '../platform';
 import { api } from '../api';
 import { isBackupPhoto } from '../backupPhotos';
 import { isRepairablePhoto } from '../shared/imageRepair';
+import type { PreviewContextMenuScope } from '../shared/contextMenuScope';
 import { locationDisplayName } from '../format';
+import { kindAwareMediaLabel, searchQuerySummary } from '../shared/librarySearch';
+import type { LibrarySearchState } from '../shared/librarySearch';
 import type {
   BackupSourceFilter,
   GroupBy,
   KindFilter,
   ManagedLocation,
+  PersonWithStats,
   PhotoSummary,
   SectionBoundary,
   SortMode,
@@ -58,6 +62,11 @@ export interface LibraryViewProps {
   onClearTagFilters: () => void;
   hasFacesFilter: boolean;
   onClearHasFacesFilter: () => void;
+  hideNsfwFilter: boolean;
+  onHideNsfwFilterChange: (value: boolean) => void;
+  onClearHideNsfwFilter: () => void;
+  nsfwOnlyFilter?: boolean;
+  onClearNsfwOnlyFilter?: () => void;
   dateFromMs?: number;
   dateToMs?: number;
   onClearDateFilter?: () => void;
@@ -68,6 +77,11 @@ export interface LibraryViewProps {
   onClearTagFilter: () => void;
   searchQuery: string;
   onSearchQueryChange: (value: string) => void;
+  onOpenSearchHub?: () => void;
+  librarySearchState?: LibrarySearchState;
+  onClearAllFilters?: () => void;
+  onClearResultLimit?: () => void;
+  catalogHasContent: boolean;
   similarFilter: {
     anchorId: string;
     anchorName: string;
@@ -81,11 +95,11 @@ export interface LibraryViewProps {
   onSendToFolder: (ids: string[]) => void;
   onDownloadBackup: (ids: string[]) => void;
   onExportSelected?: () => void;
+  onEmbedMetadata?: () => void;
   onDeleteSelected: (ids: string[]) => void;
   onClearSelection: () => void;
   visibleTotal: number;
   searchResultCount?: number;
-  hasLibraryContent: boolean;
   sections: { title: string; photos: PhotoSummary[] }[];
   sectionBoundaries?: SectionBoundary[];
   getPhotoAt?: (flatIndex: number) => PhotoSummary | undefined;
@@ -115,6 +129,7 @@ export interface LibraryViewProps {
   onSendToFolderSingle: (ids: string[]) => void;
   onRepairPhoto: (photoId: string) => void;
   onStraightenPhotos: (photoIds: string[]) => void;
+  onRestoreStraightenPhoto: (photoId: string) => void;
   onFilterByPersonName: (name: string) => void;
   onFilterSceneTag: (tag: string) => void;
   onPhotoSelect: (
@@ -128,6 +143,7 @@ export interface LibraryViewProps {
   onStartSlideshowFromContext?: (scopedIds: string[], startAtId: string) => void;
   addLocation: (path?: string) => void;
   onExportToEditor: (photoId: string) => void;
+  embedMetadataOnSave?: boolean;
   leadingSlot?: React.ReactNode;
   compactLayout?: boolean;
   showResizeHandles?: boolean;
@@ -135,7 +151,7 @@ export interface LibraryViewProps {
   onOpenPhoneBrowser?: () => void;
 }
 
-export default function LibraryView({
+function LibraryView({
   locations,
   activeLocation,
   libraryViewMode,
@@ -166,12 +182,21 @@ export default function LibraryView({
   onClearTagFilter,
   hasFacesFilter,
   onClearHasFacesFilter,
+  hideNsfwFilter,
+  onHideNsfwFilterChange,
+  onClearHideNsfwFilter,
+  nsfwOnlyFilter,
+  onClearNsfwOnlyFilter,
   dateFromMs,
   dateToMs,
   onClearDateFilter,
   onExportAll,
   searchQuery,
   onSearchQueryChange,
+  onOpenSearchHub,
+  librarySearchState,
+  onClearAllFilters,
+  onClearResultLimit,
   similarFilter,
   onClearSimilarFilter,
   selectedIds,
@@ -181,11 +206,12 @@ export default function LibraryView({
   onSendToFolder,
   onDownloadBackup,
   onExportSelected,
+  onEmbedMetadata,
   onDeleteSelected,
   onClearSelection,
   visibleTotal,
   searchResultCount,
-  hasLibraryContent,
+  catalogHasContent,
   sections,
   sectionBoundaries,
   getPhotoAt,
@@ -215,6 +241,7 @@ export default function LibraryView({
   onSendToFolderSingle,
   onRepairPhoto,
   onStraightenPhotos,
+  onRestoreStraightenPhoto,
   onFilterByPersonName,
   onFilterSceneTag,
   onPhotoSelect,
@@ -224,6 +251,7 @@ export default function LibraryView({
   onStartSlideshowFromContext,
   addLocation,
   onExportToEditor,
+  embedMetadataOnSave,
   leadingSlot,
   compactLayout = false,
   showResizeHandles = true,
@@ -242,6 +270,37 @@ export default function LibraryView({
     [locations],
   );
 
+  const getPhotoForContextMenu = useCallback(
+    (id: string) => {
+      if (previewPhoto?.id === id) return previewPhoto;
+      for (const section of sections) {
+        const match = section.photos.find((p) => p.id === id);
+        if (match) return match;
+      }
+      return undefined;
+    },
+    [previewPhoto, sections],
+  );
+
+  const previewContextMenuScope = useMemo(
+    (): PreviewContextMenuScope => ({
+      selectedIds,
+      getPhoto: getPhotoForContextMenu,
+      onSlideshow: onStartSlideshowFromContext,
+      onAiAnalyzeSelection: onAnalyzePhotos,
+      isDownloadablePhoto,
+      isDeletablePhoto,
+    }),
+    [
+      selectedIds,
+      getPhotoForContextMenu,
+      onStartSlideshowFromContext,
+      onAnalyzePhotos,
+      isDownloadablePhoto,
+      isDeletablePhoto,
+    ],
+  );
+
   const singleStraightenSelection = useMemo(() => {
     if (selectedIds.size !== 1 || !supportsImageStraighten()) return undefined;
     const id = [...selectedIds][0]!;
@@ -253,19 +312,44 @@ export default function LibraryView({
     return id;
   }, [selectedIds, previewPhoto, sections]);
 
+  const peopleForChipLabels = useMemo(
+    (): PersonWithStats[] =>
+      personFilterLabels.map(({ id, name }) => ({
+        id,
+        name,
+        photoCount: 0,
+        faceCount: 0,
+        createdAt: 0,
+      })),
+    [personFilterLabels],
+  );
+
   const filterChips = useMemo(() => {
     const chips: React.ReactNode[] = [];
-    for (const person of personFilterLabels) {
-      chips.push(
-        <button
-          key={`person-${person.id}`}
-          type="button"
-          className="filter-chip"
-          onClick={() => onRemovePersonFilter(person.id)}
-        >
-          {person.name} ×
-        </button>,
-      );
+    if (librarySearchState) {
+      for (const chip of searchQuerySummary(librarySearchState, peopleForChipLabels)) {
+        chips.push(
+          <button
+            key={chip.key}
+            type="button"
+            className="filter-chip"
+            onClick={() => {
+              if (chip.clear === 'search') onSearchQueryChange('');
+              else if (chip.clear === 'personIds') onClearPersonFilters();
+              else if (chip.clear === 'tags') onClearTagFilters();
+              else if (chip.clear === 'hasFaces') onClearHasFacesFilter();
+              else if (chip.clear === 'hideNsfw') onClearHideNsfwFilter();
+              else if (chip.clear === 'nsfwOnly') onClearNsfwOnlyFilter?.();
+              else if (chip.clear === 'date') onClearDateFilter?.();
+              else if (chip.clear === 'kind') onKindFilterChange('all');
+              else if (chip.clear === 'backupSource') onBackupSourceFilterChange('all');
+              else if (chip.clear === 'resultLimit') onClearResultLimit?.();
+            }}
+          >
+            {chip.label} ×
+          </button>,
+        );
+      }
     }
     if (personFilters.length > 1) {
       chips.push(
@@ -279,32 +363,6 @@ export default function LibraryView({
         </button>,
       );
     }
-    for (const tag of tagFilters) {
-      chips.push(
-        <button
-          key={`tag-${tag}`}
-          type="button"
-          className="filter-chip"
-          onClick={() => onRemoveTagFilter(tag)}
-        >
-          {tag} ×
-        </button>,
-      );
-    }
-    if (hasFacesFilter) {
-      chips.push(
-        <button key="faces" type="button" className="filter-chip" onClick={onClearHasFacesFilter}>
-          Has faces ×
-        </button>,
-      );
-    }
-    if (dateFromMs != null || dateToMs != null) {
-      chips.push(
-        <button key="date" type="button" className="filter-chip" onClick={onClearDateFilter}>
-          Date ×
-        </button>,
-      );
-    }
     if (similarFilter) {
       chips.push(
         <button key="similar" type="button" className="filter-chip" onClick={onClearSimilarFilter}>
@@ -312,20 +370,31 @@ export default function LibraryView({
         </button>,
       );
     }
+    if (chips.length > 0 && onClearAllFilters) {
+      chips.push(
+        <button key="clear-all" type="button" className="filter-chip filter-chip--clear" onClick={onClearAllFilters}>
+          Clear all
+        </button>,
+      );
+    }
     return chips.length > 0 ? chips : null;
   }, [
-    personFilterLabels,
+    librarySearchState,
+    peopleForChipLabels,
+    onSearchQueryChange,
+    onClearPersonFilters,
+    onClearTagFilters,
+    onClearHasFacesFilter,
+    onClearHideNsfwFilter,
+    onClearNsfwOnlyFilter,
+    onClearDateFilter,
+    onKindFilterChange,
+    onBackupSourceFilterChange,
+    onClearAllFilters,
+    onClearResultLimit,
     personFilters.length,
     personMatch,
     onPersonMatchChange,
-    onRemovePersonFilter,
-    tagFilters,
-    onRemoveTagFilter,
-    hasFacesFilter,
-    onClearHasFacesFilter,
-    dateFromMs,
-    dateToMs,
-    onClearDateFilter,
     similarFilter,
     onClearSimilarFilter,
   ]);
@@ -333,8 +402,7 @@ export default function LibraryView({
   const toolbarStatusSlot =
     selectedIds.size === 0 ? (
       <span className="count-pill">
-        {visibleTotal.toLocaleString()} photo
-        {visibleTotal === 1 ? '' : 's'}
+        {kindAwareMediaLabel(kindFilter === 'all' ? undefined : kindFilter, visibleTotal)}
       </span>
     ) : null;
 
@@ -363,8 +431,12 @@ export default function LibraryView({
         onClearPersonFilter={personFilter ? onClearPersonFilter : undefined}
         tagFilter={tagFilter}
         onClearTagFilter={tagFilter ? onClearTagFilter : undefined}
+        hideNsfw={hideNsfwFilter}
+        onHideNsfwChange={onHideNsfwFilterChange}
         searchQuery={searchQuery}
         onSearchQueryChange={onSearchQueryChange}
+        onOpenSearchHub={onOpenSearchHub}
+        searchSummary={librarySearchState?.search}
         searchResultCount={searchResultCount}
         filterChips={filterChips}
         startSlot={toolbarStatusSlot}
@@ -408,6 +480,7 @@ export default function LibraryView({
           onSendToFolder={() => onSendToFolder([...selectedIds])}
           onDownload={selectedReadOnly ? () => onDownloadBackup([...selectedIds]) : undefined}
           onExport={onExportSelected}
+          onEmbedMetadata={!selectedAllBackup ? onEmbedMetadata : undefined}
           onStraighten={
             singleStraightenSelection
               ? () => onStraightenPhotos([singleStraightenSelection])
@@ -420,7 +493,7 @@ export default function LibraryView({
 
       <div className="library-panel-body">
 
-      {!hasLibraryContent ? (
+      {!catalogHasContent ? (
         <div className="empty-state">
           <h2>No photos yet</h2>
           <p>
@@ -446,7 +519,12 @@ export default function LibraryView({
           ) : visibleTotal === 0 ? (
             <div className="empty-state empty-state-filtered">
               <h2>No matching media</h2>
-              <p>Nothing matches the current filters. Try a different media type or location.</p>
+              <p>Nothing matches the current filters. Try different keywords or clear filters.</p>
+              {onClearAllFilters ? (
+                <button type="button" className="button-secondary" onClick={onClearAllFilters}>
+                  Clear all filters
+                </button>
+              ) : null}
             </div>
           ) : (
             <PhotoGrid
@@ -474,6 +552,7 @@ export default function LibraryView({
               onAiAnalyze={onAnalyzePhotos}
               onRepair={onRepairPhoto}
               onStraighten={onStraightenPhotos}
+              onRestoreStraighten={onRestoreStraightenPhoto}
               onDeleteSelected={onDeleteSelected}
               onSlideshow={onStartSlideshowFromContext}
               onViewInMessages={onOpenMessageFromPhoto}
@@ -517,10 +596,13 @@ export default function LibraryView({
                     onDelete: onDeleteSelected,
                     onRepair: onRepairPhoto,
                     onStraighten: onStraightenPhotos,
+                    onRestoreStraighten: onRestoreStraightenPhoto,
                     onFilterPersonByName: onFilterByPersonName,
                     onFilterSceneTag: onFilterSceneTag,
                     onExport: onExportToEditor,
                   }}
+                  contextMenuScope={previewContextMenuScope}
+                  embedMetadataOnSave={embedMetadataOnSave}
                 />
               ) : (
                 <aside className="preview-pane preview-pane-empty">
@@ -560,10 +642,12 @@ export default function LibraryView({
                 onDelete: onDeleteSelected,
                 onRepair: onRepairPhoto,
                 onStraighten: onStraightenPhotos,
+                onRestoreStraighten: onRestoreStraightenPhoto,
                 onFilterPersonByName: onFilterByPersonName,
                 onFilterSceneTag: onFilterSceneTag,
                 onExport: onExportToEditor,
               }}
+              contextMenuScope={previewContextMenuScope}
             />
           )}
         </div>
@@ -572,3 +656,5 @@ export default function LibraryView({
     </div>
   );
 }
+
+export default memo(LibraryView);

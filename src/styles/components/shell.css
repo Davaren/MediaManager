@@ -24,11 +24,22 @@
 .bg-tasks-panel {
   display: flex;
   flex-direction: column;
-  flex-shrink: 0;
+  min-height: 0;
+}
+
+.bg-tasks-panel--fill {
+  flex: 1;
+  width: 100%;
+  background: var(--surface);
+}
+
+.bg-tasks-panel--fill .bg-tasks-list {
+  flex: 1;
   min-height: 0;
 }
 
 .bg-tasks-panel--docked {
+  flex-shrink: 0;
   border-top: 1px solid var(--border);
   background: var(--surface);
   max-height: min(40vh, 280px);

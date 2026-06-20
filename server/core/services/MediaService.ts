@@ -19,7 +19,7 @@ import {
 } from '../edits';
 import { applyInPlaceRepair, isRepairablePath } from '../imageRepair';
 import { guessMediaContentType } from '../mediaServe';
-import { deleteHeicCache, getHeicDisplayPath, isHeicPath } from '../heic';
+import { getHeicDisplayPath, isHeicPath } from '../heic';
 import { getTiffDisplayPath, isTiffPath } from '../tiff';
 import { getFaceCrop } from '../ai/faceCrop';
 import { getFacesStore } from '../ai/facesStore';
@@ -31,16 +31,16 @@ import {
 import { getPeopleStore } from '../ai/peopleStore';
 import { normalizeAiSettings } from '../ai/aiSettingsMigration';
 import { refreshFacesForPhoto } from '../imageStraighten';
-import { purgePhotoArtifacts } from '../purgeArtifacts';
 import { resolvePhotoDiskPath } from '../backups/resolve';
 import { getTempDir } from '../paths';
 import { removeEmptyDirs } from '../emptyDirs';
 import { photoId } from '../scanner';
-import { deleteThumbnail, getThumbnail } from '../thumbnails';
+import { getThumbnail } from '../thumbnails';
 import type { MediaManagerDeps } from './deps';
 import type { MediaFileResult } from './types';
 import type { OrganizeService } from './OrganizeService';
 import type { ScanService } from './ScanService';
+import { applyPhotoChanges } from '../photoChangePipeline';
 
 export class MediaService {
   constructor(
@@ -65,8 +65,6 @@ export class MediaService {
   saveEditProject(payload: EditorSavePayload): boolean {
     const prior = readProject(payload.project.photoId);
     saveProject(payload);
-    deleteThumbnail(payload.project.photoId);
-    deleteHeicCache(payload.project.photoId);
 
     const photo = this.deps.index.get(payload.project.photoId);
     const geometryChanged =
@@ -77,15 +75,25 @@ export class MediaService {
         (photo.width !== payload.project.width || photo.height !== payload.project.height));
 
     if (photo) {
-      if (geometryChanged) {
-        this.deps.index.upsert({
-          ...photo,
-          width: payload.project.width,
-          height: payload.project.height,
-        });
-      } else {
-        this.deps.index.upsert(photo);
-      }
+      applyPhotoChanges(
+        this.deps,
+        [
+          {
+            photoId: photo.id,
+            scope: geometryChanged ? 'geometry' : 'edit-overlay',
+            nextRecord: geometryChanged
+              ? {
+                  ...photo,
+                  width: payload.project.width,
+                  height: payload.project.height,
+                }
+              : photo,
+            clearThumbnail: true,
+            clearDisplayCache: true,
+          },
+        ],
+        { emit: !geometryChanged, flush: !geometryChanged },
+      );
     }
 
     if (geometryChanged && photo) {
@@ -99,20 +107,74 @@ export class MediaService {
             normalizeAiSettings(this.deps.settings.get().ai),
           ),
         )
-        .catch(() => undefined);
+        .finally(() => {
+          applyPhotoChanges(
+            this.deps,
+            [
+              {
+                photoId: payload.project.photoId,
+                scope: 'geometry',
+                refreshSummary: true,
+                scheduleReviewRebuild: true,
+              },
+            ],
+            { emit: true, flush: true },
+          );
+        });
+      return true;
     }
 
-    this.deps.emit('photos:changed', null);
+    if (!photo) {
+      this.deps.emit('photos:changed', null);
+    }
     return true;
   }
 
   revertEdits(photoId: string): boolean {
+    const hadEdits = hasEdits(photoId);
     revertProject(photoId);
-    deleteThumbnail(photoId);
-    deleteHeicCache(photoId);
+
     const photo = this.deps.index.get(photoId);
-    if (photo) this.deps.index.upsert(photo);
-    this.deps.emit('photos:changed', null);
+    if (photo) {
+      applyPhotoChanges(
+        this.deps,
+        [
+          {
+            photoId,
+            scope: hadEdits ? 'geometry' : 'edit-overlay',
+            nextRecord: photo,
+            clearThumbnail: true,
+            clearDisplayCache: true,
+            clearHashes: true,
+          },
+        ],
+        { emit: !hadEdits, flush: !hadEdits },
+      );
+    }
+
+    if (hadEdits && photo) {
+      const location = this.deps.settings.get().locations.find((l) => l.id === photo.locationId);
+      void resolvePhotoDiskPath(photo, location)
+        .then((diskPath) =>
+          refreshFacesForPhoto(
+            this.deps,
+            this.deps.index.get(photoId) ?? photo,
+            diskPath,
+            normalizeAiSettings(this.deps.settings.get().ai),
+          ),
+        )
+        .finally(() => {
+          applyPhotoChanges(
+            this.deps,
+            [{ photoId, scope: 'geometry', refreshSummary: true, scheduleReviewRebuild: true }],
+            { emit: true, flush: true },
+          );
+        });
+    } else {
+      if (!photo) {
+        this.deps.emit('photos:changed', null);
+      }
+    }
     return true;
   }
 
@@ -123,22 +185,56 @@ export class MediaService {
   }
 
   async exportEditedImage(options: ExportOptions) {
-    const { index, settings, hashStore, emit } = this.deps;
+    const { index, settings, emit } = this.deps;
     const photo = index.get(options.photoId);
     if (!photo) throw new Error('Photo not found');
     const result = await exportImage(photo.path, options, { trashItem: this.deps.trashItem });
 
     if (options.mode === 'overwrite') {
       const stat = fs.statSync(result.path);
-      index.upsert({
-        ...photo,
-        size: stat.size,
-        mtimeMs: stat.mtimeMs,
-      });
-      hashStore.clearHashesForPhoto(options.photoId);
       revertProject(options.photoId);
-      deleteThumbnail(options.photoId);
-      deleteHeicCache(options.photoId);
+      applyPhotoChanges(
+        this.deps,
+        [
+          {
+            photoId: options.photoId,
+            scope: 'pixels',
+            nextRecord: {
+              ...photo,
+              size: stat.size,
+              mtimeMs: stat.mtimeMs,
+            },
+            clearHashes: true,
+            clearThumbnail: true,
+            clearDisplayCache: true,
+          },
+        ],
+        { emit: false, flush: false },
+      );
+      const location = settings.get().locations.find((l) => l.id === photo.locationId);
+      void resolvePhotoDiskPath(photo, location)
+        .then((diskPath) =>
+          refreshFacesForPhoto(
+            this.deps,
+            this.deps.index.get(options.photoId) ?? photo,
+            diskPath,
+            normalizeAiSettings(this.deps.settings.get().ai),
+          ),
+        )
+        .finally(() => {
+          applyPhotoChanges(
+            this.deps,
+            [
+              {
+                photoId: options.photoId,
+                scope: 'pixels',
+                refreshSummary: true,
+                scheduleReviewRebuild: true,
+              },
+            ],
+            { emit: true, flush: true },
+          );
+        });
     } else {
       const newId = photoId(result.path);
       const location = settings.get().locations.find((l) => l.id === photo.locationId);
@@ -158,7 +254,9 @@ export class MediaService {
     }
 
     index.flush();
-    emit('photos:changed', null);
+    if (options.mode !== 'overwrite') {
+      emit('photos:changed', null);
+    }
     return result;
   }
 
@@ -181,6 +279,7 @@ export class MediaService {
           if (repair.status === 'repaired') {
             console.info(`[PhotoManager] Repaired corrupt image: ${photo.name}`);
             this.organize.postRepairUpdate(photo, diskPath);
+            this.deps.emit('photos:changed', null);
             thumb = await generate();
           } else {
             return null;
@@ -257,15 +356,15 @@ export class MediaService {
   }
 
   async resolveFaceCrop(faceId: string): Promise<MediaFileResult | null> {
-    const face = getFacesStore().get(faceId);
-    if (!face) return null;
-    const photo = this.deps.index.get(face.photoId);
+    const meta = getFacesStore().getFaceCropMeta(faceId);
+    if (!meta) return null;
+    const photo = this.deps.index.get(meta.photoId);
     if (!photo || photo.kind !== 'photo') return null;
     const location = this.deps.settings.get().locations.find((l) => l.id === photo.locationId);
     try {
       const diskPath = await resolvePhotoDiskPath(photo, location);
-      const sourcePath = resolveEffectivePhotoPath(face.photoId, diskPath);
-      const cropPath = await getFaceCrop(faceId, sourcePath, face.box, photo.id);
+      const sourcePath = resolveEffectivePhotoPath(meta.photoId, diskPath);
+      const cropPath = await getFaceCrop(faceId, sourcePath, meta.box, photo.id);
       return { path: cropPath, contentType: 'image/jpeg' };
     } catch {
       return null;
@@ -293,7 +392,7 @@ export class MediaService {
   }
 
   async trashPhotos(ids: string[], options?: TrashOptions): Promise<TrashResult> {
-    const { index, metadataStore, trashItem, emit, settings } = this.deps;
+    const { index, trashItem, emit, settings } = this.deps;
     const result: TrashResult = { trashed: [], failed: [] };
     const affectedLocationIds = new Set<string>();
 
@@ -307,8 +406,11 @@ export class MediaService {
       try {
         await trashItem(photo.path);
         affectedLocationIds.add(photo.locationId);
-        index.remove(id);
-        purgePhotoArtifacts(id, metadataStore);
+        applyPhotoChanges(
+          this.deps,
+          [{ photoId: id, scope: 'remove', remove: true, purgeArtifacts: true }],
+          { emit: false, flush: false },
+        );
         result.trashed.push(id);
       } catch (err) {
         result.failed.push({ id, error: String((err as Error)?.message ?? err) });

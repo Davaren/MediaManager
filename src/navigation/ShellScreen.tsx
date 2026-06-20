@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { NavigationIndependentTree, NavigationContainer } from '@react-navigation/native';
 import { useAppSession } from '../context/AppSessionContext';
-import { useBackgroundTasks } from '../context/BackgroundTasks';
+import { useBackgroundTaskState } from '../context/BackgroundTasks';
 import { buildNavTree } from '../app/nav/buildNavTree';
 import type { NavAction, NavPath } from '../app/nav/types';
 import { navigateFromAction } from './navigateFromAction';
@@ -32,7 +32,7 @@ function navigateDesktopContent(action: NavAction): void {
 
 export default function ShellScreen() {
   const { locations, reviewBadgeCount, tasksBadgeCount, activeNavLeafId } = useAppSession();
-  const { runningTasks } = useBackgroundTasks();
+  const { runningTasks } = useBackgroundTaskState();
   const [menuPath, setMenuPath] = useState<NavPath>([]);
   const { layout } = useViewport();
   const showResizeHandle = layout === 'desktop';

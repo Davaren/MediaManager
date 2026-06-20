@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useBackgroundTasks } from '../context/BackgroundTasks';
+import { useBackgroundTaskActions } from '../context/BackgroundTasks';
 import type { BackgroundTaskKind } from '../shared/types';
 
 type ResumeState = 'idle' | 'resuming' | 'done';
@@ -11,7 +11,7 @@ export function useResumeBackgroundTask(
   onCompleted: (taskId: string) => void,
   onRunning: (taskId: string) => void,
 ) {
-  const { findTask, getTask } = useBackgroundTasks();
+  const { findTask, getTask } = useBackgroundTaskActions();
   const [state, setState] = useState<ResumeState>('idle');
 
   useEffect(() => {

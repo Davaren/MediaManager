@@ -90,7 +90,7 @@ function mobileCapabilities(): PlatformCapabilities {
     openExternal: false,
     recycleBin: true,
     videoThumbnails: false,
-    libraryAssistant: false,
+    libraryAssistant: true,
   };
 }
 
@@ -129,6 +129,10 @@ export function supportsImageRepair(): boolean {
 }
 
 export function supportsImageStraighten(): boolean {
+  return !isMobile();
+}
+
+export function supportsMetadataEmbed(): boolean {
   return !isMobile();
 }
 

@@ -34,6 +34,8 @@ export class AsyncSemaphore {
 
 export const ioSemaphore = new AsyncSemaphore(8);
 export const decodeSemaphore = new AsyncSemaphore(4);
+/** ffmpeg poster-frame extraction — separate from image decode for higher throughput. */
+export const videoThumbSemaphore = new AsyncSemaphore(6);
 export const repairSemaphore = new AsyncSemaphore(3);
 export const onnxInferenceSemaphore = new AsyncSemaphore(1);
 export const clipInferenceSemaphore = new AsyncSemaphore(1);

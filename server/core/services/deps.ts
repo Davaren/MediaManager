@@ -16,4 +16,5 @@ export interface MediaManagerDeps {
   passwordStore: BackupPasswordStore;
   phoneBrowser: PhoneBrowserService;
   emit: EventEmitter;
+  scheduleReviewQueueRebuild?: (delayMs?: number) => void;
 }

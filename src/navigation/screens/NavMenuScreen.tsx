@@ -4,7 +4,7 @@ import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { buildNavTree } from '../../app/nav/buildNavTree';
 import type { MobileStackParamList } from '../../app/nav/types';
 import { useAppSession } from '../../context/AppSessionContext';
-import { useBackgroundTasks } from '../../context/BackgroundTasks';
+import { useBackgroundTaskState } from '../../context/BackgroundTasks';
 import { navigateFromAction } from '../navigateFromAction';
 import NavMenuList from '../NavMenuList';
 import BrowseLocationsSection from '../BrowseLocationsSection';
@@ -13,7 +13,7 @@ type Props = NativeStackScreenProps<MobileStackParamList, 'NavMenu'>;
 
 export default function NavMenuScreen({ navigation, route }: Props) {
   const { locations, reviewBadgeCount, tasksBadgeCount, activeNavLeafId } = useAppSession();
-  const { runningTasks } = useBackgroundTasks();
+  const { runningTasks } = useBackgroundTaskState();
   const path = route.params?.path ?? [];
 
   const nodes = useMemo(

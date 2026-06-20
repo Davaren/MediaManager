@@ -37,6 +37,19 @@ export function docToContainer(
   };
 }
 
+let scratchCanvas: HTMLCanvasElement | null = null;
+let scratchBlendBuffer: ImageData | null = null;
+
+function getScratchCanvas(width: number, height: number): HTMLCanvasElement {
+  if (!scratchCanvas) scratchCanvas = document.createElement('canvas');
+  if (scratchCanvas.width !== width || scratchCanvas.height !== height) {
+    scratchCanvas.width = width;
+    scratchCanvas.height = height;
+    scratchBlendBuffer = null;
+  }
+  return scratchCanvas;
+}
+
 export function compositeDocument(
   doc: EditorDocument,
   targetCtx: CanvasRenderingContext2D,
@@ -47,9 +60,7 @@ export function compositeDocument(
   const scaleX = targetW / doc.width;
   const scaleY = targetH / doc.height;
 
-  const scratch = document.createElement('canvas');
-  scratch.width = doc.width;
-  scratch.height = doc.height;
+  const scratch = getScratchCanvas(doc.width, doc.height);
   const scratchCtx = scratch.getContext('2d')!;
 
   for (const layer of doc.layers) {
@@ -58,7 +69,14 @@ export function compositeDocument(
     if (needsManualBlend(layer.meta.blendMode)) {
       const base = scratchCtx.getImageData(0, 0, doc.width, doc.height);
       const blend = layer.ctx.getImageData(0, 0, doc.width, doc.height);
-      const out = new ImageData(doc.width, doc.height);
+      if (
+        !scratchBlendBuffer ||
+        scratchBlendBuffer.width !== doc.width ||
+        scratchBlendBuffer.height !== doc.height
+      ) {
+        scratchBlendBuffer = new ImageData(doc.width, doc.height);
+      }
+      const out = scratchBlendBuffer;
       for (let i = 0; i < base.data.length; i += 4) {
         const o = (blend.data[i + 3] / 255) * layer.meta.opacity;
         out.data[i] = Math.round(base.data[i] * (1 - o) + blend.data[i] * o);

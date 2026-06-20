@@ -35,6 +35,7 @@ export function useLocationManagement({
   const [locationContextMenu, setLocationContextMenu] = useState<LocationContextMenuState | null>(
     null,
   );
+  const [addLocationDialogOpen, setAddLocationDialogOpen] = useState(false);
   const renameInputRef = useRef<HTMLInputElement>(null);
   const locationClickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -254,5 +255,7 @@ export function useLocationManagement({
     handleLocationContextMenu,
     handleLocationLongPress,
     handleLocationClick,
+    addLocationDialogOpen,
+    setAddLocationDialogOpen,
   };
 }

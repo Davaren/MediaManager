@@ -53,9 +53,13 @@ interface LibraryToolbarProps {
   onClearTagFilter?: () => void;
   searchQuery?: string;
   onSearchQueryChange?: (value: string) => void;
+  onOpenSearchHub?: () => void;
+  searchSummary?: string;
   searchResultCount?: number;
   editedOnly?: boolean;
   onEditedOnlyChange?: (value: boolean) => void;
+  hideNsfw?: boolean;
+  onHideNsfwChange?: (value: boolean) => void;
   endSlot?: ReactNode;
   /** Active filter chips shown below the toolbar */
   filterChips?: ReactNode;
@@ -110,6 +114,8 @@ function renderFilterControls({
   onBackupSourceFilterChange,
   editedOnly,
   onEditedOnlyChange,
+  hideNsfw,
+  onHideNsfwChange,
   personFilter,
   onClearPersonFilter,
   tagFilter,
@@ -125,6 +131,8 @@ function renderFilterControls({
   onBackupSourceFilterChange?: (filter: BackupSourceFilter) => void;
   editedOnly?: boolean;
   onEditedOnlyChange?: (value: boolean) => void;
+  hideNsfw?: boolean;
+  onHideNsfwChange?: (value: boolean) => void;
   personFilter?: string | null;
   onClearPersonFilter?: () => void;
   tagFilter?: string | null;
@@ -192,6 +200,17 @@ function renderFilterControls({
             Edited only
           </label>
         )}
+        {onHideNsfwChange && hideNsfw !== undefined && (
+          <label className="toolbar-check">
+            <input
+              type="checkbox"
+              checked={hideNsfw}
+              aria-label="Hide NSFW"
+              onChange={(e) => onHideNsfwChange(e.target.checked)}
+            />
+            Hide NSFW
+          </label>
+        )}
         {personFilter && onClearPersonFilter && (
           <button type="button" className="toolbar-group-btn" onClick={onClearPersonFilter}>
             Clear person
@@ -231,9 +250,13 @@ export default function LibraryToolbar({
   onClearTagFilter,
   searchQuery,
   onSearchQueryChange,
+  onOpenSearchHub,
+  searchSummary,
   searchResultCount,
   editedOnly,
   onEditedOnlyChange,
+  hideNsfw,
+  onHideNsfwChange,
   endSlot,
   filterChips,
   'aria-label': ariaLabel = 'Library controls',
@@ -247,6 +270,7 @@ export default function LibraryToolbar({
     onKindFilterChange ||
     onBackupSourceFilterChange ||
     onEditedOnlyChange ||
+    onHideNsfwChange ||
     (personFilter && onClearPersonFilter) ||
     (tagFilter && onClearTagFilter);
 
@@ -279,42 +303,57 @@ export default function LibraryToolbar({
     onBackupSourceFilterChange,
     editedOnly,
     onEditedOnlyChange,
+    hideNsfw,
+    onHideNsfwChange,
     personFilter,
     onClearPersonFilter,
     tagFilter,
     onClearTagFilter,
   });
 
-  const hasSearch = onSearchQueryChange && searchQuery !== undefined;
-  const showSearchResults = searchResultCount !== undefined && Boolean(searchQuery?.trim());
+  const hasSearch = (onSearchQueryChange && searchQuery !== undefined) || onOpenSearchHub;
+  const showSearchResults = searchResultCount !== undefined && Boolean(searchQuery?.trim() || searchSummary);
 
   const searchRow = hasSearch ? (
     <div className={`library-toolbar__search${compact ? ' mobile-docked-search' : ''}`}>
-      <label className="library-toolbar-search-field">
-        <SearchIcon />
-        <input
-          ref={searchInputRef}
-          type="search"
-          className="toolbar-search"
-          placeholder="Search photos…"
-          value={searchQuery}
-          aria-label="Search photos"
-          onChange={(e) => onSearchQueryChange(e.target.value)}
-        />
-        {searchQuery ? (
-          <button
-            type="button"
-            className="library-toolbar-search-clear icon-button"
-            aria-label="Clear search"
-            onClick={() => {
-              onSearchQueryChange('');
-              searchInputRef.current?.focus();
-            }}
-          >
-            ✕
-          </button>
-        ) : null}
-      </label>
+      {onOpenSearchHub ? (
+        <button
+          type="button"
+          className="library-toolbar-search-trigger"
+          onClick={onOpenSearchHub}
+          aria-label="Open search"
+        >
+          <SearchIcon />
+          <span>{searchSummary || searchQuery?.trim() || 'Search media…'}</span>
+          {!compact ? <kbd>Ctrl K</kbd> : null}
+        </button>
+      ) : (
+        <label className="library-toolbar-search-field">
+          <SearchIcon />
+          <input
+            ref={searchInputRef}
+            type="search"
+            className="toolbar-search"
+            placeholder="Search media…"
+            value={searchQuery}
+            aria-label="Search media"
+            onChange={(e) => onSearchQueryChange?.(e.target.value)}
+          />
+          {searchQuery ? (
+            <button
+              type="button"
+              className="library-toolbar-search-clear icon-button"
+              aria-label="Clear search"
+              onClick={() => {
+                onSearchQueryChange?.('');
+                searchInputRef.current?.focus();
+              }}
+            >
+              ✕
+            </button>
+          ) : null}
+        </label>
+      )}
       {showSearchResults ? (
         <span className="toolbar-search-results" aria-live="polite">
           {searchResultCount!.toLocaleString()} result{searchResultCount === 1 ? '' : 's'}

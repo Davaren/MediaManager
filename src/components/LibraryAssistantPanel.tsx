@@ -1,15 +1,30 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { supportsLibraryAssistant } from '../platform';
+import { useSettingsQuery } from '../hooks/useSettingsQuery';
+import { usePeopleQuery } from '../hooks/useDataQueries';
+import { useXaiVoiceSession } from '../hooks/useXaiVoiceSession';
 import type {
   AgentProviderStatus,
   AssistantChatMessage,
   AssistantChatResponse,
+  AssistantGeneratedMedia,
   AssistantScreenContext,
+  AssistantSessionState,
   PhotosQueryOptions,
 } from '../shared/types';
+import type { AssistantMessageBlock } from '../shared/agentBlocks';
 import { scopeLocationIdsFromContext } from '../shared/assistantContext';
+import AssistantGeneratedImage from './AssistantGeneratedImage';
+import AssistantGeneratedVideo from './AssistantGeneratedVideo';
+import AssistantMessageBlocks from './assistant/AssistantMessage';
+import RecentPromptsCollapsible from './assistant/RecentPromptsCollapsible';
 import '../styles/components/assistant.css';
+
+type DisplayMessage = AssistantChatMessage & {
+  generatedMedia?: AssistantGeneratedMedia;
+  blocks?: AssistantMessageBlock[];
+};
 
 const EXAMPLE_PROMPTS = [
   'Photos of Sarah',
@@ -50,6 +65,39 @@ function SendIcon() {
   );
 }
 
+function SpeakButton({ text, disabled }: { text: string; disabled?: boolean }) {
+  const [speaking, setSpeaking] = useState(false);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  const speak = async () => {
+    if (speaking || disabled || typeof api.synthesizeAssistantTts !== 'function') return;
+    setSpeaking(true);
+    try {
+      const { audioBase64, mimeType } = await api.synthesizeAssistantTts(text);
+      const audio = new Audio(`data:${mimeType};base64,${audioBase64}`);
+      audioRef.current = audio;
+      audio.onended = () => setSpeaking(false);
+      await audio.play();
+    } catch {
+      setSpeaking(false);
+    }
+  };
+
+  useEffect(() => () => audioRef.current?.pause(), []);
+
+  return (
+    <button
+      type="button"
+      className="ai-assistant-speak-btn"
+      disabled={disabled || speaking}
+      onClick={() => void speak()}
+      aria-label="Speak reply"
+    >
+      {speaking ? '…' : '🔊'}
+    </button>
+  );
+}
+
 function TypingIndicator() {
   return (
     <div className="assistant-typing" aria-hidden>
@@ -81,14 +129,69 @@ export default function LibraryAssistantPanel({
   variant = 'page',
   getAssistantContext,
 }: Props) {
-  const [messages, setMessages] = useState<AssistantChatMessage[]>([]);
+  const [messages, setMessages] = useState<DisplayMessage[]>([]);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [agentStatus, setAgentStatus] = useState<AgentProviderStatus | null>(null);
-  const [lastResponse, setLastResponse] = useState<AssistantChatResponse | null>(null);
+  const [assistantAutoSpeak, setAssistantAutoSpeak] = useState(false);
+  const [ttsAvailable, setTtsAvailable] = useState(false);
+  const [voiceAvailable, setVoiceAvailable] = useState(false);
+  const [sessionState, setSessionState] = useState<AssistantSessionState | undefined>();
   const [confirmBusy, setConfirmBusy] = useState(false);
   const transcriptRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+
+  const { data: people = [] } = usePeopleQuery();
+
+  const resizeInput = useCallback(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
+  }, []);
+
+  const applyPromptToInput = useCallback(
+    (text: string) => {
+      const trimmed = text.trim();
+      if (!trimmed || busy) return;
+      setInput(trimmed);
+      requestAnimationFrame(() => {
+        resizeInput();
+        inputRef.current?.focus();
+      });
+    },
+    [busy, resizeInput],
+  );
+
+  const recentPrompts = useMemo(() => {
+    const seen = new Set<string>();
+    const prompts: string[] = [];
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const msg = messages[i];
+      if (msg.role !== 'user') continue;
+      const text = msg.content.trim();
+      if (!text || seen.has(text)) continue;
+      seen.add(text);
+      prompts.push(text);
+      if (prompts.length >= 6) break;
+    }
+    return prompts;
+  }, [messages]);
+  const voice = useXaiVoiceSession();
+  const { data: appSettings } = useSettingsQuery();
+  const assistantSettingsKey = useMemo(
+    () =>
+      appSettings?.ai
+        ? JSON.stringify({
+            chat: appSettings.ai.aiModalityProviders?.chat?.provider,
+            prompt: appSettings.ai.agentPrompt,
+            tools: appSettings.ai.agentEnabledTools,
+            enabled: appSettings.ai.aiCapabilities?.libraryAssistantChat,
+          })
+        : '',
+    [appSettings?.ai],
+  );
 
   const refreshStatus = useCallback(() => {
     if (!supportsLibraryAssistant()) return;
@@ -101,25 +204,45 @@ export default function LibraryAssistantPanel({
       return;
     }
     void api.getAgentProviderStatus().then(setAgentStatus);
+    if (typeof api.getAiCapabilityStatus === 'function') {
+      void api.getAiCapabilityStatus().then((status) => {
+        setTtsAvailable(Boolean(status.tts?.enabled && status.tts.available));
+        setVoiceAvailable(Boolean(status.voiceRealtime?.enabled && status.voiceRealtime.available));
+      });
+    }
+    void api.getSettings().then((s) => {
+      setAssistantAutoSpeak(s.ai?.assistantAutoSpeak === true);
+    });
   }, []);
 
   useEffect(() => {
     refreshStatus();
-  }, [refreshStatus]);
+  }, [refreshStatus, assistantSettingsKey]);
 
   useEffect(() => {
     transcriptRef.current?.scrollTo({ top: transcriptRef.current.scrollHeight, behavior: 'smooth' });
   }, [messages, busy]);
+
+  const speakReply = useCallback(async (text: string) => {
+    if (!ttsAvailable || typeof api.synthesizeAssistantTts !== 'function') return;
+    try {
+      const { audioBase64, mimeType } = await api.synthesizeAssistantTts(text);
+      const audio = new Audio(`data:${mimeType};base64,${audioBase64}`);
+      await audio.play();
+    } catch {
+      // TTS optional
+    }
+  }, [ttsAvailable]);
 
   const sendMessage = async (text: string) => {
     const trimmed = text.trim();
     if (!trimmed || busy) return;
 
     setError(null);
-    setLastResponse(null);
-    const nextMessages: AssistantChatMessage[] = [...messages, { role: 'user', content: trimmed }];
+    const nextMessages: DisplayMessage[] = [...messages, { role: 'user', content: trimmed }];
     setMessages(nextMessages);
     setInput('');
+    requestAnimationFrame(resizeInput);
     setBusy(true);
 
     try {
@@ -131,9 +254,19 @@ export default function LibraryAssistantPanel({
         messages: nextMessages,
         scopeLocationIds: ctx ? scopeLocationIdsFromContext(ctx) : undefined,
         context: ctx,
+        sessionState,
       });
-      setMessages([...nextMessages, { role: 'assistant', content: response.reply }]);
-      setLastResponse(response);
+      const assistantMsg: DisplayMessage = {
+        role: 'assistant',
+        content: response.reply,
+        generatedMedia: response.generatedMedia,
+        blocks: response.blocks,
+      };
+      setMessages([...nextMessages, assistantMsg]);
+      if (response.sessionState) setSessionState(response.sessionState);
+      if (assistantAutoSpeak && response.reply.trim()) {
+        void speakReply(response.reply);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -141,9 +274,8 @@ export default function LibraryAssistantPanel({
     }
   };
 
-  const confirmPendingAction = async () => {
-    const pending = lastResponse?.pendingAction;
-    if (!pending || confirmBusy || busy) return;
+  const confirmPendingAction = async (actionId: string) => {
+    if (!actionId || confirmBusy || busy) return;
 
     setConfirmBusy(true);
     setError(null);
@@ -151,12 +283,11 @@ export default function LibraryAssistantPanel({
       if (typeof api.confirmAssistantAction !== 'function') {
         throw new Error('Assistant API unavailable — restart the app after updating.');
       }
-      const result = await api.confirmAssistantAction({ actionId: pending.id });
+      const result = await api.confirmAssistantAction({ actionId });
       setMessages((prev) => [
         ...prev,
         { role: 'assistant', content: result.reply },
       ]);
-      setLastResponse((prev) => (prev ? { ...prev, pendingAction: undefined } : null));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -164,22 +295,92 @@ export default function LibraryAssistantPanel({
     }
   };
 
-  const dismissPendingAction = () => {
-    setLastResponse((prev) => (prev ? { ...prev, pendingAction: undefined } : null));
+  const dismissPendingInMessage = (messageIndex: number) => {
+    setMessages((prev) =>
+      prev.map((msg, i) =>
+        i === messageIndex && msg.blocks
+          ? {
+              ...msg,
+              blocks: msg.blocks.filter((b) => b.type !== 'pending_action'),
+            }
+          : msg,
+      ),
+    );
   };
 
-  const disabled =
-    !supportsLibraryAssistant() ||
-    agentStatus?.provider !== 'remote' ||
-    !agentStatus.available ||
-    busy;
+  const startNewChat = () => {
+    if (busy || confirmBusy || voice.active) return;
+    voice.stop();
+    setMessages([]);
+    setSessionState(undefined);
+    setError(null);
+    setInput('');
+  };
+
+  const canStartNewChat = messages.length > 0 || sessionState != null;
+
+  const agentChatReady =
+    Boolean(agentStatus?.llmAvailable ?? agentStatus?.available) &&
+    (agentStatus?.provider === 'remote' || agentStatus?.provider === 'embedded');
+
+  const localSearchReady = agentStatus?.localSearchAvailable !== false;
+
+  const disabled = !supportsLibraryAssistant() || (!localSearchReady && !agentChatReady) || busy;
+
+  const composerDisabled = disabled || voice.active;
+
+  const voicePhaseLabel =
+    voice.phase === 'hearing'
+      ? 'Hearing you…'
+      : voice.phase === 'listening'
+        ? 'Ready — speak now'
+        : voice.phase === 'speaking'
+          ? 'Assistant speaking…'
+          : voice.phase === 'thinking'
+            ? 'Processing…'
+            : voice.phase === 'toolRunning'
+              ? 'Running tool…'
+              : null;
+
+  const micActive = voice.micLevel > 0.02;
+
+  const startVoiceMode = () => {
+    const ctx = getAssistantContext?.();
+    void voice.start({
+      context: ctx,
+      sessionState,
+      scopeLocationIds: ctx ? scopeLocationIdsFromContext(ctx) : undefined,
+      onToolResult: (result) => {
+        setMessages((prev) => [
+          ...prev,
+          {
+            role: 'assistant',
+            content: result.reply,
+            blocks: result.blocks,
+            generatedMedia: result.generatedMedia,
+          },
+        ]);
+      },
+      onSessionState: setSessionState,
+      onUserTranscript: (text) => {
+        setMessages((prev) => [...prev, { role: 'user', content: text }]);
+      },
+      onAssistantTranscript: (text) => {
+        setMessages((prev) => [...prev, { role: 'assistant', content: text }]);
+      },
+    });
+  };
 
   const statusLabel =
-    agentStatus?.provider === 'none'
+    agentStatus?.provider === 'none' && localSearchReady
+      ? 'Search ready · no chat model'
+      : agentStatus?.provider === 'none'
       ? 'Disabled — enable in Settings → AI'
-      : agentStatus?.available
+      : agentStatus?.llmAvailable ?? agentStatus?.available
         ? `Ready · ${agentStatus.model ?? 'connected'}`
-        : agentStatus?.error ?? 'Agent unavailable';
+        : localSearchReady
+          ? 'Search ready · model offline'
+          : agentStatus?.error ?? 'Agent unavailable';
 
   if (!supportsLibraryAssistant()) {
     return (
@@ -204,37 +405,63 @@ export default function LibraryAssistantPanel({
       <div className={`assistant-shell${isDrawer ? ' assistant-shell--drawer' : ''}`}>
         {!isDrawer && (
           <header className="assistant-header">
-            <div className="assistant-header-main">
-              <div className="assistant-header-icon" aria-hidden>
-                <AssistantIcon />
-              </div>
-              <div className="assistant-header-text">
-                <h2 className="assistant-title">Library Assistant</h2>
-                <p className="assistant-subtitle">
-                  Ask in plain language to search your library. Results open in Browse with filters applied.
-                </p>
+            <div className="assistant-header-row">
+              <div className="assistant-header-main">
+                <div className="assistant-header-icon" aria-hidden>
+                  <AssistantIcon />
+                </div>
+                <div className="assistant-header-text">
+                  <h2 className="assistant-title">Library Assistant</h2>
+                  <p className="assistant-subtitle">
+                    Search in plain language. Connect a chat model in Settings for open-ended questions and actions.
+                  </p>
+                </div>
               </div>
             </div>
 
             {agentStatus && (
-              <div
-                className={`assistant-status assistant-status--${agentStatus.available ? 'ok' : 'off'}`}
-                role="status"
-              >
-                <span className="assistant-status-dot" aria-hidden />
-                <span className="assistant-status-label">{statusLabel}</span>
+              <div className="assistant-status-row">
+                <div
+                  className={`assistant-status assistant-status--${agentStatus.available ? 'ok' : 'off'}`}
+                  role="status"
+                >
+                  <span className="assistant-status-dot" aria-hidden />
+                  <span className="assistant-status-label">{statusLabel}</span>
+                </div>
+                {canStartNewChat && (
+                  <button
+                    type="button"
+                    className="button-secondary assistant-new-chat-btn"
+                    disabled={busy || confirmBusy}
+                    onClick={startNewChat}
+                  >
+                    New chat
+                  </button>
+                )}
               </div>
             )}
           </header>
         )}
 
         {isDrawer && agentStatus && (
-          <div
-            className={`assistant-status assistant-status--drawer assistant-status--${agentStatus.available ? 'ok' : 'off'}`}
-            role="status"
-          >
-            <span className="assistant-status-dot" aria-hidden />
-            <span className="assistant-status-label">{statusLabel}</span>
+          <div className="assistant-status-row assistant-status-row--drawer">
+            <div
+              className={`assistant-status assistant-status--drawer assistant-status--${agentStatus.available ? 'ok' : 'off'}`}
+              role="status"
+            >
+              <span className="assistant-status-dot" aria-hidden />
+              <span className="assistant-status-label">{statusLabel}</span>
+            </div>
+            {canStartNewChat && (
+              <button
+                type="button"
+                className="button-secondary assistant-new-chat-btn"
+                disabled={busy || confirmBusy}
+                onClick={startNewChat}
+              >
+                New chat
+              </button>
+            )}
           </div>
         )}
 
@@ -265,19 +492,71 @@ export default function LibraryAssistantPanel({
               </div>
             )}
 
-            {messages.map((msg, i) => (
+            {messages.map((msg, i) => {
+              const pendingBlock = msg.blocks?.find((b) => b.type === 'pending_action');
+              const textBlock = msg.blocks?.find((b) => b.type === 'text');
+              const displayText =
+                textBlock?.type === 'text' ? textBlock.content : msg.content;
+
+              return (
               <div
                 key={`${msg.role}-${i}`}
                 className={`assistant-message assistant-message--${msg.role}`}
               >
                 <span className="assistant-message-label">
                   {msg.role === 'user' ? 'You' : 'Assistant'}
+                  {msg.role === 'assistant' && ttsAvailable && displayText.trim() ? (
+                    <SpeakButton text={displayText} disabled={busy} />
+                  ) : null}
                 </span>
                 <div className={`assistant-bubble assistant-bubble--${msg.role}`}>
-                  {msg.content}
+                  {msg.role === 'user' ? (
+                    <button
+                      type="button"
+                      className="assistant-bubble-reuse"
+                      disabled={busy}
+                      title="Reuse this prompt"
+                      onClick={() => applyPromptToInput(msg.content)}
+                    >
+                      {displayText}
+                    </button>
+                  ) : (
+                    displayText
+                  )}
+                  {!msg.blocks?.length && msg.generatedMedia?.type === 'image' && (
+                    <AssistantGeneratedImage
+                      media={msg.generatedMedia}
+                      onReusePrompt={applyPromptToInput}
+                    />
+                  )}
+                  {!msg.blocks?.length && msg.generatedMedia?.type === 'video' && (
+                    <AssistantGeneratedVideo
+                      media={msg.generatedMedia}
+                      onReusePrompt={applyPromptToInput}
+                    />
+                  )}
+                  {msg.role === 'assistant' && msg.blocks && msg.blocks.length > 0 && (
+                    <AssistantMessageBlocks
+                      blocks={msg.blocks}
+                      people={people}
+                      disabled={disabled}
+                      onApplyFilters={onApplyFilters}
+                      onExportResults={onExportResults}
+                      onSendMessage={(text) => void sendMessage(text)}
+                      onReusePrompt={applyPromptToInput}
+                      onConfirmPending={
+                        pendingBlock?.type === 'pending_action'
+                          ? () => void confirmPendingAction(pendingBlock.action.id)
+                          : undefined
+                      }
+                      onDismissPending={() => dismissPendingInMessage(i)}
+                      confirmBusy={confirmBusy}
+                    />
+                  )}
                 </div>
               </div>
-            ))}
+            );
+            })}
 
             {busy && (
               <div className="assistant-message assistant-message--assistant">
@@ -298,68 +577,63 @@ export default function LibraryAssistantPanel({
             </p>
           )}
 
-          {(lastResponse?.suggestedFilters || lastResponse?.suggestedSimilar) && onApplyFilters && (
-            <div className="assistant-result-card">
-              <div className="assistant-result-copy">
-                <span className="assistant-result-count">
-                  {lastResponse.resultCount ?? 0} match
-                  {(lastResponse.resultCount ?? 0) === 1 ? '' : 'es'} found
-                </span>
-                <span className="assistant-result-hint">Open Browse with these filters applied</span>
-              </div>
-              <div className="assistant-result-actions">
-                <button
-                  type="button"
-                  className="button-primary assistant-result-btn"
-                  onClick={() =>
-                    onApplyFilters(
-                      lastResponse.suggestedFilters ?? {},
-                      lastResponse.resultCount,
-                      lastResponse.suggestedSimilar,
-                    )
+          {voiceAvailable && (
+            <div className="ai-voice-mode-bar">
+              <button
+                type="button"
+                className={voice.active ? 'button-primary ai-voice-mode-btn--active' : 'button-secondary'}
+                disabled={disabled || voice.status === 'connecting'}
+                onClick={() => {
+                  if (voice.active) {
+                    voice.stop();
+                  } else {
+                    startVoiceMode();
                   }
-                >
-                  View photos
-                </button>
-                {onExportResults && (lastResponse.resultCount ?? 0) > 0 ? (
-                  <button
-                    type="button"
-                    className="button-secondary assistant-result-btn"
-                    onClick={() => onExportResults(lastResponse)}
+                }}
+              >
+                {voice.status === 'connecting'
+                  ? 'Connecting voice…'
+                  : voice.active
+                    ? 'Stop voice mode'
+                    : 'Start voice mode'}
+              </button>
+              {voice.error && <span className="assistant-error">{voice.error}</span>}
+              {voice.active && voice.status === 'connected' && (
+                <div className="ai-voice-feedback" role="status" aria-live="polite">
+                  <div
+                    className={`ai-voice-mic-meter${micActive ? ' ai-voice-mic-meter--active' : ''}`}
+                    aria-label={micActive ? 'Microphone receiving audio' : 'Microphone idle'}
                   >
-                    Export results
-                  </button>
-                ) : null}
-              </div>
+                    {Array.from({ length: 5 }, (_, i) => {
+                      const threshold = (i + 1) / 6;
+                      const active = voice.micLevel >= threshold;
+                      return (
+                        <span
+                          key={i}
+                          className={`ai-voice-mic-bar${active ? ' ai-voice-mic-bar--active' : ''}`}
+                          style={{ transform: active ? `scaleY(${0.35 + voice.micLevel * 0.65})` : undefined }}
+                        />
+                      );
+                    })}
+                  </div>
+                  {voicePhaseLabel && (
+                    <span className={`ai-voice-phase ai-voice-phase--${voice.phase}`}>
+                      {voicePhaseLabel}
+                    </span>
+                  )}
+                  {voice.liveUserTranscript && (
+                    <span className="ai-voice-live-transcript">“{voice.liveUserTranscript}”</span>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
-          {lastResponse?.pendingAction && (
-            <div className="assistant-pending-card">
-              <div className="assistant-pending-copy">
-                <span className="assistant-pending-title">{lastResponse.pendingAction.title}</span>
-                <span className="assistant-pending-summary">{lastResponse.pendingAction.summary}</span>
-              </div>
-              <div className="assistant-pending-actions">
-                <button
-                  type="button"
-                  className="button-primary"
-                  disabled={confirmBusy || disabled}
-                  onClick={() => void confirmPendingAction()}
-                >
-                  {confirmBusy ? 'Confirming…' : 'Confirm'}
-                </button>
-                <button
-                  type="button"
-                  className="button-secondary"
-                  disabled={confirmBusy}
-                  onClick={dismissPendingAction}
-                >
-                  Cancel
-                </button>
-              </div>
-            </div>
-          )}
+          <RecentPromptsCollapsible
+            prompts={recentPrompts}
+            disabled={composerDisabled}
+            onSelect={applyPromptToInput}
+          />
 
           <form
             className="assistant-input-row"
@@ -369,24 +643,38 @@ export default function LibraryAssistantPanel({
             }}
           >
             <div className="assistant-input-wrap">
-              <input
-                type="text"
+              <textarea
+                ref={inputRef}
+                rows={1}
                 className="assistant-input"
                 value={input}
                 placeholder={
-                  agentStatus?.provider === 'none'
-                    ? 'Enable assistant in Settings → AI'
-                    : 'Ask about your photos…'
+                  voice.active
+                    ? 'Voice mode active — speak or stop voice to type'
+                    : agentStatus?.provider === 'none'
+                      ? 'Enable assistant in Settings → AI'
+                      : 'Ask about your photos…'
                 }
-                disabled={disabled}
-                onChange={(e) => setInput(e.target.value)}
+                disabled={composerDisabled}
+                onChange={(e) => {
+                  setInput(e.target.value);
+                  resizeInput();
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    if (!composerDisabled && input.trim()) {
+                      void sendMessage(input);
+                    }
+                  }
+                }}
                 aria-label="Message to Library Assistant"
               />
             </div>
             <button
               type="submit"
               className="button-primary assistant-send-btn"
-              disabled={disabled || !input.trim()}
+              disabled={composerDisabled || !input.trim()}
               aria-label="Send message"
             >
               <SendIcon />

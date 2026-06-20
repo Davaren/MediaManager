@@ -10,6 +10,7 @@ export type ApiRouteName = Exclude<
   | 'onAiProgress'
   | 'onRepairProgress'
   | 'onStraightenProgress'
+  | 'onMetadataEmbedProgress'
   | 'onPhotosChanged'
 >;
 
@@ -54,6 +55,7 @@ export const API_ROUTE_MANIFEST: readonly ApiRouteDefinition[] = [
   { name: 'getSettings', httpMethod: 'GET', httpPath: '/settings', ipcChannel: 'settings:get' },
   { name: 'setTheme', httpMethod: 'PATCH', httpPath: '/settings/theme', ipcChannel: 'settings:setTheme' },
   { name: 'updateAiSettings', httpMethod: 'PATCH', httpPath: '/settings/ai', ipcChannel: 'settings:updateAi' },
+  { name: 'updateGeneralSettings', httpMethod: 'PATCH', httpPath: '/settings/general', ipcChannel: 'settings:updateGeneral' },
   { name: 'getCacheStats', httpMethod: 'GET', httpPath: '/settings/cache', ipcChannel: 'cache:stats' },
   { name: 'clearCache', httpMethod: 'POST', httpPath: '/settings/cache/clear', ipcChannel: 'cache:clear' },
 
@@ -89,6 +91,10 @@ export const API_ROUTE_MANIFEST: readonly ApiRouteDefinition[] = [
   { name: 'getPhoto', httpMethod: 'GET', httpPath: '/photos/:id', ipcChannel: 'photos:get' },
   { name: 'getPhotoMetadata', httpMethod: 'GET', httpPath: '/photos/:id/metadata', ipcChannel: 'photos:getMetadata' },
   { name: 'updatePhotoMetadata', httpMethod: 'PATCH', httpPath: '/photos/:id/metadata', ipcChannel: 'photos:updateMetadata' },
+  { name: 'embedPhotoMetadata', httpMethod: 'POST', httpPath: '/photos/:id/embed-metadata', ipcChannel: 'photos:embedMetadata' },
+  { name: 'planEmbedMetadata', httpMethod: 'POST', httpPath: '/photos/embed-metadata/plan', ipcChannel: 'photos:planEmbedMetadata' },
+  { name: 'embedPhotos', httpMethod: 'POST', httpPath: '/photos/embed-metadata', ipcChannel: 'photos:embedMetadataBatch' },
+  { name: 'cancelEmbedMetadata', httpMethod: 'POST', httpPath: '/photos/embed-metadata/cancel', ipcChannel: 'photos:embedMetadataCancel' },
   { name: 'syncPhotos', httpMethod: 'GET', httpPath: '/photos/sync', ipcChannel: 'photos:sync', clientCustom: true },
   { name: 'syncAiData', httpMethod: 'GET', httpPath: '/ai/sync', ipcChannel: 'ai:sync', clientCustom: true },
   { name: 'revealPhoto', ipcChannel: 'photos:reveal', ipcCustom: true, httpCustom: true, clientCustom: true },
@@ -116,12 +122,15 @@ export const API_ROUTE_MANIFEST: readonly ApiRouteDefinition[] = [
   { name: 'straightenImages', httpMethod: 'POST', httpPath: '/images/straighten', ipcChannel: 'images:straighten' },
   { name: 'cancelImageStraighten', httpMethod: 'POST', httpPath: '/images/straighten/cancel', ipcChannel: 'images:straightenCancel', clientCustom: true },
   { name: 'straightenPhoto', httpMethod: 'POST', httpPath: '/photos/:photoId/straighten', ipcChannel: 'photos:straighten', clientCustom: true },
+  { name: 'hasStraightenBackup', httpMethod: 'GET', httpPath: '/photos/:photoId/straighten/backup', ipcChannel: 'photos:straightenBackup', clientCustom: true },
+  { name: 'restoreStraightenBackup', httpMethod: 'POST', httpPath: '/photos/:photoId/straighten/restore', ipcChannel: 'photos:straightenRestore', clientCustom: true },
 
   // AI
   { name: 'startAnalysis', httpMethod: 'POST', httpPath: '/ai/analyze', ipcChannel: 'ai:analyze' },
   { name: 'reembedFaces', httpMethod: 'POST', httpPath: '/ai/reembed', ipcChannel: 'ai:reembed' },
   { name: 'cancelAnalysis', httpMethod: 'POST', httpPath: '/ai/cancel', ipcChannel: 'ai:cancel', clientCustom: true },
   { name: 'getPhotoAnalysis', httpMethod: 'GET', httpPath: '/photos/:id/analysis', ipcChannel: 'ai:getPhotoAnalysis' },
+  { name: 'listPeopleBasic', httpMethod: 'GET', httpPath: '/ai/people/basic', ipcChannel: 'ai:listPeopleBasic' },
   { name: 'listPeople', httpMethod: 'GET', httpPath: '/ai/people', ipcChannel: 'ai:listPeople' },
   { name: 'listPersonFaces', httpMethod: 'GET', httpPath: '/ai/people/:personId/faces', ipcChannel: 'ai:listPersonFaces' },
   { name: 'getPersonDetail', httpMethod: 'GET', httpPath: '/ai/people/:personId/detail', ipcChannel: 'ai:getPersonDetail' },
@@ -134,22 +143,46 @@ export const API_ROUTE_MANIFEST: readonly ApiRouteDefinition[] = [
   { name: 'assignFace', httpMethod: 'PATCH', httpPath: '/ai/faces/:faceId', ipcChannel: 'ai:assignFace' },
   { name: 'assignFacesBatch', httpMethod: 'POST', httpPath: '/ai/faces/assign-batch', ipcChannel: 'ai:assignFacesBatch' },
   { name: 'excludeFacesFromReviewCluster', httpMethod: 'POST', httpPath: '/ai/review/exclude-faces', ipcChannel: 'ai:excludeFacesFromReview' },
+  { name: 'skipFacesFromReview', httpMethod: 'POST', httpPath: '/ai/review/skip-faces', ipcChannel: 'ai:skipFacesFromReview' },
+  { name: 'deleteFacesBatch', httpMethod: 'POST', httpPath: '/ai/review/delete-faces', ipcChannel: 'ai:deleteFacesBatch' },
+  { name: 'includeFacesInReview', httpMethod: 'POST', httpPath: '/ai/review/include-faces', ipcChannel: 'ai:includeFacesInReview' },
+  { name: 'getFaceMatchSuggestions', httpMethod: 'GET', httpPath: '/ai/faces/:faceId/matches', ipcChannel: 'ai:getFaceMatchSuggestions' },
   { name: 'createManualFace', httpMethod: 'POST', httpPath: '/ai/faces', ipcChannel: 'ai:createManualFace' },
   { name: 'deleteFace', httpMethod: 'DELETE', httpPath: '/ai/faces/:faceId', ipcChannel: 'ai:deleteFace', clientCustom: true },
   { name: 'updateFaceBox', httpMethod: 'PATCH', httpPath: '/ai/faces/:faceId/box', ipcChannel: 'ai:updateFaceBox' },
   { name: 'getFaceReviewQueue', httpMethod: 'GET', httpPath: '/ai/review', ipcChannel: 'ai:reviewClusters' },
+  { name: 'refreshFaceReviewQueue', httpMethod: 'POST', httpPath: '/ai/review/refresh', ipcChannel: 'ai:reviewRefresh' },
+  { name: 'previewAutoAssignPass', httpMethod: 'GET', httpPath: '/ai/review/auto-assign/preview', ipcChannel: 'ai:reviewAutoAssignPreview' },
+  { name: 'runAutoAssignPass', httpMethod: 'POST', httpPath: '/ai/review/auto-assign', ipcChannel: 'ai:reviewAutoAssign' },
   { name: 'getReviewQueueStats', httpMethod: 'GET', httpPath: '/ai/review/stats', ipcChannel: 'ai:reviewQueueStats' },
   { name: 'acceptSuggestedTags', httpMethod: 'POST', httpPath: '/ai/tags/accept', ipcChannel: 'ai:acceptTags' },
   { name: 'acceptSuggestedTagsBatch', httpMethod: 'POST', httpPath: '/ai/tags/accept-batch', ipcChannel: 'ai:acceptTagsBatch' },
   { name: 'dismissSuggestedTagsBatch', httpMethod: 'POST', httpPath: '/ai/tags/dismiss-batch', ipcChannel: 'ai:dismissTagsBatch' },
+  { name: 'clearNsfwFlag', httpMethod: 'POST', httpPath: '/ai/nsfw/clear', ipcChannel: 'ai:clearNsfwFlag' },
   { name: 'getCaptionProviderStatus', httpMethod: 'GET', httpPath: '/ai/caption-provider-status', ipcChannel: 'ai:captionProviderStatus' },
   { name: 'getAgentProviderStatus', httpMethod: 'GET', httpPath: '/ai/agent-provider-status', ipcChannel: 'ai:agentProviderStatus' },
+  { name: 'getAiCapabilityStatus', httpMethod: 'GET', httpPath: '/ai/capability-status', ipcChannel: 'ai:capabilityStatus' },
+  { name: 'getOllamaModels', httpMethod: 'GET', httpPath: '/ai/ollama-models', ipcChannel: 'ai:ollamaModels' },
   { name: 'runAssistantChat', httpMethod: 'POST', httpPath: '/ai/assistant/chat', ipcChannel: 'ai:assistantChat' },
   { name: 'confirmAssistantAction', httpMethod: 'POST', httpPath: '/ai/assistant/confirm', ipcChannel: 'ai:assistantConfirm' },
+  { name: 'synthesizeAssistantTts', httpMethod: 'POST', httpPath: '/ai/assistant/tts', ipcChannel: 'ai:assistantTts' },
+  { name: 'createAssistantVoiceSession', httpMethod: 'POST', httpPath: '/ai/assistant/voice-session', ipcChannel: 'ai:assistantVoiceSession' },
+  { name: 'runAssistantVoiceTool', httpMethod: 'POST', httpPath: '/ai/assistant/voice-tool', ipcChannel: 'ai:assistantVoiceTool' },
+  {
+    name: 'saveAssistantGeneratedImage',
+    httpMethod: 'POST',
+    httpPath: '/ai/assistant/save-image',
+    ipcChannel: 'ai:assistantSaveImage',
+    clientCustom: true,
+  },
+  { name: 'startGeneration', httpMethod: 'POST', httpPath: '/ai/generate', ipcChannel: 'ai:startGeneration' },
+  { name: 'getGenerationStatus', httpMethod: 'GET', httpPath: '/ai/generate/:jobId', ipcChannel: 'ai:getGenerationStatus' },
   { name: 'getHardwareProfile', httpMethod: 'GET', httpPath: '/ai/hardware-profile', ipcChannel: 'ai:hardwareProfile' },
   { name: 'getModelInstallStatus', httpMethod: 'GET', httpPath: '/ai/model-install-status', ipcChannel: 'ai:modelInstallStatus' },
   { name: 'getCloudFaceStatus', httpMethod: 'GET', httpPath: '/ai/cloud-face-status', ipcChannel: 'ai:cloudFaceStatus' },
   { name: 'downloadEnhancedModels', httpMethod: 'POST', httpPath: '/ai/download-enhanced-models', ipcChannel: 'ai:downloadEnhancedModels' },
+  { name: 'downloadNsfwModel', httpMethod: 'POST', httpPath: '/ai/download-nsfw-model', ipcChannel: 'ai:downloadNsfwModel' },
+  { name: 'downloadEmbeddedChatModel', httpMethod: 'POST', httpPath: '/ai/download-embedded-chat-model', ipcChannel: 'ai:downloadEmbeddedChatModel' },
 
   // Edits
   { name: 'hasEdits', httpMethod: 'GET', httpPath: '/edits/:photoId/has', ipcChannel: 'edits:has', clientCustom: true },
@@ -180,6 +213,7 @@ export const MEDIA_ROUTES: readonly MediaRoute[] = [
   { name: 'mediaEditBase', httpMethod: 'GET', httpPath: '/media/edit-base/:id' },
   { name: 'mediaFace', httpMethod: 'GET', httpPath: '/media/face/:id' },
   { name: 'mediaPersonAvatar', httpMethod: 'GET', httpPath: '/media/person-avatar/:id' },
+  { name: 'generationPreview', httpMethod: 'GET', httpPath: '/ai/generate/:jobId/preview' },
 ];
 
 /** Push channels broadcast from main/server to renderer clients. */
@@ -190,10 +224,12 @@ export const IPC_EVENT_CHANNELS = [
   'ai:progress',
   'repair:progress',
   'straighten:progress',
+  'metadata-embed:progress',
   'photos:changed',
   'ai:reviewQueueReady',
   'ai:reviewDelta',
   'ai:clusterProgress',
+  'ai:autoAssignProgress',
 ] as const;
 
 export type IpcEventChannel = (typeof IPC_EVENT_CHANNELS)[number];

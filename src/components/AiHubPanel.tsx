@@ -1,15 +1,15 @@
-import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import AnalyzeWizard from './AnalyzeWizard';
 import ReviewPanel from './ReviewPanel';
-import ViewLoading from './ViewLoading';
+import PeoplePanel from './PeoplePanel';
+import GeneratePanel from './GeneratePanel';
 import AiHubShell, { AI_HUB_TAB_LABELS } from './AiHubShell';
 import type { PreviewPaneHandlers } from './PreviewPane';
-import type { AiSettings, ManagedLocation } from '../shared/types';
+import type { AiSettings, ManagedLocation, ReviewQueueStats } from '../shared/types';
+import type { PhotoGridHostActions } from '../shared/photoGridActions';
 import { DEFAULT_AI_SETTINGS } from '../shared/types';
 
-const PeoplePanel = lazy(() => import('./PeoplePanel'));
-
-export type AiHubTab = 'review' | 'analyze' | 'people';
+export type AiHubTab = 'review' | 'analyze' | 'people' | 'generate';
 
 export type PersonPhotoPreviewHandlers = Omit<PreviewPaneHandlers, 'onNavigate' | 'onClose' | 'onOpenFullscreen'>;
 
@@ -24,6 +24,7 @@ interface Props {
   forceReanalyze: boolean;
   onForceReanalyzeChange: (value: boolean) => void;
   reviewBadgeCount?: number;
+  reviewStats?: ReviewQueueStats;
   onReviewBadgeChange?: (count: number) => void;
   onPhotosChanged: () => void;
   onSettingsUpdated?: (ai: AiSettings) => void;
@@ -32,6 +33,9 @@ interface Props {
     opts?: { highlightFaceIds?: string[]; scopePhotoIds?: string[] },
   ) => void;
   photoPreviewHandlers?: PersonPhotoPreviewHandlers;
+  photoGridHostActions?: PhotoGridHostActions;
+  onEmbedPersonPhotos?: (photoIds: string[]) => void;
+  onExportPersonPhotos?: (photoIds: string[]) => void;
   personFilter?: string | null;
   onFilterPerson?: (personId: string | null) => void;
   selectedPersonId?: string;
@@ -53,11 +57,15 @@ export default function AiHubPanel({
   forceReanalyze,
   onForceReanalyzeChange,
   reviewBadgeCount = 0,
+  reviewStats,
   onReviewBadgeChange,
   onPhotosChanged,
   onSettingsUpdated,
   onOpenPhoto,
   photoPreviewHandlers,
+  photoGridHostActions,
+  onEmbedPersonPhotos,
+  onExportPersonPhotos,
   personFilter,
   onFilterPerson,
   selectedPersonId,
@@ -85,20 +93,22 @@ export default function AiHubPanel({
       leadingSlot={leadingSlot}
     >
       {activeTab === 'people' ? (
-        <Suspense fallback={<ViewLoading />}>
-          <PeoplePanel
-            personFilter={personFilter}
-            onFilterPerson={onFilterPerson}
-            onPhotosChanged={onPhotosChanged}
-            onNavigateReview={() => onTabChange('review')}
-            onOpenPhoto={onOpenPhoto}
-            photoPreviewHandlers={photoPreviewHandlers}
-            selectedPersonId={selectedPersonId}
-            onSelectPerson={onSelectPerson}
-            drillIn={drillIn}
-            onPersonDeleted={onPersonDeleted}
-          />
-        </Suspense>
+        <PeoplePanel
+          locations={locations}
+          personFilter={personFilter}
+          onFilterPerson={onFilterPerson}
+          onPhotosChanged={onPhotosChanged}
+          onNavigateReview={() => onTabChange('review')}
+          onOpenPhoto={onOpenPhoto}
+          photoPreviewHandlers={photoPreviewHandlers}
+          photoGridHostActions={photoGridHostActions}
+          onEmbedPersonPhotos={onEmbedPersonPhotos}
+          onExportPersonPhotos={onExportPersonPhotos}
+          selectedPersonId={selectedPersonId}
+          onSelectPerson={onSelectPerson}
+          drillIn={drillIn}
+          onPersonDeleted={onPersonDeleted}
+        />
       ) : activeTab === 'analyze' ? (
         <AnalyzeWizard
           locations={locations}
@@ -110,12 +120,16 @@ export default function AiHubPanel({
           resumeTaskId={resumeTaskId}
           onResumeConsumed={onResumeConsumed}
         />
+      ) : activeTab === 'generate' ? (
+        <GeneratePanel settings={settings} selectedPhotoIds={selectedPhotoIds} />
       ) : (
         <ReviewPanel
           settings={{ ...DEFAULT_AI_SETTINGS, ...settings }}
           onSettingsUpdated={onSettingsUpdated}
           onPhotosChanged={onPhotosChanged}
           onOpenPhoto={onOpenPhoto}
+          photoPreviewHandlers={photoPreviewHandlers}
+          initialStats={reviewStats}
           onQueueUpdated={(count) => {
             setLocalReviewCount(count);
             onReviewBadgeChange?.(count);

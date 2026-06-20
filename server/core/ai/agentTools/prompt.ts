@@ -1,6 +1,6 @@
 export {
   buildLocationsIndex,
   buildPeopleIndex,
-  buildSystemPrompt,
+  buildAssistantLlmPrompt,
   resolveAgentPrompt,
 } from '../../../../src/shared/agentPrompt';

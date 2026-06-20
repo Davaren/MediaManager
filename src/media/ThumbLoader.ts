@@ -25,7 +25,7 @@ interface QueueItem {
 }
 
 const DEFAULT_BYTE_BUDGET = isMobile() ? 48 * 1024 * 1024 : 192 * 1024 * 1024;
-const MAX_CONCURRENCY = isMobile() ? 3 : 5;
+const MAX_CONCURRENCY = isMobile() ? 3 : 8;
 
 class ThumbLoaderImpl {
   private cache = new Map<string, CacheEntry>();
@@ -90,6 +90,17 @@ class ThumbLoaderImpl {
   cancel(photoId: string, cacheVersion?: number): void {
     const key = this.cacheKey(photoId, cacheVersion);
     this.queue = this.queue.filter((q) => q.key !== key);
+  }
+
+  evictPhoto(photoId: string): void {
+    for (const key of [...this.cache.keys()]) {
+      if (key === photoId || key.startsWith(`${photoId}:`)) {
+        const entry = this.cache.get(key);
+        if (entry?.url.startsWith('blob:')) URL.revokeObjectURL(entry.url);
+        this.cache.delete(key);
+      }
+    }
+    this.queue = this.queue.filter((q) => q.photoId !== photoId);
   }
 
   private sortQueue(): void {

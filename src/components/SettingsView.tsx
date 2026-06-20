@@ -18,6 +18,8 @@ interface Props {
   onAiUpdated: (ai: AiSettings) => void;
   theme: ThemePreference;
   onThemeChange: (theme: ThemePreference) => void;
+  embedMetadataOnSave: boolean;
+  onEmbedMetadataOnSaveChange: (value: boolean) => void;
   section: SettingsTab;
   leadingSlot?: ReactNode;
 }
@@ -27,6 +29,8 @@ export default function SettingsView({
   onAiUpdated,
   theme,
   onThemeChange,
+  embedMetadataOnSave,
+  onEmbedMetadataOnSaveChange,
   section,
   leadingSlot,
 }: Props) {
@@ -48,6 +52,28 @@ export default function SettingsView({
                 onChange={onThemeChange}
                 aria-label="Theme"
               />
+            </div>
+            <div className="settings-card">
+              <div className="settings-card-header">
+                <h3>Metadata</h3>
+                <p className="settings-section-desc">
+                  Choose whether caption, tags, and other metadata are written into original files
+                  when you save edits in the app.
+                </p>
+              </div>
+              <label className="check-row">
+                <input
+                  type="checkbox"
+                  checked={embedMetadataOnSave}
+                  onChange={(e) => onEmbedMetadataOnSaveChange(e.target.checked)}
+                />
+                <span>Write metadata to file when saving</span>
+              </label>
+              <p className="settings-section-desc">
+                When enabled, metadata changes are embedded into the original file after each save.
+                Image files may be re-encoded. You can also use Write to file on individual photos
+                or the Embed metadata tool for bulk updates.
+              </p>
             </div>
             <div className="settings-card">
               <div className="settings-card-header">

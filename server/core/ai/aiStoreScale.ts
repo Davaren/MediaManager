@@ -1,12 +1,15 @@
-/** Future migration path when JSON store rewrites become a bottleneck. */
+/** Storage backend selection for AI and catalog stores. */
 export interface AiStoreShardPlan {
   faces: 'json' | 'sqlite';
   analysis: 'json' | 'sqlite';
   people: 'json' | 'sqlite';
+  /** Photo index + metadata remain JSON until catalog migration (phase 4). */
+  catalog: 'json' | 'sqlite';
 }
 
 export const DEFAULT_AI_STORE_SHARD_PLAN: AiStoreShardPlan = {
-  faces: 'json',
-  analysis: 'json',
-  people: 'json',
+  faces: 'sqlite',
+  analysis: 'sqlite',
+  people: 'sqlite',
+  catalog: 'json',
 };

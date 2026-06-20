@@ -4,6 +4,7 @@ import {
   computeGridContentHeight,
   countLayoutRows,
   findFlatIndexAtScrollTop,
+  findFlatIndexAtScrollTopBrute,
   findYForFlatIndex,
   layoutRowGeometry,
 } from './gridLayout';
@@ -42,19 +43,56 @@ describe('gridLayout lazy helpers', () => {
     expect(flatIndex).toBeGreaterThanOrEqual(0);
   });
 
-  it('handles unsectioned grids with pure arithmetic', () => {
-    const flat = {
-      totalCount: 20,
+  it('findFlatIndexAtScrollTop matches brute force for sectioned grids', () => {
+    const scrollTops = [0, 50, 200, 500, 1200, 5000];
+    for (const scrollTop of scrollTops) {
+      expect(findFlatIndexAtScrollTop(params, scrollTop)).toBe(
+        findFlatIndexAtScrollTopBrute(params, scrollTop),
+      );
+    }
+  });
+
+  it('findFlatIndexAtScrollTop matches brute force for large unsectioned grids', () => {
+    const large = {
+      totalCount: 20_000,
       sectionBoundaries: [],
       columns: 5,
-      rowHeight: 120,
-      gap: 4,
+      rowHeight: 180,
+      gap: 8,
       showHeaders: false,
       detailsHeaderHeight: 0,
-      viewportHeight: 600,
+      viewportHeight: 900,
     };
-    expect(countLayoutRows(flat)).toBe(4);
-    expect(computeGridContentHeight(flat)).toBeGreaterThan(0);
-    expect(findYForFlatIndex(flat, 10)).not.toBeNull();
+    const samples = [0, 100, 1000, 10_000, 50_000, 200_000];
+    for (const scrollTop of samples) {
+      expect(findFlatIndexAtScrollTop(large, scrollTop)).toBe(
+        findFlatIndexAtScrollTopBrute(large, scrollTop),
+      );
+    }
+  });
+
+  it('findFlatIndexAtScrollTop matches brute force for many grouped sections', () => {
+    const boundaries: { flatOffset: number; title: string }[] = [];
+    const sectionSize = 40;
+    for (let i = 0; i < 200; i++) {
+      boundaries.push({ flatOffset: i * sectionSize, title: `Section ${i}` });
+    }
+    const grouped = {
+      totalCount: 200 * sectionSize,
+      sectionBoundaries: boundaries,
+      columns: 4,
+      rowHeight: 180,
+      gap: 8,
+      showHeaders: true,
+      detailsHeaderHeight: 0,
+      viewportHeight: 800,
+    };
+    const model = buildGridLayoutModel(grouped);
+    const scrollTops = [0, 500, 5000, 50_000, 200_000];
+    for (const scrollTop of scrollTops) {
+      expect(findFlatIndexAtScrollTop(grouped, scrollTop, model.sectionChunks)).toBe(
+        findFlatIndexAtScrollTopBrute(grouped, scrollTop),
+      );
+    }
   });
 });

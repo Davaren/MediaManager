@@ -1,4 +1,5 @@
-import { thumbUrl } from '../mediaUrls';
+import { memo, useEffect, useState } from 'react';
+import { thumbLoader, type ThumbPriority } from '../media/ThumbLoader';
 import { usePhotoCellTap } from '../hooks/usePhotoCellTap';
 
 interface Props {
@@ -6,15 +7,53 @@ interface Props {
   highlightFaceIds?: string[];
   limit?: number;
   touchPrimary?: boolean;
+  loadPriority?: ThumbPriority;
   onOpenPhoto?: (photoId: string, opts?: { highlightFaceIds?: string[] }) => void;
   onPreviewPhoto?: (photoId: string, opts?: { highlightFaceIds?: string[] }) => void;
 }
+
+const ReviewPhotoThumb = memo(function ReviewPhotoThumb({
+  photoId,
+  priority,
+  onClick,
+  onDoubleClick,
+}: {
+  photoId: string;
+  priority: ThumbPriority;
+  onClick: (e: React.MouseEvent) => void;
+  onDoubleClick: () => void;
+}) {
+  const [src, setSrc] = useState<string | undefined>(() => thumbLoader.getCachedUrl(photoId));
+
+  useEffect(() => thumbLoader.subscribe(photoId, undefined, setSrc), [photoId]);
+
+  useEffect(() => {
+    void thumbLoader.request(photoId, priority).then(setSrc).catch(() => undefined);
+  }, [photoId, priority]);
+
+  return (
+    <button
+      type="button"
+      className="review-photo-thumb"
+      title="View source photo"
+      onClick={onClick}
+      onDoubleClick={onDoubleClick}
+    >
+      {src ? (
+        <img src={src} alt="" decoding="async" />
+      ) : (
+        <span className="review-photo-thumb-skeleton" aria-hidden />
+      )}
+    </button>
+  );
+});
 
 export default function ReviewPhotoStrip({
   photoIds,
   highlightFaceIds,
   limit = 6,
   touchPrimary = false,
+  loadPriority = 'visible',
   onOpenPhoto,
   onPreviewPhoto,
 }: Props) {
@@ -46,16 +85,13 @@ export default function ReviewPhotoStrip({
   return (
     <div className="review-photo-strip">
       {shown.map((photoId) => (
-        <button
+        <ReviewPhotoThumb
           key={photoId}
-          type="button"
-          className="review-photo-thumb"
-          title="View source photo"
+          photoId={photoId}
+          priority={loadPriority}
           onClick={(e) => handleThumbClick(photoId, e)}
           onDoubleClick={() => handleThumbDoubleClick(photoId)}
-        >
-          <img src={thumbUrl(photoId)} alt="" loading="lazy" />
-        </button>
+        />
       ))}
       {extra > 0 && <span className="review-photo-more">+{extra} more</span>}
     </div>

@@ -10,6 +10,7 @@ import { decodeImageForAnalysis, type DecodedImage } from './imageDecode';
 const requireMod = createRequire(require.resolve('@vladmandic/face-api'));
 
 let modelsLoaded = false;
+let recognitionLoaded = false;
 let loadPromise: Promise<void> | null = null;
 
 function resolveFaceApiModelDir(): string {
@@ -35,8 +36,15 @@ export function isFaceApiReady(): boolean {
   return fs.existsSync(path.join(dir, 'ssd_mobilenetv1_model-weights_manifest.json'));
 }
 
-export async function ensureFaceApiModels(onProgress?: DownloadProgressCallback): Promise<void> {
-  if (modelsLoaded && isFaceApiReady()) return;
+export async function ensureFaceApiModels(
+  onProgress?: DownloadProgressCallback,
+  options?: { embed?: boolean },
+): Promise<void> {
+  const embed = options?.embed !== false;
+  if (modelsLoaded && (!embed || recognitionLoaded) && isFaceApiReady()) {
+    onProgress?.('Face models ready', 1, 1);
+    return;
+  }
   if (loadPromise) return loadPromise;
 
   loadPromise = (async () => {
@@ -52,10 +60,15 @@ export async function ensureFaceApiModels(onProgress?: DownloadProgressCallback)
     faceapi.env.monkeyPatch({ Canvas: Canvas as any, Image: Image as any, ImageData: ImageData as any });
 
     const modelDir = resolveFaceApiModelDir();
-    await faceapi.nets.ssdMobilenetv1.loadFromDisk(modelDir);
-    await faceapi.nets.faceLandmark68TinyNet.loadFromDisk(modelDir);
-    await faceapi.nets.faceRecognitionNet.loadFromDisk(modelDir);
-    modelsLoaded = true;
+    if (!modelsLoaded) {
+      await faceapi.nets.ssdMobilenetv1.loadFromDisk(modelDir);
+      modelsLoaded = true;
+    }
+    if (embed && !recognitionLoaded) {
+      await faceapi.nets.faceLandmark68TinyNet.loadFromDisk(modelDir);
+      await faceapi.nets.faceRecognitionNet.loadFromDisk(modelDir);
+      recognitionLoaded = true;
+    }
     onProgress?.('Face models ready', 1, 1);
   })();
 
@@ -101,6 +114,30 @@ export async function faceApiDetectScoresFromDecoded(
   const avg = detections.reduce((sum, d) => sum + d.score, 0) / detections.length;
   const maxConfidence = Math.max(...detections.map((d) => d.score));
   return { count: detections.length, score: detections.length * avg, maxConfidence };
+}
+
+export async function faceApiDetectOnlyFromDecoded(
+  decoded: DecodedImage,
+): Promise<{ box: FaceBox; confidence: number }[]> {
+  await ensureFaceApiModels(undefined, { embed: false });
+
+  const faceapi = requireMod('@vladmandic/face-api') as typeof import('@vladmandic/face-api');
+  const { Canvas } = requireMod('canvas') as typeof import('canvas');
+  const canvas = new Canvas(decoded.width, decoded.height);
+  const ctx = canvas.getContext('2d');
+  const imgData = ctx.createImageData(decoded.width, decoded.height);
+  imgData.data.set(decoded.data);
+  ctx.putImageData(imgData, 0, 0);
+
+  const detections = await faceapi.detectAllFaces(
+    canvas as unknown as HTMLCanvasElement,
+    new faceapi.SsdMobilenetv1Options({ minConfidence: 0.3 }),
+  );
+
+  return detections.map((det) => ({
+    box: toFaceBox(det, decoded.width, decoded.height),
+    confidence: det.score,
+  }));
 }
 
 export async function faceApiDetectAndEmbedFromDecoded(

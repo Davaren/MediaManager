@@ -1,4 +1,5 @@
 import type { LinkingOptions } from '@react-navigation/native';
+import type { ToolId } from '../app/nav/descriptions';
 import { isBrowser } from '../platform';
 import type { MobileStackParamList } from '../app/nav/types';
 import { buildAppPath, parseAppPath } from './linkingPaths';
@@ -39,7 +40,7 @@ export function getWebLinking(): LinkingOptions<MobileStackParamList> | undefine
           locationId: (route.params as { locationId?: string })?.locationId ?? 'all',
         },
         People: { screen: 'People', tab: (route.params as { tab?: 'people' | 'analyze' | 'review' })?.tab },
-        Tool: { screen: 'Tool', tool: (route.params as { tool: 'edit' | 'duplicates' | 'organize' | 'repair' }).tool },
+        Tool: { screen: 'Tool', tool: (route.params as { tool: ToolId }).tool },
         Settings: {
           screen: 'Settings',
           section: (route.params as { section: 'general' | 'ai' }).section,

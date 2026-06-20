@@ -3,14 +3,17 @@ import { useViewport } from '../hooks/useViewport';
 import { isCompactLayout } from '../platform';
 import AppToolbar from './AppToolbar';
 import SegmentedControl from './ui/SegmentedControl';
-import { useBackgroundTasks } from '../context/BackgroundTasks';
+import { useBackgroundTaskState } from '../context/BackgroundTasks';
 import type { AiHubTab } from './AiHubPanel';
 
 export const AI_HUB_TAB_LABELS: Record<AiHubTab, string> = {
   people: 'People',
   analyze: 'Analyze',
   review: 'Review',
+  generate: 'Generate',
 };
+
+const HUB_TABS: AiHubTab[] = ['people', 'analyze', 'review', 'generate'];
 
 interface Props {
   activeTab: AiHubTab;
@@ -31,10 +34,10 @@ export default function AiHubShell({
 }: Props) {
   const { layout } = useViewport();
   const compact = isCompactLayout(layout);
-  const { findTask } = useBackgroundTasks();
-  const analysisRunning = findTask('ai-analysis', 'running') != null;
+  const { runningTasks } = useBackgroundTaskState();
+  const analysisRunning = runningTasks.some((t) => t.kind === 'ai-analysis');
 
-  const tabOptions = (['people', 'analyze', 'review'] as const).map((tab) => ({
+  const tabOptions = HUB_TABS.map((tab) => ({
     value: tab,
     label:
       tab === 'review' && reviewBadgeCount > 0 ? (
@@ -64,7 +67,7 @@ export default function AiHubShell({
     />
   ) : (
     <div className="ai-hub-tabs dupe-tabs" role="tablist" aria-label="AI hub sections">
-      {(['people', 'analyze', 'review'] as const).map((tab) => (
+      {HUB_TABS.map((tab) => (
         <button
           key={tab}
           type="button"

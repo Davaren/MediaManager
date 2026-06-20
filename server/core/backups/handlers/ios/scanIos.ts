@@ -20,6 +20,8 @@ import {
   buildBackupPathIndex,
   finishLocationScanWithLivePhotoLink,
 } from '../../../livePhotoLink';
+import { useSqliteLibrary } from '../../../library/storePlan';
+import { syncPhotoCatalogWithIosDate, syncScannedPhotoToLibrary } from '../../../library/backupCatalogSync';
 
 function createAdapter(session: IosKeybagSession): ManifestAdapter {
   return session.handlerId === 'ios-manifest-mbdb'
@@ -150,6 +152,16 @@ export async function scanIosBackupWithAdapter(
       });
       processed++;
 
+      if (useSqliteLibrary()) {
+        const record = index.get(id);
+        if (record) {
+          await syncScannedPhotoToLibrary(record, {
+            seedEmbedded: false,
+            dateHints: { messageDateMs: sms?.dateMs },
+          });
+        }
+      }
+
       if (shouldReportScanProgress(processed)) {
         onProgress({
           locationId: location.id,
@@ -198,6 +210,10 @@ export async function scanIosBackupWithAdapter(
             const photoId = matchIndexedPhotoByDcimPath(pathIndex, relPath);
             if (photoId) {
               metadataStore.applyScanDateTaken(photoId, dateMs, { authoritative: true });
+              if (useSqliteLibrary()) {
+                const record = index.get(photoId);
+                if (record) syncPhotoCatalogWithIosDate(record, dateMs);
+              }
             }
           }
         } finally {

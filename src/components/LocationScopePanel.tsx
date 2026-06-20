@@ -3,7 +3,7 @@ import { buildLocationTree } from '../locations';
 import { locationDisplayName } from '../format';
 import { useLocationCounts } from '../hooks/useLocationCounts';
 import { useLongPress } from '../hooks/useLongPress';
-import { useBackgroundTasks } from '../context/BackgroundTasks';
+import { useSourceScanProgressByLocation } from '../context/BackgroundTasks';
 import { useViewport } from '../hooks/useViewport';
 import { BROWSE_ALL } from '../app/nav/descriptions';
 import { NavIcon, locationNavIconId } from '../navigation/NavIcon';
@@ -74,7 +74,7 @@ export default function LocationScopePanel({
   compactLayout = false,
   className,
 }: LocationScopePanelProps) {
-  const { tasks, findTask } = useBackgroundTasks();
+  const sourceScanProgress = useSourceScanProgressByLocation();
   const locationCounts = useLocationCounts();
   const { touchPrimary } = useViewport();
   const locationLongPressTargetRef = useRef<ManagedLocation | null>(null);
@@ -116,15 +116,11 @@ export default function LocationScopePanel({
     isChild: boolean,
     leading?: ReactNode,
   ) => {
-    const scanTask = [...tasks.values()].find(
-      (task) => task.kind === 'source-scan' && task.status === 'running' && task.locationId === loc.id,
-    );
-    const isScanning = !!scanTask;
+    const scanDone = sourceScanProgress.get(loc.id);
+    const isScanning = scanDone !== undefined;
     const indexedCount = locationCounts?.byLocation[loc.id] ?? 0;
     const displayCount =
-      isScanning && scanTask?.progress && scanTask.progress.done > 0
-        ? scanTask.progress.done
-        : indexedCount;
+      isScanning && scanDone > 0 ? scanDone : indexedCount;
 
     return (
       <div

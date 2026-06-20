@@ -40,6 +40,8 @@ function computeAiSummary(photoId: string): PhotoAnalysisSummary | null {
     status: analysisEntry?.status ?? 'pending',
     analyzedAt: analysisEntry?.analyzedAt,
     hasAiCaption: !!analysisEntry?.ollamaCaption,
+    isNsfw: analysisEntry?.isNsfw,
+    nsfwMethod: analysisEntry?.nsfwMethod,
   };
 }
 

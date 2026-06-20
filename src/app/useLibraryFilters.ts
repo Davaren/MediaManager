@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import type {
   BackupSourceFilter,
   GroupBy,
@@ -6,6 +6,14 @@ import type {
   PersonMatchMode,
   SortMode,
 } from '../shared/types';
+import {
+  defaultLibrarySearchState,
+  fromPhotosQueryOptions,
+  mergeLibrarySearchState,
+  normalizeLibrarySearchState,
+  toPhotosQueryOptions,
+  type LibrarySearchState,
+} from '../shared/librarySearch';
 import { loadViewMode, saveViewMode, type LibraryViewMode } from '../shared/viewMode';
 
 export function useLibraryFilters() {
@@ -15,13 +23,133 @@ export function useLibraryFilters() {
   const [locationFilter, setLocationFilter] = useState<string>('all');
   const [backupSourceFilter, setBackupSourceFilter] = useState<BackupSourceFilter>('all');
   const [personFilters, setPersonFilters] = useState<string[]>([]);
-  const [personMatch, setPersonMatch] = useState<PersonMatchMode>('any');
+  const [excludePersonFilters, setExcludePersonFilters] = useState<string[]>([]);
+  const [personMatch, setPersonMatch] = useState<PersonMatchMode>('all');
   const [tagFilters, setTagFilters] = useState<string[]>([]);
   const [hasFacesFilter, setHasFacesFilter] = useState(false);
+  const [hideNsfwFilter, setHideNsfwFilter] = useState(false);
+  const [nsfwOnlyFilter, setNsfwOnlyFilter] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [resultLimit, setResultLimit] = useState<number | undefined>();
+  const [recencyIntent, setRecencyIntent] = useState(false);
   const [dateFromMs, setDateFromMs] = useState<number | undefined>();
   const [dateToMs, setDateToMs] = useState<number | undefined>();
+  const [mappedPeopleCount, setMappedPeopleCount] = useState<number | undefined>();
+  const [minRating, setMinRating] = useState<number | undefined>();
+  const [maxRating, setMaxRating] = useState<number | undefined>();
+  const [tagMatch, setTagMatch] = useState<'any' | 'all' | undefined>();
+  const [captionSearch, setCaptionSearch] = useState<string | undefined>();
+  const [captionTagOr, setCaptionTagOr] = useState(false);
   const [libraryViewMode, setLibraryViewMode] = useState<LibraryViewMode>(loadViewMode);
+
+  const librarySearchState = useMemo(
+    (): LibrarySearchState => ({
+      rawInput: searchQuery,
+      search: searchQuery.trim() || undefined,
+      personIds: personFilters.length > 0 ? personFilters : undefined,
+      excludePersonIds: excludePersonFilters.length > 0 ? excludePersonFilters : undefined,
+      personMatch: personFilters.length > 1 ? personMatch : undefined,
+      mappedPeopleCount,
+      minRating,
+      maxRating,
+      tags: tagFilters.length > 0 ? tagFilters : undefined,
+      tagMatch,
+      captionSearch: captionSearch?.trim() || undefined,
+      captionTagOr: captionTagOr || undefined,
+      hasFaces: hasFacesFilter || undefined,
+      hideNsfw: hideNsfwFilter || undefined,
+      nsfwOnly: nsfwOnlyFilter || undefined,
+      kind: kindFilter,
+      backupSource: backupSourceFilter,
+      dateFromMs,
+      dateToMs,
+      sort: sortMode,
+      groupBy,
+      resultLimit,
+      recencyIntent: recencyIntent || undefined,
+    }),
+    [
+      searchQuery,
+      personFilters,
+      excludePersonFilters,
+      personMatch,
+      mappedPeopleCount,
+      minRating,
+      maxRating,
+      tagFilters,
+      tagMatch,
+      captionSearch,
+      captionTagOr,
+      hasFacesFilter,
+      hideNsfwFilter,
+      nsfwOnlyFilter,
+      kindFilter,
+      backupSourceFilter,
+      dateFromMs,
+      dateToMs,
+      sortMode,
+      groupBy,
+      resultLimit,
+      recencyIntent,
+    ],
+  );
+
+  const applyLibrarySearchState = useCallback((state: LibrarySearchState) => {
+    const next = normalizeLibrarySearchState(state);
+    setSearchQuery(next.search ?? '');
+    setPersonFilters(next.personIds ?? []);
+    setExcludePersonFilters(next.excludePersonIds ?? []);
+    setPersonMatch(
+      next.personMatch ?? ((next.personIds?.length ?? 0) > 1 ? 'all' : 'any'),
+    );
+    setMappedPeopleCount(next.mappedPeopleCount);
+    setMinRating(next.minRating);
+    setMaxRating(next.maxRating);
+    setTagFilters(next.tags ?? []);
+    setTagMatch(next.tagMatch);
+    setCaptionSearch(next.captionSearch);
+    setCaptionTagOr(next.captionTagOr === true);
+    setHasFacesFilter(next.hasFaces === true);
+    setHideNsfwFilter(next.hideNsfw === true);
+    setNsfwOnlyFilter(next.nsfwOnly === true);
+    setKindFilter(next.kind ?? 'all');
+    setBackupSourceFilter(next.backupSource ?? 'all');
+    setDateFromMs(next.dateFromMs);
+    setDateToMs(next.dateToMs);
+    setSortMode(next.sort ?? 'date-desc');
+    setGroupBy(next.groupBy ?? 'none');
+    setResultLimit(next.resultLimit);
+    setRecencyIntent(next.recencyIntent === true);
+  }, []);
+
+  const mergeLibrarySearchPatch = useCallback((patch: Partial<LibrarySearchState>) => {
+    applyLibrarySearchState(mergeLibrarySearchState(librarySearchState, patch));
+  }, [applyLibrarySearchState, librarySearchState]);
+
+  const clearAllLibraryFilters = useCallback(() => {
+    const base = defaultLibrarySearchState();
+    setSearchQuery('');
+    setPersonFilters([]);
+    setExcludePersonFilters([]);
+    setPersonMatch('all');
+    setTagFilters([]);
+    setHasFacesFilter(false);
+    setHideNsfwFilter(false);
+    setNsfwOnlyFilter(false);
+    setKindFilter('all');
+    setBackupSourceFilter('all');
+    setDateFromMs(undefined);
+    setDateToMs(undefined);
+    setMappedPeopleCount(undefined);
+    setMinRating(undefined);
+    setMaxRating(undefined);
+    setTagMatch(undefined);
+    setCaptionSearch(undefined);
+    setCaptionTagOr(false);
+    setResultLimit(undefined);
+    setRecencyIntent(false);
+    setSortMode(base.sort ?? 'date-desc');
+  }, []);
 
   const setPersonFilter = useCallback((id: string | null) => {
     setPersonFilters(id ? [id] : []);
@@ -65,6 +193,8 @@ export function useLibraryFilters() {
     setBackupSourceFilter,
     personFilters,
     setPersonFilters,
+    excludePersonFilters,
+    setExcludePersonFilters,
     personFilter: personFilters[0] ?? null,
     setPersonFilter,
     addPersonFilter,
@@ -79,13 +209,27 @@ export function useLibraryFilters() {
     removeTagFilter,
     hasFacesFilter,
     setHasFacesFilter,
+    hideNsfwFilter,
+    setHideNsfwFilter,
+    nsfwOnlyFilter,
+    setNsfwOnlyFilter,
     searchQuery,
     setSearchQuery,
+    resultLimit,
+    setResultLimit,
+    recencyIntent,
+    setRecencyIntent,
     dateFromMs,
     setDateFromMs,
     dateToMs,
     setDateToMs,
     libraryViewMode,
     handleLibraryViewMode,
+    librarySearchState,
+    applyLibrarySearchState,
+    mergeLibrarySearchPatch,
+    clearAllLibraryFilters,
+    toPhotosQueryOptions,
+    fromPhotosQueryOptions,
   };
 }

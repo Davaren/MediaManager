@@ -5,16 +5,19 @@ import * as path from 'path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { CURRENT_EMBEDDING_VERSION } from '../../../src/shared/types';
 import { configurePaths } from '../paths';
+import { initWritableSqliteBackend } from '../sqlite/writableDb';
 import { faceCropPath } from './faceCrop';
 import { getFacesStore, resetFacesStoreForTests, flushFacesStore } from './facesStore';
 import { getPeopleStore, resetPeopleStoreForTests } from './peopleStore';
+import { resetLibraryDbForTests } from '../library/libraryDb';
 import { persistPersonAvatarFromRepresentativeFace } from './personAvatar';
 import { copyAvatarEmbeddingFromFace } from './personAvatarEmbedding';
 
 describe('personAvatar embedding capture', () => {
   let tmpDir: string;
 
-  beforeEach(() => {
+  beforeEach(async () => {
+    await initWritableSqliteBackend();
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mm-avatar-embed-'));
     configurePaths({ userDataDir: tmpDir });
     resetPeopleStoreForTests();
@@ -25,7 +28,14 @@ describe('personAvatar embedding capture', () => {
 
   afterEach(async () => {
     await flushFacesStore();
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+    resetPeopleStoreForTests();
+    resetFacesStoreForTests();
+    resetLibraryDbForTests();
+    try {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    } catch {
+      /* Windows may briefly retain SQLite file handles after close */
+    }
   });
 
   it('copies embedding from face record onto person', () => {

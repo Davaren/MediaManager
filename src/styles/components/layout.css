@@ -891,10 +891,9 @@
   font-weight: 600;
 }
 
-.tasks-drawer-panel .bg-tasks-panel {
+.tasks-drawer-panel .bg-tasks-panel--fill {
   flex: 1;
   min-height: 0;
-  overflow-y: auto;
 }
 
 .app-toolbar-compact h1.library-toolbar-title {

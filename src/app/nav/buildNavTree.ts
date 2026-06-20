@@ -1,4 +1,10 @@
-import { supportsImageRepair, supportsImageStraighten, supportsOrganizeFiles } from '../../platform';
+import {
+  supportsAiAnalysis,
+  supportsImageRepair,
+  supportsImageStraighten,
+  supportsMetadataEmbed,
+  supportsOrganizeFiles,
+} from '../../platform';
 import { locationDisplayName } from '../../format';
 import { buildLocationTree } from '../../locations';
 import type { ManagedLocation } from '../../shared/types';
@@ -84,6 +90,8 @@ function toolNodes(): NavNode[] {
     if (tool.id === 'organize') return supportsOrganizeFiles();
     if (tool.id === 'repair') return supportsImageRepair();
     if (tool.id === 'straighten') return supportsImageStraighten();
+    if (tool.id === 'analyze') return supportsAiAnalysis();
+    if (tool.id === 'embed-metadata') return supportsMetadataEmbed();
     return true;
   }).map((tool) => ({
     kind: 'leaf' as const,

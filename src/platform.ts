@@ -19,6 +19,7 @@ export {
   supportsAiAnalysis,
   supportsImageRepair,
   supportsImageStraighten,
+  supportsMetadataEmbed,
   supportsLibraryAssistant,
   supportsOpenExternal,
   supportsOrganizeFiles,

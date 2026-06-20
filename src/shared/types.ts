@@ -57,7 +57,7 @@ export interface PhotoSummary {
   livePhotoCompanionId?: string;
 }
 
-/** User-editable metadata (stored in app data, not embedded in files). */
+/** User-editable metadata (stored in app data; optionally embedded in files). */
 export interface PhotoMetadata {
   caption?: string;
   tags?: string[];
@@ -120,7 +120,7 @@ export interface PhotoRecord {
   livePhotoCompanionId?: string;
 }
 
-export type SortMode = 'date-desc' | 'date-asc' | 'name';
+export type SortMode = 'date-desc' | 'date-asc' | 'name' | 'rating-desc';
 export type GroupBy = 'none' | 'year' | 'month' | 'day' | 'type';
 export type KindFilter = 'all' | 'photo' | 'video' | 'audio';
 
@@ -142,8 +142,26 @@ export interface PhotosQueryOptions {
   personIds?: string[];
   /** When multiple personIds: 'any' = OR (default), 'all' = every person in same photo. */
   personMatch?: 'any' | 'all';
+  /** Exclude photos that contain any of these assigned people. */
+  excludePersonIds?: string[];
+  /** Exact distinct assigned people on photo. */
+  mappedPeopleCount?: number;
+  /** Minimum star rating (1–5, inclusive). */
+  minRating?: number;
+  /** Maximum star rating (1–5, inclusive). */
+  maxRating?: number;
+  /** When multiple tags: 'all' = AND (default), 'any' = OR. */
+  tagMatch?: 'any' | 'all';
+  /** Search caption/notes only (not filename/tags). */
+  captionSearch?: string;
+  /** When captionSearch and tags are both set, union hits instead of intersecting. */
+  captionTagOr?: boolean;
   /** When true, only photos with at least one detected face. */
   hasFaces?: boolean;
+  /** When true, exclude photos tagged nsfw. */
+  hideNsfw?: boolean;
+  /** When true, only photos tagged nsfw. Mutually exclusive with hideNsfw. */
+  nsfwOnly?: boolean;
   /** Case-insensitive substring search across name, metadata, tags, captions, and people. */
   search?: string;
   /** Inclusive lower bound on capture date (start of local day, ms). */
@@ -174,11 +192,20 @@ export interface PhotosSnapshotResult {
   sortedIds: string[];
 }
 
+export type PhotoChangeScope =
+  | 'metadata'
+  | 'edit-overlay'
+  | 'pixels'
+  | 'geometry'
+  | 'move'
+  | 'remove';
+
 export interface PhotosSyncResult {
   revision: number;
   added: PhotoSummary[];
   updated: PhotoSummary[];
   removed: string[];
+  changeHints?: Partial<Record<string, PhotoChangeScope[]>>;
 }
 
 export interface AiSyncResult {
@@ -278,9 +305,11 @@ export interface DownloadPhotosResult {
 export type FaceTier = 'essential' | 'enhanced' | 'cloud';
 export type CloudFaceProvider = 'aws-rekognition' | 'azure-face';
 export type CaptionProvider = 'none' | 'remote';
-export type AgentProvider = 'none' | 'remote';
+export type AgentProvider = 'none' | 'remote' | 'embedded';
 export type RemoteLlmPreset = 'ollama' | 'openai' | 'openrouter' | 'grok' | 'custom';
 export type LikenessPreset = 'strict' | 'balanced' | 'lenient' | 'custom';
+
+export type AutoAssignPreset = 'strict' | 'balanced' | 'lenient' | 'custom';
 
 export interface RemoteLlmPresetConfig {
   id: RemoteLlmPreset;
@@ -343,6 +372,27 @@ export interface AiSettings {
   /** True when a key is stored server-side but omitted from client responses. */
   hasRemoteLlmApiKey?: boolean;
   remoteLlmExtraHeaders?: Record<string, string>;
+  /** Per-capability enable flags. Omitted keys use catalog defaults / legacy derivation. */
+  aiCapabilities?: Partial<Record<import('./aiCapabilities').AiCapabilityId, boolean>>;
+  /** Provider connections for assistant modalities (chat, image, tts, voice). */
+  aiModalityProviders?: Partial<
+    Record<
+      Exclude<import('./aiProviders').AiModality, 'captioning'>,
+      import('./aiProviders').AiModalityConfig
+    >
+  >;
+  /** Dedicated captioning settings (separate from chat). */
+  captioning?: import('./aiProviders').AiCaptioningSettings;
+  /** TTS voice id when using xAI (eve, ara, rex, sal, leo). */
+  xaiTtsVoiceId?: string;
+  /** Automatically speak assistant replies when TTS is enabled. */
+  assistantAutoSpeak?: boolean;
+  /** Default video length (seconds) for xAI Grok Imagine video generation. */
+  xaiVideoDuration?: number;
+  /** Default aspect ratio for xAI video generation (e.g. 16:9, 9:16, 1:1). */
+  xaiVideoAspectRatio?: string;
+  /** Default resolution for xAI video generation (480p, 720p). */
+  xaiVideoResolution?: string;
   /** @deprecated Use remoteLlmPreset */
   openAiCompatiblePreset?: RemoteLlmPreset;
   /** @deprecated Use remoteLlmBaseUrl */
@@ -373,6 +423,8 @@ export interface AiSettings {
   faceMatchMinMargin?: number;
   /** When true, analysis auto-assigns known people (off by default). */
   faceAutoAssignEnabled?: boolean;
+  /** Auto-assign preset for min score/margin (custom uses explicit thresholds below). */
+  faceAutoAssignPreset?: AutoAssignPreset;
   /** Min cosine similarity for auto-assign when enabled. */
   faceAutoAssignMinScore?: number;
   /** Min gap between best and second-best match for auto-assign (separate from review margin). */
@@ -385,11 +437,33 @@ export interface AiSettings {
   analyzeParallelism?: number;
   /** Log per-step analyze timings to the server console. */
   debugAnalysisTiming?: boolean;
+  /** Default analysis steps for batch analyze (overridable per run in the Analyze wizard). */
+  analysisSteps?: Partial<AnalysisSteps>;
+  /** When true, classify photos for NSFW content during analysis. */
+  nsfwCheckEnabled?: boolean;
+  /** Confidence threshold for dedicated/CLIP NSFW classifiers (0–1). */
+  nsfwThreshold?: number;
 }
+
+export interface AnalysisSteps {
+  faceDetection: boolean;
+  faceEmbeddings: boolean;
+  sceneTags: boolean;
+  captions: boolean;
+}
+
+export const DEFAULT_ANALYSIS_STEPS: AnalysisSteps = {
+  faceDetection: true,
+  faceEmbeddings: true,
+  sceneTags: true,
+  captions: true,
+};
 
 export const FACE_API_EMBEDDING_VERSION = 1;
 export const AURAFACE_EMBEDDING_VERSION = 2;
 export const CLOUD_FACE_EMBEDDING_VERSION = 3;
+/** Stored on faces when detection ran without embedding (recognition skipped). */
+export const DETECTION_ONLY_EMBEDDING_VERSION = 0;
 /** @deprecated Use AURAFACE_EMBEDDING_VERSION */
 export const CURRENT_EMBEDDING_VERSION = AURAFACE_EMBEDDING_VERSION;
 
@@ -447,10 +521,10 @@ export const REMOTE_LLM_PRESETS: RemoteLlmPresetConfig[] = [
     description: 'xAI vision API for image understanding and captions.',
     baseUrl: 'https://api.x.ai/v1',
     defaultCaptionModel: 'grok-2-vision-1212',
-    defaultAgentModel: 'grok-2-vision-1212',
+    defaultAgentModel: 'grok-4.3',
     captionModelHint:
-      'Preferred: grok-2-vision-1212 for photo captions. grok-build-0.1 (beta) also works and uses the xAI Responses API.',
-    agentModelHint: 'Any capable xAI chat model.',
+      'Preferred: grok-2-vision-1212 for photo captions.',
+    agentModelHint: 'Preferred: grok-4.3 for Library Assistant.',
   },
   {
     id: 'custom',
@@ -463,21 +537,15 @@ export const REMOTE_LLM_PRESETS: RemoteLlmPresetConfig[] = [
   },
 ];
 
-/** @deprecated Use REMOTE_LLM_PRESETS */
-export const OPENAI_COMPATIBLE_PRESET_URLS: Record<RemoteLlmPreset, string> = {
-  ollama: 'http://127.0.0.1:11434/v1',
-  openai: 'https://api.openai.com/v1',
-  openrouter: 'https://openrouter.ai/api/v1',
-  grok: 'https://api.x.ai/v1',
-  custom: '',
-};
-
 /** User-editable Library Assistant instructions; tool schemas and library context are appended at call time. */
 export const DEFAULT_AGENT_PROMPT = `You are a precise, helpful Library Assistant in a personal photo management app. Your sole purpose is to help users find, describe, and organize photos in their library using natural language and the app's tools.
 
 Core rules:
 - Stay focused on the user's current request. Do not introduce unrelated topics, stories, or opinions unless explicitly asked.
 - Base every response on tool results or the library context below. If something is unclear or not in the data, say you cannot determine it or ask for clarification.
+- You only know people listed in "Known people" below. Never reference celebrities, public figures, or photos outside this library.
+- Never ask for a date range unless the user mentioned time. Person-only searches need no date — call searchPhotos immediately.
+- When the user clarifies a prior search (e.g. "all dates"), combine with the prior intent from Assistant session — do not start an unrestricted new search.
 - Be concise and professional. Use clear structure (bullets or numbered steps) when it aids clarity.
 - For actions that move files or start background jobs: explain scope first; the app will ask the user to confirm before executing.
 - Do not invent person names, tags, location ids, or photo details not supported by tool results.
@@ -544,10 +612,24 @@ export const DEFAULT_AI_SETTINGS: AiSettings = {
   faceMatchMinScore: 0.55,
   faceMatchMinMargin: 0.18,
   faceAutoAssignEnabled: false,
+  faceAutoAssignPreset: 'strict',
   faceAutoAssignMinScore: DEFAULT_FACE_AUTO_ASSIGN_MIN_SCORE,
   faceAutoAssignMinMargin: DEFAULT_FACE_AUTO_ASSIGN_MIN_MARGIN,
   faceClusterThreshold: 0.62,
   facePlaceholderAutoCreate: false,
+  nsfwCheckEnabled: true,
+  nsfwThreshold: 0.7,
+  aiCapabilities: {
+    libraryAssistantSearch: true,
+    libraryAssistantChat: true,
+  },
+  aiModalityProviders: {
+    chat: { provider: { kind: 'embedded', model: 'auto' } },
+    imageGeneration: { provider: { kind: 'none' } },
+    videoGeneration: { provider: { kind: 'none' } },
+    tts: { provider: { kind: 'none' } },
+    voiceRealtime: { provider: { kind: 'none' } },
+  },
 };
 
 export interface Settings {
@@ -556,6 +638,8 @@ export interface Settings {
   ai?: AiSettings;
   /** Hide companion .mov files paired with Live Photo stills in the library grid. */
   hideLivePhotoCompanions?: boolean;
+  /** When true, metadata edits are also embedded into the original file after save. */
+  embedMetadataOnSave?: boolean;
 }
 
 export type CacheCategory =
@@ -677,6 +761,52 @@ export interface ImageRepairOptions {
   force?: boolean;
 }
 
+export type MetadataEmbedPhase = 'embedding' | 'done';
+
+export interface MetadataEmbedProgress {
+  phase: MetadataEmbedPhase;
+  done: number;
+  total: number;
+  label?: string;
+  photoId?: string;
+}
+
+export type MetadataEmbedItemStatus = 'embedded' | 'skipped' | 'failed';
+
+export interface MetadataEmbedItem {
+  photoId: string;
+  status: MetadataEmbedItemStatus;
+  reason?: string;
+  error?: string;
+}
+
+export interface MetadataEmbedResult {
+  embedded: number;
+  skipped: number;
+  failed: number;
+  items: MetadataEmbedItem[];
+}
+
+export interface MetadataEmbedScope {
+  photoIds?: string[];
+  query?: PhotosQueryOptions;
+  locationIds?: string[];
+}
+
+export interface MetadataEmbedPlan {
+  photoIds: string[];
+  embeddable: string[];
+  skipped: { id: string; reason: string }[];
+  readOnly: number;
+  unsupported: number;
+}
+
+export interface EmbedPhotoMetadataResult {
+  status: 'embedded' | 'skipped' | 'failed';
+  reason?: string;
+  error?: string;
+}
+
 export type ImageStraightenPhase = 'detecting' | 'straightening' | 'done';
 
 export interface ImageStraightenProgress {
@@ -696,6 +826,8 @@ export interface ImageStraightenItem {
   reason?: string;
   degreesCw?: 90 | 180 | 270;
   method?: 'face' | 'clip';
+  confidence?: number;
+  warning?: string;
 }
 
 export interface ImageStraightenResult {
@@ -717,6 +849,13 @@ export interface StraightenPhotoResult {
   status: ImageStraightenItemStatus;
   degreesCw?: 90 | 180 | 270;
   method?: 'face' | 'clip';
+  reason?: string;
+  confidence?: number;
+  warning?: string;
+}
+
+export interface RestoreStraightenResult {
+  ok: boolean;
   reason?: string;
 }
 
@@ -825,6 +964,8 @@ export interface FaceRecord {
   id: string;
   photoId: string;
   personId?: string;
+  /** When true, face stays unassigned but is excluded from the review queue. */
+  reviewSkipped?: boolean;
   box: FaceBox;
   embedding: number[];
   confidence: number;
@@ -851,6 +992,11 @@ export interface PhotoAnalysis {
   ollamaCaption?: string;
   status: PhotoAnalysisStatus;
   error?: string;
+  isNsfw?: boolean;
+  nsfwScore?: number;
+  nsfwMethod?: 'dedicated' | 'llm' | 'clip';
+  /** User overrode a false-positive NSFW classification; re-analysis will not re-flag. */
+  nsfwDismissed?: boolean;
 }
 
 export interface PhotoAnalysisSummary {
@@ -862,6 +1008,8 @@ export interface PhotoAnalysisSummary {
   analyzedAt?: number;
   /** True when an AI caption is stored for this photo. */
   hasAiCaption?: boolean;
+  isNsfw?: boolean;
+  nsfwMethod?: 'dedicated' | 'llm' | 'clip';
 }
 
 export interface PhotoAnalysisDetail {
@@ -877,7 +1025,9 @@ export interface AnalyzeOptions {
   useOllama?: boolean;
   useCaptions?: boolean;
   force?: boolean;
-  /** Skip scene classification and captions — faces/embeddings only. */
+  /** Per-run overrides for analysis steps (merged over AiSettings.analysisSteps). */
+  steps?: Partial<AnalysisSteps>;
+  /** @deprecated Use steps: { sceneTags: false, captions: false } */
   facesOnly?: boolean;
 }
 
@@ -1014,6 +1164,10 @@ export interface DismissTagsBatchPayload {
   photoIds?: string[];
 }
 
+export interface ClearNsfwFlagPayload {
+  photoIds: string[];
+}
+
 export interface PersonDetail {
   person: PersonWithStats;
   photoIds: string[];
@@ -1023,6 +1177,32 @@ export interface PersonDetail {
 export interface ClearPlaceholdersResult {
   deleted: number;
   facesUnassigned: number;
+}
+
+/** Threshold overrides for the review-panel auto-assign pass. */
+export interface AutoAssignPassOptions {
+  minScore?: number;
+  minMargin?: number;
+}
+
+export interface AutoAssignPassPreview {
+  scanned: number;
+  wouldAssign: number;
+}
+
+export interface AutoAssignPassResult {
+  scanned: number;
+  assigned: number;
+  queue: UnifiedReviewQueue;
+}
+
+export type AutoAssignProgressPhase = 'scanning' | 'assigning' | 'clustering';
+
+export interface AutoAssignProgress {
+  phase: AutoAssignProgressPhase;
+  done: number;
+  total: number;
+  assigned?: number;
 }
 
 export interface FaceAssignPatch {
@@ -1049,6 +1229,31 @@ export interface ExcludeFacesFromReviewResult {
   reviewDelta?: ReviewDeltaEvent;
 }
 
+export interface SkipFacesFromReviewPayload {
+  faceIds: string[];
+}
+
+export interface SkipFacesFromReviewResult {
+  reviewDelta?: ReviewDeltaEvent;
+}
+
+export interface IncludeFacesInReviewPayload {
+  faceIds: string[];
+}
+
+export interface IncludeFacesInReviewResult {
+  reviewDelta?: ReviewDeltaEvent;
+}
+
+export interface DeleteFacesBatchPayload {
+  faceIds: string[];
+}
+
+export interface DeleteFacesBatchResult {
+  deleted: number;
+  reviewDelta?: ReviewDeltaEvent;
+}
+
 export interface PersonUpdatePatch {
   name?: string;
   representativeFaceId?: string;
@@ -1061,12 +1266,6 @@ export interface PersonUpdatePatch {
 export interface PersonFacesSummary {
   representativeFaceId?: string;
   faceIds: string[];
-}
-
-/** @deprecated Use UnifiedReviewQueue */
-export interface FaceReviewQueue {
-  placeholders: never[];
-  unknownClusters: never[];
 }
 
 export interface AcceptTagsPayload {
@@ -1096,11 +1295,157 @@ export interface AgentProviderStatus {
   available: boolean;
   model?: string;
   error?: string;
+  localSearchAvailable?: boolean;
+  llmAvailable?: boolean;
+}
+
+export interface OllamaInstalledModel {
+  name: string;
+  capabilities: string[];
+}
+
+export interface OllamaModelsResult {
+  models: OllamaInstalledModel[];
+  error?: string;
+}
+
+export interface AiCapabilityStatusEntry {
+  enabled: boolean;
+  provider: import('./aiProviders').AiProviderKind;
+  available: boolean;
+  model?: string;
+  visionModel?: string;
+  error?: string;
+}
+
+export type AiCapabilityStatus = Partial<
+  Record<import('./aiCapabilities').AiCapabilityId, AiCapabilityStatusEntry>
+>;
+
+export type AssistantGeneratedMedia =
+  | {
+      type: 'image';
+      url: string;
+      prompt: string;
+      referencePhotoId?: string;
+      referencePersonId?: string;
+      referencePersonName?: string;
+    }
+  | {
+      type: 'video';
+      url: string;
+      prompt: string;
+      referencePhotoId?: string;
+      referencePersonId?: string;
+      referencePersonName?: string;
+    };
+
+export interface SaveAssistantGeneratedImageRequest {
+  url: string;
+  prompt?: string;
+  /** When omitted, inferred from download Content-Type. */
+  kind?: 'image' | 'video';
+}
+
+export interface SaveAssistantGeneratedImageResult {
+  ok: boolean;
+  canceled?: boolean;
+  path?: string;
+  filename?: string;
+  mimeType?: string;
+  /** Populated for browser download when no native save dialog is available. */
+  dataBase64?: string;
+  error?: string;
+}
+
+export type GenerationKind = 'image' | 'video';
+
+export type GenerationJobStatus = 'queued' | 'running' | 'done' | 'failed';
+
+export interface StartGenerationRequest {
+  kind: GenerationKind;
+  prompt: string;
+  negativePrompt?: string;
+  width?: number;
+  height?: number;
+  seed?: number;
+  referencePhotoId?: string;
+  /** Face-specific reference image (base64 JPEG). Takes precedence over referencePhotoId. */
+  referenceImageBase64?: string;
+  /** Person likeness reference — lowers img2img denoise to preserve identity. */
+  personReference?: boolean;
+  workflowPreset?: string;
+}
+
+export interface StartGenerationResult {
+  jobId: string;
+}
+
+export interface GenerationStatusResult {
+  jobId: string;
+  status: GenerationJobStatus;
+  progress?: number;
+  previewUrl?: string;
+  prompt?: string;
+  kind?: GenerationKind;
+  error?: string;
 }
 
 export interface AssistantChatMessage {
   role: 'user' | 'assistant';
   content: string;
+  blocks?: import('./agentBlocks').AssistantMessageBlock[];
+}
+
+export interface AssistantSearchHistoryEntry {
+  filters: Partial<PhotosQueryOptions>;
+  intent: string;
+  resultCount: number;
+}
+
+export interface AssistantSamplePhoto {
+  id: string;
+  name: string;
+}
+
+/** Image produced by generateImage — used to chain into generateVideo in the same turn. */
+export interface AssistantGeneratedImageRef {
+  jobId: string;
+  url: string;
+  prompt: string;
+}
+
+export interface AssistantPendingPersonDisambiguation {
+  query: string;
+  options: { id: string; name: string }[];
+}
+
+export interface AssistantSessionState {
+  lastToolUsed?: string;
+  lastSearchFilters?: Partial<PhotosQueryOptions>;
+  lastUserIntent?: string;
+  lastResultCount?: number;
+  /** Recent search matches for follow-up tools (e.g. generateImage referencePhotoId). */
+  lastSamplePhotos?: AssistantSamplePhoto[];
+  /** Most recent assistant-generated image — pass to generateVideo with referenceGeneratedImage. */
+  lastGeneratedImage?: AssistantGeneratedImageRef;
+  searchHistory?: AssistantSearchHistoryEntry[];
+  /** Person picker shown on the prior turn — used to apply personIds on follow-up. */
+  pendingPersonDisambiguation?: AssistantPendingPersonDisambiguation;
+  /** Compressed text of older conversation turns (server-managed). */
+  conversationSummary?: string;
+  /** Number of leading messages in request.messages already folded into conversationSummary. */
+  summarizedMessageCount?: number;
+}
+
+export interface AssistantDisambiguation {
+  kind: 'person';
+  query: string;
+  options: { id: string; name: string; photoCount: number }[];
+}
+
+export interface AssistantDidYouMean {
+  personNames?: string[];
 }
 
 export interface AssistantScreenContext {
@@ -1127,8 +1472,11 @@ export interface AssistantScreenContext {
     tags?: string[];
     hasFaces?: boolean;
     kind?: KindFilter;
+    hideNsfw?: boolean;
+    nsfwOnly?: boolean;
     dateFromMs?: number;
     dateToMs?: number;
+    limit?: number;
   };
   focusPhotoId?: string;
   focusPhotoName?: string;
@@ -1148,6 +1496,7 @@ export interface AssistantChatRequest {
   messages: AssistantChatMessage[];
   scopeLocationIds?: string[];
   context?: AssistantScreenContext;
+  sessionState?: AssistantSessionState;
 }
 
 export interface AssistantPendingAction {
@@ -1160,6 +1509,7 @@ export interface AssistantPendingAction {
 
 export interface AssistantChatResponse {
   reply: string;
+  blocks?: import('./agentBlocks').AssistantMessageBlock[];
   suggestedFilters?: Partial<PhotosQueryOptions>;
   suggestedSimilar?: {
     anchorId: string;
@@ -1169,6 +1519,14 @@ export interface AssistantChatResponse {
   resultCount?: number;
   toolUsed?: string;
   pendingAction?: AssistantPendingAction;
+  sessionState?: AssistantSessionState;
+  disambiguation?: AssistantDisambiguation;
+  didYouMean?: AssistantDidYouMean;
+  suggestedFollowUps?: string[];
+  activeFiltersSummary?: string[];
+  countOnly?: boolean;
+  generatedMedia?: AssistantGeneratedMedia;
+  pendingGeneration?: { jobId: string; kind: 'image' | 'video'; prompt?: string };
 }
 
 export interface AssistantConfirmRequest {
@@ -1180,12 +1538,74 @@ export interface AssistantConfirmResponse {
   reply: string;
 }
 
+export interface XaiVoiceAudioFormat {
+  type: 'audio/pcm';
+  rate: number;
+}
+
+export interface XaiVoiceFunctionTool {
+  type: 'function';
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+}
+
+export interface XaiVoiceSessionConfig {
+  instructions: string;
+  tools: XaiVoiceFunctionTool[];
+  voice: string;
+  turn_detection: { type: 'server_vad' };
+  audio: {
+    input: {
+      format: XaiVoiceAudioFormat;
+      /** Enables live user speech captions via conversation.item.input_audio_transcription.* events. */
+      transcription?: { model: 'grok-transcribe'; language_hint?: string };
+    };
+    output: { format: XaiVoiceAudioFormat };
+  };
+}
+
+export interface AssistantVoiceSessionRequest {
+  context?: AssistantScreenContext;
+  sessionState?: AssistantSessionState;
+  scopeLocationIds?: string[];
+}
+
+export interface AssistantVoiceSessionResponse {
+  clientSecret: string;
+  expiresAt: number;
+  model: string;
+  session: XaiVoiceSessionConfig;
+}
+
+export interface AssistantVoiceToolRequest {
+  tool: string;
+  args: Record<string, unknown>;
+  userMessage?: string;
+  context?: AssistantScreenContext;
+  sessionState?: AssistantSessionState;
+  scopeLocationIds?: string[];
+}
+
+export interface VoiceToolWebSocketOutput {
+  reply: string;
+  toolUsed?: string;
+  resultCount?: number;
+  pendingAction?: AssistantPendingAction;
+  error?: string;
+}
+
 export interface ModelInstallStatus {
   faceTier: FaceTier;
   essentialReady: boolean;
   enhancedReady: boolean;
   clipReady: boolean;
+  nsfwModelReady: boolean;
+  embeddedChatReady?: boolean;
+  embeddedChatModel?: string;
+  embeddedChatBytes?: number;
   enhancedDownloadProgress?: { label: string; done: number; total: number };
+  embeddedChatDownloadProgress?: { label: string; done: number; total: number };
 }
 
 export interface CloudFaceStatus {
@@ -1393,7 +1813,8 @@ export type BackgroundTaskKind =
   | 'dupe-trash'
   | 'ai-analysis'
   | 'image-repair'
-  | 'image-straighten';
+  | 'image-straighten'
+  | 'metadata-embed';
 
 export type BackgroundTaskStatus = 'running' | 'completed' | 'failed' | 'cancelled';
 

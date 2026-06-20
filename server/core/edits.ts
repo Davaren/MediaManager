@@ -21,6 +21,12 @@ function editsRoot(): string {
   return root;
 }
 
+let editedPhotoIdsCache: Set<string> | null = null;
+
+export function invalidateEditedPhotoIdsCache(): void {
+  editedPhotoIdsCache = null;
+}
+
 export function projectDir(photoId: string): string {
   return path.join(editsRoot(), photoId);
 }
@@ -100,12 +106,14 @@ export function saveProject(payload: EditorSavePayload): void {
   const tmp = path.join(dir, 'project.json.tmp');
   fs.writeFileSync(tmp, JSON.stringify(project));
   fs.renameSync(tmp, path.join(dir, 'project.json'));
+  invalidateEditedPhotoIdsCache();
 }
 
 export function revertProject(photoId: string): void {
   const dir = projectDir(photoId);
   if (!fs.existsSync(dir)) return;
   fs.rmSync(dir, { recursive: true, force: true });
+  invalidateEditedPhotoIdsCache();
 }
 
 /** Moves edit project storage when a photo id changes after a file move. */
@@ -124,6 +132,7 @@ export function rekeyEdits(oldId: string, newId: string): void {
     project.photoId = newId;
     fs.writeFileSync(projectFile, JSON.stringify(project));
   } catch {}
+  invalidateEditedPhotoIdsCache();
 }
 
 export async function loadBaseImage(sourcePath: string): Promise<Buffer> {
@@ -194,12 +203,17 @@ export async function exportImage(
 }
 
 export function listEditedPhotoIds(): Set<string> {
+  if (editedPhotoIdsCache) return editedPhotoIdsCache;
   const root = editsRoot();
   const ids = new Set<string>();
-  if (!fs.existsSync(root)) return ids;
+  if (!fs.existsSync(root)) {
+    editedPhotoIdsCache = ids;
+    return ids;
+  }
   for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
     if (entry.isDirectory() && hasEdits(entry.name)) ids.add(entry.name);
   }
+  editedPhotoIdsCache = ids;
   return ids;
 }
 

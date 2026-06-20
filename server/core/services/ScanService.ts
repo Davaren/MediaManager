@@ -44,6 +44,44 @@ import type { MediaManagerDeps } from './deps';
 
 export type StartAnalysisFn = (options?: AnalyzeOptions) => Promise<AnalyzeResult>;
 
+/** Deep-merge nested AI provider patches so partial updates cannot drop other modalities. */
+function mergeAiSettingsPatch(
+  current: AiSettings,
+  patch: Partial<AiSettings>,
+): Partial<AiSettings> {
+  const merged: Partial<AiSettings> = { ...patch };
+
+  if (patch.aiModalityProviders) {
+    merged.aiModalityProviders = {
+      ...current.aiModalityProviders,
+      ...Object.fromEntries(
+        Object.entries(patch.aiModalityProviders).map(([key, value]) => {
+          if (!value) return [key, value];
+          const prior =
+            current.aiModalityProviders?.[key as keyof NonNullable<AiSettings['aiModalityProviders']>];
+          if (value.provider) {
+            return [key, { provider: { ...prior?.provider, ...value.provider } }];
+          }
+          return [key, { ...prior, ...value }];
+        }),
+      ),
+    } as AiSettings['aiModalityProviders'];
+  }
+
+  if (patch.captioning) {
+    const prior = current.captioning;
+    merged.captioning = {
+      ...prior,
+      ...patch.captioning,
+      provider: patch.captioning.provider
+        ? { ...prior?.provider, ...patch.captioning.provider }
+        : prior?.provider,
+    };
+  }
+
+  return merged;
+}
+
 export class ScanService {
   private scanChains = new Map<string, Promise<void>>();
   private scanCancelIds = new Set<string>();
@@ -82,9 +120,14 @@ export class ScanService {
 
   updateAiSettings(patch: Partial<AiSettings>): Settings {
     const current = this.deps.settings.get();
+    const mergedPatch = mergeAiSettingsPatch(current.ai, patch);
     return this.deps.settings.update({
-      ai: normalizeAiSettings({ ...current.ai, ...patch }),
+      ai: normalizeAiSettings({ ...current.ai, ...mergedPatch }),
     });
+  }
+
+  updateGeneralSettings(patch: Pick<Settings, 'embedMetadataOnSave' | 'hideLivePhotoCompanions'>): Settings {
+    return this.deps.settings.update(patch);
   }
 
   addLocation(dir: string): Settings {
@@ -291,7 +334,7 @@ export class ScanService {
     const photo = index.get(id);
     if (!photo) throw new Error('Photo not found');
     const metadata = metadataStore.update(id, patch);
-    index.upsert(photo);
+    index.upsert(photo, false, ['metadata']);
     emit('photos:changed', null);
     return metadata;
   }

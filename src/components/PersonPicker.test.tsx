@@ -71,6 +71,50 @@ describe('PersonPicker', () => {
     expect(onCreateNew).toHaveBeenCalledWith('Charlie Chen');
   });
 
+  it('does not reset query when suggestedId changes after user types', () => {
+    const { rerender } = render(
+      <PersonPicker
+        people={people}
+        resetKey="face-1"
+        suggestedId={undefined}
+        onSelect={() => undefined}
+      />,
+    );
+    const search = screen.getByPlaceholderText('Search or add a person…');
+    fireEvent.change(search, { target: { value: 'custom' } });
+    rerender(
+      <PersonPicker
+        people={people}
+        resetKey="face-1"
+        suggestedId="p1"
+        onSelect={() => undefined}
+      />,
+    );
+    expect((search as HTMLInputElement).value).toBe('custom');
+  });
+
+  it('resets query when resetKey changes', () => {
+    const { rerender } = render(
+      <PersonPicker
+        people={people}
+        resetKey="face-1"
+        initialQuery=""
+        onSelect={() => undefined}
+      />,
+    );
+    const search = screen.getByPlaceholderText('Search or add a person…');
+    fireEvent.change(search, { target: { value: 'typed' } });
+    rerender(
+      <PersonPicker
+        people={people}
+        resetKey="face-2"
+        initialQuery="Alice Adams"
+        onSelect={() => undefined}
+      />,
+    );
+    expect((search as HTMLInputElement).value).toBe('Alice Adams');
+  });
+
   it('shows rename option when renaming an existing person', () => {
     const onRename = vi.fn();
     render(

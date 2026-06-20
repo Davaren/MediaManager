@@ -2,11 +2,20 @@ import type { PhotoSummary, PhotosQueryOptions } from '../../../src/shared/types
 import { applyPhotoAiFilters } from '../../../src/shared/photoAiFilters';
 import { getAnalysisStore } from './analysisStore';
 import { ensureCachedAiSummary } from './aiSummaryCompute';
+import { getCachedAiSummary } from './aiSummaryCache';
 import { getFacesStore } from './facesStore';
 
 export { rebuildAiSummaryForPhoto } from './aiSummaryCompute';
 
+/** Attach cached AI summary only — avoids blocking grid loads on uncached analysis I/O. */
 export function enrichSummary(photo: PhotoSummary): PhotoSummary {
+  const cached = getCachedAiSummary(photo.id);
+  if (cached !== undefined) return { ...photo, analysis: cached };
+  return photo;
+}
+
+/** Force-compute AI summary when filters or detail views need fresh analysis fields. */
+export function enrichSummaryEager(photo: PhotoSummary): PhotoSummary {
   const analysis = ensureCachedAiSummary(photo.id);
   if (!analysis) return photo;
   return { ...photo, analysis };

@@ -39,7 +39,7 @@ export default function PhotoAiSection({
       </div>
       {hasChips ? (
         <div className="preview-ai-chips">
-          {analysis!.personNames.map((name) =>
+          {(analysis?.personNames ?? []).map((name) =>
             onPersonClick ? (
               <button
                 key={name}
@@ -55,7 +55,7 @@ export default function PhotoAiSection({
               </span>
             ),
           )}
-          {analysis!.sceneTags.map((tag) =>
+          {(analysis?.sceneTags ?? []).map((tag) =>
             onSceneClick ? (
               <button
                 key={tag}

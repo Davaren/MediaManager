@@ -1,15 +1,14 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo } from 'react';
 
-import { useBackgroundTasks } from '../context/BackgroundTasks';
-import { useResumeBackgroundTask } from '../hooks/useResumeBackgroundTask';
+import { useBackgroundTaskActions } from '../context/BackgroundTasks';
+import { useWizardBackgroundTask, WIZARD_STEP_ORDER } from '../hooks/useWizardBackgroundTask';
 import { useWizardLocationScope } from '../hooks/useWizardLocationScope';
 import WizardLocationScopePicker from './WizardLocationScopePicker';
+import WizardConfigureStep from './wizard/WizardConfigureStep';
+import WizardDoneStep from './wizard/WizardDoneStep';
+import WizardProgressStep from './wizard/WizardProgressStep';
 import { isBackupLocationKind } from '../backupPhotos';
-import { formatProgressCount, progressPercent } from '../shared/progressLabel';
-import WizardSteps from './ui/WizardSteps';
 import type { ImageRepairProgress, ImageRepairResult, ManagedLocation } from '../shared/types';
-
-type Step = 'configure' | 'scanning' | 'done';
 
 interface Props {
   locations: ManagedLocation[];
@@ -18,164 +17,111 @@ interface Props {
   onResumeConsumed?: () => void;
 }
 
-const STEP_ORDER: Step[] = ['configure', 'scanning', 'done'];
-
 export default function ImageRepairWizard({
   locations,
   onPhotosChanged,
   resumeTaskId,
   onResumeConsumed,
 }: Props) {
-  const { startImageRepair, getTask, findTask, cancelTask } = useBackgroundTasks();
+  const { startImageRepair } = useBackgroundTaskActions();
   const scannableLocations = useMemo(
     () => locations.filter((l) => !isBackupLocationKind(l.kind)),
     [locations],
   );
 
-  const [step, setStep] = useState<Step>('configure');
   const { scopeIds, toggleScope } = useWizardLocationScope(scannableLocations);
-  const [repairTaskId, setRepairTaskId] = useState<string | null>(null);
-  const [result, setResult] = useState<ImageRepairResult | null>(null);
-  const [showDetails, setShowDetails] = useState(false);
 
-  const repairTask = repairTaskId ? getTask(repairTaskId) : undefined;
-
-  const progress: ImageRepairProgress | null =
-    repairTask?.status === 'running' && repairTask.progress
-      ? {
-          phase:
-            repairTask.progress.label === 'Repairing photos'
-              ? 'repairing'
-              : repairTask.progress.label === 'Done'
-                ? 'done'
-                : 'checking',
-          done: repairTask.progress.done,
-          total: repairTask.progress.total,
-          label: repairTask.progress.label,
-        }
-      : repairTask?.status === 'running'
-        ? { phase: 'checking', done: 0, total: 0, label: 'Checking photos' }
-        : null;
-
-  const finish = (repairResult: ImageRepairResult) => {
-    setResult(repairResult);
-    setStep('done');
-    if (repairResult.repaired > 0) onPhotosChanged();
-  };
-
-  useResumeBackgroundTask(
-    'image-repair',
-    resumeTaskId,
-    onResumeConsumed,
-    (taskId) => {
-      setRepairTaskId(taskId);
-      const task = getTask(taskId);
-      if (task?.result) finish(task.result as ImageRepairResult);
+  const onCompleted = useCallback(
+    (repairResult: ImageRepairResult) => {
+      if (repairResult.repaired > 0) onPhotosChanged();
     },
-    (taskId) => {
-      setRepairTaskId(taskId);
-      setStep('scanning');
-    },
+    [onPhotosChanged],
   );
 
-  useEffect(() => {
-    if (!repairTask) return;
+  const {
+    step,
+    stepIndex,
+    result,
+    showDetails,
+    setShowDetails,
+    progress: taskProgress,
+    start,
+    cancel,
+    restart,
+    isRunning,
+  } = useWizardBackgroundTask<ImageRepairResult>({
+    kind: 'image-repair',
+    resumeTaskId,
+    onResumeConsumed,
+    onCompleted,
+    startTask: () => startImageRepair({ locationIds: [...scopeIds] }),
+    showFailureError: false,
+  });
 
-    if (repairTask.status === 'completed' && repairTask.result) {
-      finish(repairTask.result as ImageRepairResult);
-    } else if (repairTask.status === 'cancelled' || repairTask.status === 'failed') {
-      setRepairTaskId(null);
-      setStep('configure');
-    }
-  }, [repairTask?.status, repairTask?.result]);
-
-  const startRepair = () => {
-    const id = startImageRepair({ locationIds: [...scopeIds] });
-    setRepairTaskId(id);
-    setStep('scanning');
-  };
-
-  const cancelRepair = () => {
-    if (repairTaskId) cancelTask(repairTaskId);
-    setRepairTaskId(null);
-    setStep('configure');
-  };
-
-  const restart = () => {
-    setResult(null);
-    setShowDetails(false);
-    setStep('configure');
-  };
-
-  const stepIndex = STEP_ORDER.indexOf(step);
-  const steps = <WizardSteps stepCount={STEP_ORDER.length} activeIndex={stepIndex} />;
+  const progress: ImageRepairProgress | null = taskProgress
+    ? {
+        phase:
+          taskProgress.label === 'Repairing photos'
+            ? 'repairing'
+            : taskProgress.label === 'Done'
+              ? 'done'
+              : 'checking',
+        done: taskProgress.done,
+        total: taskProgress.total,
+        label: taskProgress.label,
+      }
+    : step === 'scanning'
+      ? { phase: 'checking', done: 0, total: 0, label: 'Checking photos' }
+      : null;
 
   if (step === 'configure') {
     return (
-      <div className="wizard">
-        {steps}
-        <div className="wizard-card">
-          <h2>Repair corrupted photos</h2>
-          <p className="subtitle">
+      <WizardConfigureStep
+        stepCount={WIZARD_STEP_ORDER.length}
+        activeIndex={stepIndex}
+        title="Repair corrupted photos"
+        subtitle={
+          <>
             Scans managed folders for photos that cannot be decoded (for example truncated JPEGs
             like Picture 022 (2).jpg). Recoverable files are re-encoded in place; the original is
             kept as a <code>.bak</code> file next to it.
-          </p>
-
-          <div className="field-group">
-            <label className="title">Locations to scan</label>
-            <WizardLocationScopePicker
-              locations={scannableLocations}
-              scopeIds={scopeIds}
-              onToggle={toggleScope}
-              emptyMessage="Add a folder location first from the sidebar. Phone backups are not included."
-              showBackupWarning={false}
-            />
-          </div>
-
-          <div className="wizard-actions">
-            <button
-              className="button-primary"
-              disabled={scopeIds.size === 0 || !!findTask('image-repair', 'running')}
-              onClick={startRepair}
-            >
-              Start repair
-            </button>
-          </div>
+          </>
+        }
+        actions={
+          <button
+            type="button"
+            className="button-primary"
+            disabled={scopeIds.size === 0 || isRunning}
+            onClick={start}
+          >
+            Start repair
+          </button>
+        }
+      >
+        <div className="field-group">
+          <label className="title">Locations to scan</label>
+          <WizardLocationScopePicker
+            locations={scannableLocations}
+            scopeIds={scopeIds}
+            onToggle={toggleScope}
+            emptyMessage="Add a folder location first from the sidebar. Phone backups are not included."
+            showBackupWarning={false}
+          />
         </div>
-      </div>
+      </WizardConfigureStep>
     );
   }
 
   if (step === 'scanning') {
-    const pct = progressPercent(progress);
-
-    const progressLabel = formatProgressCount(
-      progress?.done ?? 0,
-      progress?.total,
-      'Starting repair…',
-    );
-
     return (
-      <div className="wizard">
-        {steps}
-        <div className="wizard-card">
-          <h2>Repairing photos…</h2>
-          <div className="progress-track">
-            <div className="progress-fill" style={{ width: `${pct}%` }} />
-          </div>
-          <p className="progress-label">{progressLabel}</p>
-          <p className="subtitle" style={{ marginTop: 12 }}>
-            You can switch to Library or another view — progress appears in the sidebar at the
-            bottom left.
-          </p>
-          <div className="wizard-actions">
-            <button className="button-secondary" onClick={cancelRepair}>
-              Cancel
-            </button>
-          </div>
-        </div>
-      </div>
+      <WizardProgressStep
+        stepCount={WIZARD_STEP_ORDER.length}
+        activeIndex={stepIndex}
+        title="Repairing photos…"
+        progress={progress}
+        startingLabel="Starting repair…"
+        onCancel={cancel}
+      />
     );
   }
 
@@ -190,11 +136,12 @@ export default function ImageRepairWizard({
     ) ?? [];
 
   return (
-    <div className="wizard">
-      {steps}
-      <div className="wizard-card">
-        <h2>Repair complete</h2>
-        <p className="subtitle">
+    <WizardDoneStep
+      stepCount={WIZARD_STEP_ORDER.length}
+      activeIndex={stepIndex}
+      title="Repair complete"
+      summary={
+        <>
           {repaired === 0 && corrupt === 0
             ? 'No corrupted photos were found in the selected locations.'
             : repaired === 0
@@ -203,17 +150,13 @@ export default function ImageRepairWizard({
           {skippedBackup > 0 &&
             ` ${skippedBackup} skipped because a .bak backup already exists.`}
           {repaired > 0 && ' Original files were saved with a .bak extension.'}
-        </p>
-
-        {issueItems.length > 0 && (
-          <div className="wizard-actions" style={{ marginTop: 8 }}>
-            <button className="button-secondary" onClick={() => setShowDetails((v) => !v)}>
-              {showDetails ? 'Hide details' : 'Show details'}
-            </button>
-          </div>
-        )}
-
-        {showDetails && issueItems.length > 0 && (
+        </>
+      }
+      showDetailsToggle={issueItems.length > 0}
+      showDetails={showDetails}
+      onToggleDetails={() => setShowDetails((v) => !v)}
+      details={
+        issueItems.length > 0 ? (
           <ul className="subtitle" style={{ marginTop: 12 }}>
             {issueItems.map((item) => (
               <li key={item.id}>
@@ -224,14 +167,9 @@ export default function ImageRepairWizard({
               </li>
             ))}
           </ul>
-        )}
-
-        <div className="wizard-actions">
-          <button className="button-primary" onClick={restart}>
-            Run again
-          </button>
-        </div>
-      </div>
-    </div>
+        ) : null
+      }
+      onRestart={restart}
+    />
   );
 }

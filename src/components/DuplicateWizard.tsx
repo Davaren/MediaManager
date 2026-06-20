@@ -1,19 +1,24 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { useBackgroundTasks } from '../context/BackgroundTasks';
+import {
+  useBackgroundTaskActions,
+  useBackgroundTaskState,
+} from '../context/BackgroundTasks';
 import { usePhotoLookup } from '../hooks/usePhotoLookup';
 import { useResumeBackgroundTask } from '../hooks/useResumeBackgroundTask';
+import { useWizardLocationScope } from '../hooks/useWizardLocationScope';
 import {
   deleteDoneMessage,
   deleteProgressLabel,
   deleteProgressTitle,
 } from '../deleteCopy';
 import { isBackupLocationKind } from '../backupPhotos';
-import { locationDisplayName } from '../format';
-import { formatProgressCount, formatTaskProgressLabel, progressPercent } from '../shared/progressLabel';
+import { formatProgressCount, formatTaskProgressLabel } from '../shared/progressLabel';
 import DupeReviewView, { type TrashConfirmOptions } from './DupeReviewView';
+import WizardLocationScopePicker from './WizardLocationScopePicker';
 import type { PreviewPaneHandlers } from './PreviewPane';
 import WizardSteps from './ui/WizardSteps';
+import ProgressTrack from './ui/ProgressTrack';
 
 import {
   DEFAULT_SIMILAR_THRESHOLD,
@@ -37,6 +42,7 @@ interface Props {
   onAiAnalyze?: (photoIds: string[]) => void;
   onDownload?: (photoIds: string[]) => void;
   onViewInMessages?: PreviewPaneHandlers['onViewInMessages'];
+  onOpenLightbox?: (photoId: string) => void;
 }
 
 const STEP_ORDER: Step[] = ['configure', 'scanning', 'review', 'trashing', 'done'];
@@ -52,17 +58,17 @@ export default function DuplicateWizard({
   onAiAnalyze,
   onDownload,
   onViewInMessages,
+  onOpenLightbox,
 }: Props) {
-  const { startDupeScan, startDupeTrash, getTask, findTask, cancelTask } = useBackgroundTasks();
+  const { tasks } = useBackgroundTaskState();
+  const { startDupeScan, startDupeTrash, getTask, findTask, cancelTask } = useBackgroundTaskActions();
   const scannableLocations = useMemo(
     () => locations.filter((l) => !isBackupLocationKind(l.kind)),
     [locations],
   );
 
   const [step, setStep] = useState<Step>('configure');
-  const [scopeIds, setScopeIds] = useState<Set<string>>(
-    () => new Set(scannableLocations.map((l) => l.id)),
-  );
+  const { scopeIds, toggleScope } = useWizardLocationScope(scannableLocations);
   const [includeSimilar, setIncludeSimilar] = useState(true);
   const [threshold, setThreshold] = useState(DEFAULT_SIMILAR_THRESHOLD);
   const [cleanup, setCleanup] = useState(true);
@@ -84,8 +90,12 @@ export default function DuplicateWizard({
 
   const { photosById: reviewPhotosById } = usePhotoLookup(groupPhotoIds);
 
-  const scanTask = scanTaskId ? getTask(scanTaskId) : undefined;
-  const trashTask = trashTaskId ? getTask(trashTaskId) : undefined;
+  const scanTask = scanTaskId
+    ? tasks.find((t) => t.id === scanTaskId) ?? getTask(scanTaskId)
+    : undefined;
+  const trashTask = trashTaskId
+    ? tasks.find((t) => t.id === trashTaskId) ?? getTask(trashTaskId)
+    : undefined;
 
   const progress: DupeProgress | null =
     scanTask?.status === 'running' && scanTask.progress
@@ -164,16 +174,6 @@ export default function DuplicateWizard({
     }
   }, [trashTask?.status, trashTask?.result, trashTask, onPhotosChanged, step]);
 
-  // Keep scope in sync if locations are added while on the configure step.
-  useEffect(() => {
-    setScopeIds((prev) => {
-      const valid = new Set(scannableLocations.map((l) => l.id));
-      const next = new Set([...prev].filter((id) => valid.has(id)));
-      for (const l of scannableLocations) if (!prev.has(l.id) && next.size === prev.size) next.add(l.id);
-      return next;
-    });
-  }, [scannableLocations]);
-
   const startScan = () => {
     const id = startDupeScan({
       locationIds: [...scopeIds],
@@ -234,25 +234,13 @@ export default function DuplicateWizard({
 
           <div className="field-group">
             <label className="title">Locations to scan</label>
-            {scannableLocations.length === 0 && (
-              <p className="subtitle">Add a folder location first from the sidebar. Phone backups are not included in duplicate scans.</p>
-            )}
-            {scannableLocations.map((loc) => (
-              <label key={loc.id} className="check-row">
-                <input
-                  type="checkbox"
-                  checked={scopeIds.has(loc.id)}
-                  onChange={(e) => {
-                    const next = new Set(scopeIds);
-                    if (e.target.checked) next.add(loc.id);
-                    else next.delete(loc.id);
-                    setScopeIds(next);
-                  }}
-                />
-                <span>{locationDisplayName(loc)}</span>
-                <span className="path">{loc.path}</span>
-              </label>
-            ))}
+            <WizardLocationScopePicker
+              locations={scannableLocations}
+              scopeIds={scopeIds}
+              onToggle={toggleScope}
+              emptyMessage="Add a folder location first from the sidebar. Phone backups are not included in duplicate scans."
+              showBackupWarning={false}
+            />
           </div>
 
           <div className="field-group">
@@ -305,8 +293,6 @@ export default function DuplicateWizard({
   }
 
   if (step === 'scanning') {
-    const pct = progressPercent(progress);
-
     const progressLabel = formatTaskProgressLabel(progress, 'Starting scan…');
 
     return (
@@ -314,9 +300,7 @@ export default function DuplicateWizard({
         {steps}
         <div className="wizard-card">
           <h2>Scanning for duplicates…</h2>
-          <div className="progress-track">
-            <div className="progress-fill" style={{ width: `${pct}%` }} />
-          </div>
+          <ProgressTrack progress={progress} />
           <p className="progress-label">{progressLabel}</p>
           <p className="subtitle" style={{ marginTop: 12 }}>
             You can switch to Library or another view — progress appears in the sidebar at the
@@ -335,16 +319,13 @@ export default function DuplicateWizard({
   if (step === 'trashing') {
     const total = trashTask?.progress?.total ?? pendingTrashCount;
     const done = trashTask?.progress?.done ?? 0;
-    const pct = progressPercent({ done, total });
 
     return (
       <div className="wizard">
         {steps}
         <div className="wizard-card">
           <h2>{deleteProgressLabel()}…</h2>
-          <div className="progress-track">
-            <div className="progress-fill" style={{ width: `${pct}%` }} />
-          </div>
+          <ProgressTrack progress={{ done, total }} />
           <p className="progress-label">
             {formatProgressCount(done, total, 'Starting…')}
           </p>
@@ -391,6 +372,7 @@ export default function DuplicateWizard({
         onConfirmTrash={handleConfirmTrash}
         onGroupsChange={setGroups}
         onMetadataSaved={onPhotosChanged}
+        onOpenLightbox={onOpenLightbox}
       />
     );
   }

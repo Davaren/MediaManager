@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
+import { useAsyncAction } from '../hooks/useAsyncAction';
 import Dialog from './ui/Dialog';
 
 interface Props {
@@ -11,25 +12,16 @@ interface Props {
 export default function BackupUnlockDialog({ label, defaultRemember = true, onUnlock, onClose }: Props) {
   const [password, setPassword] = useState('');
   const [rememberPassword, setRememberPassword] = useState(defaultRemember);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
 
-  const submit = async () => {
-    if (!password) {
-      setError('Enter the backup password.');
-      return;
-    }
-    setBusy(true);
-    setError(null);
-    try {
+  const { loading: busy, error, run: submit } = useAsyncAction(
+    useCallback(async () => {
+      if (!password) {
+        throw new Error('Enter the backup password.');
+      }
       await onUnlock(password, rememberPassword);
       onClose();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
-    }
-  };
+    }, [password, rememberPassword, onUnlock, onClose]),
+  );
 
   return (
     <Dialog open onClose={onClose} title="Unlock phone backup">

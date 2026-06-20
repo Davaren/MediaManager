@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import sharp from 'sharp';
+import { encodeImageToFile } from './sharpEncode';
 import type { EditorProject, RotateDirection } from '../../src/shared/types';
 import { isReadOnlyLocation } from './backups/detect';
 import { resolvePhotoDiskPath } from './backups/resolve';
@@ -14,13 +15,11 @@ import {
   type EditorSavePayload,
 } from './edits';
 import { isHeicPath } from './heic';
-import { deleteHeicCache } from './heic';
 import { isTiffPath } from './tiff';
-import { deleteThumbnail } from './thumbnails';
 import type { MediaManagerDeps } from './services/deps';
 import type { ScanService } from './services/ScanService';
 import { rotateFacesForPhoto } from './imageStraighten';
-import { createDefaultTrashItem } from './trashFile';
+import { applyPhotoChanges } from './photoChangePipeline';
 
 async function rotateImageFile(
   filePath: string,
@@ -35,40 +34,30 @@ async function rotateImageFile(
 }
 
 async function writeImageBuffer(buffer: Buffer, outPath: string, ext: string): Promise<void> {
-  let pipeline = sharp(buffer);
-  switch (ext) {
-    case '.jpg':
-    case '.jpeg':
-      await pipeline.jpeg({ quality: 95, mozjpeg: true }).toFile(outPath);
-      break;
-    case '.webp':
-      await pipeline.webp({ quality: 95 }).toFile(outPath);
-      break;
-    case '.tif':
-    case '.tiff':
-      await pipeline.tiff({ quality: 95 }).toFile(outPath);
-      break;
-    case '.avif':
-      await pipeline.avif({ quality: 95 }).toFile(outPath);
-      break;
-    default:
-      await pipeline.png().toFile(outPath);
-  }
+  await encodeImageToFile(sharp(buffer), ext, outPath);
 }
 
 async function overwriteRotatedFile(
   filePath: string,
   direction: RotateDirection,
-  trashItem = createDefaultTrashItem(),
 ): Promise<{ width: number; height: number; size: number; mtimeMs: number }> {
   const ext = path.extname(filePath).toLowerCase();
   const tmp = `${filePath}.rotate-${process.pid}${ext}`;
   const { buffer, width, height } = await rotateImageFile(filePath, direction);
   await writeImageBuffer(buffer, tmp, ext);
-  if (fs.existsSync(filePath)) {
-    await trashItem(filePath);
+  try {
+    if (fs.existsSync(filePath)) {
+      fs.unlinkSync(filePath);
+    }
+    fs.renameSync(tmp, filePath);
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+    } catch {
+      // Ignore cleanup failure while preserving the original rotation error.
+    }
+    throw err;
   }
-  fs.renameSync(tmp, filePath);
   const stat = fs.statSync(filePath);
   return { width, height, size: stat.size, mtimeMs: stat.mtimeMs };
 }
@@ -139,7 +128,7 @@ export async function rotatePhoto(
   photoId: string,
   direction: RotateDirection,
 ): Promise<boolean> {
-  const { index, settings, hashStore, emit } = deps;
+  const { index, settings } = deps;
   const photo = index.get(photoId);
   if (!photo || photo.kind !== 'photo') throw new Error('Photo not found');
 
@@ -158,25 +147,48 @@ export async function rotatePhoto(
     const source = renderPath(photoId) ?? diskPath;
     ({ width, height } = await saveRotatedAsEdit(photoId, source, direction));
   } else {
-    const stat = await overwriteRotatedFile(diskPath, direction, deps.trashItem);
+    const stat = await overwriteRotatedFile(diskPath, direction);
     width = stat.width;
     height = stat.height;
-    index.upsert({
-      ...photo,
-      width,
-      height,
-      size: stat.size,
-      mtimeMs: stat.mtimeMs,
-    });
+    applyPhotoChanges(
+      deps,
+      [
+        {
+          photoId,
+          scope: 'geometry',
+          nextRecord: {
+            ...photo,
+            width,
+            height,
+            size: stat.size,
+            mtimeMs: stat.mtimeMs,
+          },
+          diskPath,
+          clearHashes: true,
+          clearThumbnail: true,
+          clearDisplayCache: true,
+        },
+      ],
+      { emit: false, flush: false },
+    );
   }
 
   if (width && height && (edited || readOnly || exoticFormat)) {
-    index.upsert({ ...index.get(photoId)!, width, height });
+    applyPhotoChanges(
+      deps,
+      [
+        {
+          photoId,
+          scope: 'geometry',
+          nextRecord: { ...index.get(photoId)!, width, height },
+          clearHashes: true,
+          clearThumbnail: true,
+          clearDisplayCache: true,
+        },
+      ],
+      { emit: false, flush: false },
+    );
   }
-
-  hashStore.clearHashesForPhoto(photoId);
-  deleteThumbnail(photoId);
-  deleteHeicCache(photoId);
 
   const updatedPhoto = index.get(photoId);
   if (updatedPhoto) {
@@ -184,12 +196,10 @@ export async function rotatePhoto(
     await rotateFacesForPhoto(deps, updatedPhoto, diskPath, degreesCw);
   }
 
-  // Re-upsert so changelog/summaries pick up hasEdits, editUpdatedAt, or mtimeMs.
-  const finalPhoto = index.get(photoId);
-  if (finalPhoto) index.upsert(finalPhoto);
-
-  index.flush();
-  scan.refreshPhotosInIndex([photoId]);
-  emit('photos:changed', null);
+  applyPhotoChanges(
+    deps,
+    [{ photoId, scope: 'geometry', refreshSummary: true, scheduleReviewRebuild: true }],
+    { emit: true, flush: true },
+  );
   return true;
 }

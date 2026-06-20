@@ -3,9 +3,14 @@ interface AssistantOverlayHandlers {
   close: () => void;
   toggle: () => void;
   isOpen: () => boolean;
+  canOpen?: () => boolean;
 }
 
 const handlersRef: { current: AssistantOverlayHandlers | null } = { current: null };
+
+function canOpenAssistant(): boolean {
+  return handlersRef.current?.canOpen?.() !== false;
+}
 
 export function registerAssistantOverlay(handlers: AssistantOverlayHandlers): void {
   handlersRef.current = handlers;
@@ -16,6 +21,7 @@ export function unregisterAssistantOverlay(): void {
 }
 
 export function openAssistantOverlay(): void {
+  if (!canOpenAssistant()) return;
   handlersRef.current?.open();
 }
 
@@ -24,7 +30,13 @@ export function closeAssistantOverlay(): void {
 }
 
 export function toggleAssistantOverlay(): void {
-  handlersRef.current?.toggle();
+  if (!handlersRef.current) return;
+  if (handlersRef.current.isOpen()) {
+    handlersRef.current.close();
+    return;
+  }
+  if (!canOpenAssistant()) return;
+  handlersRef.current.open();
 }
 
 export function isAssistantOverlayOpen(): boolean {

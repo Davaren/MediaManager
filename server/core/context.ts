@@ -11,6 +11,10 @@ import type {
   FaceAssignBatchPayload,
   FaceAssignBatchResult,
   ExcludeFacesFromReviewPayload,
+  SkipFacesFromReviewPayload,
+  DeleteFacesBatchPayload,
+  IncludeFacesInReviewPayload,
+  PersonMatchCandidate,
   PersonUpdatePatch,
   FaceBox,
   FaceRecord,
@@ -41,6 +45,10 @@ import type {
   PhotoAnalysisDetail,
   PhotoMetadata,
   PhotoMetadataUpdate,
+  MetadataEmbedPlan,
+  MetadataEmbedResult,
+  MetadataEmbedScope,
+  EmbedPhotoMetadataResult,
   PhotosQueryOptions,
   Person,
   PersonWithStats,
@@ -49,7 +57,11 @@ import type {
   ReviewPreviewOptions,
   AcceptTagsBatchPayload,
   DismissTagsBatchPayload,
+  ClearNsfwFlagPayload,
   ClearPlaceholdersResult,
+  AutoAssignPassOptions,
+  AutoAssignPassPreview,
+  AutoAssignPassResult,
   Settings,
   ThemePreference,
   TrashOptions,
@@ -62,9 +74,12 @@ import type {
   AssistantChatResponse,
   AssistantConfirmRequest,
   AssistantConfirmResponse,
+  AssistantVoiceSessionRequest,
+  AssistantVoiceToolRequest,
 } from '../../src/shared/types';
 import { normalizeAiSettings } from './ai/aiSettingsMigration';
 import { runLibraryAssistantTurn, confirmAssistantAction } from './ai/libraryAssistant';
+import { buildVoiceSessionConfig } from './ai/voiceSession';
 import { hasEdits } from './edits';
 import { rotatePhoto as rotatePhotoCore } from './rotatePhoto';
 import { getMetadataStore } from './metadata';
@@ -79,11 +94,14 @@ import { MediaService } from './services/MediaService';
 import { OrganizeService } from './services/OrganizeService';
 import { QueryService } from './services/QueryService';
 import { ScanService, collectLocationIdsToRemove } from './services/ScanService';
+import { MetadataEmbedService } from './services/MetadataEmbedService';
 import { purgePhotoArtifacts } from './purgeArtifacts';
 import { clearCacheCategories, getCacheStats } from './cacheManagement';
 import type { MediaManagerDeps } from './services/deps';
 import type { EventChannel, MediaFileResult, TrashItemFn } from './services/types';
 import { createDefaultTrashItem } from './trashFile';
+import * as fs from 'fs';
+import { personAvatarPath } from './ai/personAvatar';
 
 export type { EventChannel, TrashItemFn, MediaFileResult };
 
@@ -101,6 +119,7 @@ export class MediaManagerContext {
   private aiService: AiService;
   private backupService: BackupService;
   private organizeService: OrganizeService;
+  private metadataEmbedService: MetadataEmbedService;
 
   constructor(options: MediaManagerOptions = {}) {
     const trashItem = options.trashItem ?? createDefaultTrashItem();
@@ -129,9 +148,16 @@ export class MediaManagerContext {
     this.scanService = new ScanService(this.deps);
     this.queryService = new QueryService(this.deps);
     this.organizeService = new OrganizeService(this.deps, this.scanService);
+    this.metadataEmbedService = new MetadataEmbedService(
+      this.deps,
+      this.scanService,
+      this.queryService,
+    );
     this.mediaService = new MediaService(this.deps, this.scanService, this.organizeService);
     this.aiService = new AiService(this.deps, this.scanService);
     this.backupService = new BackupService(this.deps, this.scanService);
+    this.deps.scheduleReviewQueueRebuild = (delayMs) =>
+      this.aiService.schedulePhotoChangeReviewQueueRebuild(delayMs);
 
     this.scanService.setStartAnalysis((opts) => this.aiService.startAnalysis(opts));
 
@@ -191,7 +217,19 @@ export class MediaManagerContext {
   }
 
   updateAiSettings(patch: Partial<AiSettings>): Settings {
-    return this.scanService.updateAiSettings(patch);
+    const before = normalizeAiSettings(this.getSettings().ai);
+    const settings = this.scanService.updateAiSettings(patch);
+    const after = normalizeAiSettings(settings.ai);
+    if (this.aiService.settingsAffectReviewQueue(before, after)) {
+      this.aiService.invalidateFaceReviewCache();
+    }
+    return settings;
+  }
+
+  updateGeneralSettings(
+    patch: Pick<Settings, 'embedMetadataOnSave' | 'hideLivePhotoCompanions'>,
+  ): Settings {
+    return this.scanService.updateGeneralSettings(patch);
   }
 
   getCaptionProviderStatus() {
@@ -200,6 +238,53 @@ export class MediaManagerContext {
 
   getAgentProviderStatus() {
     return this.aiService.getAgentProviderStatus();
+  }
+
+  getAiCapabilityStatus() {
+    return this.aiService.getAiCapabilityStatus();
+  }
+
+  getOllamaModels(baseUrl?: string) {
+    return this.aiService.getOllamaModels(baseUrl);
+  }
+
+  synthesizeAssistantTts(text: string) {
+    return this.aiService.synthesizeAssistantTts(text);
+  }
+
+  createAssistantVoiceSession(request: AssistantVoiceSessionRequest = {}) {
+    const ai = normalizeAiSettings(this.getSettings().ai);
+    const sessionConfig = buildVoiceSessionConfig(ai, this.assistantDeps(), request);
+    return this.aiService.createAssistantVoiceSession(sessionConfig);
+  }
+
+  async runAssistantVoiceTool(body: AssistantVoiceToolRequest) {
+    const ai = normalizeAiSettings(this.getSettings().ai);
+    const { runDirectAgentTool } = await import('./ai/agentTools/loop');
+    const deps = this.assistantDeps();
+    const people = deps.listPeople();
+    const locations = deps.getLocations();
+    return runDirectAgentTool(
+      {
+        ai,
+        deps,
+        request: {
+          messages: [],
+          context: body.context,
+          scopeLocationIds: body.scopeLocationIds,
+          sessionState: body.sessionState,
+        },
+        userMessage: body.userMessage ?? '',
+        session: body.sessionState,
+        turn: {
+          people,
+          locations,
+          scopeLocationIds: body.scopeLocationIds,
+          screenContext: body.context,
+        },
+      },
+      { tool: body.tool, args: body.args },
+    );
   }
 
   async runAssistantChat(request: AssistantChatRequest): Promise<AssistantChatResponse> {
@@ -214,6 +299,57 @@ export class MediaManagerContext {
     return confirmAssistantAction(request, ai, this.assistantDeps());
   }
 
+  async saveAssistantGeneratedImage(
+    request: import('../../src/shared/types').SaveAssistantGeneratedImageRequest,
+  ): Promise<import('../../src/shared/types').SaveAssistantGeneratedImageResult> {
+    const { downloadGeneratedImageBuffer, suggestGeneratedMediaFilename } = await import(
+      './ai/saveGeneratedImage'
+    );
+    try {
+      const kind = request.kind ?? 'image';
+      const proxyMatch = request.url.match(/\/ai\/generate\/([^/]+)\/preview/);
+      let buffer: Buffer;
+      let mime: string;
+      let ext: string;
+      if (proxyMatch) {
+        const preview = await this.aiService.getGenerationPreview(proxyMatch[1]!);
+        buffer = preview.buffer;
+        mime = preview.mimeType;
+        const { extensionFromMime } = await import('./ai/saveGeneratedImage');
+        ext = extensionFromMime(mime, kind);
+      } else {
+        const downloaded = await downloadGeneratedImageBuffer(request.url, kind);
+        buffer = downloaded.buffer;
+        mime = downloaded.mime;
+        ext = downloaded.ext;
+      }
+      const filename = suggestGeneratedMediaFilename(request.prompt, ext, kind);
+      return {
+        ok: true,
+        filename,
+        mimeType: mime,
+        dataBase64: buffer.toString('base64'),
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
+  startGeneration(request: import('../../src/shared/types').StartGenerationRequest) {
+    return this.aiService.startGeneration(request, (id) => this.getPhoto(id)?.path ?? null);
+  }
+
+  getGenerationStatus(jobId: string) {
+    return this.aiService.getGenerationStatus(jobId);
+  }
+
+  async getGenerationPreview(jobId: string) {
+    return this.aiService.getGenerationPreview(jobId);
+  }
+
   private assistantDeps() {
     return {
       queryPhotosCount: (options: PhotosQueryOptions) => this.queryService.queryPhotosCount(options),
@@ -224,6 +360,15 @@ export class MediaManagerContext {
         this.findSimilar(photoId, options),
       getPhotoAnalysis: (photoId: string) => this.getPhotoAnalysis(photoId),
       getPhotoMetadata: (photoId: string) => this.getPhotoMetadata(photoId),
+      getPhotoFilePath: (photoId: string) => this.getPhoto(photoId)?.path ?? null,
+      getPersonAvatarPath: (personId: string) => {
+        const p = personAvatarPath(personId);
+        try {
+          return fs.existsSync(p) ? p : null;
+        } catch {
+          return null;
+        }
+      },
       planOrganize: (options: OrganizeOptions) => this.planOrganize(options),
       applyOrganize: (plan: OrganizePlan) => this.applyOrganize(plan),
       scanDupes: (options: DupeScanOptions) => this.scanDupes(options),
@@ -245,6 +390,14 @@ export class MediaManagerContext {
 
   downloadEnhancedModels() {
     return this.aiService.downloadEnhancedModels();
+  }
+
+  downloadNsfwModel() {
+    return this.aiService.downloadNsfwModel();
+  }
+
+  downloadEmbeddedChatModel(isMobile = false) {
+    return this.aiService.downloadEmbeddedChatModel(isMobile);
   }
 
   addLocation(dir: string): Settings {
@@ -329,8 +482,14 @@ export class MediaManagerContext {
     return this.scanService.getPhotoMetadata(id);
   }
 
-  updatePhotoMetadata(id: string, patch: PhotoMetadataUpdate): PhotoMetadata {
+  async updatePhotoMetadata(id: string, patch: PhotoMetadataUpdate): Promise<PhotoMetadata> {
     const result = this.scanService.updatePhotoMetadata(id, patch);
+    if (this.deps.settings.get().embedMetadataOnSave) {
+      const embed = await this.metadataEmbedService.embedPhotoMetadata(id);
+      if (embed.status === 'failed') {
+        throw new Error(embed.error ?? 'Could not embed metadata in file.');
+      }
+    }
     this.queryService.reindexPhoto(id);
     return result;
   }
@@ -395,6 +554,38 @@ export class MediaManagerContext {
     return this.organizeService.straightenPhoto(photoId);
   }
 
+  async restoreStraightenBackup(photoId: string): Promise<import('../../src/shared/types').RestoreStraightenResult> {
+    return this.organizeService.restoreStraightenBackup(photoId);
+  }
+
+  async hasStraightenBackup(photoId: string): Promise<boolean> {
+    return this.organizeService.hasStraightenBackup(photoId);
+  }
+
+  planEmbedMetadata(scope: MetadataEmbedScope): MetadataEmbedPlan {
+    return this.metadataEmbedService.planEmbedMetadata(scope);
+  }
+
+  async embedPhotoMetadata(photoId: string): Promise<EmbedPhotoMetadataResult> {
+    const item = await this.metadataEmbedService.embedPhotoMetadata(photoId);
+    if (item.status === 'embedded') {
+      this.deps.emit('photos:changed', null);
+    }
+    return {
+      status: item.status,
+      reason: item.reason,
+      error: item.error,
+    };
+  }
+
+  async embedPhotos(scope: MetadataEmbedScope): Promise<MetadataEmbedResult> {
+    return this.metadataEmbedService.embedPhotosJob(scope);
+  }
+
+  cancelEmbedMetadata(): void {
+    this.metadataEmbedService.cancelEmbedMetadata();
+  }
+
   async startAnalysis(options: AnalyzeOptions = {}): Promise<AnalyzeResult> {
     return this.aiService.startAnalysis(options);
   }
@@ -419,6 +610,10 @@ export class MediaManagerContext {
 
   getPhotoAnalysis(photoId: string): PhotoAnalysisDetail | null {
     return this.aiService.getPhotoAnalysis(photoId);
+  }
+
+  listPeopleBasic(): PersonWithStats[] {
+    return this.aiService.listPeopleBasic();
   }
 
   listPeople(): PersonWithStats[] {
@@ -455,6 +650,22 @@ export class MediaManagerContext {
 
   excludeFacesFromReviewCluster(payload: ExcludeFacesFromReviewPayload) {
     return this.aiService.excludeFacesFromReviewCluster(payload);
+  }
+
+  skipFacesFromReview(payload: SkipFacesFromReviewPayload) {
+    return this.aiService.skipFacesFromReview(payload);
+  }
+
+  deleteFacesBatch(payload: DeleteFacesBatchPayload) {
+    return this.aiService.deleteFacesBatch(payload);
+  }
+
+  includeFacesInReview(payload: IncludeFacesInReviewPayload) {
+    return this.aiService.includeFacesInReview(payload);
+  }
+
+  getFaceMatchSuggestions(faceId: string): PersonMatchCandidate[] {
+    return this.aiService.getFaceMatchSuggestions(faceId);
   }
 
   getPersonDetail(personId: string): PersonDetail {
@@ -510,6 +721,18 @@ export class MediaManagerContext {
     return this.aiService.getFaceReviewQueue(preview);
   }
 
+  refreshFaceReviewQueue(): Promise<UnifiedReviewQueue> {
+    return this.aiService.refreshFaceReviewQueue();
+  }
+
+  previewAutoAssignPass(options?: AutoAssignPassOptions): AutoAssignPassPreview {
+    return this.aiService.previewAutoAssignPass(options);
+  }
+
+  runAutoAssignPass(options?: AutoAssignPassOptions): Promise<AutoAssignPassResult> {
+    return this.aiService.runAutoAssignPass(options);
+  }
+
   getReviewQueueStats() {
     return this.aiService.getReviewQueueStats();
   }
@@ -520,6 +743,14 @@ export class MediaManagerContext {
 
   dismissSuggestedTagsBatch(payload: DismissTagsBatchPayload) {
     return this.aiService.dismissSuggestedTagsBatch(payload);
+  }
+
+  clearNsfwFlag(payload: ClearNsfwFlagPayload) {
+    return this.aiService.clearNsfwFlag(payload);
+  }
+
+  resetAllNsfwFlags() {
+    return this.aiService.resetAllNsfwFlags();
   }
 
   async createManualFace(photoId: string, box: FaceBox): Promise<FaceRecord> {

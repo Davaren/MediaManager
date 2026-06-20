@@ -15,15 +15,9 @@ export interface MobileIndexData {
   revision: number;
 }
 
-export interface MobileHashEntry {
-  sha256?: string;
-  dhash?: string;
-}
-
 export interface MobileStoreData {
   settings: Settings;
   index: MobileIndexData;
-  hashes: Record<string, MobileHashEntry>;
   metadata: Record<string, PhotoMetadata>;
   editFlags: Record<string, boolean>;
 }
@@ -50,20 +44,20 @@ async function writeJson(key: string, data: unknown): Promise<void> {
 
 export async function loadMobileStore(): Promise<MobileStoreData> {
   if (cache) return cache;
-  const [settings, index, hashes, metadata, editFlags] = await Promise.all([
+  const [settings, index, metadata, editFlags] = await Promise.all([
     readJson<Settings>('mm-settings', DEFAULT_SETTINGS),
     readJson<MobileIndexData>('mm-index', { photos: {}, revision: 0 }),
-    readJson<Record<string, MobileHashEntry>>('mm-hashes', {}),
     readJson<Record<string, PhotoMetadata>>('mm-metadata', {}),
     readJson<Record<string, boolean>>('mm-edit-flags', {}),
   ]);
   cache = {
     settings: { ...DEFAULT_SETTINGS, ...settings, ai: { ...DEFAULT_AI_SETTINGS, ...settings.ai } },
     index: { photos: index.photos ?? {}, revision: index.revision ?? 0 },
-    hashes,
     metadata,
     editFlags,
   };
+  const hashStore = await import('./hashStore').then((m) => m.getMobileHashStore());
+  await hashStore.syncAllPhotoMeta(cache.index.photos);
   return cache;
 }
 
@@ -82,12 +76,8 @@ export async function saveIndex(index: MobileIndexData): Promise<void> {
   const store = await loadMobileStore();
   store.index = index;
   await writeJson('mm-index', store.index);
-}
-
-export async function saveHashes(hashes: Record<string, MobileHashEntry>): Promise<void> {
-  const store = await loadMobileStore();
-  store.hashes = hashes;
-  await writeJson('mm-hashes', store.hashes);
+  const hashStore = await import('./hashStore').then((m) => m.getMobileHashStore());
+  await hashStore.syncAllPhotoMeta(store.index.photos);
 }
 
 export async function saveMetadataMap(metadata: Record<string, PhotoMetadata>): Promise<void> {

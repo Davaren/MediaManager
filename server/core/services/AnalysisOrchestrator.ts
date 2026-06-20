@@ -19,17 +19,22 @@ export class AnalysisOrchestrator {
     this.analysisRunId++;
   }
 
+  private isRunCancelled(runId: number): boolean {
+    return this.aiAnalysisCancelled || runId !== this.analysisRunId;
+  }
+
   async start(
     options: AnalyzeOptions,
     onProgress: (p: AiProgress) => void,
     providerCtx?: FaceProviderContext,
   ): Promise<AnalyzeResult> {
     const { index, settings } = this.deps;
+    this.cancel();
     const runId = ++this.analysisRunId;
     this.aiAnalysisCancelled = false;
 
     const run = async () => {
-      if (runId !== this.analysisRunId) {
+      if (this.isRunCancelled(runId)) {
         onProgress({ phase: 'done', done: 0, total: 0, label: 'Cancelled' });
         return { analyzed: 0, skipped: 0, failed: 0 };
       }
@@ -50,8 +55,9 @@ export class AnalysisOrchestrator {
         settings.get(),
         options,
         onProgress,
-        () => this.aiAnalysisCancelled,
+        () => this.isRunCancelled(runId),
         providerCtx,
+        this.deps.hashStore,
       );
     };
 

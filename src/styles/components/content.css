@@ -250,6 +250,10 @@
   overflow-y: auto;
 }
 
+.settings-body:has(.ai-settings-shell) {
+  overflow: hidden;
+}
+
 .settings-card .cache-management-panel {
   padding: 0;
   max-width: none;

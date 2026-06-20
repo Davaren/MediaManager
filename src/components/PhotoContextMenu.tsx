@@ -1,12 +1,12 @@
-import { api } from '../api';
 import { supportsOpenExternal, supportsRevealInExplorer } from '../platform';
 import { isPlayableMedia } from '../shared/mediaKind';
 import type { PhoneMessageLink, PhotoSummary } from '../shared/types';
 import {
   buildContextMenuActions,
-  groupContextMenuActions,
+  groupPhotoActions,
   type PhotoActionHandlers,
 } from '../shared/photoActions';
+import { useStraightenBackupAvailable } from '../hooks/useStraightenBackupAvailable';
 import { Menu, MenuItem, MenuSeparator } from './ui/Menu';
 import ActionSheet, { ActionSheetButton } from './ui/ActionSheet';
 
@@ -26,7 +26,7 @@ interface Props {
   selectedCount?: number;
   onClose: () => void;
   onOpen: (photoId: string) => void;
-  onPreview: (photoId: string) => void;
+  onPreview?: (photoId: string) => void;
   onEditMetadata?: (photoId: string) => void;
   onEdit?: (photo: PhotoSummary) => void;
   onShowSimilar?: (photo: PhotoSummary) => void;
@@ -36,6 +36,7 @@ interface Props {
   onSlideshow?: () => void;
   onRepair?: (photoId: string) => void;
   onStraighten?: () => void;
+  onRestoreStraighten?: (photoId: string) => void;
   onViewInMessages?: (link: PhoneMessageLink) => void;
   onDownload?: () => void;
   downloadSelectionCount?: number;
@@ -63,6 +64,7 @@ export default function PhotoContextMenu({
   onSlideshow,
   onRepair,
   onStraighten,
+  onRestoreStraighten,
   onViewInMessages,
   onDownload,
   downloadSelectionCount,
@@ -73,6 +75,7 @@ export default function PhotoContextMenu({
 }: Props) {
   const { photo, x, y, touch } = state;
   const isPlayable = isPlayableMedia(photo);
+  const straightenBackupAvailable = useStraightenBackupAvailable(photo, !!onRestoreStraighten);
 
   const handlers: PhotoActionHandlers = {
     onOpen,
@@ -88,6 +91,8 @@ export default function PhotoContextMenu({
     onDelete,
     onRepair,
     onStraighten,
+    onRestoreStraighten:
+      straightenBackupAvailable && onRestoreStraighten ? onRestoreStraighten : undefined,
   };
 
   const actions = buildContextMenuActions({
@@ -102,7 +107,7 @@ export default function PhotoContextMenu({
     handlers,
   });
 
-  const groups = groupContextMenuActions(actions);
+  const groups = groupPhotoActions(actions);
 
   const run = (action: () => void) => {
     action();

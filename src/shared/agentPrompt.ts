@@ -1,71 +1,31 @@
-import { enabledAgentTools } from './agentTools';
 import type { AgentToolId } from './agentTools';
+import { personNamesFromIds } from './assistantSearch';
 import type {
   AiSettings,
   AssistantScreenContext,
+  AssistantSessionState,
   ManagedLocation,
   PersonWithStats,
 } from './types';
 import { DEFAULT_AGENT_PROMPT } from './types';
 
-const TOOL_SCHEMAS: Record<AgentToolId, string> = {
-  searchPhotos: `searchPhotos — find photos matching combined filters
-   args: {
-     search?: string,
-     personNames?: string[],
-     personIds?: string[],
-     personMatch?: "any"|"all" (default any; use all when user says "X and Y together"),
-     tags?: string[] (AND — all tags required),
-     date?: string (YYYY-MM-DD),
-     dateFrom?: string, dateTo?: string,
-     year?: number, month?: number (1–12, with year),
-     kind?: "all"|"photo"|"video"|"audio",
-     hasFaces?: boolean,
-     locationIds?: string[],
-     sort?: "date-desc"|"date-asc"|"name",
-     limit?: number (default 50, max 200)
-   }`,
-  searchPhotosByDate: `searchPhotosByDate — deprecated alias; use searchPhotos with date fields`,
-  findSimilar: `findSimilar — find visually similar photos
-   args: { photoId: string, threshold?: number (0-16, default 3) }`,
-  listPeople: `listPeople — list named people (no args)`,
-  listLocations: `listLocations — list mounted folders (no args)`,
-  describePhoto: `describePhoto — AI caption, tags, faces for one photo
-   args: { photoId: string }`,
-  planOrganize: `planOrganize — preview folder organization (no file moves)
-   args: {
-     locationIds: string[],
-     pattern?: "year"|"year-month"|"year-month-day"|"type",
-     cleanupEmptyDirs?: boolean
-   }`,
-  startDuplicateScan: `startDuplicateScan — start background duplicate scan (requires user confirm)
-   args: {
-     locationIds: string[],
-     includeSimilar?: boolean,
-     threshold?: number (0-16, default 8)
-   }`,
-  startAnalysis: `startAnalysis — start background AI analysis (requires user confirm)
-   args: {
-     locationIds?: string[],
-     photoIds?: string[],
-     facesOnly?: boolean,
-     force?: boolean
-   }`,
-  applyOrganize: `applyOrganize — apply a previously previewed organize plan (requires user confirm; use after planOrganize)`,
-  reply: `reply — plain text when no tool fits
-   args: { message: string }`,
-};
+const LLM_PEOPLE_CAP = 20;
 
-const TOOL_ROUTING_RULES = [
-  'Use searchPhotos for all photo searches including date, people, tags, and text.',
-  'When the user names multiple people with "and" (e.g. Darren and Tammara), use personMatch: "all".',
-  'When the user says "or" between people, use personMatch: "any".',
-  'For "last year", "this year", etc., compute year from Today\'s date below.',
-  'Tags listed together require ALL tags (AND).',
-  'Use personNames or personIds from the Known people list.',
-  'Use planOrganize before suggesting applyOrganize.',
-  'For startDuplicateScan and startAnalysis, explain scope; the app will ask the user to confirm.',
-  'If the user greets you or asks what you can do, use tool "reply".',
+const ASSISTANT_LLM_RULES = [
+  'Call the single tool provided when the user needs library data or actions.',
+  'For "photos of [person]" use queryLibrary with personNames — no date unless asked.',
+  'personMatch all = same photo; any = union. Comma lists imply all.',
+  'mappedPeopleCount filters exact assigned people count; alone → 1.',
+  'minRating/maxRating use metadata stars (1–5). tagMatch any for OR tags.',
+  'captionSearch matches caption/notes; combine with captionTagOr for caption OR tag.',
+  'Activity phrases (smiling, playing) → search string; require AI captions.',
+  'When the user asks how many without browsing, use queryLibrary mode count.',
+  'For image/video creation use generateMedia with kind image or video.',
+  'Use personNames from Known people only.',
+  'When refining a prior search, keep prior filters from Assistant session.',
+  'NSFW content = photos tagged nsfw. Use hideNsfw to exclude them or nsfwOnly to show only tagged items.',
+  'For "most recent N" or "show me N photos", use queryLibrary with limit and sort date-desc.',
+  'Do not list raw photo ids in replies unless the user asks.',
 ];
 
 export function resolveAgentPrompt(userPrompt?: string): string {
@@ -73,25 +33,20 @@ export function resolveAgentPrompt(userPrompt?: string): string {
   return trimmed || DEFAULT_AGENT_PROMPT;
 }
 
-export function buildPeopleIndex(people: PersonWithStats[]): string {
-  const slice = people.slice(0, 200);
+export function buildSlimPeopleIndex(people: PersonWithStats[]): string {
+  const slice = [...people]
+    .sort((a, b) => b.photoCount - a.photoCount)
+    .slice(0, LLM_PEOPLE_CAP);
   if (slice.length === 0) return 'No named people yet.';
-  return slice.map((p) => `- ${p.name} (id: ${p.id}, ${p.photoCount} photos)`).join('\n');
+  return slice.map((p) => `- ${p.name}`).join('\n');
 }
 
 export function buildLocationsIndex(locations: ManagedLocation[]): string {
   if (locations.length === 0) return 'No mounted locations.';
   return locations
-    .map((l) => `- ${l.label || l.path} (id: ${l.id}, kind: ${l.kind ?? 'folder'})`)
+    .map((l) => `- ${l.label || l.path} (id: ${l.id})`)
     .join('\n');
 }
-
-const CONTEXT_ROUTING_RULES = [
-  'When the user says "this photo", "this image", or "describe this", use focusPhotoId with describePhoto or findSimilar.',
-  'When they say "selected" or "these photos", use selectedPhotoIds (e.g. startAnalysis with photoIds).',
-  'When the UI is scoped to a single location, default searchPhotos and searchPhotosByDate to that location unless the user asks for all locations.',
-  'Do not assume context ids are still valid if the user explicitly names a different photo or location.',
-];
 
 function formatDateMs(ms: number): string {
   const d = new Date(ms);
@@ -99,124 +54,110 @@ function formatDateMs(ms: number): string {
   return d.toISOString().slice(0, 10);
 }
 
+export function buildSessionMemorySection(
+  session: AssistantSessionState,
+  people: PersonWithStats[],
+): string {
+  const lines: string[] = [];
+  if (session.lastUserIntent) lines.push(`Last intent: ${session.lastUserIntent}`);
+  if (session.lastSearchFilters) {
+    const f = session.lastSearchFilters;
+    const parts: string[] = [];
+    if (f.personIds?.length) {
+      parts.push(`people: ${personNamesFromIds(f.personIds, people).join(', ')}`);
+    }
+    if (f.search) parts.push(`search: "${f.search}"`);
+    if (f.kind && f.kind !== 'all') parts.push(`kind: ${f.kind}`);
+    if (f.hideNsfw) parts.push('hideNsfw');
+    if (f.nsfwOnly) parts.push('nsfwOnly');
+    if (f.limit) parts.push(`limit: ${f.limit}`);
+    if (parts.length > 0) lines.push(`Active search filters: ${parts.join('; ')}`);
+  }
+  if (session.lastResultCount !== undefined) {
+    lines.push(`Last result count: ${session.lastResultCount}`);
+  }
+  if (lines.length === 0) return '';
+  return `
+
+Assistant session:
+${lines.map((l) => `- ${l}`).join('\n')}`;
+}
+
 export function buildContextSection(context: AssistantScreenContext): string {
-  const lines: string[] = [
-    `Screen: ${context.screenLabel} (${context.screen})`,
-  ];
-
+  const lines: string[] = [`Screen: ${context.screenLabel} (${context.screen})`];
   if (context.locationId) {
-    lines.push(`Location scope: ${context.locationLabel ?? context.locationId} (id: ${context.locationId})`);
+    lines.push(`Location scope: ${context.locationLabel ?? context.locationId}`);
   }
-
-  if (context.filters) {
-    const filterParts: string[] = [];
-    if (context.filters.search) filterParts.push(`search="${context.filters.search}"`);
-    if (context.filters.personIds?.length) {
-      const names = context.filters.personNames?.join(', ') ?? context.filters.personIds.join(', ');
-      const match = context.filters.personMatch === 'all' ? 'all' : 'any';
-      filterParts.push(`people (${match}): ${names}`);
-    } else if (context.filters.personName) {
-      filterParts.push(`person=${context.filters.personName} (id: ${context.filters.personId})`);
-    }
-    if (context.filters.tags?.length) {
-      filterParts.push(`tags=${context.filters.tags.join(' + ')}`);
-    } else if (context.filters.tag) {
-      filterParts.push(`tag=${context.filters.tag}`);
-    }
-    if (context.filters.hasFaces) filterParts.push('has faces');
-    if (context.filters.kind && context.filters.kind !== 'all') {
-      filterParts.push(`kind=${context.filters.kind}`);
-    }
-    if (context.filters.dateFromMs != null || context.filters.dateToMs != null) {
-      const from = context.filters.dateFromMs != null ? formatDateMs(context.filters.dateFromMs) : '…';
-      const to = context.filters.dateToMs != null ? formatDateMs(context.filters.dateToMs) : '…';
-      filterParts.push(`date=${from} to ${to}`);
-    }
-    if (filterParts.length > 0) lines.push(`Active filters: ${filterParts.join(', ')}`);
-  }
-
   if (context.focusPhotoId) {
     const name = context.focusPhotoName ? ` "${context.focusPhotoName}"` : '';
     lines.push(`Focus photo:${name} (id: ${context.focusPhotoId})`);
   }
-
-  if (context.selectedPhotoIds?.length) {
-    const extra =
-      context.selectedPhotoIds.length >= 20 ? ' (list truncated to 20)' : '';
-    lines.push(
-      `Selected photos (${context.selectedPhotoIds.length})${extra}: ${context.selectedPhotoIds.join(', ')}`,
-    );
+  if (context.filters?.personName) {
+    lines.push(`Person filter: ${context.filters.personName}`);
   }
-
-  if (context.similarToPhotoId) {
-    lines.push(`Similar-search anchor photo id: ${context.similarToPhotoId}`);
-  }
-
-  if (context.personId) {
-    lines.push(`Person detail: ${context.personName ?? 'unknown'} (id: ${context.personId})`);
-  }
-
-  if (context.peopleTab && context.peopleTab !== 'people') {
-    lines.push(`People tab: ${context.peopleTab}`);
-  }
-
-  if (context.tool) {
-    lines.push(`Active tool: ${context.tool}`);
-  }
-
-  if (context.settingsSection) {
-    lines.push(`Settings section: ${context.settingsSection}`);
-  }
-
-  if (context.phoneCategory) {
-    lines.push(`Phone category: ${context.phoneCategory}`);
-    if (context.phoneChatId != null) lines.push(`Phone chat id: ${context.phoneChatId}`);
-    if (context.phoneItemId) lines.push(`Phone item id: ${context.phoneItemId}`);
-  }
-
   return lines.join('\n');
 }
 
-export function buildSystemPrompt(
+export function buildAssistantLlmPrompt(
   ai: AiSettings,
   people: PersonWithStats[],
   locations: ManagedLocation[],
   context?: AssistantScreenContext,
+  session?: AssistantSessionState,
+  options?: { embedded?: boolean },
 ): string {
-  const behavior = resolveAgentPrompt(ai.agentPrompt);
-  const tools = enabledAgentTools(ai).filter((t) => t.id !== 'searchPhotosByDate');
-  const toolLines = tools
-    .map((t, i) => `${i + 1}. ${TOOL_SCHEMAS[t.id]}`)
-    .join('\n');
-
+  const behavior = options?.embedded
+    ? 'You are a concise library assistant with function calling.'
+    : resolveAgentPrompt(ai.agentPrompt);
   const today = new Date().toISOString().slice(0, 10);
-
   const contextBlock = context
     ? `
 
 Current UI context:
-${buildContextSection(context)}
-
-Context rules:
-${CONTEXT_ROUTING_RULES.map((r) => `- ${r}`).join('\n')}`
+${buildContextSection(context)}`
     : '';
+  const sessionBlock = session ? buildSessionMemorySection(session, people) : '';
 
   return `${behavior}
 
 Today's date: ${today}
 
-You have these tools. Respond with ONLY a JSON object (no markdown fences) in this shape:
-{"tool":"<name>","args":{...}}
-
-Tools:
-${toolLines}
-
-Tool routing:
-${TOOL_ROUTING_RULES.map((r) => `- ${r}`).join('\n')}${contextBlock}
+Rules:
+${ASSISTANT_LLM_RULES.map((r) => `- ${r}`).join('\n')}${sessionBlock}${contextBlock}
 
 Known people:
-${buildPeopleIndex(people)}
+${buildSlimPeopleIndex(people)}
 
 Mounted locations:
 ${buildLocationsIndex(locations)}`;
+}
+
+export function buildPeopleIndex(people: PersonWithStats[]): string {
+  return buildSlimPeopleIndex(people);
+}
+
+export function buildEmbeddedPeopleIndex(people: PersonWithStats[]): string {
+  return buildSlimPeopleIndex(people);
+}
+
+export function buildEmbeddedSessionMemorySection(
+  session: AssistantSessionState,
+  people: PersonWithStats[],
+): string {
+  return buildSessionMemorySection(session, people);
+}
+
+export function toolHintForLlm(toolId: AgentToolId): string {
+  switch (toolId) {
+    case 'queryLibrary':
+      return 'queryLibrary — search, count, or sample library media';
+    case 'describeMedia':
+      return 'describeMedia — describe a photo or find similar';
+    case 'generateMedia':
+      return 'generateMedia — create image or video';
+    case 'libraryAction':
+      return 'libraryAction — organize, duplicates, or analysis';
+    case 'listLibrary':
+      return 'listLibrary — list people or locations';
+  }
 }

@@ -4,10 +4,10 @@ import * as path from 'path';
 import sharp from 'sharp';
 import type { MediaKind } from '../../src/shared/types';
 import { bmpToTempPng, isBmpPath } from './bmp';
-import { runFfmpeg } from './ffmpeg';
+import { extractFfmpegFrame, runFfmpeg } from './ffmpeg';
 import { getHeicDisplayPath, isHeicPath } from './heic';
 import { getUserDataDir } from './paths';
-import { decodeSemaphore } from './semaphore';
+import { decodeSemaphore, videoThumbSemaphore } from './semaphore';
 
 const THUMB_SIZE = 320;
 
@@ -32,7 +32,7 @@ export interface ThumbnailResult {
 }
 
 interface FrameExtraction {
-  framePath: string;
+  buffer: Buffer;
   durationMs?: number;
 }
 
@@ -42,21 +42,22 @@ function parseDuration(stderr: string): number | undefined {
   return Math.round((Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3])) * 1000);
 }
 
-/** Extracts a poster frame (~1s in, falling back to the first frame). */
-async function extractVideoFrame(sourcePath: string, id: string): Promise<FrameExtraction> {
-  const framePath = path.join(os.tmpdir(), `pm-frame-${id}.png`);
-  let stderr = await runFfmpeg(['-ss', '1', '-i', sourcePath, '-frames:v', '1', '-y', framePath]);
-  let durationMs = parseDuration(stderr);
-
-  const produced = fs.existsSync(framePath) && fs.statSync(framePath).size > 0;
-  if (!produced) {
-    stderr = await runFfmpeg(['-i', sourcePath, '-frames:v', '1', '-y', framePath]);
-    durationMs = durationMs ?? parseDuration(stderr);
-    if (!fs.existsSync(framePath) || fs.statSync(framePath).size === 0) {
-      throw new Error(`ffmpeg could not extract a frame from ${sourcePath}`);
+/** Extracts a poster frame (fast keyframe seek first, then ~1s, then full decode). */
+async function extractVideoFrame(sourcePath: string): Promise<FrameExtraction> {
+  const seeks: (string | undefined)[] = ['0', '1', undefined];
+  let lastErr: Error | undefined;
+  for (const seek of seeks) {
+    try {
+      const { buffer, stderr } =
+        seek !== undefined
+          ? await extractFfmpegFrame(sourcePath, seek)
+          : await extractFfmpegFrame(sourcePath);
+      return { buffer, durationMs: parseDuration(stderr) };
+    } catch (err) {
+      lastErr = err instanceof Error ? err : new Error(String(err));
     }
   }
-  return { framePath, durationMs };
+  throw lastErr ?? new Error(`ffmpeg could not extract a frame from ${sourcePath}`);
 }
 
 async function probeAudioDuration(sourcePath: string): Promise<number | undefined> {
@@ -128,15 +129,15 @@ export async function getThumbnail(
     let bmpTemp: string | null = null;
     let probedDurationMs: number | undefined;
     try {
-      let input = effectiveSource;
+      let input: string | Buffer = effectiveSource;
       if (isHeicPath(effectiveSource)) {
         input = await getHeicDisplayPath(id, sourcePath, overrideSource);
       } else if (isBmpPath(effectiveSource, ext)) {
         bmpTemp = await bmpToTempPng(effectiveSource, id);
         input = bmpTemp;
       } else if (!overrideSource && kind === 'video') {
-        frame = await decodeSemaphore.acquire(() => extractVideoFrame(sourcePath, id));
-        input = frame.framePath;
+        frame = await videoThumbSemaphore.acquire(() => extractVideoFrame(sourcePath));
+        input = frame.buffer;
       } else if (!overrideSource && kind === 'audio') {
         audioArt = await decodeSemaphore.acquire(() => extractAudioArt(sourcePath, id));
         probedDurationMs = audioArt?.durationMs;
@@ -162,11 +163,6 @@ export async function getThumbnail(
       } catch {}
       throw err;
     } finally {
-      if (frame) {
-        try {
-          fs.unlinkSync(frame.framePath);
-        } catch {}
-      }
       if (audioArt?.framePath) {
         try {
           fs.unlinkSync(audioArt.framePath);

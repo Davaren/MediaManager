@@ -1,39 +1,20 @@
 /** Search field texts for a photo (all lowercased). */
-export type SearchFieldTexts = string[];
+export type { SearchFieldTexts } from './searchIndexCore';
+export {
+  extractSearchTokens,
+  buildSearchTokensFromFields,
+  fieldsMatchSearchToken,
+  fieldsMatchSearchQuery,
+  toFtsMatchQuery,
+  tokenizeQuery,
+} from './searchIndexCore';
 
-export function extractSearchTokens(text: string): string[] {
-  const lower = text.toLowerCase();
-  const tokens = new Set<string>();
-  for (const word of lower.split(/\W+/)) {
-    if (word) tokens.add(word);
-  }
-  for (let i = 0; i <= lower.length - 3; i++) {
-    tokens.add(lower.slice(i, i + 3));
-  }
-  return [...tokens];
-}
-
-export function buildSearchTokensFromFields(fields: SearchFieldTexts): string[] {
-  const tokens = new Set<string>();
-  for (const field of fields) {
-    for (const token of extractSearchTokens(field)) {
-      tokens.add(token);
-    }
-  }
-  return [...tokens];
-}
-
-export function fieldsMatchSearchToken(fields: SearchFieldTexts, token: string): boolean {
-  return fields.some((field) => field.includes(token));
-}
-
-export function fieldsMatchSearchQuery(fields: SearchFieldTexts, query: string): boolean {
-  const trimmed = query.trim();
-  if (!trimmed) return true;
-  const tokens = trimmed.toLowerCase().split(/\s+/).filter(Boolean);
-  if (tokens.length === 0) return true;
-  return tokens.every((token) => fieldsMatchSearchToken(fields, token));
-}
+import type { SearchFieldTexts } from './searchIndexCore';
+import {
+  buildSearchTokensFromFields,
+  fieldsMatchSearchQuery,
+  fieldsMatchSearchToken,
+} from './searchIndexCore';
 
 export class PhotoSearchIndex {
   private fieldsByPhoto = new Map<string, SearchFieldTexts>();
@@ -57,7 +38,7 @@ export class PhotoSearchIndex {
   removePhoto(photoId: string): void {
     const fields = this.fieldsByPhoto.get(photoId);
     if (!fields) return;
-    const tokens = buildSearchTokensFromFields(fields);
+    const tokens = buildSearchTokensFromFields(fields, { trigramFieldIndexes: [0] });
     for (const token of tokens) {
       const set = this.postings.get(token);
       if (!set) continue;
@@ -76,7 +57,7 @@ export class PhotoSearchIndex {
       return;
     }
     this.fieldsByPhoto.set(photoId, normalized);
-    for (const token of buildSearchTokensFromFields(normalized)) {
+    for (const token of buildSearchTokensFromFields(normalized, { trigramFieldIndexes: [0] })) {
       let set = this.postings.get(token);
       if (!set) {
         set = new Set();

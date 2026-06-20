@@ -1,6 +1,7 @@
 @import './tokens.css';
 @import './base.css';
 @import './components/layout.css';
+@import './components/search-hub.css';
 @import './components/grid.css';
 @import './components/menus.css';
 @import './components/buttons.css';
@@ -14,5 +15,6 @@
 @import './components/people.css';
 @import './components/content.css';
 @import './components/settings.css';
+@import './components/ai-settings.css';
 @import './components/mobile.css';
 @import './utilities.css';

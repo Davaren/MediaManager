@@ -1,6 +1,10 @@
 import * as crypto from 'crypto';
 import type { Person } from '../../../src/shared/types';
 import { readJson, userDataJsonFile, writeJsonAtomic } from './jsonStore';
+import { useSqlitePeople } from '../library/storePlan';
+import { initLibraryStore, resetLibraryInitForTests } from '../library/init';
+import { resetLibraryDbForTests } from '../library/libraryDb';
+import { PeopleStoreSqlite } from '../library/peopleStoreSqlite';
 
 interface PeopleFile {
   people: Record<string, Person>;
@@ -26,6 +30,10 @@ export class PeopleStore {
 
   getPlaceholders(): Person[] {
     return this.getAll().filter((p) => p.isPlaceholder);
+  }
+
+  countPlaceholders(): number {
+    return this.getAll().filter((p) => p.isPlaceholder).length;
   }
 
   private nextPlaceholderName(): string {
@@ -142,14 +150,29 @@ export class PeopleStore {
   }
 }
 
-let shared: PeopleStore | null = null;
+let shared: PeopleStore | PeopleStoreSqlite | null = null;
 
-export function getPeopleStore(): PeopleStore {
-  if (!shared) shared = new PeopleStore();
+export function getPeopleStore(): PeopleStore | PeopleStoreSqlite {
+  if (useSqlitePeople()) {
+    initLibraryStore();
+    if (!shared || !(shared instanceof PeopleStoreSqlite)) {
+      shared = new PeopleStoreSqlite();
+    }
+    return shared;
+  }
+  if (!shared || shared instanceof PeopleStoreSqlite) {
+    shared = new PeopleStore();
+  }
   return shared;
+}
+
+export function countPlaceholders(): number {
+  return getPeopleStore().countPlaceholders();
 }
 
 /** Test-only: reset singleton so configurePaths takes effect. */
 export function resetPeopleStoreForTests(): void {
   shared = null;
+  resetLibraryDbForTests();
+  resetLibraryInitForTests();
 }

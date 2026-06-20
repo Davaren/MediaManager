@@ -1,5 +1,8 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { api } from '../api';
+import { useAsyncAction } from '../hooks/useAsyncAction';
+import { toErrorMessage } from '../lib/errors';
+import PathPickerField from './ui/PathPickerField';
 import Dialog from './ui/Dialog';
 
 interface Props {
@@ -9,37 +12,32 @@ interface Props {
 
 export default function BackupAddDialog({ onClose, onAdded }: Props) {
   const [path, setPath] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [browseError, setBrowseError] = useState<string | null>(null);
+
+  const { loading: busy, error, run: submit, clearError } = useAsyncAction(
+    useCallback(async () => {
+      const trimmed = path.trim();
+      if (!trimmed) {
+        throw new Error('Enter or browse to a backup folder or .ab file.');
+      }
+      const settings = await api.addBackupLocation(trimmed);
+      onAdded(settings);
+      onClose();
+    }, [path, onAdded, onClose]),
+  );
 
   const browse = async () => {
-    setError(null);
+    setBrowseError(null);
+    clearError();
     try {
       const picked = await api.pickBackup();
       if (picked) setPath(picked);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setBrowseError(toErrorMessage(err));
     }
   };
 
-  const submit = async () => {
-    const trimmed = path.trim();
-    if (!trimmed) {
-      setError('Enter or browse to a backup folder or .ab file.');
-      return;
-    }
-    setBusy(true);
-    setError(null);
-    try {
-      const settings = await api.addBackupLocation(trimmed);
-      onAdded(settings);
-      onClose();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
-    }
-  };
+  const displayError = browseError ?? error;
 
   return (
     <Dialog open onClose={onClose} title="Add phone backup" panelClassName="send-to-folder-dialog">
@@ -47,25 +45,17 @@ export default function BackupAddDialog({ onClose, onAdded }: Props) {
         Choose an iPhone/iTunes backup folder (contains <code>Manifest.db</code>) or an Android{' '}
         <code>.ab</code> file.
       </p>
-      <label className="send-to-folder-field">
-        <span>Backup path</span>
-        <div className="send-to-folder-path-row">
-          <input
-            type="text"
-            value={path}
-            disabled={busy}
-            placeholder="C:/Users/.../Backup/00008110-..."
-            onChange={(e) => setPath(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') void submit();
-            }}
-          />
-          <button type="button" className="button-secondary" disabled={busy} onClick={() => void browse()}>
-            Browse…
-          </button>
-        </div>
-      </label>
-      {error && <p className="send-to-folder-error">{error}</p>}
+      <PathPickerField
+        label="Backup path"
+        value={path}
+        disabled={busy}
+        placeholder="C:/Users/.../Backup/00008110-..."
+        onChange={setPath}
+        onEnter={() => void submit()}
+        onBrowse={() => void browse()}
+        browseDisabled={busy}
+      />
+      {displayError && <p className="send-to-folder-error">{displayError}</p>}
       <div className="editor-dialog-actions">
         <button type="button" className="button-secondary" disabled={busy} onClick={onClose}>
           Cancel

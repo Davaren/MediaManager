@@ -47,6 +47,7 @@ export default defineConfig({
     extensions: ['.web.tsx', '.web.ts', '.tsx', '.ts', '.web.js', '.js', '.json'],
   },
   optimizeDeps: {
+    exclude: ['@huggingface/transformers', 'onnxruntime-web'],
     include: [
       'react-native-web',
       'use-latest-callback',

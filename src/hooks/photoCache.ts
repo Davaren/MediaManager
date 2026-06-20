@@ -6,6 +6,7 @@ export const PHOTO_FETCH_BATCH_SIZE = 200;
 
 export const photosRootKey = ['photos'] as const;
 export const photosListRootKey = ['photos', 'list'] as const;
+export const photosLookupRootKey = ['photos', 'lookup'] as const;
 
 export function photoQueryKey(id: string): readonly ['photo', string] {
   return ['photo', id];
@@ -14,7 +15,9 @@ export function photoQueryKey(id: string): readonly ['photo', string] {
 export function photosListQueryKey(
   options: PhotosQueryOptions,
 ): readonly ['photos', 'list', string] {
-  const { limit: _limit, offset: _offset, ...rest } = options;
+  const rest = { ...options };
+  delete rest.limit;
+  delete rest.offset;
   return ['photos', 'list', JSON.stringify(rest)];
 }
 
@@ -44,6 +47,7 @@ export function applySyncDelta(client: QueryClient, delta: PhotosSyncResult): bo
   if (delta.removed.length === 0 && delta.updated.length === 0 && delta.added.length === 0) {
     return false;
   }
+  const patches = [...delta.updated, ...delta.added];
   for (const id of delta.removed) {
     client.removeQueries({ queryKey: photoQueryKey(id) });
   }
@@ -53,9 +57,43 @@ export function applySyncDelta(client: QueryClient, delta: PhotosSyncResult): bo
   for (const photo of delta.added) {
     client.setQueryData(photoQueryKey(photo.id), photo);
   }
-  applyPhotoUpdatesToListPages(client, [...delta.updated, ...delta.added]);
-  void client.invalidateQueries({ queryKey: photosListRootKey });
+  applyPhotoUpdatesToLookupQueries(client, patches, delta.removed);
+  applyPhotoUpdatesToListPages(client, patches);
+  if (delta.added.length > 0) {
+    void client.invalidateQueries({ queryKey: photosListRootKey });
+  }
   return true;
+}
+
+function applyPhotoUpdatesToLookupQueries(
+  client: QueryClient,
+  patches: PhotoSummary[],
+  removedIds: string[],
+): void {
+  if (patches.length === 0 && removedIds.length === 0) return;
+  const byId = new Map(patches.map((p) => [p.id, p]));
+  const removed = new Set(removedIds);
+  const lookupQueries = client.getQueriesData<Map<string, PhotoSummary>>({
+    queryKey: photosLookupRootKey,
+  });
+
+  for (const [key, data] of lookupQueries) {
+    if (!(data instanceof Map)) continue;
+    let changed = false;
+    const next = new Map(data);
+    for (const id of removed) {
+      if (!next.delete(id)) continue;
+      changed = true;
+    }
+    for (const [id, patch] of byId) {
+      if (!next.has(id)) continue;
+      next.set(id, patch);
+      changed = true;
+    }
+    if (changed) {
+      client.setQueryData(key, next);
+    }
+  }
 }
 
 function applyPhotoUpdatesToListPages(client: QueryClient, patches: PhotoSummary[]): void {
@@ -102,7 +140,31 @@ export function applyAiPatchesToCache(client: QueryClient, patches: PhotoSummary
       client.setQueryData(photoQueryKey(patch.id), patch);
     }
   }
+  applyAiUpdatesToLookupQueries(client, patches);
   return true;
+}
+
+function applyAiUpdatesToLookupQueries(client: QueryClient, patches: PhotoSummary[]): void {
+  if (patches.length === 0) return;
+  const byId = new Map(patches.map((p) => [p.id, p]));
+  const lookupQueries = client.getQueriesData<Map<string, PhotoSummary>>({
+    queryKey: photosLookupRootKey,
+  });
+
+  for (const [key, data] of lookupQueries) {
+    if (!(data instanceof Map)) continue;
+    let changed = false;
+    const next = new Map(data);
+    for (const [id, patch] of byId) {
+      const existing = next.get(id);
+      if (!existing) continue;
+      next.set(id, { ...existing, analysis: patch.analysis });
+      changed = true;
+    }
+    if (changed) {
+      client.setQueryData(key, next);
+    }
+  }
 }
 
 export function applyAiToListPages(

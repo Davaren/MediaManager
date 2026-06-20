@@ -1,6 +1,8 @@
 import type { PhotoAnalysisSummary } from '../../../src/shared/types';
+import { LruCache } from '../lruCache';
 
-const summaryCache = new Map<string, PhotoAnalysisSummary>();
+const MAX_SUMMARY_CACHE_ENTRIES = 10_000;
+const summaryCache = new LruCache<string, PhotoAnalysisSummary>(MAX_SUMMARY_CACHE_ENTRIES);
 
 export function getCachedAiSummary(photoId: string): PhotoAnalysisSummary | undefined {
   return summaryCache.get(photoId);
@@ -16,4 +18,8 @@ export function deleteCachedAiSummary(photoId: string): void {
 
 export function invalidateAllAiSummaries(): void {
   summaryCache.clear();
+}
+
+export function getAiSummaryCacheSize(): number {
+  return summaryCache.size;
 }

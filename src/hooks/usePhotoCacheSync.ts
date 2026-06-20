@@ -1,7 +1,8 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { startTransition, useCallback, useEffect, useRef } from 'react';
 import { api } from '../api';
-import { useBackgroundTasks } from '../context/BackgroundTasks';
+import { useBackgroundTaskActions } from '../context/BackgroundTasks';
+import { usePhotoChangeEffect } from '../context/PhotoChangeCoordinator';
 import type { PhotosSyncResult } from '../shared/types';
 import {
   applyAiPatchesToCache,
@@ -16,13 +17,16 @@ const SYNC_AI_BULK_DEBOUNCE_MS = 1500;
 
 export function usePhotoCacheSync(onDelta?: (delta: PhotosSyncResult) => void) {
   const queryClient = useQueryClient();
-  const { findTask } = useBackgroundTasks();
+  const { findTask } = useBackgroundTaskActions();
   const revisionRef = useRef(0);
   const aiRevisionRef = useRef(0);
   const syncRequestRef = useRef(0);
   const syncAiDataTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onDeltaRef = useRef(onDelta);
-  onDeltaRef.current = onDelta;
+
+  useEffect(() => {
+    onDeltaRef.current = onDelta;
+  }, [onDelta]);
 
   const isBulkAnalyzeRunning = useCallback(
     () => findTask('ai-analysis', 'running') !== undefined,
@@ -37,7 +41,9 @@ export function usePhotoCacheSync(onDelta?: (delta: PhotosSyncResult) => void) {
     const hasChanges = applySyncDelta(queryClient, delta);
     if (hasChanges) {
       onDeltaRef.current?.(delta);
-      void queryClient.invalidateQueries({ queryKey: photosRootKey });
+      if (delta.added.length > 0 || delta.removed.length > 0) {
+        void queryClient.invalidateQueries({ queryKey: photosRootKey });
+      }
     }
     return hasChanges ? delta : null;
   }, [queryClient]);
@@ -81,30 +87,24 @@ export function usePhotoCacheSync(onDelta?: (delta: PhotosSyncResult) => void) {
     })();
   }, [syncAiData, queryClient]);
 
+  const scheduleSync = useCallback(() => {
+    if (findTask('source-scan', 'running')) return;
+    void syncPhotos();
+  }, [findTask, syncPhotos]);
+
+  usePhotoChangeEffect(scheduleSync, 150);
+
   useEffect(() => {
-    const debounceTimer = { current: null as ReturnType<typeof setTimeout> | null };
-
-    const scheduleSync = () => {
-      if (findTask('source-scan', 'running')) return;
-      if (debounceTimer.current) clearTimeout(debounceTimer.current);
-      debounceTimer.current = setTimeout(() => {
-        void syncPhotos();
-      }, 150);
-    };
-
-    const unsubChanged = api.onPhotosChanged(scheduleSync);
     const unsubAi = api.onAiProgress((p) => {
       if (p.phase === 'photo-done') scheduleSyncAiData();
       else if (p.phase === 'done') flushSyncAiData();
     });
 
     return () => {
-      unsubChanged();
       unsubAi();
-      if (debounceTimer.current) clearTimeout(debounceTimer.current);
       if (syncAiDataTimerRef.current) clearTimeout(syncAiDataTimerRef.current);
     };
-  }, [syncPhotos, scheduleSyncAiData, flushSyncAiData, findTask]);
+  }, [scheduleSyncAiData, flushSyncAiData]);
 
   return { syncPhotos, syncAiData, scheduleSyncAiData, flushSyncAiData };
 }

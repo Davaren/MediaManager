@@ -6,6 +6,11 @@ import type {
   PersonWithStats,
   PhoneCategory,
 } from './types';
+import {
+  hasActiveLibraryFilters,
+  type LibrarySearchState,
+} from './librarySearch';
+import { personNamesFromIds } from './librarySearch/personResolve';
 
 const MAX_SELECTED_IDS = 20;
 
@@ -13,11 +18,15 @@ export interface AssistantContextInput {
   contentNavLeafId: string | null;
   locationFilter: string;
   locations: ManagedLocation[];
-  searchQuery: string;
+  librarySearchState: LibrarySearchState;
+  /** @deprecated use librarySearchState */
+  searchQuery?: string;
   personFilters: string[];
   personMatch: 'any' | 'all';
   tagFilters: string[];
   hasFacesFilter: boolean;
+  hideNsfwFilter?: boolean;
+  nsfwOnlyFilter?: boolean;
   kindFilter: KindFilter;
   dateFromMs?: number;
   dateToMs?: number;
@@ -127,33 +136,28 @@ function buildScreenLabel(
 }
 
 function buildLibraryFilters(input: AssistantContextInput): AssistantScreenContext['filters'] | undefined {
-  const personNames = input.personFilters
-    .map((id) => personNameForId(input.people, id))
-    .filter((n): n is string => Boolean(n));
-  const hasFilters =
-    input.searchQuery.trim() ||
-    input.personFilters.length > 0 ||
-    input.tagFilters.length > 0 ||
-    input.hasFacesFilter ||
-    (input.kindFilter && input.kindFilter !== 'all') ||
-    input.dateFromMs != null ||
-    input.dateToMs != null;
+  const state = input.librarySearchState;
+  if (!hasActiveLibraryFilters(state)) return undefined;
 
-  if (!hasFilters) return undefined;
+  const personIds = state.personIds ?? input.personFilters;
+  const personNames = personNamesFromIds(personIds, input.people);
 
   return {
-    search: input.searchQuery.trim() || undefined,
-    personIds: input.personFilters.length > 0 ? input.personFilters : undefined,
+    search: state.search?.trim() || undefined,
+    personIds: personIds.length > 0 ? personIds : undefined,
     personNames: personNames.length > 0 ? personNames : undefined,
-    personMatch: input.personFilters.length > 1 ? input.personMatch : undefined,
-    personId: input.personFilters[0],
+    personMatch: personIds.length > 1 ? (state.personMatch ?? input.personMatch) : undefined,
+    personId: personIds[0],
     personName: personNames[0],
-    tags: input.tagFilters.length > 0 ? input.tagFilters : undefined,
-    tag: input.tagFilters[0],
-    hasFaces: input.hasFacesFilter || undefined,
-    kind: input.kindFilter !== 'all' ? input.kindFilter : undefined,
-    dateFromMs: input.dateFromMs,
-    dateToMs: input.dateToMs,
+    tags: state.tags?.length ? state.tags : input.tagFilters.length > 0 ? input.tagFilters : undefined,
+    tag: state.tags?.[0] ?? input.tagFilters[0],
+    hasFaces: state.hasFaces || input.hasFacesFilter || undefined,
+    hideNsfw: state.hideNsfw || input.hideNsfwFilter || undefined,
+    nsfwOnly: state.nsfwOnly || input.nsfwOnlyFilter || undefined,
+    kind: state.kind && state.kind !== 'all' ? state.kind : input.kindFilter !== 'all' ? input.kindFilter : undefined,
+    dateFromMs: state.dateFromMs ?? input.dateFromMs,
+    dateToMs: state.dateToMs ?? input.dateToMs,
+    limit: state.resultLimit,
   };
 }
 

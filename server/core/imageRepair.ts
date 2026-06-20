@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import sharp from 'sharp';
+import { encodeImageToFile } from './sharpEncode';
 import type { ImageRepairItem, ImageRepairProgress, ImageRepairResult, MediaKind } from '../../src/shared/types';
 import { runFfmpeg } from './ffmpeg';
 import { decodeSemaphore, repairSemaphore } from './semaphore';
@@ -44,25 +45,8 @@ export async function validateImage(filePath: string): Promise<ImageHealth> {
 }
 
 async function encodeSharpToFile(input: string, ext: string, out: string): Promise<void> {
-  let pipeline = sharp(input, { failOn: 'none', sequentialRead: true }).rotate();
-  switch (ext) {
-    case '.jpg':
-    case '.jpeg':
-      await pipeline.jpeg({ quality: 95, mozjpeg: true }).toFile(out);
-      break;
-    case '.webp':
-      await pipeline.webp({ quality: 95 }).toFile(out);
-      break;
-    case '.tif':
-    case '.tiff':
-      await pipeline.tiff({ quality: 95 }).toFile(out);
-      break;
-    case '.avif':
-      await pipeline.avif({ quality: 95 }).toFile(out);
-      break;
-    default:
-      await pipeline.png().toFile(out);
-  }
+  const pipeline = sharp(input, { failOn: 'none', sequentialRead: true }).rotate();
+  await encodeImageToFile(pipeline, ext, out);
 }
 
 async function sharpRepairToTemp(filePath: string, ext: string): Promise<string | null> {

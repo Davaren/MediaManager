@@ -1,19 +1,13 @@
 import type { AiSettings } from './types';
 
 export type AgentToolId =
-  | 'searchPhotos'
-  | 'searchPhotosByDate'
-  | 'listPeople'
-  | 'listLocations'
-  | 'findSimilar'
-  | 'describePhoto'
-  | 'planOrganize'
-  | 'startDuplicateScan'
-  | 'startAnalysis'
-  | 'applyOrganize'
-  | 'reply';
+  | 'queryLibrary'
+  | 'describeMedia'
+  | 'generateMedia'
+  | 'libraryAction'
+  | 'listLibrary';
 
-export type AgentToolCategory = 'search' | 'library' | 'organize' | 'duplicates' | 'analysis' | 'meta';
+export type AgentToolCategory = 'search' | 'library' | 'organize' | 'duplicates' | 'analysis';
 
 export type AgentToolRisk = 'read' | 'plan' | 'action';
 
@@ -24,99 +18,48 @@ export interface AgentToolDefinition {
   category: AgentToolCategory;
   risk: AgentToolRisk;
   defaultEnabled: boolean;
-  /** Always available when assistant is on; hidden from settings toggles. */
-  required?: boolean;
 }
 
 export const AGENT_TOOL_CATALOG: AgentToolDefinition[] = [
   {
-    id: 'searchPhotos',
-    label: 'Search photos',
-    description: 'Find photos by keywords, people, tags, kind, or faces.',
+    id: 'queryLibrary',
+    label: 'Query library',
+    description: 'Search, count, or sample photos, videos, and audio by filters.',
     category: 'search',
     risk: 'read',
     defaultEnabled: true,
   },
   {
-    id: 'searchPhotosByDate',
-    label: 'Search by date',
-    description: 'Find photos taken on a specific day, month, year, or date range.',
+    id: 'describeMedia',
+    label: 'Describe media',
+    description: 'Describe a photo or find visually similar images.',
     category: 'search',
     risk: 'read',
     defaultEnabled: true,
   },
   {
-    id: 'findSimilar',
-    label: 'Find similar photos',
-    description: 'Find visually similar photos to a given photo.',
-    category: 'search',
-    risk: 'read',
-    defaultEnabled: true,
-  },
-  {
-    id: 'listPeople',
-    label: 'List people',
-    description: 'List named people and photo counts.',
+    id: 'listLibrary',
+    label: 'List library',
+    description: 'List named people or mounted locations.',
     category: 'library',
     risk: 'read',
     defaultEnabled: true,
   },
   {
-    id: 'listLocations',
-    label: 'List locations',
-    description: 'List mounted folders and backups.',
+    id: 'generateMedia',
+    label: 'Generate media',
+    description: 'Create an image or short video from a prompt, optionally from a library photo.',
     category: 'library',
     risk: 'read',
     defaultEnabled: true,
   },
   {
-    id: 'describePhoto',
-    label: 'Describe photo',
-    description: 'Read AI caption, tags, faces, and scene info for one photo.',
-    category: 'library',
-    risk: 'read',
-    defaultEnabled: true,
-  },
-  {
-    id: 'planOrganize',
-    label: 'Preview organize plan',
-    description: 'Preview how photos would be sorted into dated folders (no file moves).',
-    category: 'organize',
-    risk: 'plan',
-    defaultEnabled: true,
-  },
-  {
-    id: 'applyOrganize',
-    label: 'Apply organize plan',
-    description: 'Move or copy files according to a confirmed organize plan.',
+    id: 'libraryAction',
+    label: 'Library actions',
+    description: 'Organize, scan duplicates, or run AI analysis (may require confirmation).',
     category: 'organize',
     risk: 'action',
-    defaultEnabled: false,
-  },
-  {
-    id: 'startDuplicateScan',
-    label: 'Scan for duplicates',
-    description: 'Start a background duplicate scan for selected locations.',
-    category: 'duplicates',
-    risk: 'action',
-    defaultEnabled: false,
-  },
-  {
-    id: 'startAnalysis',
-    label: 'Start AI analysis',
-    description: 'Start background face/scene/caption analysis for selected photos.',
-    category: 'analysis',
-    risk: 'action',
-    defaultEnabled: false,
-  },
-  {
-    id: 'reply',
-    label: 'Reply',
-    description: 'Plain-language reply when no tool is needed.',
-    category: 'meta',
-    risk: 'read',
     defaultEnabled: true,
-    required: true,
   },
 ];
 
@@ -126,7 +69,22 @@ export const AGENT_TOOL_CATEGORY_LABELS: Record<AgentToolCategory, string> = {
   organize: 'Organize',
   duplicates: 'Duplicates',
   analysis: 'Analysis',
-  meta: 'Meta',
+};
+
+/** Maps legacy settings keys to consolidated tool groups. */
+const LEGACY_TOOL_ALIASES: Record<string, AgentToolId> = {
+  searchPhotos: 'queryLibrary',
+  requestPhotos: 'queryLibrary',
+  findSimilar: 'describeMedia',
+  describePhoto: 'describeMedia',
+  listPeople: 'listLibrary',
+  listLocations: 'listLibrary',
+  generateImage: 'generateMedia',
+  generateVideo: 'generateMedia',
+  planOrganize: 'libraryAction',
+  startDuplicateScan: 'libraryAction',
+  startAnalysis: 'libraryAction',
+  applyOrganize: 'libraryAction',
 };
 
 export function defaultAgentEnabledTools(): Record<AgentToolId, boolean> {
@@ -138,28 +96,31 @@ export function defaultAgentEnabledTools(): Record<AgentToolId, boolean> {
 }
 
 export function mergeAgentEnabledTools(
-  raw: Partial<Record<AgentToolId, boolean>> | undefined,
+  raw: Partial<Record<string, boolean>> | undefined,
 ): Record<AgentToolId, boolean> {
   const defaults = defaultAgentEnabledTools();
   if (!raw) return defaults;
-  return { ...defaults, ...raw };
+  const merged = { ...defaults };
+  for (const [key, value] of Object.entries(raw)) {
+    const target = LEGACY_TOOL_ALIASES[key] ?? (key as AgentToolId);
+    if (target in merged && typeof value === 'boolean') {
+      merged[target] = merged[target] && value;
+    }
+  }
+  return merged;
 }
 
 export function isAgentToolEnabled(settings: AiSettings, toolId: AgentToolId): boolean {
-  const def = agentToolDefinition(toolId);
-  if (def?.required) return true;
   const merged = mergeAgentEnabledTools(settings.agentEnabledTools);
   return merged[toolId] ?? false;
 }
 
 export function enabledAgentTools(settings: AiSettings): AgentToolDefinition[] {
-  return AGENT_TOOL_CATALOG.filter(
-    (tool) => tool.required || isAgentToolEnabled(settings, tool.id),
-  );
+  return AGENT_TOOL_CATALOG.filter((tool) => isAgentToolEnabled(settings, tool.id));
 }
 
 export function toggleableAgentTools(): AgentToolDefinition[] {
-  return AGENT_TOOL_CATALOG.filter((tool) => !tool.required && tool.id !== 'reply');
+  return AGENT_TOOL_CATALOG.filter((tool) => tool.id !== 'queryLibrary');
 }
 
 export function agentToolDefinition(id: AgentToolId): AgentToolDefinition | undefined {

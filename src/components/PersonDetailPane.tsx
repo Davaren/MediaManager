@@ -1,32 +1,50 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
+import { isBackupPhoto } from '../backupPhotos';
+import { toastError } from '../lib/globalFeedback';
 import FaceThumb from './FaceThumb';
+import LibraryToolbar from './LibraryToolbar';
 import PersonThumbnailDialog from './PersonThumbnailDialog';
+import PhotoGrid from './PhotoGrid';
 import PreviewPane from './PreviewPane';
 import PreviewSheet from './PreviewSheet';
 import ResizeHandle from './ResizeHandle';
-import ReviewPhotoStrip from './ReviewPhotoStrip';
+import SelectionActionBar from './SelectionActionBar';
 import EmptyState from './ui/EmptyState';
 import SegmentedControl from './ui/SegmentedControl';
 import ToolbarOverflowButton from './ui/ToolbarOverflowButton';
+import ViewLoading from './ViewLoading';
 import { MenuItem } from './ui/Menu';
 import { Toolbar, ToolbarGroups, ToolbarStart } from './ui/Toolbar';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { usePhotoLookup } from '../hooks/usePhotoLookup';
 import { usePhotoCellTap } from '../hooks/usePhotoCellTap';
+import { usePhotoWindow } from '../hooks/usePhotoWindow';
 import { useResize } from '../hooks/useResize';
 import { useViewport } from '../hooks/useViewport';
-import { isCompactLayout } from '../platform';
+import { isCompactLayout, supportsImageStraighten } from '../platform';
+import { isRepairablePhoto } from '../shared/imageRepair';
 import { loadLayoutPrefs, updateLayoutPrefs } from '../shared/layoutPrefs';
-import type { PersonDetail, PersonWithStats } from '../shared/types';
-import { thumbUrl } from '../mediaUrls';
+import type { PhotoGridHostActions } from '../shared/photoGridActions';
+import type { GroupBy, ManagedLocation, PersonDetail, PersonWithStats, PhotoSummary, SortMode } from '../shared/types';
+import { loadViewMode, saveViewMode, type LibraryViewMode } from '../shared/viewMode';
 import type { PreviewPaneHandlers } from './PreviewPane';
+import type { PersonViewerContext } from './PersonPhotoViewerContextMenu';
 
 type PersonPhotoPreviewHandlers = Omit<PreviewPaneHandlers, 'onNavigate' | 'onClose' | 'onOpenFullscreen'>;
 
 type DetailTab = 'photos' | 'faces';
 
+function isDownloadableBackupPhoto(
+  photo: PhotoSummary | undefined,
+  locations: ManagedLocation[],
+): boolean {
+  return isBackupPhoto(photo, locations);
+}
+
 interface Props {
   person: PersonWithStats;
+  locations: ManagedLocation[];
   onChanged: () => void;
   onFilterPerson?: (personId: string) => void;
   onNavigateReview?: () => void;
@@ -35,6 +53,9 @@ interface Props {
     opts?: { highlightFaceIds?: string[]; scopePhotoIds?: string[] },
   ) => void;
   photoPreviewHandlers?: PersonPhotoPreviewHandlers;
+  photoGridHostActions?: PhotoGridHostActions;
+  onEmbedPersonPhotos?: (photoIds: string[]) => void;
+  onExportPersonPhotos?: (photoIds: string[]) => void;
   onMerge: (person: PersonWithStats) => void;
   onDelete: (person: PersonWithStats) => void;
   onExport?: (person: PersonWithStats) => void;
@@ -42,11 +63,15 @@ interface Props {
 
 export default function PersonDetailPane({
   person,
+  locations,
   onChanged,
   onFilterPerson,
   onNavigateReview,
   onOpenPhoto,
   photoPreviewHandlers,
+  photoGridHostActions,
+  onEmbedPersonPhotos,
+  onExportPersonPhotos,
   onMerge,
   onDelete,
   onExport,
@@ -70,11 +95,45 @@ export default function PersonDetailPane({
   const [editingName, setEditingName] = useState(false);
   const [nameInput, setNameInput] = useState(person.name);
   const [thumbnailOpen, setThumbnailOpen] = useState(false);
+  const [avatarFaceId, setAvatarFaceId] = useState<string | undefined>();
   const [facePage, setFacePage] = useState(0);
   const [previewPhotoId, setPreviewPhotoId] = useState<string | null>(null);
   const [previewHighlightFaceIds, setPreviewHighlightFaceIds] = useState<string[] | undefined>();
+  const [previewPanelOpen, setPreviewPanelOpen] = useState(() => loadLayoutPrefs().previewPanelOpen);
+  const [searchQuery, setSearchQuery] = useState('');
+  const debouncedSearch = useDebouncedValue(searchQuery, 250);
+  const [viewMode, setViewMode] = useState<LibraryViewMode>(() => loadViewMode());
+  const [sortMode, setSortMode] = useState<SortMode>('date-desc');
+  const [groupBy, setGroupBy] = useState<GroupBy>('none');
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [selectionAnchorId, setSelectionAnchorId] = useState<string | null>(null);
 
   const FACES_PER_PAGE = 48;
+
+  const queryOptions = useMemo(
+    () => ({
+      personIds: [person.id],
+      sort: sortMode,
+      groupBy,
+      search: debouncedSearch.trim() || undefined,
+    }),
+    [person.id, sortMode, groupBy, debouncedSearch],
+  );
+
+  const {
+    sections,
+    total,
+    sectionBoundaries,
+    sortedIds,
+    getPhotoAt,
+    ensureRange,
+    evictOutside,
+    ensureLoadedIndex,
+    resetScrollKey,
+    loadingWindow,
+    loadedCount,
+    loading: photosLoading,
+  } = usePhotoWindow(queryOptions, tab === 'photos');
 
   useEffect(() => {
     setNameInput(person.name);
@@ -82,6 +141,9 @@ export default function PersonDetailPane({
     setFacePage(0);
     setPreviewPhotoId(null);
     setPreviewHighlightFaceIds(undefined);
+    setSearchQuery('');
+    setSelectedIds(new Set());
+    setSelectionAnchorId(null);
     setLoading(true);
     setLoadError(null);
     void api
@@ -90,6 +152,12 @@ export default function PersonDetailPane({
       .catch((err) => setLoadError(err instanceof Error ? err.message : String(err)))
       .finally(() => setLoading(false));
   }, [person.id, person.name]);
+
+  useEffect(() => {
+    setAvatarFaceId(undefined);
+  }, [person.id, person.thumbnailFaceId]);
+
+  const displayThumbnailFaceId = avatarFaceId ?? person.thumbnailFaceId;
 
   const saveName = async () => {
     const trimmed = nameInput.trim();
@@ -103,7 +171,6 @@ export default function PersonDetailPane({
     setEditingName(false);
   };
 
-  const personFaceIds = detail?.faces.map((f) => f.faceId) ?? [];
   const pageFaces = detail?.faces.slice(
     facePage * FACES_PER_PAGE,
     (facePage + 1) * FACES_PER_PAGE,
@@ -112,11 +179,14 @@ export default function PersonDetailPane({
     ? Math.max(1, Math.ceil(detail.faces.length / FACES_PER_PAGE))
     : 1;
 
-  const personPhotoIds = detail?.photoIds ?? [];
-  const { photosById } = usePhotoLookup(personPhotoIds);
-  const previewPhoto = previewPhotoId ? photosById.get(previewPhotoId) : undefined;
-  const previewNavIndex = previewPhotoId ? personPhotoIds.indexOf(previewPhotoId) : -1;
-  const previewNavIds = previewNavIndex >= 0 ? personPhotoIds : previewPhotoId ? [previewPhotoId] : [];
+  const previewLookupIds = previewPhotoId ? [previewPhotoId] : [];
+  const { photosById: previewPhotosById } = usePhotoLookup(previewLookupIds);
+  const previewPhoto = previewPhotoId ? previewPhotosById.get(previewPhotoId) : undefined;
+  const previewNavIndex = previewPhotoId ? sortedIds.indexOf(previewPhotoId) : -1;
+  const previewNavIds =
+    previewNavIndex >= 0 ? sortedIds : previewPhotoId ? [previewPhotoId] : [];
+
+  const scopePhotoIds = sortedIds.length > 0 ? sortedIds : (detail?.photoIds ?? []);
 
   const openPhotoForPerson = useCallback(
     (photoId: string, highlightFaceId?: string) => {
@@ -124,10 +194,21 @@ export default function PersonDetailPane({
         detail?.faces.filter((f) => f.photoId === photoId).map((f) => f.faceId) ?? [];
       onOpenPhoto?.(photoId, {
         highlightFaceIds: highlightFaceId ? [highlightFaceId] : facesOnPhoto,
-        scopePhotoIds: detail?.photoIds,
+        scopePhotoIds,
       });
     },
-    [detail?.faces, detail?.photoIds, onOpenPhoto],
+    [detail?.faces, scopePhotoIds, onOpenPhoto],
+  );
+
+  const syncPreviewToSelection = useCallback(
+    (photoId: string) => {
+      if (!previewPanelOpen) return;
+      const facesOnPhoto =
+        detail?.faces.filter((f) => f.photoId === photoId).map((f) => f.faceId) ?? [];
+      setPreviewPhotoId(photoId);
+      setPreviewHighlightFaceIds(facesOnPhoto);
+    },
+    [detail?.faces, previewPanelOpen],
   );
 
   const openPreviewForPerson = useCallback(
@@ -136,14 +217,132 @@ export default function PersonDetailPane({
         detail?.faces.filter((f) => f.photoId === photoId).map((f) => f.faceId) ?? [];
       setPreviewPhotoId(photoId);
       setPreviewHighlightFaceIds(highlightFaceId ? [highlightFaceId] : facesOnPhoto);
+      setPreviewPanelOpen(true);
+      updateLayoutPrefs({ previewPanelOpen: true });
     },
     [detail?.faces],
   );
 
   const closePreview = useCallback(() => {
-    setPreviewPhotoId(null);
-    setPreviewHighlightFaceIds(undefined);
+    setPreviewPanelOpen(false);
+    updateLayoutPrefs({ previewPanelOpen: false });
   }, []);
+
+  const togglePreviewPanel = useCallback(() => {
+    setPreviewPanelOpen((open) => {
+      const next = !open;
+      if (next) {
+        setPreviewPhotoId((current) => {
+          if (current) return current;
+          if (selectionAnchorId) return selectionAnchorId;
+          if (selectedIds.size > 0) return [...selectedIds][0];
+          return current;
+        });
+      }
+      updateLayoutPrefs({ previewPanelOpen: next });
+      return next;
+    });
+  }, [selectionAnchorId, selectedIds]);
+
+  const handleViewMode = useCallback((mode: LibraryViewMode) => {
+    setViewMode(mode);
+    saveViewMode(mode);
+  }, []);
+
+  const handlePhotoSelect = useCallback(
+    (
+      photo: PhotoSummary,
+      flatIndex: number,
+      modifiers: { ctrl: boolean; shift: boolean; replace?: boolean },
+    ) => {
+      if (modifiers.replace) {
+        setSelectedIds(new Set([photo.id]));
+        setSelectionAnchorId(photo.id);
+        syncPreviewToSelection(photo.id);
+        return;
+      }
+
+      if (modifiers.shift && selectionAnchorId) {
+        const anchorIdx = sortedIds.indexOf(selectionAnchorId);
+        if (anchorIdx >= 0) {
+          const start = Math.min(anchorIdx, flatIndex);
+          const end = Math.max(anchorIdx, flatIndex);
+          setSelectedIds(new Set(sortedIds.slice(start, end + 1)));
+        } else {
+          setSelectedIds(new Set([photo.id]));
+        }
+        setSelectionAnchorId(photo.id);
+        syncPreviewToSelection(photo.id);
+        return;
+      }
+
+      if (modifiers.ctrl) {
+        setSelectedIds((prev) => {
+          const next = new Set(prev);
+          if (next.has(photo.id)) next.delete(photo.id);
+          else next.add(photo.id);
+          return next;
+        });
+        setSelectionAnchorId(photo.id);
+        syncPreviewToSelection(photo.id);
+        return;
+      }
+
+      setSelectedIds(new Set([photo.id]));
+      setSelectionAnchorId(photo.id);
+      syncPreviewToSelection(photo.id);
+    },
+    [sortedIds, selectionAnchorId, syncPreviewToSelection],
+  );
+
+  const clearSelection = useCallback(() => {
+    setSelectedIds(new Set());
+    setSelectionAnchorId(null);
+  }, []);
+
+  const isDownloadablePhoto = useCallback(
+    (photo: PhotoSummary) => isDownloadableBackupPhoto(photo, locations),
+    [locations],
+  );
+
+  const isDeletablePhoto = useCallback(
+    (photo: PhotoSummary) => !isBackupPhoto(photo, locations),
+    [locations],
+  );
+
+  const selectedReadOnly = useMemo(() => {
+    for (const id of selectedIds) {
+      const photo = getPhotoAt(sortedIds.indexOf(id)) ?? previewPhotosById.get(id);
+      if (!photo) continue;
+      if (isBackupPhoto(photo, locations)) return true;
+    }
+    return false;
+  }, [selectedIds, getPhotoAt, sortedIds, previewPhotosById, locations]);
+
+  const selectedAllBackup = useMemo(() => {
+    if (selectedIds.size === 0) return false;
+    for (const id of selectedIds) {
+      const photo = getPhotoAt(sortedIds.indexOf(id)) ?? previewPhotosById.get(id);
+      if (!photo || !isBackupPhoto(photo, locations)) return false;
+    }
+    return true;
+  }, [selectedIds, getPhotoAt, sortedIds, previewPhotosById, locations]);
+
+  const selectedHasDeletable = useMemo(() => {
+    for (const id of selectedIds) {
+      const photo = getPhotoAt(sortedIds.indexOf(id)) ?? previewPhotosById.get(id);
+      if (photo && !isBackupPhoto(photo, locations)) return true;
+    }
+    return false;
+  }, [selectedIds, getPhotoAt, sortedIds, previewPhotosById, locations]);
+
+  const singleStraightenSelection = useMemo(() => {
+    if (selectedIds.size !== 1 || !supportsImageStraighten()) return undefined;
+    const id = [...selectedIds][0]!;
+    const photo = getPhotoAt(sortedIds.indexOf(id)) ?? previewPhotosById.get(id);
+    if (!photo || !isRepairablePhoto(photo)) return undefined;
+    return id;
+  }, [selectedIds, getPhotoAt, sortedIds, previewPhotosById]);
 
   const photoTapAction = useCallback(
     (photoId: string, highlightFaceId?: string) => ({
@@ -180,6 +379,44 @@ export default function PersonDetailPane({
     };
   }, [photoPreviewHandlers, detail?.faces, previewPhotoId, openPhotoForPerson, closePreview]);
 
+  const setAvatar = useCallback(
+    async (faceId: string) => {
+      if (faceId === displayThumbnailFaceId) return;
+      try {
+        await api.updatePerson(person.id, { representativeFaceId: faceId });
+        setAvatarFaceId(faceId);
+        onChanged();
+      } catch (err) {
+        toastError(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [displayThumbnailFaceId, onChanged, person.id],
+  );
+
+  const personViewerContext = useMemo((): PersonViewerContext | undefined => {
+    if (!previewPhotoId) return undefined;
+    const facesOnPhoto = previewHighlightFaceIds?.length
+      ? previewHighlightFaceIds
+      : (detail?.faces.filter((f) => f.photoId === previewPhotoId).map((f) => f.faceId) ?? []);
+    return {
+      thumbnailFaceId: displayThumbnailFaceId,
+      personFaceIdsOnPhoto: facesOnPhoto,
+      onSetAvatar: (faceId) => void setAvatar(faceId),
+      onChooseThumbnail: () => setThumbnailOpen(true),
+    };
+  }, [displayThumbnailFaceId, previewHighlightFaceIds, previewPhotoId, detail?.faces, setAvatar]);
+
+  useEffect(() => {
+    if (!previewPanelOpen || !previewPhotoId || !detail?.faces) return;
+    setPreviewHighlightFaceIds((current) => {
+      if (current?.length) return current;
+      const faces = detail.faces.filter((f) => f.photoId === previewPhotoId).map((f) => f.faceId);
+      return faces.length > 0 ? faces : current;
+    });
+  }, [previewPanelOpen, previewPhotoId, detail?.faces]);
+
+  const photoCount = total > 0 ? total : person.photoCount;
+
   if (loadError && !detail) {
     return (
       <div className="people-detail-pane">
@@ -210,201 +447,297 @@ export default function PersonDetailPane({
   );
 
   return (
-    <div className={`person-detail-layout${previewPhoto ? ' person-detail-layout--preview-open' : ''}`}>
-    <div className="people-detail-pane">
-      <div className="person-detail-header-card">
-        <div className="person-detail-header">
-          <FaceThumb personId={person.id} faceId={person.thumbnailFaceId} fallback={person.name} size="lg" />
-          <div className="person-detail-heading">
-            {editingName ? (
-              <input
-                type="text"
-                className="person-name-input"
-                value={nameInput}
-                autoFocus
-                onChange={(e) => setNameInput(e.target.value)}
-                onBlur={() => void saveName()}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') void saveName();
-                  if (e.key === 'Escape') {
-                    setEditingName(false);
-                    setNameInput(person.name);
-                  }
-                }}
-              />
-            ) : (
-              <button type="button" className="person-name-button" onClick={() => setEditingName(true)}>
-                <h2>{person.name}</h2>
-              </button>
-            )}
-            <p className="person-detail-stats">
-              {person.photoCount} photo{person.photoCount === 1 ? '' : 's'} · {person.faceCount} face
-              {person.faceCount === 1 ? '' : 's'}
-            </p>
+    <div
+      className={`person-detail-layout${previewPanelOpen && !compact ? ' person-detail-layout--preview-open' : ''}${tab === 'photos' ? ' person-detail-layout--photos-grid' : ''}`}
+    >
+      <div className="people-detail-pane">
+        <div className="person-detail-header-card">
+          <div className="person-detail-header">
+            <FaceThumb
+              personId={person.id}
+              faceId={displayThumbnailFaceId}
+              fallback={person.name}
+              size="lg"
+            />
+            <div className="person-detail-heading">
+              {editingName ? (
+                <input
+                  type="text"
+                  className="person-name-input"
+                  value={nameInput}
+                  autoFocus
+                  onChange={(e) => setNameInput(e.target.value)}
+                  onBlur={() => void saveName()}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') void saveName();
+                    if (e.key === 'Escape') {
+                      setEditingName(false);
+                      setNameInput(person.name);
+                    }
+                  }}
+                />
+              ) : (
+                <button type="button" className="person-name-button" onClick={() => setEditingName(true)}>
+                  <h2>{person.name}</h2>
+                </button>
+              )}
+              <p className="person-detail-stats">
+                {photoCount} photo{photoCount === 1 ? '' : 's'} · {person.faceCount} face
+                {person.faceCount === 1 ? '' : 's'}
+              </p>
+            </div>
           </div>
+
+          <Toolbar aria-label="Person actions" className="person-detail-toolbar">
+            <ToolbarStart>
+              <button
+                type="button"
+                className="button-primary person-detail-primary-action"
+                onClick={() => onFilterPerson?.(person.id)}
+              >
+                View in library
+              </button>
+            </ToolbarStart>
+            <ToolbarGroups>
+              {!compact && (
+                <>
+                  {onExport && (
+                    <button
+                      type="button"
+                      className="button-secondary"
+                      disabled={person.photoCount === 0}
+                      onClick={() => onExport(person)}
+                    >
+                      Export…
+                    </button>
+                  )}
+                  <button type="button" className="button-secondary" onClick={() => onMerge(person)}>
+                    Merge into…
+                  </button>
+                  <button type="button" className="button-secondary" onClick={() => setThumbnailOpen(true)}>
+                    Choose thumbnail
+                  </button>
+                  <button type="button" className="button-secondary" onClick={() => onDelete(person)}>
+                    Delete
+                  </button>
+                </>
+              )}
+              {compact && (
+                <ToolbarOverflowButton label="Person actions" align="right">
+                  {overflowMenu}
+                </ToolbarOverflowButton>
+              )}
+            </ToolbarGroups>
+          </Toolbar>
         </div>
 
-        <Toolbar aria-label="Person actions" className="person-detail-toolbar">
-          <ToolbarStart>
-            <button
-              type="button"
-              className="button-primary person-detail-primary-action"
-              onClick={() => onFilterPerson?.(person.id)}
-            >
-              View in library
-            </button>
-          </ToolbarStart>
-          <ToolbarGroups>
-            {!compact && (
+        {person.faceCount === 0 ? (
+          <EmptyState
+            className="person-detail-empty"
+            title="No faces tagged yet"
+            description="Tag faces in the library or review unassigned faces."
+            action={
+              onNavigateReview ? (
+                <button type="button" className="button-primary" onClick={onNavigateReview}>
+                  Go to Review
+                </button>
+              ) : undefined
+            }
+          />
+        ) : (
+          <>
+            <SegmentedControl
+              value={tab}
+              options={[
+                { value: 'photos', label: 'Photos' },
+                { value: 'faces', label: 'Faces' },
+              ]}
+              onChange={setTab}
+              aria-label="Person media"
+              className="person-detail-tabs"
+            />
+
+            {tab === 'photos' ? (
+              <div className="person-photos-panel">
+                <LibraryToolbar
+                  viewMode={viewMode}
+                  onViewModeChange={handleViewMode}
+                  sortMode={sortMode}
+                  onSortModeChange={setSortMode}
+                  groupBy={groupBy}
+                  onGroupByChange={setGroupBy}
+                  previewPanel={
+                    compact ? undefined : { open: previewPanelOpen, onToggle: togglePreviewPanel }
+                  }
+                  searchQuery={searchQuery}
+                  onSearchQueryChange={setSearchQuery}
+                  searchResultCount={debouncedSearch.trim() ? total : undefined}
+                  aria-label="Person photos controls"
+                  startSlot={
+                    <span className="count-pill">
+                      {photoCount.toLocaleString()} photo{photoCount === 1 ? '' : 's'}
+                    </span>
+                  }
+                />
+
+                {selectedIds.size > 0 && photoGridHostActions ? (
+                  <SelectionActionBar
+                    count={selectedIds.size}
+                    copyOnly={selectedAllBackup}
+                    onSendToFolder={
+                      photoGridHostActions.onSendToFolder
+                        ? () => photoGridHostActions.onSendToFolder!([...selectedIds])
+                        : undefined
+                    }
+                    onDownload={
+                      selectedReadOnly && photoGridHostActions.onDownloadBackup
+                        ? () => photoGridHostActions.onDownloadBackup!([...selectedIds])
+                        : undefined
+                    }
+                    onExport={
+                      onExportPersonPhotos ? () => onExportPersonPhotos([...selectedIds]) : undefined
+                    }
+                    onEmbedMetadata={
+                      !selectedAllBackup && onEmbedPersonPhotos
+                        ? () => onEmbedPersonPhotos([...selectedIds])
+                        : undefined
+                    }
+                    onStraighten={
+                      singleStraightenSelection && photoGridHostActions.onStraighten
+                        ? () => photoGridHostActions.onStraighten!([singleStraightenSelection])
+                        : undefined
+                    }
+                    onDelete={
+                      selectedHasDeletable && photoGridHostActions.onDeleteSelected
+                        ? () => photoGridHostActions.onDeleteSelected!([...selectedIds])
+                        : undefined
+                    }
+                    onClear={clearSelection}
+                  />
+                ) : null}
+
+                <div className="library-body person-photos-grid-body">
+                  {photosLoading && sections.length === 0 ? (
+                    <div className="library-loading">
+                      <ViewLoading />
+                      <div className="skeleton-grid" aria-hidden>
+                        {Array.from({ length: 12 }, (_, i) => (
+                          <div key={i} className="skeleton-cell" />
+                        ))}
+                      </div>
+                    </div>
+                  ) : total === 0 ? (
+                    <div className="empty-state empty-state-filtered">
+                      <h2>{debouncedSearch.trim() ? 'No matching media' : 'No photos'}</h2>
+                      <p>
+                        {debouncedSearch.trim()
+                          ? 'Nothing matches your search. Try different keywords.'
+                          : 'This person has no tagged photos yet.'}
+                      </p>
+                    </div>
+                  ) : (
+                    <PhotoGrid
+                      sections={sections}
+                      sectionBoundaries={sectionBoundaries}
+                      getPhotoAt={getPhotoAt}
+                      viewMode={viewMode}
+                      selectedPhotoId={selectionAnchorId}
+                      selectedIds={selectedIds}
+                      totalCount={total}
+                      loadedCount={loadedCount}
+                      loadingMore={loadingWindow}
+                      onEnsureRange={ensureRange}
+                      onEvictOutside={evictOutside}
+                      onEnsureLoaded={ensureLoadedIndex}
+                      resetScrollKey={resetScrollKey}
+                      onPreview={(id) => openPreviewForPerson(id)}
+                      onOpen={(id) => openPhotoForPerson(id)}
+                      onSelect={handlePhotoSelect}
+                      onEdit={photoGridHostActions?.onEdit}
+                      onShowSimilar={photoGridHostActions?.onShowSimilar}
+                      onSendToFolder={photoGridHostActions?.onSendToFolder}
+                      onAiAnalyze={photoGridHostActions?.onAiAnalyze}
+                      onRepair={photoGridHostActions?.onRepair}
+                      onStraighten={photoGridHostActions?.onStraighten}
+                      onRestoreStraighten={photoGridHostActions?.onRestoreStraighten}
+                      onDeleteSelected={photoGridHostActions?.onDeleteSelected}
+                      onSlideshow={photoGridHostActions?.onSlideshow}
+                      onViewInMessages={photoGridHostActions?.onViewInMessages}
+                      onDownloadBackup={photoGridHostActions?.onDownloadBackup}
+                      isDownloadablePhoto={isDownloadablePhoto}
+                      isDeletablePhoto={isDeletablePhoto}
+                    />
+                  )}
+                </div>
+              </div>
+            ) : (
               <>
-                {onExport && (
-                  <button
-                    type="button"
-                    className="button-secondary"
-                    disabled={person.photoCount === 0}
-                    onClick={() => onExport(person)}
-                  >
-                    Export…
-                  </button>
+                <div className="person-face-grid">
+                  {(pageFaces ?? []).map(({ faceId, photoId }) => (
+                    <button
+                      key={faceId}
+                      type="button"
+                      className="person-face-cell"
+                      onClick={(e) => handlePhotoCellClick(photoId, faceId, e)}
+                      onDoubleClick={() => handlePhotoCellDoubleClick(photoId, faceId)}
+                    >
+                      <FaceThumb faceId={faceId} fallback="?" size="md" />
+                    </button>
+                  ))}
+                </div>
+                {facePageCount > 1 && (
+                  <div className="face-cluster-pagination">
+                    <button
+                      type="button"
+                      className="button-secondary"
+                      disabled={facePage === 0}
+                      onClick={() => setFacePage((p) => p - 1)}
+                    >
+                      Previous
+                    </button>
+                    <span>
+                      Page {facePage + 1} of {facePageCount}
+                    </span>
+                    <button
+                      type="button"
+                      className="button-secondary"
+                      disabled={facePage >= facePageCount - 1}
+                      onClick={() => setFacePage((p) => p + 1)}
+                    >
+                      Next
+                    </button>
+                  </div>
                 )}
-                <button type="button" className="button-secondary" onClick={() => onMerge(person)}>
-                  Merge into…
-                </button>
-                <button type="button" className="button-secondary" onClick={() => setThumbnailOpen(true)}>
-                  Choose thumbnail
-                </button>
-                <button type="button" className="button-secondary" onClick={() => onDelete(person)}>
-                  Delete
-                </button>
               </>
             )}
-            {compact && (
-              <ToolbarOverflowButton label="Person actions" align="right">
-                {overflowMenu}
-              </ToolbarOverflowButton>
-            )}
-          </ToolbarGroups>
-        </Toolbar>
+          </>
+        )}
+
+        {thumbnailOpen && (
+          <PersonThumbnailDialog
+            person={person}
+            onSaved={(thumbnailFaceId) => {
+              setAvatarFaceId(thumbnailFaceId);
+              onChanged();
+            }}
+            onClose={() => setThumbnailOpen(false)}
+          />
+        )}
+
+        {compact && previewPanelOpen && previewPhoto && previewHandlers && (
+          <PreviewSheet
+            photo={previewPhoto}
+            index={Math.max(previewNavIndex, 0)}
+            total={previewNavIds.length}
+            photoIds={previewNavIds}
+            highlightFaceIds={previewHighlightFaceIds}
+            handlers={previewHandlers}
+            personViewerContext={personViewerContext}
+          />
+        )}
       </div>
 
-      {person.faceCount === 0 ? (
-        <EmptyState
-          className="person-detail-empty"
-          title="No faces tagged yet"
-          description="Tag faces in the library or review unassigned faces."
-          action={
-            onNavigateReview ? (
-              <button type="button" className="button-primary" onClick={onNavigateReview}>
-                Go to Review
-              </button>
-            ) : undefined
-          }
-        />
-      ) : (
-        <>
-          <SegmentedControl
-            value={tab}
-            options={[
-              { value: 'photos', label: 'Photos' },
-              { value: 'faces', label: 'Faces' },
-            ]}
-            onChange={setTab}
-            aria-label="Person media"
-            className="person-detail-tabs"
-          />
-
-          {tab === 'photos' ? (
-            <div className="person-photo-grid">
-              {(detail?.photoIds ?? []).map((photoId) => (
-                <button
-                  key={photoId}
-                  type="button"
-                  className="person-photo-cell"
-                  onClick={(e) => handlePhotoCellClick(photoId, undefined, e)}
-                  onDoubleClick={() => handlePhotoCellDoubleClick(photoId)}
-                >
-                  <img src={thumbUrl(photoId)} alt="" loading="lazy" />
-                </button>
-              ))}
-            </div>
-          ) : (
-            <>
-              <div className="person-face-grid">
-                {(pageFaces ?? []).map(({ faceId, photoId }) => (
-                  <button
-                    key={faceId}
-                    type="button"
-                    className="person-face-cell"
-                    onClick={(e) => handlePhotoCellClick(photoId, faceId, e)}
-                    onDoubleClick={() => handlePhotoCellDoubleClick(photoId, faceId)}
-                  >
-                    <FaceThumb faceId={faceId} fallback="?" size="md" />
-                  </button>
-                ))}
-              </div>
-              {facePageCount > 1 && (
-                <div className="face-cluster-pagination">
-                  <button
-                    type="button"
-                    className="button-secondary"
-                    disabled={facePage === 0}
-                    onClick={() => setFacePage((p) => p - 1)}
-                  >
-                    Previous
-                  </button>
-                  <span>
-                    Page {facePage + 1} of {facePageCount}
-                  </span>
-                  <button
-                    type="button"
-                    className="button-secondary"
-                    disabled={facePage >= facePageCount - 1}
-                    onClick={() => setFacePage((p) => p + 1)}
-                  >
-                    Next
-                  </button>
-                </div>
-              )}
-            </>
-          )}
-
-          {detail && detail.photoIds.length > 0 && tab === 'photos' && (
-            <div className="person-detail-preview">
-              <h4 className="review-section-label">Recent photos</h4>
-              <ReviewPhotoStrip
-                photoIds={detail.photoIds}
-                highlightFaceIds={personFaceIds}
-                limit={8}
-                touchPrimary={touchPrimary}
-                onOpenPhoto={(photoId) => openPhotoForPerson(photoId)}
-                onPreviewPhoto={(photoId) => openPreviewForPerson(photoId)}
-              />
-            </div>
-          )}
-        </>
-      )}
-
-      {thumbnailOpen && (
-        <PersonThumbnailDialog
-          person={person}
-          onSaved={onChanged}
-          onClose={() => setThumbnailOpen(false)}
-        />
-      )}
-
-      {compact && previewPhoto && previewHandlers && (
-        <PreviewSheet
-          photo={previewPhoto}
-          index={Math.max(previewNavIndex, 0)}
-          total={previewNavIds.length}
-          photoIds={previewNavIds}
-          highlightFaceIds={previewHighlightFaceIds}
-          handlers={previewHandlers}
-        />
-      )}
-    </div>
-
-      {!compact && previewPhoto && previewHandlers && (
+      {!compact && previewPanelOpen && (
         <div className="preview-pane-wrap" style={{ width: previewResize.size }}>
           {showResizeHandle && (
             <ResizeHandle
@@ -414,14 +747,27 @@ export default function PersonDetailPane({
               onPointerDown={previewResize.onPointerDown}
             />
           )}
-          <PreviewPane
-            photo={previewPhoto}
-            index={Math.max(previewNavIndex, 0)}
-            total={previewNavIds.length}
-            photoIds={previewNavIds}
-            highlightFaceIds={previewHighlightFaceIds}
-            handlers={previewHandlers}
-          />
+          {previewPhoto && previewHandlers ? (
+            <PreviewPane
+              photo={previewPhoto}
+              index={Math.max(previewNavIndex, 0)}
+              total={previewNavIds.length}
+              photoIds={previewNavIds}
+              highlightFaceIds={previewHighlightFaceIds}
+              handlers={previewHandlers}
+              personViewerContext={personViewerContext}
+            />
+          ) : (
+            <aside className="preview-pane preview-pane-empty">
+              <div className="preview-header">
+                <span className="preview-filename">Preview</span>
+                <button className="icon-button" title="Close preview" onClick={closePreview}>
+                  ✕
+                </button>
+              </div>
+              <p className="preview-empty-message">Select a photo to preview</p>
+            </aside>
+          )}
         </div>
       )}
     </div>

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { AgentToolId } from '../../../src/shared/agentTools';
+import type { AgentToolId } from '../../../../src/shared/agentTools';
 
 const TTL_MS = 15 * 60 * 1000;
 const MAX_ENTRIES = 20;

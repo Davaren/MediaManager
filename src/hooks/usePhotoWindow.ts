@@ -4,7 +4,9 @@ import { api } from '../api';
 import { photosFilterKey } from '../shared/filterKey';
 import { LIBRARY_PAGE_SIZE } from '../shared/photoPagination';
 import type { PhotoSection, PhotosQueryOptions, PhotoSummary, SectionBoundary } from '../shared/types';
+import { boundaryTitleForIndex } from '../shared/sectionLayout';
 import { PHOTO_QUERY_GC_TIME_MS, seedPhotos, evictPhotos } from './photoCache';
+import { prefetchPhotoThumbs } from '../media/thumbPrefetch';
 
 export const WINDOW_BUFFER_PAGES = 3;
 
@@ -78,11 +80,7 @@ function sectionsFromSparse(
   for (let i = start; i < end; i++) {
     const photo = sparse.get(i);
     if (!photo) continue;
-    let title = boundaries[0]?.title ?? '';
-    for (const boundary of boundaries) {
-      if (boundary.flatOffset <= i) title = boundary.title;
-      else break;
-    }
+    const title = boundaryTitleForIndex(boundaries, i);
     if (!current || current.title !== title) {
       current = { title, photos: [] };
       sections.push(current);
@@ -213,6 +211,7 @@ export function usePhotoWindow(
                 }
                 return next;
               });
+              prefetchPhotoThumbs(result.sections.flatMap((section) => section.photos));
               offset += limit;
             }
           }),
@@ -264,23 +263,35 @@ export function usePhotoWindow(
 
     const evictedIds: string[] = [];
     setSparse((prev) => {
+      let changed = false;
       const next = new Map<number, PhotoSummary>();
       for (const [idx, photo] of prev) {
-        if (idx >= keepStart && idx <= keepEnd) next.set(idx, photo);
-        else evictedIds.push(photo.id);
+        if (idx >= keepStart && idx <= keepEnd) {
+          next.set(idx, photo);
+        } else {
+          evictedIds.push(photo.id);
+          changed = true;
+        }
       }
-      return next;
+      return changed ? next : prev;
     });
     if (evictedIds.length > 0) evictPhotos(queryClient, evictedIds);
 
-    setLoadedRanges((prev) =>
-      mergeRanges(prev)
+    setLoadedRanges((prev) => {
+      const trimmed = mergeRanges(prev)
         .map((r) => ({
           start: Math.max(r.start, keepStart),
           end: Math.min(r.end, keepEnd),
         }))
-        .filter((r) => r.end > r.start),
-    );
+        .filter((r) => r.end > r.start);
+      if (
+        trimmed.length === prev.length &&
+        trimmed.every((r, i) => r.start === prev[i]!.start && r.end === prev[i]!.end)
+      ) {
+        return prev;
+      }
+      return trimmed;
+    });
   }, [queryClient]);
 
   const patchSparsePhotos = useCallback((updates: PhotoSummary[]) => {

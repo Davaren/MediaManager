@@ -6,6 +6,7 @@ import {
   type AssistantContextInput,
 } from './assistantContext';
 import type { ManagedLocation, PersonWithStats } from './types';
+import { defaultLibrarySearchState } from './librarySearch';
 
 const LOCATIONS: ManagedLocation[] = [
   { id: 'loc1', path: '/photos', label: 'Mom backup', kind: 'folder', addedAt: 0 },
@@ -16,12 +17,18 @@ const PEOPLE: PersonWithStats[] = [
 ];
 
 function baseInput(overrides: Partial<AssistantContextInput> = {}): AssistantContextInput {
+  const { searchQuery, personFilters, librarySearchState: stateOverride, ...rest } = overrides;
+  const librarySearchState = {
+    ...defaultLibrarySearchState(),
+    ...stateOverride,
+    ...(searchQuery ? { search: searchQuery, rawInput: searchQuery } : {}),
+    ...(personFilters?.length ? { personIds: personFilters } : {}),
+  };
   return {
     contentNavLeafId: 'all',
     locationFilter: 'all',
     locations: LOCATIONS,
-    searchQuery: '',
-    personFilters: [],
+    personFilters: personFilters ?? [],
     personMatch: 'any',
     tagFilters: [],
     hasFacesFilter: false,
@@ -35,7 +42,8 @@ function baseInput(overrides: Partial<AssistantContextInput> = {}): AssistantCon
     people: PEOPLE,
     phoneBrowser: null,
     getPhotoName: (id) => (id === 'photo1' ? 'beach.jpg' : undefined),
-    ...overrides,
+    ...rest,
+    librarySearchState,
   };
 }
 

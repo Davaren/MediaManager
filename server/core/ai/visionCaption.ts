@@ -1,30 +1,30 @@
 import type { AiSettings, CaptionProviderStatus } from '../../../src/shared/types';
+import { isAiCapabilityEnabled } from '../../../src/shared/aiCapabilities';
 import { normalizeAiSettings } from './aiSettingsMigration';
 import type { DecodedImage } from './imageDecode';
+import type { CaptionOptions } from './remoteLlmClient';
 import {
-  checkCaptionLlmStatus,
-  describePhotoWithRemoteLlm,
-  describePhotoWithRemoteLlmFromBase64,
-  type CaptionOptions,
-} from './remoteLlmClient';
+  checkCaptioningProviderStatus,
+  describePhotoWithCaptioningProvider,
+} from './providers/registry';
 
 export function shouldUseCaptions(
   ai: AiSettings,
   options: { useCaptions?: boolean; useOllama?: boolean },
 ): boolean {
   const settings = normalizeAiSettings(ai);
-  if (settings.captionProvider === 'none') return false;
+  if (!isAiCapabilityEnabled(settings, 'visionCaptions')) return false;
   if (options.useCaptions === false || options.useOllama === false) return false;
   return true;
 }
 
 export async function checkCaptionProviderStatus(settings: AiSettings): Promise<CaptionProviderStatus> {
   const ai = normalizeAiSettings(settings);
-  if (ai.captionProvider === 'none') {
+  if (!isAiCapabilityEnabled(ai, 'visionCaptions')) {
     return { provider: 'none', available: true };
   }
 
-  const status = await checkCaptionLlmStatus(ai);
+  const status = await checkCaptioningProviderStatus(ai);
   return {
     provider: 'remote',
     available: status.available,
@@ -42,8 +42,10 @@ export async function describePhotoWithCaptionProvider(
   options?: CaptionOptions,
 ): Promise<{ caption: string; tags: string[] } | null> {
   const ai = normalizeAiSettings(settings);
-  if (ai.captionProvider === 'none') return null;
-  return describePhotoWithRemoteLlm(filePath, photoId, ai, options);
+  if (!isAiCapabilityEnabled(ai, 'visionCaptions')) return null;
+  const base64 = await (await import('./imageDecode')).imagePathToBase64Jpeg(filePath, photoId);
+  if (!base64) return null;
+  return describePhotoWithCaptioningProvider(base64, ai, options);
 }
 
 export async function describePhotoWithCaptionFromDecoded(
@@ -52,9 +54,9 @@ export async function describePhotoWithCaptionFromDecoded(
   options?: CaptionOptions,
 ): Promise<{ caption: string; tags: string[] } | null> {
   const ai = normalizeAiSettings(settings);
-  if (ai.captionProvider === 'none') return null;
+  if (!isAiCapabilityEnabled(ai, 'visionCaptions')) return null;
   const { decodedToBase64Jpeg } = await import('./imageDecode');
   const base64 = await decodedToBase64Jpeg(decoded);
   if (!base64) return null;
-  return describePhotoWithRemoteLlmFromBase64(base64, ai, options);
+  return describePhotoWithCaptioningProvider(base64, ai, options);
 }

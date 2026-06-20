@@ -14,14 +14,18 @@ export type OrientationResult =
   | { action: 'rotate'; degreesCw: 90 | 180 | 270; method: OrientationMethod; confidence: number };
 
 const CANDIDATE_DEGREES: StraightenDegrees[] = [0, 90, 180, 270];
-const CLIP_MARGIN = 0.15;
-const FACE_MARGIN = 0.05;
+const CLIP_MARGIN = 0.2;
+const FACE_MARGIN = 0.12;
+const FACE_MIN_CONFIDENCE = 0.45;
+const CLIP_MIN_CONFIDENCE = 0.35;
+const RAW_HIGH_CONFIDENCE = 0.75;
 
-interface RotationScore {
+export interface RotationScore {
   degreesCw: StraightenDegrees;
   score: number;
   method: OrientationMethod;
   maxConfidence: number;
+  faceCount: number;
 }
 
 export async function rotateDecoded(
@@ -69,6 +73,7 @@ async function scoreRotation(
       score: face.score,
       method: 'face',
       maxConfidence: face.maxConfidence,
+      faceCount: face.count,
     };
   }
   const clipScore = await uprightScoreFromDecoded(rotated);
@@ -77,10 +82,11 @@ async function scoreRotation(
     score: clipScore,
     method: 'clip',
     maxConfidence: clipScore,
+    faceCount: 0,
   };
 }
 
-function pickWinner(scores: RotationScore[], anyFaces: boolean): OrientationResult {
+export function pickWinner(scores: RotationScore[], anyFaces: boolean): OrientationResult {
   const sorted = [...scores].sort((a, b) => {
     if (b.score !== a.score) return b.score - a.score;
     if (b.maxConfidence !== a.maxConfidence) return b.maxConfidence - a.maxConfidence;
@@ -104,6 +110,14 @@ function pickWinner(scores: RotationScore[], anyFaces: boolean): OrientationResu
     return { action: 'skip', reason: 'ambiguous' };
   }
 
+  if (anyFaces) {
+    if (winner.maxConfidence < FACE_MIN_CONFIDENCE || winner.faceCount < 1) {
+      return { action: 'skip', reason: 'ambiguous' };
+    }
+  } else if (winner.method === 'clip' && winner.maxConfidence < CLIP_MIN_CONFIDENCE) {
+    return { action: 'skip', reason: 'ambiguous' };
+  }
+
   return {
     action: 'rotate',
     degreesCw: winner.degreesCw as 90 | 180 | 270,
@@ -112,10 +126,28 @@ function pickWinner(scores: RotationScore[], anyFaces: boolean): OrientationResu
   };
 }
 
+async function scoreAllRotations(
+  decoded: DecodedImage,
+  ai: AiSettings,
+  anyFaces: boolean,
+): Promise<RotationScore[]> {
+  const scores: RotationScore[] = [];
+  for (const degreesCw of CANDIDATE_DEGREES) {
+    scores.push(await scoreRotation(decoded, degreesCw, ai, anyFaces));
+  }
+  return scores;
+}
+
+export interface DetectUprightRotationOptions {
+  /** Auto-oriented decode for rejecting false positives on already-upright display pixels. */
+  displayDecoded?: DecodedImage | null;
+}
+
 /** Detect quarter-turn correction needed on a decoded image (raw / display pixels). */
 export async function detectUprightRotation(
   decoded: DecodedImage,
   ai: AiSettings,
+  options: DetectUprightRotationOptions = {},
 ): Promise<OrientationResult> {
   const settings = normalizeAiSettings(ai);
 
@@ -131,10 +163,21 @@ export async function detectUprightRotation(
     }
   }
 
-  const scores: RotationScore[] = [];
-  for (const degreesCw of CANDIDATE_DEGREES) {
-    scores.push(await scoreRotation(decoded, degreesCw, ai, anyFaces));
+  const rawResult = pickWinner(await scoreAllRotations(decoded, ai, anyFaces), anyFaces);
+  if (rawResult.action === 'skip') return rawResult;
+
+  const displayDecoded = options.displayDecoded;
+  if (displayDecoded) {
+    const displayResult = pickWinner(
+      await scoreAllRotations(displayDecoded, ai, anyFaces),
+      anyFaces,
+    );
+    if (displayResult.action === 'skip' && displayResult.reason === 'already_upright') {
+      if (rawResult.confidence < RAW_HIGH_CONFIDENCE) {
+        return { action: 'skip', reason: 'ambiguous' };
+      }
+    }
   }
 
-  return pickWinner(scores, anyFaces);
+  return rawResult;
 }

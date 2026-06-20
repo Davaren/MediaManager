@@ -260,6 +260,12 @@ export function createHttpApi(): MediaManagerApi {
     cancelAnalysis: () => request('/ai/cancel', { method: 'POST', body: '{}' }).then(() => undefined),
     getAgentProviderStatus: () =>
       request<import('./shared/types').AgentProviderStatus>('/ai/agent-provider-status'),
+    getAiCapabilityStatus: () =>
+      request<import('./shared/types').AiCapabilityStatus>('/ai/capability-status'),
+    getOllamaModels: (baseUrl?: string) => {
+      const qs = baseUrl?.trim() ? `?baseUrl=${encodeURIComponent(baseUrl.trim())}` : '';
+      return request<import('./shared/types').OllamaModelsResult>(`/ai/ollama-models${qs}`);
+    },
     runAssistantChat: (request) =>
       request<import('./shared/types').AssistantChatResponse>('/ai/assistant/chat', {
         method: 'POST',
@@ -270,6 +276,36 @@ export function createHttpApi(): MediaManagerApi {
         method: 'POST',
         body: JSON.stringify(request),
       }),
+    synthesizeAssistantTts: (text: string) =>
+      request<{ audioBase64: string; mimeType: string }>('/ai/assistant/tts', {
+        method: 'POST',
+        body: JSON.stringify({ text }),
+      }),
+    createAssistantVoiceSession: (request?: import('./shared/types').AssistantVoiceSessionRequest) =>
+      request<import('./shared/types').AssistantVoiceSessionResponse>(
+        '/ai/assistant/voice-session',
+        { method: 'POST', body: JSON.stringify(request ?? {}) },
+      ),
+    runAssistantVoiceTool: (payload: import('./shared/types').AssistantVoiceToolRequest) =>
+      request<import('./shared/types').AssistantChatResponse>('/ai/assistant/voice-tool', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    saveAssistantGeneratedImage: async (request) => {
+      if (window.api?.saveAssistantGeneratedImage) {
+        return window.api.saveAssistantGeneratedImage(request);
+      }
+      const { downloadBase64File } = await import('./lib/downloadBase64File');
+      const result = await request<import('./shared/types').SaveAssistantGeneratedImageResult>(
+        '/ai/assistant/save-image',
+        { method: 'POST', body: JSON.stringify(request) },
+      );
+      if (result.ok && result.dataBase64 && result.filename) {
+        downloadBase64File(result.dataBase64, result.filename, result.mimeType ?? 'image/png');
+        return { ok: true, filename: result.filename };
+      }
+      return result;
+    },
     deletePerson: (personId) =>
       request(`/ai/people/${encodeURIComponent(personId)}`, { method: 'DELETE' }).then(() => undefined),
     deleteFace: (faceId) =>
@@ -319,6 +355,17 @@ export function createHttpApi(): MediaManagerApi {
         method: 'POST',
         body: '{}',
       }),
+    hasStraightenBackup: async (photoId) => {
+      const result = await request<{ hasStraightenBackup: boolean }>(
+        `/photos/${encodeURIComponent(photoId)}/straighten/backup`,
+      );
+      return result.hasStraightenBackup;
+    },
+    restoreStraightenBackup: (photoId) =>
+      request(`/photos/${encodeURIComponent(photoId)}/straighten/restore`, {
+        method: 'POST',
+        body: '{}',
+      }),
     loadBaseImage: async (photoId) => editBaseUrl(photoId),
     readEditBaseImage: (photoId) => fetchImageBase64(editBaseUrl(photoId)),
     readMediaImage: async (photoId) => {
@@ -336,10 +383,12 @@ export function createHttpApi(): MediaManagerApi {
     onAiProgress: (cb) => subscribeEvent('ai:progress', cb),
     onRepairProgress: (cb) => subscribeEvent('repair:progress', cb),
     onStraightenProgress: (cb) => subscribeEvent('straighten:progress', cb),
+    onMetadataEmbedProgress: (cb) => subscribeEvent('metadata-embed:progress', cb),
     onPhotosChanged: (cb) => subscribeEvent('photos:changed', () => cb()),
   onReviewQueueReady: (cb) => subscribeEvent('ai:reviewQueueReady', cb),
   onReviewDelta: (cb) => subscribeEvent('ai:reviewDelta', cb),
   onClusterProgress: (cb) => subscribeEvent('ai:clusterProgress', cb),
+  onAutoAssignProgress: (cb) => subscribeEvent('ai:autoAssignProgress', cb),
   };
 }
 

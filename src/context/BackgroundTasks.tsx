@@ -12,6 +12,11 @@ import { api } from '../api';
 import { deleteProgressLabel, deleteProgressTitle } from '../deleteCopy';
 import { locationDisplayName } from '../format';
 import { formatProgressCount } from '../shared/progressLabel';
+import {
+  createProgressCoalescer,
+  isImmediateTaskPatch,
+  type ProgressCoalescer,
+} from '../shared/coalesceProgress';
 import type {
   AnalyzeOptions,
   BackgroundTask,
@@ -23,6 +28,8 @@ import type {
   ImageRepairResult,
   ImageStraightenOptions,
   ImageStraightenResult,
+  MetadataEmbedScope,
+  MetadataEmbedResult,
   ManagedLocation,
   OrganizePlan,
   OrganizeResult,
@@ -47,6 +54,7 @@ interface BackgroundTasksContextValue {
   startAiAnalysis: (options?: AnalyzeOptions, onComplete?: () => void) => string;
   startImageRepair: (options: ImageRepairOptions, onComplete?: () => void) => string;
   startImageStraighten: (options: ImageStraightenOptions, onComplete?: () => void) => string;
+  startMetadataEmbed: (scope: MetadataEmbedScope, title?: string, onComplete?: () => void) => string;
   cancelTask: (taskId: string) => void;
   dismissTask: (taskId: string) => void;
   getTask: (taskId: string) => BackgroundTask | undefined;
@@ -134,22 +142,52 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
   const activeAiAnalysisId = useRef<string | null>(null);
   const activeImageRepairId = useRef<string | null>(null);
   const activeImageStraightenId = useRef<string | null>(null);
+  const activeMetadataEmbedId = useRef<string | null>(null);
   const activeSourceScanIds = useRef<Map<string, string>>(new Map());
   const scanLocationsRef = useRef<ManagedLocation[]>([]);
   const cancelledIds = useRef<Set<string>>(new Set());
+  const tasksRef = useRef<TaskMap>(tasks);
+  tasksRef.current = tasks;
+  const coalescerRef = useRef<ProgressCoalescer | null>(null);
 
   const syncScanLocations = useCallback((locations: ManagedLocation[]) => {
     scanLocationsRef.current = locations;
   }, []);
 
-  const patchTask = useCallback((id: string, patch: Partial<BackgroundTask>) => {
-    setTasks((prev) => updateTask(prev, id, patch));
+  const applyTaskPatches = useCallback((patches: Map<string, Partial<BackgroundTask>>) => {
+    setTasks((prev) => {
+      let next = prev;
+      for (const [id, patch] of patches) {
+        next = updateTask(next, id, patch);
+      }
+      return next;
+    });
   }, []);
+
+  const patchTask = useCallback((id: string, patch: Partial<BackgroundTask>) => {
+    if (isImmediateTaskPatch(patch)) {
+      coalescerRef.current?.flush();
+      setTasks((prev) => updateTask(prev, id, patch));
+      return;
+    }
+    coalescerRef.current?.queue(id, patch);
+  }, []);
+
+  useEffect(() => {
+    const coalescer = createProgressCoalescer(applyTaskPatches);
+    coalescerRef.current = coalescer;
+    return () => {
+      coalescer.dispose();
+      coalescerRef.current = null;
+    };
+  }, [applyTaskPatches]);
 
   useEffect(() => {
     const unsubDupe = subscribeProgress(api.onDupeProgress, (p) => {
       const id = activeDupeScanId.current;
       if (!id) return;
+      const task = tasksRef.current.get(id);
+      if (!task || task.status !== 'running') return;
       const label =
         p.phase === 'grouping'
           ? 'Comparing photos'
@@ -158,83 +196,98 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
             : p.workTotal && p.workTotal > 0
               ? 'Hashing photos'
               : 'Checking photos';
-      setTasks((prev) => {
-        const task = prev.get(id);
-        if (!task || task.status !== 'running') return prev;
-        return updateTask(prev, id, {
-          progress: {
-            done: p.done,
-            total: p.total,
-            label,
-            workDone: p.workDone,
-            workTotal: p.workTotal,
-          },
-        });
+      patchTask(id, {
+        progress: {
+          done: p.done,
+          total: p.total,
+          label,
+          workDone: p.workDone,
+          workTotal: p.workTotal,
+        },
       });
     });
 
     const unsubOrganize = subscribeProgress(api.onOrganizeProgress, (p) => {
       const id = activeOrganizeId.current;
       if (!id) return;
+      const task = tasksRef.current.get(id);
+      if (!task || task.status !== 'running') return;
       patchTask(id, {
         progress: { done: p.done, total: p.total, label: 'Moving files' },
       });
     });
 
     const unsubAi = subscribeProgress(api.onAiProgress, (p) => {
-      const id = activeAiAnalysisId.current;
+      let id = activeAiAnalysisId.current;
+      if (!id) {
+        for (const task of tasksRef.current.values()) {
+          if (task.kind === 'ai-analysis' && task.status === 'running') {
+            id = task.id;
+            activeAiAnalysisId.current = id;
+            break;
+          }
+        }
+      }
       if (!id) return;
-      setTasks((prev) => {
-        const task = prev.get(id);
-        if (!task || task.status !== 'running') return prev;
-        const label =
-          p.label ??
-          (p.phase === 'loading-models'
-            ? 'Loading models'
-            : p.phase === 'photo-done'
-              ? 'Updating library'
-              : 'Analyzing');
-        return updateTask(prev, id, {
-          progress: {
-            done: p.done ?? 0,
-            total: p.total ?? 0,
-            label,
-            detail:
-              p.phase === 'analyzing' || p.phase === 'photo-done' ? label : undefined,
-          },
-        });
+      const task = tasksRef.current.get(id);
+      if (!task || task.status !== 'running') return;
+      const label =
+        p.label ??
+        (p.phase === 'loading-models'
+          ? 'Loading models'
+          : p.phase === 'photo-done'
+            ? 'Updating library'
+            : 'Analyzing');
+      patchTask(id, {
+        progress: {
+          done: p.done ?? 0,
+          total: p.total ?? 0,
+          label,
+          detail:
+            p.phase === 'analyzing' || p.phase === 'photo-done' ? label : undefined,
+        },
       });
     });
 
     const unsubRepair = subscribeProgress(api.onRepairProgress, (p) => {
       const id = activeImageRepairId.current;
       if (!id) return;
-      setTasks((prev) => {
-        const task = prev.get(id);
-        if (!task || task.status !== 'running') return prev;
-        return updateTask(prev, id, {
-          progress: {
-            done: p.done,
-            total: p.total,
-            label: p.label ?? (p.phase === 'repairing' ? 'Repairing photos' : 'Checking photos'),
-          },
-        });
+      const task = tasksRef.current.get(id);
+      if (!task || task.status !== 'running') return;
+      patchTask(id, {
+        progress: {
+          done: p.done,
+          total: p.total,
+          label: p.label ?? (p.phase === 'repairing' ? 'Repairing photos' : 'Checking photos'),
+        },
       });
     });
 
     const unsubStraighten = subscribeProgress(api.onStraightenProgress, (p) => {
       const id = activeImageStraightenId.current;
       if (!id) return;
-      setTasks((prev) => {
-        const task = prev.get(id);
-        if (!task || task.status !== 'running') return prev;
-        return updateTask(prev, id, {
-          progress: {
-            done: p.done,
-            total: p.total,
-            label: p.label ?? 'Straightening photos',
-          },
-        });
+      const task = tasksRef.current.get(id);
+      if (!task || task.status !== 'running') return;
+      patchTask(id, {
+        progress: {
+          done: p.done,
+          total: p.total,
+          label: p.label ?? 'Straightening photos',
+        },
+      });
+    });
+
+    const unsubMetadataEmbed = subscribeProgress(api.onMetadataEmbedProgress, (p) => {
+      const id = activeMetadataEmbedId.current;
+      if (!id) return;
+      const task = tasksRef.current.get(id);
+      if (!task || task.status !== 'running') return;
+      patchTask(id, {
+        progress: {
+          done: p.done,
+          total: p.total,
+          label: p.label ?? 'Embedding metadata',
+        },
       });
     });
 
@@ -243,18 +296,14 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
         const taskId = activeSourceScanIds.current.get(p.locationId);
         if (!taskId) return;
         activeSourceScanIds.current.delete(p.locationId);
-        setTasks((prev) => {
-          const task = prev.get(taskId);
-          if (!task || task.status !== 'running') return prev;
-          return updateTask(prev, taskId, {
-            status: 'failed',
-            error: p.error ?? 'Scan failed',
-            progress: {
-              done: 0,
-              total: 1,
-              label: 'Scan failed',
-            },
-          });
+        patchTask(taskId, {
+          status: 'failed',
+          error: p.error ?? 'Scan failed',
+          progress: {
+            done: 0,
+            total: 1,
+            label: 'Scan failed',
+          },
         });
         return;
       }
@@ -263,19 +312,15 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
         const taskId = activeSourceScanIds.current.get(p.locationId);
         if (!taskId) return;
         activeSourceScanIds.current.delete(p.locationId);
-        setTasks((prev) => {
-          const task = prev.get(taskId);
-          if (!task) return prev;
-          const total = p.found > 0 ? p.found : Math.max(p.processed, 1);
-          return updateTask(prev, taskId, {
-            status: 'cancelled',
-            result: { found: p.found, processed: p.processed },
-            progress: {
-              done: p.processed,
-              total,
-              label: 'Cancelled',
-            },
-          });
+        const total = p.found > 0 ? p.found : Math.max(p.processed, 1);
+        patchTask(taskId, {
+          status: 'cancelled',
+          result: { found: p.found, processed: p.processed },
+          progress: {
+            done: p.processed,
+            total,
+            label: 'Cancelled',
+          },
         });
         return;
       }
@@ -284,46 +329,44 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
         const taskId = activeSourceScanIds.current.get(p.locationId);
         if (!taskId) return;
         activeSourceScanIds.current.delete(p.locationId);
-        setTasks((prev) => {
-          const task = prev.get(taskId);
-          if (!task || task.status !== 'running') return prev;
-          const result: SourceScanResult = { found: p.found, processed: p.processed };
-          const total = p.found > 0 ? p.found : Math.max(p.processed, 1);
-          return updateTask(prev, taskId, {
-            status: 'completed',
-            result,
-            progress: {
-              done: p.processed,
-              total,
-              label: 'Done',
-            },
-          });
+        const result: SourceScanResult = { found: p.found, processed: p.processed };
+        const total = p.found > 0 ? p.found : Math.max(p.processed, 1);
+        patchTask(taskId, {
+          status: 'completed',
+          result,
+          progress: {
+            done: p.processed,
+            total,
+            label: 'Done',
+          },
         });
         return;
       }
 
-      setTasks((prev) => {
-        let taskId = activeSourceScanIds.current.get(p.locationId);
-        if (!taskId) {
-          const task = createTask(
-            'source-scan',
-            scanTaskTitle(scanLocationsRef.current, p.locationId),
-            { locationId: p.locationId },
-          );
-          taskId = task.id;
-          activeSourceScanIds.current.set(p.locationId, taskId);
-          return new Map(prev).set(taskId, {
+      let taskId = activeSourceScanIds.current.get(p.locationId);
+      if (!taskId) {
+        coalescerRef.current?.flush();
+        const task = createTask(
+          'source-scan',
+          scanTaskTitle(scanLocationsRef.current, p.locationId),
+          { locationId: p.locationId },
+        );
+        taskId = task.id;
+        activeSourceScanIds.current.set(p.locationId, taskId);
+        setTasks((prev) =>
+          new Map(prev).set(taskId!, {
             ...task,
             progress: scanTaskProgress(p),
-          });
-        }
+          }),
+        );
+        return;
+      }
 
-        const task = prev.get(taskId);
-        if (!task || task.status !== 'running') return prev;
-        return updateTask(prev, taskId, {
-          title: scanTaskTitle(scanLocationsRef.current, p.locationId),
-          progress: scanTaskProgress(p),
-        });
+      const task = tasksRef.current.get(taskId);
+      if (!task || task.status !== 'running') return;
+      patchTask(taskId, {
+        title: scanTaskTitle(scanLocationsRef.current, p.locationId),
+        progress: scanTaskProgress(p),
       });
     });
 
@@ -333,13 +376,14 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
       unsubAi();
       unsubRepair();
       unsubStraighten();
+      unsubMetadataEmbed();
       unsubScan();
     };
   }, [patchTask]);
 
   const startDupeScan = useCallback(
     (options: DupeScanOptions): string => {
-      const existing = [...tasks.values()].find(
+      const existing = [...tasksRef.current.values()].find(
         (t) => t.kind === 'dupe-scan' && t.status === 'running',
       );
       if (existing) return existing.id;
@@ -376,12 +420,12 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
 
       return task.id;
     },
-    [patchTask, tasks],
+    [patchTask],
   );
 
   const startOrganizeApply = useCallback(
     (plan: OrganizePlan, title?: string): string => {
-      const existing = [...tasks.values()].find(
+      const existing = [...tasksRef.current.values()].find(
         (t) => t.kind === 'organize-apply' && t.status === 'running',
       );
       if (existing) return existing.id;
@@ -427,7 +471,7 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
 
       return task.id;
     },
-    [patchTask, tasks],
+    [patchTask],
   );
 
   const startDupeTrash = useCallback(
@@ -468,10 +512,9 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
 
   const startAiAnalysis = useCallback(
     (options?: AnalyzeOptions, onComplete?: () => void): string => {
-      for (const task of tasks.values()) {
+      for (const task of tasksRef.current.values()) {
         if (task.kind === 'ai-analysis' && task.status === 'running') {
           cancelledIds.current.add(task.id);
-          void api.cancelAnalysis();
           patchTask(task.id, { status: 'cancelled' });
         }
       }
@@ -486,7 +529,6 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
       );
 
       void (async () => {
-        await Promise.resolve();
         try {
           const result = await api.startAnalysis(options);
           if (cancelledIds.current.has(task.id)) return;
@@ -509,12 +551,12 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
 
       return task.id;
     },
-    [patchTask, tasks],
+    [patchTask],
   );
 
   const startImageRepair = useCallback(
     (options: ImageRepairOptions, onComplete?: () => void): string => {
-      const existing = [...tasks.values()].find(
+      const existing = [...tasksRef.current.values()].find(
         (t) => t.kind === 'image-repair' && t.status === 'running',
       );
       if (existing) return existing.id;
@@ -552,12 +594,12 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
 
       return task.id;
     },
-    [patchTask, tasks],
+    [patchTask],
   );
 
   const startImageStraighten = useCallback(
     (options: ImageStraightenOptions, onComplete?: () => void): string => {
-      const existing = [...tasks.values()].find(
+      const existing = [...tasksRef.current.values()].find(
         (t) => t.kind === 'image-straighten' && t.status === 'running',
       );
       if (existing) return existing.id;
@@ -598,41 +640,85 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
 
       return task.id;
     },
-    [patchTask, tasks],
+    [patchTask],
+  );
+
+  const startMetadataEmbed = useCallback(
+    (scope: MetadataEmbedScope, title?: string, onComplete?: () => void): string => {
+      const existing = [...tasksRef.current.values()].find(
+        (t) => t.kind === 'metadata-embed' && t.status === 'running',
+      );
+      if (existing) return existing.id;
+
+      const task = createTask('metadata-embed', title ?? 'Embed metadata');
+      activeMetadataEmbedId.current = task.id;
+      setTasks((prev) =>
+        new Map(prev).set(task.id, {
+          ...task,
+          progress: { done: 0, total: 0, label: 'Starting embed' },
+        }),
+      );
+
+      void (async () => {
+        try {
+          const result = await api.embedPhotos(scope);
+          if (cancelledIds.current.has(task.id)) return;
+          if (activeMetadataEmbedId.current === task.id) activeMetadataEmbedId.current = null;
+          patchTask(task.id, {
+            status: 'completed',
+            result,
+            progress: { done: 1, total: 1, label: 'Done' },
+          });
+          onComplete?.();
+        } catch (err) {
+          if (cancelledIds.current.has(task.id)) return;
+          patchTask(task.id, {
+            status: 'failed',
+            error: String(err instanceof Error ? err.message : err),
+          });
+        } finally {
+          if (activeMetadataEmbedId.current === task.id) activeMetadataEmbedId.current = null;
+        }
+      })();
+
+      return task.id;
+    },
+    [patchTask],
   );
 
   const cancelTask = useCallback(
     (taskId: string) => {
-      const task = tasks.get(taskId);
+      const task = tasksRef.current.get(taskId);
       if (!task || task.status !== 'running') return;
       cancelledIds.current.add(taskId);
       if (task.kind === 'dupe-scan') void api.cancelDupes();
       if (task.kind === 'ai-analysis') void api.cancelAnalysis();
       if (task.kind === 'image-repair' && api.cancelImageRepair) void api.cancelImageRepair();
       if (task.kind === 'image-straighten' && api.cancelImageStraighten) void api.cancelImageStraighten();
+      if (task.kind === 'metadata-embed' && api.cancelEmbedMetadata) void api.cancelEmbedMetadata();
       if (task.kind === 'source-scan' && task.locationId) {
         void api.cancelLocationScan(task.locationId);
         activeSourceScanIds.current.delete(task.locationId);
       }
       patchTask(taskId, { status: 'cancelled' });
     },
-    [patchTask, tasks],
+    [patchTask],
   );
 
   const dismissTask = useCallback((taskId: string) => {
-    setTasks((prev) => updateTask(prev, taskId, { dismissed: true }));
-  }, []);
+    patchTask(taskId, { dismissed: true });
+  }, [patchTask]);
 
-  const getTask = useCallback((taskId: string) => tasks.get(taskId), [tasks]);
+  const getTask = useCallback((taskId: string) => tasksRef.current.get(taskId), []);
 
   const findTask = useCallback(
     (kind: BackgroundTaskKind, status?: BackgroundTaskStatus) => {
-      for (const task of tasks.values()) {
+      for (const task of tasksRef.current.values()) {
         if (task.kind === kind && (!status || task.status === status)) return task;
       }
       return undefined;
     },
-    [tasks],
+    [],
   );
 
   const taskList = useMemo(() => [...tasks.values()].sort((a, b) => b.createdAt - a.createdAt), [tasks]);
@@ -654,6 +740,7 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
       startAiAnalysis,
       startImageRepair,
       startImageStraighten,
+      startMetadataEmbed,
       cancelTask,
       dismissTask,
       getTask,
@@ -667,6 +754,7 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
       startAiAnalysis,
       startImageRepair,
       startImageStraighten,
+      startMetadataEmbed,
       cancelTask,
       dismissTask,
       getTask,
@@ -712,6 +800,29 @@ export function useBackgroundTasks(): BackgroundTasksContextValue {
   const ctx = useContext(BackgroundTasksContext);
   if (!ctx) throw new Error('useBackgroundTasks must be used within BackgroundTasksProvider');
   return ctx;
+}
+
+/** Live indexed counts per location during source scans (ignores unrelated task progress). */
+export function useSourceScanProgressByLocation(): ReadonlyMap<string, number> {
+  const { runningTasks } = useBackgroundTaskState();
+  const scanProgressKey = useMemo(
+    () =>
+      runningTasks
+        .filter((t) => t.kind === 'source-scan' && t.status === 'running' && t.locationId)
+        .map((t) => `${t.locationId}:${t.progress?.done ?? 0}`)
+        .sort()
+        .join(','),
+    [runningTasks],
+  );
+  return useMemo(() => {
+    const map = new Map<string, number>();
+    for (const t of runningTasks) {
+      if (t.kind === 'source-scan' && t.locationId && t.status === 'running') {
+        map.set(t.locationId, t.progress?.done ?? 0);
+      }
+    }
+    return map;
+  }, [scanProgressKey, runningTasks]);
 }
 
 export type { DupeGroup, OrganizeResult, TrashResult };

@@ -417,6 +417,7 @@ export default function Lightbox({
               style={slideshowActive ? undefined : shell.transformStyle}
             >
               <img
+                key={`${photo.id}-${shell.mediaCacheKey}`}
                 src={shell.showOriginal && shell.originalSrc ? shell.originalSrc : shell.resolveMediaUrl(photo.id)}
                 alt={photo.name}
                 draggable={false}

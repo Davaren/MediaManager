@@ -69,6 +69,21 @@ export function navigateFromAction(
   }
 }
 
+export function navigateLibrary(
+  locationId: 'all' | string = 'all',
+  title?: string,
+  stackNavLayout = false,
+): void {
+  const params = { locationId, title };
+  if (stackNavLayout && mobileNavigationRef.isReady()) {
+    mobileNavigationRef.navigate('Library', params);
+    return;
+  }
+  if (contentNavigationRef.isReady()) {
+    contentNavigationRef.navigate('Library', params);
+  }
+}
+
 export function navigateToLibrary(
   locationId: 'all' | string = 'all',
   title?: string,
@@ -142,7 +157,7 @@ export function navigateToRootSection(
       contentNavigationRef.navigate('Library', { locationId: 'all', title: 'All' });
       break;
     case 'tools':
-      contentNavigationRef.navigate('Tool', { tool: 'duplicates' });
+      contentNavigationRef.navigate('Tool', { tool: 'edit' });
       break;
     case 'settings':
       contentNavigationRef.navigate('Settings', { section: 'general' });

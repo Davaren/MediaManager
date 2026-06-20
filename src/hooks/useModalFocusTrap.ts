@@ -19,6 +19,8 @@ export function useModalFocusTrap({
   lockBodyScroll = false,
 }: Options) {
   const previousFocusRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     if (!open) return;
@@ -32,13 +34,27 @@ export function useModalFocusTrap({
     const first = focusables?.[0];
     (first ?? panel)?.focus();
 
+    return () => {
+      if (lockBodyScroll && prevOverflow !== null) {
+        document.body.style.overflow = prevOverflow;
+      }
+      previousFocusRef.current?.focus();
+    };
+  }, [open, panelRef, lockBodyScroll]);
+
+  useEffect(() => {
+    if (!open) return;
+
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
-        onClose();
+        onCloseRef.current();
         return;
       }
-      if (!trapTab || e.key !== 'Tab' || !panel) return;
+      if (!trapTab || e.key !== 'Tab') return;
+
+      const panel = panelRef.current;
+      if (!panel) return;
 
       const nodes = panel.querySelectorAll<HTMLElement>(FOCUSABLE);
       if (nodes.length === 0) return;
@@ -56,12 +72,6 @@ export function useModalFocusTrap({
     };
 
     window.addEventListener('keydown', onKey);
-    return () => {
-      window.removeEventListener('keydown', onKey);
-      if (lockBodyScroll && prevOverflow !== null) {
-        document.body.style.overflow = prevOverflow;
-      }
-      previousFocusRef.current?.focus();
-    };
-  }, [open, onClose, panelRef, trapTab, lockBodyScroll]);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, panelRef, trapTab]);
 }

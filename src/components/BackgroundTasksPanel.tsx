@@ -1,15 +1,14 @@
 import { useEffect } from 'react';
-import { useBackgroundTasks } from '../context/BackgroundTasks';
+import { useBackgroundTaskActions, useBackgroundTaskState } from '../context/BackgroundTasks';
 import { deleteDoneMessage } from '../deleteCopy';
-import {
-  formatTaskProgressLabel,
-  hasProgressCounts,
-  progressPercent,
-} from '../shared/progressLabel';
+import { formatTaskProgressLabel } from '../shared/progressLabel';
+import ProgressTrack from './ui/ProgressTrack';
 import type { BackgroundTask, BackgroundTaskKind, ImageRepairResult, ImageStraightenResult, SourceScanResult } from '../shared/types';
 
 interface Props {
   onViewTask?: (task: BackgroundTask) => void;
+  /** `fill` expands to the parent height (Tasks screen, drawer). `docked` caps height for a bottom bar. */
+  layout?: 'fill' | 'docked';
 }
 
 function statusLabel(task: BackgroundTask): string {
@@ -52,6 +51,15 @@ function statusLabel(task: BackgroundTask): string {
       if (r.straightened === 0) return 'No photos needed rotation';
       return `Straightened ${r.straightened} photo${r.straightened === 1 ? '' : 's'}`;
     }
+    if (task.kind === 'metadata-embed') {
+      const r = task.result as import('../shared/types').MetadataEmbedResult | null;
+      if (!r) return 'Complete';
+      if (r.embedded === 0) return 'No metadata embedded';
+      const parts = [`Embedded metadata in ${r.embedded} file${r.embedded === 1 ? '' : 's'}`];
+      if (r.skipped > 0) parts.push(`${r.skipped} skipped`);
+      if (r.failed > 0) parts.push(`${r.failed} failed`);
+      return parts.join(', ');
+    }
     return 'Complete';
   }
   if (task.status === 'cancelled') {
@@ -66,7 +74,14 @@ function statusLabel(task: BackgroundTask): string {
 }
 
 function canCancel(kind: BackgroundTaskKind): boolean {
-  return kind === 'dupe-scan' || kind === 'ai-analysis' || kind === 'image-repair' || kind === 'image-straighten' || kind === 'source-scan';
+  return (
+    kind === 'dupe-scan' ||
+    kind === 'ai-analysis' ||
+    kind === 'image-repair' ||
+    kind === 'image-straighten' ||
+    kind === 'metadata-embed' ||
+    kind === 'source-scan'
+  );
 }
 
 function canView(task: BackgroundTask): boolean {
@@ -80,8 +95,9 @@ function canView(task: BackgroundTask): boolean {
   );
 }
 
-export default function BackgroundTasksPanel({ onViewTask }: Props) {
-  const { visibleTasks, cancelTask, dismissTask } = useBackgroundTasks();
+export default function BackgroundTasksPanel({ onViewTask, layout = 'fill' }: Props) {
+  const { visibleTasks } = useBackgroundTaskState();
+  const { cancelTask, dismissTask } = useBackgroundTaskActions();
 
   useEffect(() => {
     document.documentElement.dataset.bgTasksVisible =
@@ -94,15 +110,15 @@ export default function BackgroundTasksPanel({ onViewTask }: Props) {
   if (visibleTasks.length === 0) return null;
 
   return (
-    <div className="bg-tasks-panel bg-tasks-panel--docked" aria-live="polite">
+    <div
+      className={`bg-tasks-panel bg-tasks-panel--${layout}`}
+      aria-live="polite"
+    >
       <div className="bg-tasks-header">
         <span>Background tasks</span>
       </div>
       <div className="bg-tasks-list">
         {visibleTasks.map((task) => {
-          const pct = progressPercent(task.progress, task.status === 'completed');
-          const indeterminate = task.status === 'running' && !hasProgressCounts(task.progress);
-
           return (
             <div key={task.id} className={`bg-task bg-task--${task.status}`}>
               <div className="bg-task-header">
@@ -122,19 +138,11 @@ export default function BackgroundTasksPanel({ onViewTask }: Props) {
               </div>
 
               {task.status === 'running' && (
-                <div
-                  className={`progress-track bg-task-progress${indeterminate ? ' progress-track--indeterminate' : ''}`}
-                  role="progressbar"
-                  aria-valuenow={indeterminate ? undefined : pct}
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-label={task.title}
-                >
-                  <div
-                    className="progress-fill"
-                    style={indeterminate ? undefined : { width: `${pct}%` }}
-                  />
-                </div>
+                <ProgressTrack
+                  progress={task.progress}
+                  className="bg-task-progress"
+                  ariaLabel={task.title}
+                />
               )}
 
               <div className="bg-task-footer">

@@ -297,6 +297,17 @@ export async function auraFaceDetectAndEmbed(decoded: DecodedImage): Promise<Aur
   return results;
 }
 
+export async function auraFaceDetectOnly(
+  decoded: DecodedImage,
+): Promise<{ box: FaceBox; confidence: number }[]> {
+  await ensureAuraFaceModels(undefined, { embed: false });
+  const dets = await runScrfd(decoded);
+  return dets.map((det) => ({
+    box: detToFaceBox(det, decoded.width, decoded.height),
+    confidence: det.score,
+  }));
+}
+
 /** Embed a user-drawn box by running SCRFD on full image and picking best overlap, or center crop. */
 export async function auraFaceEmbedRegion(
   decoded: DecodedImage,
@@ -348,27 +359,41 @@ export async function auraFaceEmbedRegion(
   return { embedding, confidence: 0.5 };
 }
 
-export async function ensureAuraFaceModels(onProgress?: DownloadProgressCallback): Promise<void> {
+export async function ensureAuraFaceModels(
+  onProgress?: DownloadProgressCallback,
+  options?: { embed?: boolean },
+): Promise<void> {
+  const embed = options?.embed !== false;
   const required = AURAFACE_MODELS.filter((m) => m.expectedBytes > 0);
   const missing = required.some((m) => !isAuraFaceModelPresent(m));
   if (missing) {
     await downloadAuraFaceModels(onProgress);
   }
 
+  if (detSession && (!embed || recSession)) return;
+
   if (loadPromise) return loadPromise;
 
   loadPromise = (async () => {
-    const detPath = auraFaceModelPath('scrfd_10g_bnkps.onnx');
-    const recPath = auraFaceModelPath('glintr100.onnx');
     const opts: ort.InferenceSession.SessionOptions = {
       executionProviders: ['cpu'],
       graphOptimizationLevel: 'all',
     };
-    detSession = await ort.InferenceSession.create(detPath, opts);
-    recSession = await ort.InferenceSession.create(recPath, opts);
+    if (!detSession) {
+      const detPath = auraFaceModelPath('scrfd_10g_bnkps.onnx');
+      detSession = await ort.InferenceSession.create(detPath, opts);
+    }
+    if (embed && !recSession) {
+      const recPath = auraFaceModelPath('glintr100.onnx');
+      recSession = await ort.InferenceSession.create(recPath, opts);
+    }
   })();
 
-  return loadPromise;
+  try {
+    await loadPromise;
+  } finally {
+    loadPromise = null;
+  }
 }
 
 export function resetAuraFaceModels(): void {

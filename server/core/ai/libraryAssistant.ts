@@ -4,146 +4,37 @@ import type {
   AssistantConfirmRequest,
   AssistantConfirmResponse,
   AiSettings,
-  KindFilter,
-  ManagedLocation,
-  PersonWithStats,
   PhotosQueryOptions,
-  SortMode,
 } from '../../../src/shared/types';
-import { parseAgentDateRangeArgs } from '../../../src/shared/dateRangeQuery';
+import {
+  buildActiveFiltersSummary,
+  computeSuggestedFollowUps,
+  formatSearchReply,
+  isClearSessionIntent,
+  isUndoIntent,
+  popSearchHistory,
+} from '../../../src/shared/assistantSearch';
+import {
+  buildSummarySystemSection,
+  planHistoryCompaction,
+} from '../../../src/shared/assistantHistory';
+import { isAiCapabilityEnabled, isLibraryAssistantSearchEnabled } from '../../../src/shared/aiCapabilities';
+import { isEmbeddedChatProvider } from '../../../src/shared/aiProviders';
+import { aiSettingsForProviderCall } from './aiModalitySettings';
 import { normalizeAiSettings } from './aiSettingsMigration';
-import { completeAgentText, type AgentTextMessage } from './remoteLlmClient';
 import { agentSemaphore } from '../semaphore';
-import { buildSystemPrompt } from './agentTools/prompt';
-import { executeTool, confirmPendingAction, type LibraryAssistantDeps } from './agentTools/execute';
+import { confirmPendingAction, executeTool, type LibraryAssistantDeps } from './agentTools/execute';
+import { runDirectAgentTool, runSingleShotAssistantTurn } from './agentTools/loop';
+import { routeAssistantIntent } from '../../../src/shared/assistantIntentRouter';
+import type { AssistantTurnContext } from '../../../src/shared/assistantRunner';
+import { summarizeConversationHistory } from './assistantHistory';
 
 export type { LibraryAssistantDeps } from './agentTools/execute';
 
-interface ToolCall {
-  tool: string;
-  args: Record<string, unknown>;
-}
+const ASSISTANT_TIMING = process.env.ASSISTANT_TIMING === '1';
 
-export function parseToolCall(text: string): ToolCall | null {
-  const trimmed = text.trim();
-  const jsonMatch = trimmed.match(/\{[\s\S]*\}/);
-  if (!jsonMatch) return null;
-  try {
-    const parsed = JSON.parse(jsonMatch[0]) as ToolCall;
-    if (typeof parsed.tool === 'string' && parsed.args && typeof parsed.args === 'object') {
-      return parsed;
-    }
-  } catch {
-    return null;
-  }
-  return null;
-}
-
-function resolvePersonIds(names: string[], people: PersonWithStats[]): string[] {
-  const ids: string[] = [];
-  for (const name of names) {
-    const q = name.trim().toLowerCase();
-    if (!q) continue;
-    const match =
-      people.find((p) => p.name.toLowerCase() === q) ??
-      people.find((p) => p.name.toLowerCase().includes(q));
-    if (match) ids.push(match.id);
-  }
-  return [...new Set(ids)];
-}
-
-function stringArray(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-  return value.filter((v): v is string => typeof v === 'string' && v.trim().length > 0);
-}
-
-function validLocationIds(
-  args: Record<string, unknown>,
-  locations: ManagedLocation[],
-  scopeLocationIds?: string[],
-): string[] | undefined {
-  const fromArgs = stringArray(args.locationIds);
-  if (fromArgs.length > 0) {
-    const known = new Set(locations.map((l) => l.id));
-    const valid = fromArgs.filter((id) => known.has(id));
-    return valid.length > 0 ? valid : undefined;
-  }
-  return scopeLocationIds?.length ? scopeLocationIds : undefined;
-}
-
-function parsePersonMatch(value: unknown): 'any' | 'all' | undefined {
-  if (value === 'all' || value === 'any') return value;
-  return undefined;
-}
-
-function parseSort(value: unknown): SortMode | undefined {
-  if (value === 'date-desc' || value === 'date-asc' || value === 'name') return value;
-  return undefined;
-}
-
-export function buildSearchOptionsFromToolArgs(
-  args: Record<string, unknown>,
-  people: PersonWithStats[],
-  scopeLocationIds?: string[],
-  locations: ManagedLocation[] = [],
-): PhotosQueryOptions | { error: string } {
-  const options: PhotosQueryOptions = { limit: 50 };
-
-  if (typeof args.search === 'string' && args.search.trim()) {
-    options.search = args.search.trim();
-  }
-
-  const personNames = Array.isArray(args.personNames)
-    ? args.personNames.filter((n): n is string => typeof n === 'string')
-    : [];
-  const fromNames = resolvePersonIds(personNames, people);
-  const fromIds = stringArray(args.personIds);
-  const personIds = [...new Set([...fromIds, ...fromNames])];
-  if (personIds.length > 0) options.personIds = personIds;
-
-  const personMatch = parsePersonMatch(args.personMatch);
-  if (personMatch) options.personMatch = personMatch;
-  else if (personIds.length > 1) options.personMatch = 'any';
-
-  if (Array.isArray(args.tags)) {
-    options.tags = args.tags
-      .filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
-      .map((t) => t.trim());
-  }
-
-  if (typeof args.kind === 'string') {
-    const k = args.kind as KindFilter;
-    if (['all', 'photo', 'video', 'audio'].includes(k)) options.kind = k;
-  }
-
-  if (args.hasFaces === true) options.hasFaces = true;
-
-  const dateResult = parseAgentDateRangeArgs(args);
-  if ('error' in dateResult) {
-    const hasDateArg =
-      args.date !== undefined ||
-      args.dateFrom !== undefined ||
-      args.dateTo !== undefined ||
-      args.year !== undefined ||
-      args.month !== undefined;
-    if (hasDateArg) return dateResult;
-  } else if (dateResult.dateFromMs !== undefined || dateResult.dateToMs !== undefined) {
-    options.dateFromMs = dateResult.dateFromMs;
-    options.dateToMs = dateResult.dateToMs;
-    if (!options.sort) options.sort = 'date-desc';
-  }
-
-  const sort = parseSort(args.sort);
-  if (sort) options.sort = sort;
-
-  if (typeof args.limit === 'number' && args.limit > 0) {
-    options.limit = Math.min(200, Math.floor(args.limit));
-  }
-
-  const locationIds = validLocationIds(args, locations, scopeLocationIds);
-  if (locationIds?.length) options.locationIds = locationIds;
-
-  return options;
+function isDirectRouteReadOnly(tool: string): boolean {
+  return tool === 'queryLibrary' || tool === 'listLibrary' || tool === 'describeMedia';
 }
 
 export async function runLibraryAssistantTurn(
@@ -151,12 +42,11 @@ export async function runLibraryAssistantTurn(
   settings: AiSettings,
   deps: LibraryAssistantDeps,
 ): Promise<AssistantChatResponse> {
+  const started = Date.now();
   const ai = normalizeAiSettings(settings);
-  if (ai.agentProvider !== 'remote') {
+  const chatAi = aiSettingsForProviderCall(ai, 'chat');
+  if (!isLibraryAssistantSearchEnabled(ai) && !isAiCapabilityEnabled(ai, 'libraryAssistantChat')) {
     throw new Error('Library Assistant is disabled. Enable it in Settings → AI.');
-  }
-  if (!ai.remoteLlmAgentModel?.trim()) {
-    throw new Error('Agent model is required. Set it in Settings → AI.');
   }
 
   const lastUser = [...request.messages].reverse().find((m) => m.role === 'user');
@@ -166,35 +56,132 @@ export async function runLibraryAssistantTurn(
 
   const people = deps.listPeople();
   const locations = deps.getLocations();
-  const systemContent = buildSystemPrompt(ai, people, locations, request.context);
+  const userMessage = lastUser.content.trim();
+  let session = request.sessionState;
 
-  const llmMessages: AgentTextMessage[] = [
-    { role: 'system', content: systemContent },
-    ...request.messages.map((m) => ({
-      role: m.role as 'user' | 'assistant',
-      content: m.content,
-    })),
-  ];
+  const turn: AssistantTurnContext = {
+    people,
+    locations,
+    scopeLocationIds: request.scopeLocationIds,
+    screenContext: request.context,
+  };
 
-  return agentSemaphore.acquire(async () => {
-    const raw = await completeAgentText(llmMessages, ai);
-    if (!raw) {
-      throw new Error('Agent model did not respond. Check the model name and Ollama/server status.');
+  if (isUndoIntent(userMessage)) {
+    const popped = popSearchHistory(session);
+    if (popped) {
+      session = popped.session;
+      const options = popped.entry.filters as PhotosQueryOptions;
+      const total = deps.queryPhotosCount(options);
+      return {
+        reply: `Restored previous search. ${formatSearchReply(options, total, people)}`,
+        suggestedFilters: options,
+        resultCount: total,
+        toolUsed: 'queryLibrary',
+        sessionState: session,
+        activeFiltersSummary: buildActiveFiltersSummary(options, people),
+        suggestedFollowUps: computeSuggestedFollowUps(options, total, request.context),
+      };
     }
+  }
 
-    const toolCall = parseToolCall(raw);
-    if (!toolCall) {
-      return { reply: raw.trim() };
-    }
+  if (isClearSessionIntent(userMessage)) {
+    return {
+      reply: 'Search session cleared.',
+      sessionState: undefined,
+      toolUsed: 'queryLibrary',
+    };
+  }
 
-    return executeTool(
-      toolCall,
-      ai,
-      deps,
-      lastUser.content,
-      request.scopeLocationIds,
-    );
+  const routed = routeAssistantIntent({
+    message: userMessage,
+    people,
+    locations,
+    context: request.context,
+    session,
   });
+
+  const runTurn = async (): Promise<AssistantChatResponse> => {
+    if (routed.kind === 'session') {
+      return routed.response;
+    }
+
+    if (routed.kind === 'direct') {
+      const loopOpts = {
+        ai: chatAi,
+        deps,
+        request: { ...request, sessionState: session },
+        userMessage,
+        session,
+        turn,
+      };
+      const response = await runDirectAgentTool(loopOpts, routed.toolCall);
+      if (ASSISTANT_TIMING) {
+        console.log(
+          `[assistant] route=direct tool=${routed.toolCall.tool} totalMs=${Date.now() - started} llmMs=0`,
+        );
+      }
+      return response;
+    }
+
+    if (routed.kind === 'llm') {
+      if (
+        !isAiCapabilityEnabled(ai, 'libraryAssistantChat') ||
+        (!isEmbeddedChatProvider(ai) && !ai.remoteLlmAgentModel?.trim())
+      ) {
+        return {
+          reply:
+            'I can search your library locally, but that question needs a chat model. Try rephrasing as a filter (e.g. "photos of Mom from 2024") or enable Assistant chat in Settings → AI.',
+          sessionState: session,
+        };
+      }
+    }
+
+    const compactionPlan = planHistoryCompaction(request.messages, session, {
+      embedded: isEmbeddedChatProvider(ai),
+    });
+
+    if (compactionPlan.toSummarize.length > 0 && !isEmbeddedChatProvider(ai)) {
+      const summary = await summarizeConversationHistory(compactionPlan, ai);
+      if (summary) {
+        session = {
+          ...session,
+          conversationSummary: summary,
+          summarizedMessageCount: compactionPlan.nextSummarizedMessageCount,
+        };
+      } else {
+        console.warn('[assistant] conversation summarization failed; using recent messages only');
+      }
+    }
+
+    const llmStarted = Date.now();
+    const response = await runSingleShotAssistantTurn({
+      ai: chatAi,
+      deps,
+      request: {
+        ...request,
+        messages: compactionPlan.recentMessages,
+        sessionState: session,
+      },
+      userMessage,
+      session,
+      turn,
+      suggestedTool: routed.kind === 'llm' ? routed.suggestedTool : 'queryLibrary',
+    });
+
+    if (ASSISTANT_TIMING) {
+      const toolName = routed.kind === 'llm' ? routed.suggestedTool : '';
+      console.log(
+        `[assistant] route=llm tool=${response.toolUsed ?? toolName} totalMs=${Date.now() - started} llmMs=${Date.now() - llmStarted}`,
+      );
+    }
+    return response;
+  };
+
+  if (routed.kind === 'direct' && isDirectRouteReadOnly(routed.toolCall.tool)) {
+    return runTurn();
+  }
+
+  return agentSemaphore.acquire(runTurn);
 }
 
 export async function confirmAssistantAction(
@@ -203,8 +190,8 @@ export async function confirmAssistantAction(
   deps: LibraryAssistantDeps,
 ): Promise<AssistantConfirmResponse> {
   const ai = normalizeAiSettings(settings);
-  if (ai.agentProvider !== 'remote') {
-    throw new Error('Library Assistant is disabled. Enable it in Settings → AI.');
+  if (!isAiCapabilityEnabled(ai, 'libraryAssistantChat')) {
+    throw new Error('Library Assistant chat is disabled. Enable it in Settings → AI.');
   }
   if (!request.actionId?.trim()) {
     throw new Error('actionId is required');
@@ -213,3 +200,5 @@ export async function confirmAssistantAction(
   const result = await confirmPendingAction(request.actionId.trim(), ai, deps);
   return { ok: true, reply: result.reply };
 }
+
+export { resolvePersonNames } from '../../../src/shared/assistantSearch';

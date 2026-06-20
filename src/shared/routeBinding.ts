@@ -53,6 +53,20 @@ export function appendQueryFromArgs(httpPath: string, args: unknown[], routeName
     return qs ? `${httpPath}?${qs}` : httpPath;
   }
 
+  if (routeName === 'previewAutoAssignPass') {
+    const options = args[0] as { minScore?: number; minMargin?: number } | undefined;
+    if (!options) return httpPath;
+    const params = new URLSearchParams();
+    if (options.minScore !== undefined) {
+      params.set('minScore', String(options.minScore));
+    }
+    if (options.minMargin !== undefined) {
+      params.set('minMargin', String(options.minMargin));
+    }
+    const qs = params.toString();
+    return qs ? `${httpPath}?${qs}` : httpPath;
+  }
+
   const lastArg = args[args.length - 1];
   if (typeof lastArg !== 'object' || lastArg === null || Array.isArray(lastArg)) {
     if (routeName === 'getPhoneChats' || routeName === 'getPhoneContacts' || routeName === 'getPhoneNotes' || routeName === 'getPhoneMail' || routeName === 'getPhoneBrowserHistory') {
@@ -135,6 +149,9 @@ function buildRequestBody(route: ApiRouteDefinition, args: unknown[]): string | 
   }
   if (route.name === 'setTheme') {
     return JSON.stringify({ theme: args[0] });
+  }
+  if (route.name === 'downloadEmbeddedChatModel') {
+    return JSON.stringify({ isMobile: Boolean(args[0]) });
   }
   if (typeof payload === 'object' && payload !== null) {
     return JSON.stringify(payload);

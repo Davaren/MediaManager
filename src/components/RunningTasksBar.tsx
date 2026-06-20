@@ -1,20 +1,15 @@
-import { useBackgroundTasks } from '../context/BackgroundTasks';
+import { useBackgroundTaskActions, useBackgroundTaskState } from '../context/BackgroundTasks';
 import { useAppSession } from '../context/AppSessionContext';
-import {
-  formatTaskProgressLabel,
-  hasProgressCounts,
-  progressPercent,
-} from '../shared/progressLabel';
+import { formatTaskProgressLabel } from '../shared/progressLabel';
+import ProgressTrack from './ui/ProgressTrack';
 
 export default function RunningTasksBar() {
-  const { runningTasks } = useBackgroundTasks();
+  const { runningTasks } = useBackgroundTaskState();
   const { handleViewTask } = useAppSession();
 
   if (runningTasks.length === 0) return null;
 
   const primary = runningTasks[0];
-  const pct = progressPercent(primary.progress);
-  const indeterminate = !hasProgressCounts(primary.progress);
   const status = formatTaskProgressLabel(primary.progress);
   const moreCount = runningTasks.length - 1;
 
@@ -31,16 +26,11 @@ export default function RunningTasksBar() {
             {moreCount > 0 ? ` · +${moreCount} more` : ''}
           </span>
         </div>
-        <div
-          className={`progress-track running-tasks-bar-progress${indeterminate ? ' progress-track--indeterminate' : ''}`}
-          role="progressbar"
-          aria-valuenow={indeterminate ? undefined : pct}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-label={primary.title}
-        >
-          <div className="progress-fill" style={indeterminate ? undefined : { width: `${pct}%` }} />
-        </div>
+        <ProgressTrack
+          progress={primary.progress}
+          className="running-tasks-bar-progress"
+          ariaLabel={primary.title}
+        />
         <button
           type="button"
           className="button-secondary running-tasks-bar-view"

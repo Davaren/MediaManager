@@ -1,7 +1,7 @@
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
-import type { ManagedLocation, MediaKind, ScanProgress } from '../../src/shared/types';
+import type { ManagedLocation, ScanProgress } from '../../src/shared/types';
 import {
   AUDIO_EXTENSIONS,
   IMAGE_EXTENSIONS,
@@ -14,6 +14,11 @@ import { getMetadataStore } from './metadata';
 import { resolveRefreshScanDateTakenMs, resolveScanDateTakenMs } from './scanDate';
 import { finishLocationScanWithLivePhotoLink } from './livePhotoLink';
 import type { PhotoIndex } from './store';
+import { syncScannedPhotoToLibrary } from './library/backupCatalogSync';
+import { useSqliteLibrary } from './library/storePlan';
+import { resolvePathDateTakenMs } from './scanDate';
+import { deleteThumbnail } from './thumbnails';
+import { deleteHeicCache } from './heic';
 
 export { IMAGE_EXTENSIONS, VIDEO_EXTENSIONS, AUDIO_EXTENSIONS, mediaKind };
 
@@ -206,11 +211,7 @@ export async function scanLocation(
       metadataStore.ensureDefaultDateTaken(id, timestamps);
     }
 
-    if (existing) {
-      index.hashStore.clearHashesForPhoto(id);
-    }
-
-    index.upsert({
+    const nextRecord = {
       id,
       path: filePath,
       locationId: location.id,
@@ -219,7 +220,27 @@ export async function scanLocation(
       kind: mediaKind(ext),
       size: stat.size,
       ...timestamps,
-    });
+    };
+
+    if (existing) {
+      index.hashStore.clearHashesForPhoto(id);
+      deleteThumbnail(id);
+      deleteHeicCache(id);
+    }
+
+    index.upsert(nextRecord, false, ['pixels']);
+
+    if (useSqliteLibrary()) {
+      const record = index.get(id);
+      if (record) {
+        await syncScannedPhotoToLibrary(record, {
+          dateHints: {
+            pathDateMs: resolvePathDateTakenMs(filePath, location.path, stat.mtimeMs),
+          },
+        });
+      }
+    }
+
     processed++;
 
     if (shouldReportScanProgress(processed)) {

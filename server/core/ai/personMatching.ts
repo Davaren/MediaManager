@@ -14,8 +14,11 @@ import {
   DEFAULT_FACE_MATCH_MIN_SCORE,
   DEFAULT_CLUSTER_THRESHOLD,
 } from '../../../src/shared/types';
-import type { FacesStore } from './facesStore';
-import type { PeopleStore } from './peopleStore';
+import { getFacesStore } from './facesStore';
+import { getPeopleStore } from './peopleStore';
+
+type FacesStoreHandle = ReturnType<typeof getFacesStore>;
+type PeopleStoreHandle = ReturnType<typeof getPeopleStore>;
 import { avatarFaceId, syntheticAvatarFace } from './personAvatarEmbedding';
 
 /** Minimum faces in a similar-unknown cluster before creating a placeholder person. */
@@ -354,27 +357,6 @@ export function findBestPersonMatchWithMargin(
   return best;
 }
 
-/** @deprecated Use findBestPersonMatchWithMargin against person profiles. */
-export function findBestPersonMatch(
-  embedding: number[],
-  knownFaces: FaceRecord[],
-  peopleNames: Map<string, string>,
-  threshold = DEFAULT_FACE_MATCH_MIN_SCORE,
-): { personId: string; personName: string; score: number } | null {
-  const people: Person[] = [...peopleNames.entries()].map(([id, name]) => ({
-    id,
-    name,
-    createdAt: 0,
-  }));
-  const profiles = buildPersonProfiles(knownFaces, people);
-  const match = findBestPersonMatchWithMargin(embedding, profiles, {
-    minScore: threshold,
-    minMargin: 0,
-  });
-  if (!match) return null;
-  return { personId: match.personId, personName: match.personName, score: match.score };
-}
-
 export type ClusterWithCentroid = {
   clusterId: string;
   faceIds: string[];
@@ -404,7 +386,7 @@ export async function clusterUnknownFaces(
   } = {},
 ): Promise<ClusterWithCentroid[]> {
   const clusterThreshold = options.clusterThreshold ?? DEFAULT_CLUSTER_THRESHOLD;
-  const unknown = faces.filter((f) => !f.personId);
+  const unknown = faces.filter((f) => !f.personId && !f.reviewSkipped);
   if (unknown.length === 0) return [];
 
   const clusters: ClusterWithCentroid[] = [];
@@ -610,8 +592,8 @@ export interface PlaceholderAssignResult {
 }
 
 export async function assignPlaceholderPersonsForUnknownClusters(
-  facesStore: FacesStore,
-  peopleStore: PeopleStore,
+  facesStore: FacesStoreHandle,
+  peopleStore: PeopleStoreHandle,
   options?: {
     clusterThreshold?: number;
     minClusterSize?: number;
@@ -686,13 +668,13 @@ export async function assignPlaceholderPersonsForUnknownClusters(
 }
 
 export function buildAutoAssignProfiles(
-  peopleStore: PeopleStore,
+  peopleStore: PeopleStoreHandle,
   options?: {
     forEmbeddingVersion?: number;
     queryEmbeddingLength?: number;
     referenceFaces?: FaceRecord[];
   },
-  facesStore?: FacesStore,
+  facesStore?: FacesStoreHandle,
 ): PersonProfile[] {
   const confirmedPeople = peopleStore.getAll().filter((p) => !p.isPlaceholder);
   const confirmedIds = new Set(confirmedPeople.map((p) => p.id));
@@ -728,8 +710,8 @@ export function matchKnownPersonForAutoAssign(
     faceAutoAssignMinScore?: number;
     faceAutoAssignMinMargin?: number;
   },
-  peopleStore: PeopleStore,
-  facesStore: FacesStore,
+  peopleStore: PeopleStoreHandle,
+  facesStore: FacesStoreHandle,
   options?: { forEmbeddingVersion?: number },
 ): string | undefined {
   if (embedding.length === 0) return undefined;
@@ -759,13 +741,18 @@ export function getMatchOptionsFromSettings(ai: {
   };
 }
 
-export function getAutoAssignMatchOptionsFromSettings(ai: {
-  faceAutoAssignMinScore?: number;
-  faceAutoAssignMinMargin?: number;
-}): MatchOptions {
+export function getAutoAssignMatchOptionsFromSettings(
+  ai: {
+    faceAutoAssignMinScore?: number;
+    faceAutoAssignMinMargin?: number;
+  },
+  override?: { minScore?: number; minMargin?: number },
+): MatchOptions {
   return {
-    minScore: ai.faceAutoAssignMinScore ?? DEFAULT_FACE_AUTO_ASSIGN_MIN_SCORE,
-    minMargin: ai.faceAutoAssignMinMargin ?? DEFAULT_FACE_AUTO_ASSIGN_MIN_MARGIN,
+    minScore:
+      override?.minScore ?? ai.faceAutoAssignMinScore ?? DEFAULT_FACE_AUTO_ASSIGN_MIN_SCORE,
+    minMargin:
+      override?.minMargin ?? ai.faceAutoAssignMinMargin ?? DEFAULT_FACE_AUTO_ASSIGN_MIN_MARGIN,
     minMatchRatio: MIN_MATCH_RATIO_AUTO_ASSIGN,
     requireCohesionGate: true,
   };

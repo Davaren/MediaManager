@@ -1,25 +1,28 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useBackgroundTasks } from '../context/BackgroundTasks';
+import {
+  useBackgroundTaskActions,
+  useBackgroundTaskState,
+} from '../context/BackgroundTasks';
+import { useAiStatusQuery } from '../hooks/useDataQueries';
 import { useResumeBackgroundTask } from '../hooks/useResumeBackgroundTask';
 import { useWizardLocationScope } from '../hooks/useWizardLocationScope';
 import WizardLocationScopePicker from './WizardLocationScopePicker';
 import {
   formatProgressCount,
   hasProgressCounts,
-  progressPercent,
   resolveProgressCounts,
 } from '../shared/progressLabel';
 import type {
-  AiProgress,
+  AnalysisSteps,
   AnalyzeOptions,
   AnalyzeResult,
-  CaptionProviderStatus,
   ManagedLocation,
-  ModelInstallStatus,
 } from '../shared/types';
 import { DEFAULT_AI_SETTINGS } from '../shared/types';
+import { analysisStepsSummary, resolveAnalysisSteps } from '../shared/analysisSteps';
 import { api } from '../api';
 import WizardSteps from './ui/WizardSteps';
+import ProgressTrack from './ui/ProgressTrack';
 
 type Step = 'configure' | 'scanning' | 'done';
 
@@ -46,18 +49,20 @@ export default function AnalyzeWizard({
   resumeTaskId,
   onResumeConsumed,
 }: Props) {
-  const { startAiAnalysis, getTask, cancelTask, findTask, tasks } = useBackgroundTasks();
+  const { tasks } = useBackgroundTaskState();
+  const { startAiAnalysis, getTask, cancelTask, findTask } = useBackgroundTaskActions();
   const [step, setStep] = useState<Step>('configure');
-  const [liveProgress, setLiveProgress] = useState<AiProgress | null>(null);
   const { scopeIds, toggleScope } = useWizardLocationScope(locations);
-  const [useCaptions, setUseCaptions] = useState(true);
   const [faceTier, setFaceTier] = useState(DEFAULT_AI_SETTINGS.faceTier);
   const [captionProvider, setCaptionProvider] = useState(DEFAULT_AI_SETTINGS.captionProvider);
+  const [aiDefaults, setAiDefaults] = useState(DEFAULT_AI_SETTINGS);
+  const [stepOverrides, setStepOverrides] = useState<Partial<AnalysisSteps>>({});
   const [scanTaskId, setScanTaskId] = useState<string | null>(null);
   const [result, setResult] = useState<AnalyzeResult | null>(null);
   const [lastError, setLastError] = useState<string | null>(null);
-  const [captionStatus, setCaptionStatus] = useState<CaptionProviderStatus | null>(null);
-  const [installStatus, setInstallStatus] = useState<ModelInstallStatus | null>(null);
+  const { data: aiStatus } = useAiStatusQuery();
+  const captionStatus = aiStatus?.caption ?? null;
+  const installStatus = aiStatus?.models ?? null;
   const [reviewPending, setReviewPending] = useState(false);
 
   const scanTask = useMemo(() => {
@@ -71,25 +76,23 @@ export default function AnalyzeWizard({
   }, [tasks, scanTaskId, step, getTask, findTask]);
 
   useEffect(() => {
-    if (step !== 'scanning') {
-      setLiveProgress(null);
-      return;
-    }
-    return api.onAiProgress((p) => {
-      setLiveProgress(p);
-    });
-  }, [step]);
-
-  useEffect(() => {
     void api.getSettings().then((s) => {
       const ai = { ...DEFAULT_AI_SETTINGS, ...s.ai };
+      setAiDefaults(ai);
       setFaceTier(ai.faceTier);
       setCaptionProvider(ai.captionProvider);
-      setUseCaptions(ai.captionProvider !== 'none');
+      setStepOverrides({});
     });
-    void api.getCaptionProviderStatus().then(setCaptionStatus);
-    void api.getModelInstallStatus().then(setInstallStatus);
   }, []);
+
+  const resolvedSteps = useMemo(
+    () => resolveAnalysisSteps(aiDefaults, { steps: stepOverrides }),
+    [aiDefaults, stepOverrides],
+  );
+
+  const setStepOverride = (key: keyof AnalysisSteps, value: boolean) => {
+    setStepOverrides((prev) => ({ ...prev, [key]: value }));
+  };
 
   useResumeBackgroundTask(
     'ai-analysis',
@@ -143,7 +146,8 @@ export default function AnalyzeWizard({
     const options: AnalyzeOptions = {
       locationIds: selectedPhotoIds?.length ? undefined : [...scopeIds],
       photoIds: selectedPhotoIds?.length ? selectedPhotoIds : undefined,
-      useCaptions: captionProvider === 'none' ? false : useCaptions,
+      useCaptions: resolvedSteps.captions,
+      steps: stepOverrides,
       force: force === true,
     };
     const taskId = startAiAnalysis(options);
@@ -153,20 +157,8 @@ export default function AnalyzeWizard({
     setLastError(null);
   };
 
-  const scanningProgress = useMemo(() => {
-    const taskProgress = scanTask?.progress;
-    if (liveProgress) {
-      return {
-        done: liveProgress.done,
-        total: liveProgress.total,
-        label: liveProgress.label,
-        detail: liveProgress.label,
-      };
-    }
-    return taskProgress ?? null;
-  }, [liveProgress, scanTask?.progress]);
+  const scanningProgress = scanTask?.progress ?? null;
 
-  const progressPct = progressPercent(scanningProgress, scanTask?.status === 'completed');
   const progressIndeterminate =
     scanTask?.status === 'running' && !hasProgressCounts(scanningProgress);
 
@@ -175,15 +167,16 @@ export default function AnalyzeWizard({
   const scopeDisabled =
     enhancedBlocked ||
     (!selectedPhotoIds?.length && scopeIds.size === 0) ||
-    locations.length === 0;
+    locations.length === 0 ||
+    (!resolvedSteps.faceDetection &&
+      !resolvedSteps.faceEmbeddings &&
+      !resolvedSteps.sceneTags &&
+      !resolvedSteps.captions);
 
   const stepIndex = STEP_ORDER.indexOf(step);
   const steps = <WizardSteps stepCount={STEP_ORDER.length} activeIndex={stepIndex} />;
 
-  const profileSummary =
-    captionProvider !== 'none'
-      ? `${faceTier} faces, remote LLM captions`
-      : `${faceTier} faces`;
+  const profileSummary = analysisStepsSummary(resolvedSteps);
 
   if (step === 'configure') {
     return (
@@ -193,7 +186,7 @@ export default function AnalyzeWizard({
           <h2>Analyze photos with AI</h2>
           <p className="subtitle">
             Detect faces, suggest scene tags, and optionally generate captions using your configured
-            AI profile ({profileSummary}). Analysis runs in the background — you can browse the
+            AI profile ({faceTier}: {profileSummary}). Analysis runs in the background — you can browse the
             library while it completes.
           </p>
 
@@ -220,28 +213,62 @@ export default function AnalyzeWizard({
           </div>
 
           <div className="field-group">
-            <label className="title">Analysis options</label>
-            {captionProvider !== 'none' && (
-              <>
-                <label className="check-row" style={{ paddingLeft: 0 }}>
-                  <input
-                    type="checkbox"
-                    checked={useCaptions}
-                    onChange={(e) => setUseCaptions(e.target.checked)}
-                  />
-                  <span>Include AI captions</span>
-                </label>
-                {useCaptions && captionStatus && (
-                  <p
-                    className={`ollama-status ollama-status--${captionStatus.available ? 'ok' : 'off'}`}
-                  >
-                    {captionStatus.available
-                      ? `Caption provider connected (${captionStatus.model ?? captionStatus.provider})`
-                      : captionStatus.error ?? 'Caption provider not available'}
-                  </p>
-                )}
-              </>
+            <label className="title">Analysis steps</label>
+            <label className="check-row" style={{ paddingLeft: 0 }}>
+              <input
+                type="checkbox"
+                checked={resolvedSteps.faceDetection}
+                onChange={(e) => setStepOverride('faceDetection', e.target.checked)}
+              />
+              <span>Face detection</span>
+            </label>
+            <label className="check-row" style={{ paddingLeft: 0 }}>
+              <input
+                type="checkbox"
+                checked={resolvedSteps.faceEmbeddings}
+                disabled={faceTier === 'cloud'}
+                onChange={(e) => setStepOverride('faceEmbeddings', e.target.checked)}
+              />
+              <span>
+                Face embeddings
+                {faceTier === 'enhanced' ? ' (AuraFace recognition)' : ''}
+              </span>
+            </label>
+            {faceTier === 'cloud' && (
+              <p className="subtitle" style={{ marginTop: 4 }}>
+                Cloud face providers always include embeddings with detection.
+              </p>
             )}
+            <label className="check-row" style={{ paddingLeft: 0 }}>
+              <input
+                type="checkbox"
+                checked={resolvedSteps.sceneTags}
+                onChange={(e) => setStepOverride('sceneTags', e.target.checked)}
+              />
+              <span>Scene tags</span>
+            </label>
+            <label className="check-row" style={{ paddingLeft: 0 }}>
+              <input
+                type="checkbox"
+                checked={resolvedSteps.captions}
+                disabled={captionProvider === 'none'}
+                onChange={(e) => setStepOverride('captions', e.target.checked)}
+              />
+              <span>AI captions</span>
+            </label>
+            {resolvedSteps.captions && captionStatus && (
+              <p
+                className={`ollama-status ollama-status--${captionStatus.available ? 'ok' : 'off'}`}
+              >
+                {captionStatus.available
+                  ? `Caption provider connected (${captionStatus.model ?? captionStatus.provider})`
+                  : captionStatus.error ?? 'Caption provider not available'}
+              </p>
+            )}
+          </div>
+
+          <div className="field-group">
+            <label className="title">Other options</label>
             <label className="check-row" style={{ paddingLeft: 0 }}>
               <input
                 type="checkbox"
@@ -290,14 +317,7 @@ export default function AnalyzeWizard({
         {steps}
         <div className="wizard-card">
           <h2>Analyzing photos…</h2>
-          <div
-            className={`progress-track${progressIndeterminate ? ' progress-track--indeterminate' : ''}`}
-          >
-            <div
-              className="progress-fill"
-              style={progressIndeterminate ? undefined : { width: `${progressPct}%` }}
-            />
-          </div>
+          <ProgressTrack progress={scanningProgress} indeterminate={progressIndeterminate} />
           <p className="progress-label">
             {countLabel ?? detailLabel ?? 'Loading models…'}
           </p>

@@ -263,4 +263,21 @@ describe('personMatching', () => {
     });
     assert.equal(match?.personId, 'alice');
   });
+
+  it('ranks matches for unknown face embedding (getFaceMatchSuggestions contract)', () => {
+    const aliceBase = l2Normalize([1, 0, 0]);
+    const queryFace = makeFace('unknown', l2Normalize([0.97, 0.03, 0]));
+    const aliceFaces = [
+      makeFace('a1', aliceBase, 'alice'),
+      makeFace('a2', l2Normalize([0.98, 0.02, 0]), 'alice'),
+    ];
+    const people = [makePerson('alice', 'Alice', 'a1')];
+    const profiles = buildPersonProfiles([...aliceFaces, queryFace], people);
+    const matches = buildTopMatches(queryFace.embedding, profiles, {
+      minScore: 0.55,
+      minMargin: 0.18,
+    });
+    assert.equal(matches[0]?.personId, 'alice');
+    assert.ok((matches[0]?.score ?? 0) > 0.9);
+  });
 });

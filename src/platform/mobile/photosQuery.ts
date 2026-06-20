@@ -48,7 +48,9 @@ export function queryMobilePhotos(
     | 'tags'
     | 'personIds'
     | 'personMatch'
+    | 'excludePersonIds'
     | 'hasFaces'
+    | 'hideNsfw'
     | 'dateFromMs'
     | 'dateToMs'
   >,

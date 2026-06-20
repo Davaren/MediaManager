@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import sharp from 'sharp';
+import { encodeImageToFile } from './sharpEncode';
 import type {
   AiSettings,
   EditorProject,
@@ -17,6 +18,7 @@ import { normalizeAiSettings } from './ai/aiSettingsMigration';
 import { getAnalysisStore } from './ai/analysisStore';
 import {
   decodeBitmapFile,
+  decodeImageForAnalysis,
   decodeImageRaw,
   decodePhotoForFacePipeline,
   type DecodedImage,
@@ -30,14 +32,12 @@ import {
   resolveEffectivePhotoPath,
   saveProject,
 } from './edits';
-import { deleteHeicCache } from './heic';
 import { isHeicPath } from './heic';
 import { detectUprightRotation } from './imageOrientation';
 import { backupPathFor, isRepairableExtension } from './imageRepair';
 import { getPerformanceLimits } from './ai/hardwareProfile';
 import { applySemaphoreLimits } from './semaphore';
 import { isTiffPath } from './tiff';
-import { deleteThumbnail } from './thumbnails';
 import { rotateFaceBoxDegrees } from '../../src/faceBoxGeometry';
 import { getFaceCropFromDecoded, deleteFaceCrop } from './ai/faceCrop';
 import { rebuildAiSummaryForPhoto } from './ai/aiSummaryCompute';
@@ -46,30 +46,46 @@ import { getFacesStore } from './ai/facesStore';
 import type { MediaManagerDeps } from './services/deps';
 import type { ScanService } from './services/ScanService';
 import { runPool } from './workPool';
+import { applyPhotoChanges } from './photoChangePipeline';
 
 export interface StraightenSingleOptions {
   /** When false (batch), skip photos with non-destructive edits on disk. */
   allowEdits?: boolean;
+  /** When true (batch), re-process photos even when a .bak backup already exists. */
   force?: boolean;
+  /**
+   * When true (interactive single-photo), allow re-straighten while preserving the
+   * original .bak file; only the live file is replaced in place.
+   */
+  allowReapply?: boolean;
   ai?: AiSettings;
   providerCtx?: FaceProviderContext;
 }
+
+type StraightenDiskResult =
+  | { ok: true; width: number; height: number; size: number; mtimeMs: number }
+  | { ok: false; reason: 'encode_failed' };
 
 export function postFileContentUpdate(
   deps: MediaManagerDeps,
   photo: PhotoRecord,
   diskPath: string,
 ): void {
-  const { index, hashStore } = deps;
-  try {
-    const stat = fs.statSync(diskPath);
-    index.upsert({ ...photo, size: stat.size, mtimeMs: stat.mtimeMs });
-    hashStore.clearHashesForPhoto(photo.id);
-    deleteThumbnail(photo.id);
-    deleteHeicCache(photo.id);
-  } catch {
-    // best-effort
-  }
+  applyPhotoChanges(
+    deps,
+    [
+      {
+        photoId: photo.id,
+        scope: 'pixels',
+        nextRecord: photo,
+        diskPath,
+        clearHashes: true,
+        clearThumbnail: true,
+        clearDisplayCache: true,
+      },
+    ],
+    { emit: false, flush: false },
+  );
 }
 
 async function encodeRotatedToFile(
@@ -79,7 +95,7 @@ async function encodeRotatedToFile(
   degreesCw: number,
   autoOrient: boolean,
 ): Promise<void> {
-  let pipeline = sharp(input, {
+  const pipeline = sharp(input, {
     failOn: 'none',
     sequentialRead: true,
     autoOrient,
@@ -87,24 +103,7 @@ async function encodeRotatedToFile(
     .rotate(degreesCw)
     .withMetadata({ orientation: 1 });
 
-  switch (ext) {
-    case '.jpg':
-    case '.jpeg':
-      await pipeline.jpeg({ quality: 95, mozjpeg: true }).toFile(out);
-      break;
-    case '.webp':
-      await pipeline.webp({ quality: 95 }).toFile(out);
-      break;
-    case '.tif':
-    case '.tiff':
-      await pipeline.tiff({ quality: 95 }).toFile(out);
-      break;
-    case '.avif':
-      await pipeline.avif({ quality: 95 }).toFile(out);
-      break;
-    default:
-      await pipeline.png().toFile(out);
-  }
+  await encodeImageToFile(pipeline, ext, out);
 }
 
 async function rotateBitmapFile(
@@ -120,19 +119,24 @@ async function rotateBitmapFile(
 async function applyStraightenToDisk(
   filePath: string,
   degreesCw: 90 | 180 | 270,
-): Promise<{ width: number; height: number; size: number; mtimeMs: number } | null> {
+): Promise<StraightenDiskResult> {
   const bak = backupPathFor(filePath);
-  if (fs.existsSync(bak)) return null;
-
   const ext = path.extname(filePath).toLowerCase();
   const tmp = `${filePath}.straighten-${process.pid}${ext}`;
+  const hasBak = fs.existsSync(bak);
   try {
     await encodeRotatedToFile(filePath, ext, tmp, degreesCw, false);
-    fs.renameSync(filePath, bak);
-    fs.renameSync(tmp, filePath);
+    if (hasBak) {
+      fs.unlinkSync(filePath);
+      fs.renameSync(tmp, filePath);
+    } else {
+      fs.renameSync(filePath, bak);
+      fs.renameSync(tmp, filePath);
+    }
     const meta = await sharp(filePath, { sequentialRead: true }).metadata();
     const stat = fs.statSync(filePath);
     return {
+      ok: true,
       width: meta.width ?? 0,
       height: meta.height ?? 0,
       size: stat.size,
@@ -141,13 +145,17 @@ async function applyStraightenToDisk(
   } catch {
     try {
       if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
-    } catch {}
-    if (fs.existsSync(bak) && !fs.existsSync(filePath)) {
+    } catch {
+      // Ignore cleanup failures while unwinding a failed straighten attempt.
+    }
+    if (!hasBak && fs.existsSync(bak) && !fs.existsSync(filePath)) {
       try {
         fs.renameSync(bak, filePath);
-      } catch {}
+      } catch {
+        // Ignore backup restore failures; caller will report the original encode failure.
+      }
     }
-    return null;
+    return { ok: false, reason: 'encode_failed' };
   }
 }
 
@@ -251,7 +259,7 @@ export async function refreshFacesForPhoto(
   photo: PhotoRecord,
   diskPath: string,
   ai: AiSettings,
-  providerCtx?: import('./ai/faceProvider').FaceProviderContext,
+  providerCtx?: FaceProviderContext,
 ): Promise<void> {
   const analysisStore = getAnalysisStore();
   const sourcePath = resolveEffectivePhotoPath(photo.id, diskPath);
@@ -269,9 +277,95 @@ export async function refreshPhotoAfterStraighten(
   deps: MediaManagerDeps,
   photo: PhotoRecord,
   diskPath: string,
-  degreesCw: 90 | 180 | 270,
+  ai: AiSettings,
+  providerCtx?: FaceProviderContext,
 ): Promise<void> {
-  await rotateFacesForPhoto(deps, photo, diskPath, degreesCw);
+  await refreshFacesForPhoto(deps, photo, diskPath, ai, providerCtx);
+}
+
+async function resolveStraightenDiskPath(
+  deps: MediaManagerDeps,
+  photoId: string,
+): Promise<{ diskPath: string } | { missing: true }> {
+  const { index, settings } = deps;
+  const photo = index.get(photoId);
+  if (!photo || photo.kind !== 'photo') {
+    return { missing: true };
+  }
+
+  const location = settings.get().locations.find((l) => l.id === photo.locationId);
+  try {
+    const diskPath = await resolvePhotoDiskPath(photo, location);
+    return { diskPath };
+  } catch {
+    return { missing: true };
+  }
+}
+
+export async function hasStraightenBackup(
+  deps: MediaManagerDeps,
+  photoId: string,
+): Promise<boolean> {
+  const resolved = await resolveStraightenDiskPath(deps, photoId);
+  if ('missing' in resolved) return false;
+  return fs.existsSync(backupPathFor(resolved.diskPath));
+}
+
+export async function restoreStraightenBackup(
+  deps: MediaManagerDeps,
+  scan: ScanService,
+  photoId: string,
+): Promise<{ ok: boolean; reason?: string }> {
+  const { index, settings } = deps;
+  const resolved = await resolveStraightenDiskPath(deps, photoId);
+  if ('missing' in resolved) {
+    return { ok: false, reason: 'missing' };
+  }
+  const diskPath = resolved.diskPath;
+  const photo = index.get(photoId)!;
+
+  const bak = backupPathFor(diskPath);
+  if (!fs.existsSync(bak)) {
+    return { ok: false, reason: 'no_backup' };
+  }
+
+  try {
+    if (fs.existsSync(diskPath)) fs.unlinkSync(diskPath);
+    fs.renameSync(bak, diskPath);
+
+    const meta = await sharp(diskPath, { sequentialRead: true }).metadata();
+    applyPhotoChanges(
+      deps,
+      [
+        {
+          photoId,
+          scope: 'geometry',
+          nextRecord: {
+            ...photo,
+            width: meta.width ?? photo.width,
+            height: meta.height ?? photo.height,
+          },
+          diskPath,
+          clearHashes: true,
+          clearThumbnail: true,
+          clearDisplayCache: true,
+        },
+      ],
+      { emit: false, flush: false },
+    );
+
+    const ai = normalizeAiSettings(settings.get().ai);
+    await refreshFacesForPhoto(deps, index.get(photoId)!, diskPath, ai);
+
+    applyPhotoChanges(
+      deps,
+      [{ photoId, scope: 'geometry', refreshSummary: true, scheduleReviewRebuild: true }],
+      { emit: false, flush: true },
+    );
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, reason: String((err as Error)?.message ?? err) };
+  }
 }
 
 export async function straightenSinglePhoto(
@@ -282,6 +376,8 @@ export async function straightenSinglePhoto(
 ): Promise<ImageStraightenItem> {
   const { index, settings, emit } = deps;
   const ai = normalizeAiSettings(options.ai ?? settings.get().ai);
+  const force = options.force === true;
+  const allowReapply = options.allowReapply === true;
   const photo = index.get(photoId);
   if (!photo || photo.kind !== 'photo') {
     return { id: photoId, name: photoId, status: 'failed', reason: 'missing' };
@@ -321,7 +417,7 @@ export async function straightenSinglePhoto(
     return entry;
   }
 
-  if (fs.existsSync(backupPathFor(diskPath)) && !edited) {
+  if (fs.existsSync(backupPathFor(diskPath)) && !edited && !force && !allowReapply) {
     entry.reason = 'backup_exists';
     return entry;
   }
@@ -333,13 +429,23 @@ export async function straightenSinglePhoto(
     return entry;
   }
 
-  const orientation = await detectUprightRotation(decoded, ai);
+  const displayDecoded = edited ? null : await decodeImageForAnalysis(diskPath, photo.id);
+
+  let orientation;
+  try {
+    orientation = await detectUprightRotation(decoded, ai, { displayDecoded });
+  } catch {
+    entry.status = 'failed';
+    entry.reason = 'detection_failed';
+    return entry;
+  }
+
   if (orientation.action === 'skip') {
     entry.reason = orientation.reason;
     return entry;
   }
 
-  const { degreesCw, method } = orientation;
+  const { degreesCw, method, confidence } = orientation;
   const readOnly = location ? isReadOnlyLocation(location.kind) : false;
   const exoticFormat = isHeicPath(diskPath) || isTiffPath(diskPath, photo.ext);
 
@@ -353,41 +459,82 @@ export async function straightenSinglePhoto(
       const source = renderPath(photoId) ?? diskPath;
       ({ width, height } = await saveStraightenedAsEdit(photoId, source, degreesCw));
     } else {
-      const stat = await applyStraightenToDisk(diskPath, degreesCw);
-      if (!stat) {
-        entry.reason = 'backup_exists';
+      const diskResult = await applyStraightenToDisk(diskPath, degreesCw);
+      if (!diskResult.ok) {
+        entry.status = 'failed';
+        entry.reason = diskResult.reason;
         return entry;
       }
-      width = stat.width;
-      height = stat.height;
-      index.upsert({
-        ...photo,
-        width,
-        height,
-        size: stat.size,
-        mtimeMs: stat.mtimeMs,
-      });
-      postFileContentUpdate(deps, index.get(photoId)!, diskPath);
+      width = diskResult.width;
+      height = diskResult.height;
+      applyPhotoChanges(
+        deps,
+        [
+          {
+            photoId,
+            scope: 'geometry',
+            nextRecord: { ...photo, width, height, size: diskResult.size, mtimeMs: diskResult.mtimeMs },
+            diskPath,
+            clearHashes: true,
+            clearThumbnail: true,
+            clearDisplayCache: true,
+          },
+        ],
+        { emit: false, flush: false },
+      );
     }
 
     if (width && height && (edited || readOnly || exoticFormat)) {
-      index.upsert({ ...index.get(photoId)!, width, height });
+      applyPhotoChanges(
+        deps,
+        [
+          {
+            photoId,
+            scope: edited ? 'geometry' : 'edit-overlay',
+            nextRecord: { ...index.get(photoId)!, width, height },
+            clearThumbnail: edited,
+            clearDisplayCache: edited,
+            clearHashes: edited,
+          },
+        ],
+        { emit: false, flush: false },
+      );
       if (edited) {
-        deleteThumbnail(photoId);
-        deleteHeicCache(photoId);
-        deps.hashStore.clearHashesForPhoto(photoId);
+        // Edited renders change geometry without touching the source file bytes.
       }
     }
-
-    await refreshPhotoAfterStraighten(deps, index.get(photoId) ?? photo, diskPath, degreesCw);
-
-    index.flush();
-    scan.refreshPhotosInIndex([photoId]);
-    emit('ai:progress', { phase: 'photo-done', done: 1, total: 1, photoId });
 
     entry.status = 'straightened';
     entry.degreesCw = degreesCw;
     entry.method = method;
+    entry.confidence = confidence;
+
+    try {
+      await refreshPhotoAfterStraighten(
+        deps,
+        index.get(photoId) ?? photo,
+        diskPath,
+        ai,
+        options.providerCtx,
+      );
+    } catch (err) {
+      entry.warning = String((err as Error)?.message ?? err);
+    }
+
+    applyPhotoChanges(
+      deps,
+      [
+        {
+          photoId,
+          scope: 'geometry',
+          refreshSummary: true,
+          scheduleReviewRebuild: true,
+        },
+      ],
+      { emit: false, flush: true },
+    );
+    emit('ai:progress', { phase: 'photo-done', done: 1, total: 1, photoId });
+
     return entry;
   } catch (err) {
     entry.status = 'failed';
@@ -428,10 +575,19 @@ export async function scanAndStraightenImages(
     name: string;
     path: string;
   }): Promise<ImageStraightenItem> => {
-    return straightenSinglePhoto(deps, scan, item.id, {
-      ...options,
-      allowEdits: false,
-    });
+    try {
+      return await straightenSinglePhoto(deps, scan, item.id, {
+        ...options,
+        allowEdits: false,
+      });
+    } catch (err) {
+      return {
+        id: item.id,
+        name: item.name,
+        status: 'failed',
+        reason: String((err as Error)?.message ?? err) || 'detection_failed',
+      };
+    }
   };
 
   const processed = await runPool(
@@ -451,19 +607,28 @@ export async function scanAndStraightenImages(
     },
   );
 
-  for (const entry of processed) {
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]!;
+    const entry = processed[i];
+    if (!entry) {
+      if (isCancelled()) {
+        result.scanned++;
+        result.skipped++;
+        result.items.push({
+          id: item.id,
+          name: item.name,
+          status: 'skipped',
+          reason: 'cancelled',
+        });
+      }
+      continue;
+    }
+
     result.scanned++;
     if (entry.status === 'straightened') result.straightened++;
     else if (entry.status === 'failed') result.failed++;
     else result.skipped++;
     result.items.push(entry);
-    onProgress({
-      phase: 'straightening',
-      done: result.scanned,
-      total,
-      label: 'Straightening photos',
-      photoId: entry.id,
-    });
   }
 
   onProgress({ phase: 'done', done: total, total, label: 'Done' });

@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
-import { toastError } from '../lib/globalFeedback';
+import { confirmAsync, toastError } from '../lib/globalFeedback';
 import FaceThumb from './FaceThumb';
 import PersonPicker from './PersonPicker';
 import ReviewPhotoStrip from './ReviewPhotoStrip';
+import { resolveReviewIndex } from './reviewNavigation';
+import { prefetchReviewItemImages } from './reviewImagePrefetch';
 import type { FaceReviewItem, PersonWithStats, ReviewDeltaEvent } from '../shared/types';
+import type { ReviewPreviewSyncContext } from './reviewPreviewContext';
 import { LOW_CLUSTER_COHESION_THRESHOLD } from '../shared/types';
 
 export type FaceReviewFilter = 'all' | 'unassigned' | 'suggested' | 'uncertain';
@@ -13,8 +16,10 @@ interface Props {
   items: FaceReviewItem[];
   people: PersonWithStats[];
   filter: FaceReviewFilter;
-  onAssigned: (reviewDelta?: ReviewDeltaEvent) => void;
+  onAssigned: (reviewDelta?: ReviewDeltaEvent, opts?: { refreshPeople?: boolean }) => void;
   onOpenPhoto?: (photoId: string, opts?: { highlightFaceIds?: string[]; scopePhotoIds?: string[] }) => void;
+  onPreviewPhoto?: (photoId: string, opts?: { highlightFaceIds?: string[]; scopePhotoIds?: string[] }) => void;
+  onReviewContextChange?: (context: ReviewPreviewSyncContext) => void;
 }
 
 export default function FaceReviewCard({
@@ -23,6 +28,8 @@ export default function FaceReviewCard({
   filter,
   onAssigned,
   onOpenPhoto,
+  onPreviewPhoto,
+  onReviewContextChange,
 }: Props) {
   const filtered = useMemo(() => {
     switch (filter) {
@@ -43,42 +50,74 @@ export default function FaceReviewCard({
   const [saving, setSaving] = useState(false);
   const [pickerPeople, setPickerPeople] = useState(people);
   const advanceAfterAssignIdRef = useRef<string | null>(null);
+  const currentIdRef = useRef<string | null>(null);
+  const prevFilterRef = useRef(filter);
+  const indexRef = useRef(0);
 
   const queue = filtered;
 
-  useEffect(() => {
-    setIndex((i) => Math.min(i, Math.max(0, queue.length - 1)));
-  }, [queue.length]);
+  const selectIndex = useCallback((nextIndex: number, list: FaceReviewItem[] = queue) => {
+    const clamped = Math.max(0, Math.min(nextIndex, Math.max(0, list.length - 1)));
+    currentIdRef.current = list[clamped]?.id ?? null;
+    indexRef.current = clamped;
+    setIndex(clamped);
+  }, [queue]);
+
+  const queueKey = useMemo(() => queue.map((item) => item.id).join('\0'), [queue]);
 
   useEffect(() => {
     setPickerPeople(people);
   }, [people]);
 
   useEffect(() => {
-    const assignedId = advanceAfterAssignIdRef.current;
-    if (!assignedId) return;
-    advanceAfterAssignIdRef.current = null;
+    const filterChanged = prevFilterRef.current !== filter;
+    prevFilterRef.current = filter;
 
-    const assignedIdx = filtered.findIndex((item) => item.id === assignedId);
-    setIndex((i) => {
-      if (assignedIdx >= 0) {
-        return Math.min(assignedIdx + 1, Math.max(0, filtered.length - 1));
-      }
-      return Math.min(i, Math.max(0, filtered.length - 1));
+    const advanceFromId = advanceAfterAssignIdRef.current;
+    if (advanceFromId) {
+      advanceAfterAssignIdRef.current = null;
+    }
+
+    const resolved = resolveReviewIndex(queue, {
+      trackedId: currentIdRef.current,
+      preferredIndex: indexRef.current,
+      advanceFromId,
+      filterChanged,
     });
-  }, [filtered]);
+
+    currentIdRef.current = resolved.trackedId;
+    indexRef.current = resolved.index;
+    setIndex(resolved.index);
+  }, [queueKey, filter, queue]);
 
   const current = queue[index] ?? null;
 
-  const goFirst = useCallback(() => setIndex(0), []);
-  const goPrev = useCallback(() => setIndex((i) => Math.max(0, i - 1)), []);
-  const goNext = useCallback(
-    () => setIndex((i) => Math.min(queue.length - 1, i + 1)),
-    [queue.length],
-  );
+  useEffect(() => {
+    if (!current) return;
+    prefetchReviewItemImages(current, 'critical');
+    const next = queue[index + 1];
+    if (next) prefetchReviewItemImages(next, 'prefetch');
+    const ahead = queue[index + 2];
+    if (ahead) prefetchReviewItemImages(ahead, 'prefetch');
+  }, [current, index, queue]);
+
+  useEffect(() => {
+    if (!current) {
+      onReviewContextChange?.(null);
+      return;
+    }
+    onReviewContextChange?.({
+      photoIds: current.photoIds,
+      highlightFaceIds: current.faceIds,
+    });
+  }, [current, onReviewContextChange]);
+
+  const goFirst = useCallback(() => selectIndex(0), [selectIndex]);
+  const goPrev = useCallback(() => selectIndex(index - 1), [index, selectIndex]);
+  const goNext = useCallback(() => selectIndex(index + 1), [index, selectIndex]);
   const goLast = useCallback(
-    () => setIndex(Math.max(0, queue.length - 1)),
-    [queue.length],
+    () => selectIndex(queue.length - 1),
+    [queue.length, selectIndex],
   );
 
   const advanceAfterAssign = (itemId: string) => {
@@ -92,10 +131,7 @@ export default function FaceReviewCard({
     try {
       const result = await api.assignFacesBatch({ faceIds: current.faceIds, personId });
       advanceAfterAssign(itemId);
-      onAssigned(result.reviewDelta);
-      if (!result.reviewDelta) {
-        setIndex((i) => Math.min(i + 1, Math.max(0, queue.length - 1)));
-      }
+      onAssigned(result.reviewDelta, { refreshPeople: false });
     } catch (err) {
       advanceAfterAssignIdRef.current = null;
       toastError(err instanceof Error ? err.message : String(err));
@@ -117,9 +153,6 @@ export default function FaceReviewCard({
       });
       advanceAfterAssign(itemId);
       onAssigned(result.reviewDelta);
-      if (!result.reviewDelta) {
-        setIndex((i) => Math.min(i + 1, Math.max(0, queue.length - 1)));
-      }
     } catch (err) {
       advanceAfterAssignIdRef.current = null;
       toastError(err instanceof Error ? err.message : String(err));
@@ -130,16 +163,64 @@ export default function FaceReviewCard({
 
   const removeFaceFromGroup = async (faceId: string) => {
     if (!current || saving) return;
+    const itemId = current.id;
     setSaving(true);
     try {
       if (current.faceIds.length <= 1) {
         await api.deleteFace(faceId);
+        advanceAfterAssign(itemId);
         onAssigned();
       } else {
         const result = await api.excludeFacesFromReviewCluster({ faceIds: [faceId] });
         onAssigned(result.reviewDelta);
       }
     } catch (err) {
+      advanceAfterAssignIdRef.current = null;
+      toastError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const skipFaces = async (faceIds: string[]) => {
+    if (!current || saving || faceIds.length === 0) return;
+    const itemId = current.id;
+    setSaving(true);
+    try {
+      const result = await api.skipFacesFromReview({ faceIds });
+      advanceAfterAssign(itemId);
+      onAssigned(result.reviewDelta, { refreshPeople: false });
+    } catch (err) {
+      advanceAfterAssignIdRef.current = null;
+      toastError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const skipCluster = () => void skipFaces(current?.faceIds ?? []);
+  const skipSingleFace = (faceId: string) => void skipFaces([faceId]);
+
+  const removeClusterTags = async () => {
+    if (!current || saving) return;
+    const count = current.faceIds.length;
+    if (
+      count > 1 &&
+      !(await confirmAsync({
+        message: `Remove ${count} face detections? These are not people — detections will be deleted.`,
+        destructive: true,
+      }))
+    ) {
+      return;
+    }
+    const itemId = current.id;
+    setSaving(true);
+    try {
+      const result = await api.deleteFacesBatch({ faceIds: current.faceIds });
+      advanceAfterAssign(itemId);
+      onAssigned(result.reviewDelta, { refreshPeople: false });
+    } catch (err) {
+      advanceAfterAssignIdRef.current = null;
       toastError(err instanceof Error ? err.message : String(err));
     } finally {
       setSaving(false);
@@ -166,6 +247,9 @@ export default function FaceReviewCard({
       } else if (e.key === 'Enter' && current.topMatches[0]?.certain) {
         e.preventDefault();
         void assignToPerson(current.topMatches[0].personId);
+      } else if (e.key === 'u' || e.key === 'U') {
+        e.preventDefault();
+        skipCluster();
       }
     };
     document.addEventListener('keydown', onKey);
@@ -192,12 +276,12 @@ export default function FaceReviewCard({
   const topMatch = current.topMatches[0];
   const thumbFaceIds =
     current.sampleFaceIds.length > 0 ? current.sampleFaceIds : current.faceIds;
-  const openPhoto = (photoId: string) =>
-    onOpenPhoto?.(photoId, {
-      highlightFaceIds: current.faceIds,
-      scopePhotoIds: current.photoIds,
-    });
-  const pickerInitialQuery = topMatch?.personName ?? '';
+  const photoOpts = {
+    highlightFaceIds: current.faceIds,
+    scopePhotoIds: current.photoIds,
+  };
+  const openPhoto = (photoId: string) => onOpenPhoto?.(photoId, photoOpts);
+  const previewPhoto = (photoId: string) => onPreviewPhoto?.(photoId, photoOpts);
 
   return (
     <div className="face-review-card">
@@ -231,7 +315,9 @@ export default function FaceReviewCard({
           <ReviewPhotoStrip
             photoIds={current.photoIds}
             highlightFaceIds={current.faceIds}
+            loadPriority="critical"
             onOpenPhoto={openPhoto}
+            onPreviewPhoto={previewPhoto}
           />
         </div>
         <div className="face-review-faces">
@@ -243,12 +329,15 @@ export default function FaceReviewCard({
                 faceId={id}
                 fallback="?"
                 size="lg"
+                loadPriority="critical"
                 removeLabel={
                   current.faceIds.length > 1
                     ? 'Remove from this group'
                     : 'Remove erroneous face'
                 }
                 onRemove={() => void removeFaceFromGroup(id)}
+                onSkipUnknown={() => skipSingleFace(id)}
+                skipUnknownLabel="Leave unknown"
               />
             ))}
           </div>
@@ -262,55 +351,6 @@ export default function FaceReviewCard({
               : ''}
           </p>
         </div>
-      </div>
-
-      <div className="face-review-assign-panel">
-        {topMatch?.certain && (
-          <div className="face-review-quick-confirm">
-            <button
-              type="button"
-              className="button-primary face-review-confirm-btn"
-              disabled={saving}
-              onClick={() => void assignToPerson(topMatch.personId)}
-            >
-              Confirm {topMatch.personName}
-              <span className="face-review-confirm-score">
-                {Math.round(topMatch.score * 100)}%
-              </span>
-            </button>
-          </div>
-        )}
-
-        <PersonPicker
-          key={current.id}
-          people={pickerPeople.filter((p) => !p.isPlaceholder)}
-          suggestedId={topMatch?.personId}
-          initialQuery={pickerInitialQuery}
-          autoFocus={!topMatch?.certain}
-          disabled={saving}
-          onSelect={(person) => void assignToPerson(person.id)}
-          onCreateNew={(name) => void nameAsNew(name)}
-        />
-
-        {current.topMatches.length > 0 && (
-          <div className="face-review-matches">
-            <span className="review-section-label">Other matches</span>
-            <div className="face-review-match-chips">
-              {current.topMatches.map((m, i) => (
-                <button
-                  key={m.personId}
-                  type="button"
-                  className={`tag-chip tag-chip--suggested${m.certain ? '' : ' tag-chip--uncertain'}`}
-                  disabled={saving}
-                  onClick={() => void assignToPerson(m.personId)}
-                >
-                  {m.personName} {Math.round(m.score * 100)}%
-                  {i === 0 && m.margin !== undefined ? ` (+${Math.round(m.margin * 100)}%)` : ''}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
       </div>
 
       <div className="face-review-nav">
@@ -359,10 +399,79 @@ export default function FaceReviewCard({
         </button>
       </div>
 
+      <div className="face-review-assign-panel">
+        {topMatch?.certain && (
+          <div className="face-review-quick-confirm">
+            <button
+              type="button"
+              className="button-primary face-review-confirm-btn"
+              disabled={saving}
+              onClick={() => void assignToPerson(topMatch.personId)}
+            >
+              Confirm {topMatch.personName}
+              <span className="face-review-confirm-score">
+                {Math.round(topMatch.score * 100)}%
+              </span>
+            </button>
+          </div>
+        )}
+
+        <PersonPicker
+          resetKey={current.id}
+          people={pickerPeople.filter((p) => !p.isPlaceholder)}
+          suggestedId={topMatch?.personId}
+          initialQuery=""
+          autoFocus={!topMatch?.certain}
+          disabled={saving}
+          onSelect={(person) => void assignToPerson(person.id)}
+          onCreateNew={(name) => void nameAsNew(name)}
+        />
+
+        <div className="face-review-secondary-actions">
+          <button
+            type="button"
+            className="button-secondary face-review-skip-btn"
+            disabled={saving}
+            onClick={skipCluster}
+          >
+            Leave unknown
+          </button>
+          <button
+            type="button"
+            className="button-secondary face-review-remove-tags-btn"
+            disabled={saving}
+            onClick={() => void removeClusterTags()}
+          >
+            Remove tags
+          </button>
+        </div>
+
+        {current.topMatches.length > 0 && (
+          <div className="face-review-matches">
+            <span className="review-section-label">Other matches</span>
+            <div className="face-review-match-chips">
+              {current.topMatches.map((m, i) => (
+                <button
+                  key={m.personId}
+                  type="button"
+                  className={`tag-chip tag-chip--suggested${m.certain ? '' : ' tag-chip--uncertain'}`}
+                  disabled={saving}
+                  onClick={() => void assignToPerson(m.personId)}
+                >
+                  {m.personName} {Math.round(m.score * 100)}%
+                  {i === 0 && m.margin !== undefined ? ` (+${Math.round(m.margin * 100)}%)` : ''}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
       <p className="face-review-hint">
-        Click × on a face to remove it from this group
+        Click ? to leave a face unknown, × to remove from group
         {current.faceIds.length > 1 ? '' : ' (deletes the face detection)'}
-        . Use arrow keys or N/P to move between items
+        . Use arrow keys or N/P to move, U to leave cluster unknown, Remove tags to delete all
+        detections in the cluster
         {topMatch?.certain ? ', Enter to confirm top match' : ''}
       </p>
     </div>

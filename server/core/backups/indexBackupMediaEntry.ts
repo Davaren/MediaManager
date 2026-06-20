@@ -4,7 +4,8 @@ import type { PhotoIndex } from '../store';
 import type { PhotoRecord } from '../../../src/shared/types';
 import { mediaKind } from '../../../src/shared/mediaKind';
 import { getMetadataStore } from '../metadata';
-import { photoTimestampsFromStat } from '../scanDate';
+import { useSqliteLibrary } from '../library/storePlan';
+import { syncScannedPhotoToLibrary } from '../library/backupCatalogSync';
 
 export interface BackupMediaUpsertInput {
   id: string;
@@ -42,6 +43,15 @@ export function indexBackupMediaEntry(index: PhotoIndex, input: BackupMediaUpser
     backupRef: input.backupRef,
     ...(input.backupSource ? { backupSource: input.backupSource } : {}),
   });
+
+  if (useSqliteLibrary()) {
+    const record = index.get(input.id);
+    if (record) {
+      void syncScannedPhotoToLibrary(record, {
+        dateHints: { messageDateMs: input.backupRef?.messageContext?.dateMs },
+      });
+    }
+  }
 
   return true;
 }

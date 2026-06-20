@@ -1,31 +1,9 @@
 import { loadImageData } from './mediaUrls';
+import { computeDhashFromImageData, hammingDistanceHex } from '../../shared/dhashCodec';
 
-export function computeDhashFromImageData(data: Uint8ClampedArray, width = 9, height = 8): string {
-  let bits = 0n;
-  for (let row = 0; row < height - 1; row++) {
-    for (let col = 0; col < width - 1; col++) {
-      const left = grayscale(data, row, col, width);
-      const right = grayscale(data, row, col + 1, width);
-      bits = (bits << 1n) | (left > right ? 1n : 0n);
-    }
-  }
-  return bits.toString(16).padStart(16, '0');
-}
+export { computeDhashFromImageData } from '../../shared/dhashCodec';
 
-function grayscale(data: Uint8ClampedArray, row: number, col: number, width: number): number {
-  const i = (row * width + col) * 4;
-  return data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114;
-}
-
-export function hammingDistance(a: string, b: string): number {
-  let x = BigInt(`0x${a}`) ^ BigInt(`0x${b}`);
-  let count = 0;
-  while (x !== 0n) {
-    x &= x - 1n;
-    count++;
-  }
-  return count;
-}
+export const hammingDistance = hammingDistanceHex;
 
 export async function sha256FromUri(assetUri: string): Promise<string> {
   const src =
@@ -33,8 +11,30 @@ export async function sha256FromUri(assetUri: string): Promise<string> {
       ? assetUri
       : window.Capacitor?.convertFileSrc?.(assetUri) ?? assetUri;
   const response = await fetch(src);
-  const buffer = await response.arrayBuffer();
-  const hash = await crypto.subtle.digest('SHA-256', buffer);
+  const reader = response.body?.getReader();
+  if (!reader) {
+    const buffer = await response.arrayBuffer();
+    const hash = await crypto.subtle.digest('SHA-256', buffer);
+    return [...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, '0')).join('');
+  }
+
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value) {
+      chunks.push(value);
+      total += value.length;
+    }
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.length;
+  }
+  const hash = await crypto.subtle.digest('SHA-256', merged);
   return [...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 

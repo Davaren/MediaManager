@@ -121,9 +121,38 @@ Your view mode preference is remembered between sessions.
 | **Person** | Filter to photos containing a specific person (from AI analysis). |
 | **Tag** | Filter to photos with a specific scene tag. |
 | **Similar** | After using "Show similar" on a photo, the library shows visually similar images. |
-| **Search** | Text search across filenames, captions, tags, notes, and AI data. |
+| **Search** | Text search across filenames, captions, tags, notes, and AI data. Open the **Search Hub** with **Ctrl+K** (or click the search field) for natural-language queries, quick scenarios, and filter previews. |
 
-### Preview pane
+### Search Hub
+
+Press **Ctrl+K** (or **Cmd+K** on macOS) anywhere in the library to open the Search Hub overlay. Type natural-language queries—the same parser powers the library assistant:
+
+| Example | What it does |
+| --- | --- |
+| `Sarah` | Filter to photos of that person |
+| `Darren and Tammara` | Both people in the same photo (`personMatch: all`) |
+| `Darren or Tammara` | Either person (`personMatch: any`) |
+| `photos of darren, jaden and paige` | Comma/Oxford lists = AND |
+| `Sarah alone` | Only Sarah tagged (no other assigned people) |
+| `rank 4+` / `★5 only` | Star rating from metadata |
+| `tagged beach or sunset` | Tag OR (`tagMatch: any`) |
+| `captioned "birthday cake"` | Caption/notes text search |
+| `videos from 2024` | Kind + date range |
+| `Thanksgiving 2024` | US holiday date range |
+| `most recent 20` | Latest 20 items by date |
+| `hide nsfw beach` | Text search while excluding photos tagged **nsfw** |
+| `nsfw only` | Only photos tagged **nsfw** |
+
+**Vision / activity phrases** (e.g. *smiling*, *playing*, *wearing red dress*) are searched as text against AI captions and scene tags—results require prior AI analysis on those photos.
+
+**Pets and relations:** pet names may resolve via the People index or `pet`/`dog`/`cat` tags. Relational terms (`me`, `my mom`) resolve from assistant context when set; Search Hub may prompt for disambiguation.
+
+The hub shows parsed filter chips before you apply. Use the scenario bar for one-click presets (Photos, Videos, Recent 20, etc.). Active filters appear as chips in the library toolbar with a **Clear all** action when any filter is set.
+
+**Library Assistant** works for structured search **without a chat model** when *Library search* is enabled in Settings → AI. Connect a chat model for open-ended questions, library actions, and generation.
+
+**NSFW filtering** uses the `nsfw` tag in the library index—not a separate analysis flag—so manual tags and AI suggestions behave the same way.
+
 
 Toggle the preview pane from the toolbar to see a larger view of the selected photo alongside the grid. The preview pane supports:
 
@@ -166,7 +195,7 @@ Available actions depend on the photo type and platform. Common actions include:
 | --- | --- |
 | Open full screen | Enter lightbox from preview. |
 | Edit | Open in the non-destructive image editor (photos only). |
-| Edit metadata | Caption, tags, rating, notes, date taken. |
+| Edit metadata | Caption, tags, rating, notes, date taken. Stored in the app by default; use **Write to file** or **Embed metadata** to copy into the original file. |
 | Show similar | Find visually similar photos using perceptual hashing. |
 | Slideshow | Start slideshow from selection or current view. |
 | AI Analyze | Queue selected photos for face/scene/caption analysis. |
@@ -191,7 +220,22 @@ Select multiple photos to perform bulk operations.
 | Ctrl+click | Toggle photo in selection. |
 | Shift+click | Select a range from the anchor to the clicked photo. |
 
-When photos are selected, a **selection banner** appears with counts and actions: send to folder, download (backup photos), delete, and clear selection.
+When photos are selected, a **selection banner** appears with counts and actions: send to folder, download (backup photos), embed metadata, delete, and clear selection.
+
+### Embedding metadata in files
+
+By default, captions, tags, ratings, notes, and date-taken values live in the app's own data store. Other apps will not see them until you embed metadata into the original files.
+
+| Method | Description |
+| --- | --- |
+| **Write to file** | On a single photo's metadata panel, embed the current metadata after confirmation. |
+| **Selection bar** | Embed metadata for all selected writable photos. |
+| **Tools → Embed metadata** | Bulk embed for selected photos, the current library filter, or entire managed locations. |
+| **Settings** | Enable **Write metadata to file when saving** to embed automatically after each metadata save. |
+
+Supported formats include JPEG, PNG, WebP, TIFF, AVIF, and common video containers (metadata stream copy). HEIC, GIF, and BMP are skipped. Phone backup locations are read-only and are always skipped.
+
+**Note:** embedding metadata in still images re-encodes the file at high quality (similar to rotate/export overwrite). Videos are updated without re-encoding the video stream.
 
 ---
 
@@ -346,6 +390,39 @@ Open **Settings** in the toolbar to configure AI behavior.
 | **Remote LLM** | Generate captions via Ollama, OpenAI-compatible APIs, or other configured endpoints. |
 
 Configure the remote LLM base URL, model names, and caption prompt. Presets are available for common setups.
+
+### Local image and video generation (ComfyUI)
+
+Media Manager can generate images and short videos through a **local [ComfyUI](https://github.com/comfyanonymous/ComfyUI)** instance, from the **AI Hub → Generate** tab or the Library Assistant.
+
+#### Setup
+
+1. Install and run ComfyUI (default API: `http://127.0.0.1:8188`).
+2. Place model checkpoints in ComfyUI’s `models/checkpoints` folder (or Flux UNET/CLIP/VAE files for the Flux preset).
+3. In **Settings → AI → Library Assistant**, enable **Image generation** and/or **Video generation**.
+4. Set the provider to **ComfyUI (local)** for each modality and enter your ComfyUI base URL.
+5. Set the **checkpoint filename** to match a file in your ComfyUI models folder.
+
+#### Bundled workflow presets
+
+| Preset | Use |
+| --- | --- |
+| `flux-txt2img` | Text → image (Flux nodes: UNETLoader, DualCLIPLoader, VAELoader) |
+| `sdxl-img2img` | Library photo → image (SDXL checkpoint + LoadImage) |
+| `wan-t2v` | Text → video (requires **ComfyUI-VideoHelperSuite** for `VHS_VideoCombine`) |
+| `wan-i2v` | Photo → video (same VHS requirement) |
+
+Video presets expect Wan-style checkpoints; adjust the checkpoint name in Settings or use a **custom workflow** if your graph differs.
+
+#### Custom workflows
+
+1. In ComfyUI, build your graph and **Save (API Format)**.
+2. In Settings, set **Custom workflow path** to the exported JSON file (overrides the bundled preset).
+3. Optionally map logical keys (`prompt`, `negative`, `checkpoint`, `loadImage`, `videoCombine`) to node ids under **advanced node mapping**.
+
+#### Library Assistant
+
+Ask the assistant to “generate an image of …” or “animate this photo”. With a photo in focus, reference-based img2img / i2v presets are selected automatically when using ComfyUI.
 
 ### Likeness tuning
 

@@ -6,6 +6,10 @@ import { rebuildAiSummaryForPhoto } from './aiSummaryCompute';
 import { deleteFaceCrop } from './faceCrop';
 import { isValidFaceBox } from './faceBox';
 import { faceBoxIoU, hasOverlappingFaceBoxes } from './faceOverlap';
+import { useSqliteFaces } from '../library/storePlan';
+import { initLibraryStore, resetLibraryInitForTests } from '../library/init';
+import { resetLibraryDbForTests } from '../library/libraryDb';
+import { FacesStoreSqlite } from '../library/facesStoreSqlite';
 
 const STABLE_FACE_IOU = 0.5;
 
@@ -66,6 +70,12 @@ export class FacesStore {
     return this.data.faces[faceId] ?? null;
   }
 
+  getFaceCropMeta(faceId: string): { photoId: string; box: FaceRecord['box'] } | null {
+    const face = this.data.faces[faceId];
+    if (!face) return null;
+    return { photoId: face.photoId, box: face.box };
+  }
+
   getByPhoto(photoId: string): FaceRecord[] {
     const ids = this.data.byPhoto[photoId] ?? [];
     return ids.map((id) => this.data.faces[id]).filter(Boolean);
@@ -99,6 +109,33 @@ export class FacesStore {
     return Object.values(this.data.faces);
   }
 
+  countReviewEligibleFaces(indexedPhotoIds: Set<string>): number {
+    let count = 0;
+    for (const face of Object.values(this.data.faces)) {
+      if (!face.personId && !face.reviewSkipped && indexedPhotoIds.has(face.photoId)) count++;
+    }
+    return count;
+  }
+
+  getReviewEligibleFaces(indexedPhotoIds: Set<string>): FaceRecord[] {
+    return Object.values(this.data.faces).filter(
+      (face) => !face.personId && !face.reviewSkipped && indexedPhotoIds.has(face.photoId),
+    );
+  }
+
+  getAssignedFaces(): FaceRecord[] {
+    return Object.values(this.data.faces).filter((face) => !!face.personId);
+  }
+
+  batchGetFacesForReview(faceIds: string[]): Map<string, FaceRecord> {
+    const map = new Map<string, FaceRecord>();
+    for (const id of faceIds) {
+      const face = this.data.faces[id];
+      if (face) map.set(id, face);
+    }
+    return map;
+  }
+
   getUnknown(): FaceRecord[] {
     return this.getAll().filter((f) => !f.personId);
   }
@@ -114,6 +151,27 @@ export class FacesStore {
       ids.add(face.photoId);
     }
     return [...ids];
+  }
+
+  getFaceIdsByPerson(personId: string): string[] {
+    return [...(this.byPerson.get(personId) ?? [])];
+  }
+
+  getPersonStatsMap(): Map<string, { faceCount: number; photoCount: number; firstFaceId?: string }> {
+    const map = new Map<string, { faceCount: number; photoCount: number; firstFaceId?: string }>();
+    for (const [personId, faceIds] of this.byPerson) {
+      const photoIds = new Set<string>();
+      for (const faceId of faceIds) {
+        const face = this.data.faces[faceId];
+        if (face) photoIds.add(face.photoId);
+      }
+      map.set(personId, {
+        faceCount: faceIds.length,
+        photoCount: photoIds.size,
+        firstFaceId: faceIds[0],
+      });
+    }
+    return map;
   }
 
   private touchPhoto(photoId: string): void {
@@ -196,6 +254,8 @@ export class FacesStore {
         personId = matched.personId;
       }
 
+      const reviewSkipped = matched?.reviewSkipped;
+
       const id = matched?.id ?? crypto.randomUUID();
       const record: FaceRecord = {
         id,
@@ -205,6 +265,7 @@ export class FacesStore {
         confidence: face.confidence,
         embeddingVersion: face.embeddingVersion ?? CURRENT_EMBEDDING_VERSION,
         ...(personId ? { personId } : {}),
+        ...(reviewSkipped ? { reviewSkipped: true } : {}),
       };
       this.data.faces[id] = record;
       this.trackPerson(record, matched?.personId);
@@ -246,6 +307,24 @@ export class FacesStore {
       if (personId) face.personId = personId;
       else delete face.personId;
       this.trackPerson(face, previousPersonId);
+      updated.push(face);
+      photoIds.add(face.photoId);
+    }
+    if (updated.length > 0) {
+      this.save();
+      for (const photoId of photoIds) this.touchPhoto(photoId);
+    }
+    return { faces: updated, photoIds: [...photoIds] };
+  }
+
+  setReviewSkipped(faceIds: string[], skipped: boolean): { faces: FaceRecord[]; photoIds: string[] } {
+    const updated: FaceRecord[] = [];
+    const photoIds = new Set<string>();
+    for (const faceId of faceIds) {
+      const face = this.data.faces[faceId];
+      if (!face) continue;
+      if (skipped) face.reviewSkipped = true;
+      else delete face.reviewSkipped;
       updated.push(face);
       photoIds.add(face.photoId);
     }
@@ -359,16 +438,57 @@ export class FacesStore {
   }
 }
 
-let shared: FacesStore | null = null;
+let shared: FacesStore | FacesStoreSqlite | null = null;
 
-export function getFacesStore(): FacesStore {
-  if (!shared) shared = new FacesStore();
+export function getFacesStore(): FacesStore | FacesStoreSqlite {
+  if (useSqliteFaces()) {
+    initLibraryStore();
+    if (!shared || !(shared instanceof FacesStoreSqlite)) {
+      shared = new FacesStoreSqlite();
+    }
+    return shared;
+  }
+  if (!shared || shared instanceof FacesStoreSqlite) {
+    shared = new FacesStore();
+  }
   return shared;
+}
+
+export function countReviewEligibleFacesForScope(
+  locationIds: string[],
+  indexedPhotoIds: Set<string>,
+): number {
+  const store = getFacesStore();
+  if (store instanceof FacesStoreSqlite) {
+    return store.countReviewEligibleFaces(locationIds);
+  }
+  return store.countReviewEligibleFaces(indexedPhotoIds);
+}
+
+export function loadReviewEligibleFacesForScope(
+  locationIds: string[],
+  indexedPhotoIds: Set<string>,
+): FaceRecord[] {
+  const store = getFacesStore();
+  if (store instanceof FacesStoreSqlite) {
+    return store.getReviewEligibleFaces(locationIds);
+  }
+  return store.getReviewEligibleFaces(indexedPhotoIds);
+}
+
+export function loadAssignedFaces(): FaceRecord[] {
+  return getFacesStore().getAssignedFaces();
+}
+
+export function batchGetFacesForReview(faceIds: string[]): Map<string, FaceRecord> {
+  return getFacesStore().batchGetFacesForReview(faceIds);
 }
 
 /** Test-only: reset singleton so configurePaths takes effect. */
 export function resetFacesStoreForTests(): void {
   shared = null;
+  resetLibraryDbForTests();
+  resetLibraryInitForTests();
 }
 
 export function rekeyFaces(oldId: string, newId: string): void {

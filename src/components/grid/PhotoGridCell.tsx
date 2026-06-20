@@ -131,6 +131,7 @@ function PhotoGridCellInner({
             photoId={photo.id}
             cacheVersion={photo.editUpdatedAt ?? photo.mtimeMs}
             priority={thumbPriority ? 'visible' : 'overscan'}
+            eager
           />
           {similarBadge}
           {mediaBadge(photo)}
@@ -165,6 +166,7 @@ function PhotoGridCellInner({
         photoId={photo.id}
         cacheVersion={photo.editUpdatedAt ?? photo.mtimeMs}
         priority={thumbPriority ? 'visible' : 'overscan'}
+        eager
       />
       {similarBadge}
       {mediaBadge(photo)}

@@ -32,7 +32,7 @@ let loadPromise: Promise<ZeroShotImageClassificationPipeline> | null = null;
 let rawImagePatched = false;
 
 /** CLIP uses RawImage.toSharp() on pixel buffers; sharp 0.34+ needs an explicit pipeline colourspace. */
-function patchRawImageToSharp(): void {
+export function patchRawImageToSharp(): void {
   if (rawImagePatched) return;
   rawImagePatched = true;
 
@@ -61,6 +61,7 @@ export async function ensureSceneClassifier(): Promise<ZeroShotImageClassificati
     try {
       env.cacheDir = modelsDir();
       env.allowLocalModels = true;
+      env.allowRemoteModels = true;
       const instance = await pipeline('zero-shot-image-classification', 'Xenova/clip-vit-base-patch32');
       classifier = instance;
       return instance;
@@ -120,6 +121,16 @@ export function resetSceneClassifier(): void {
 
 const ORIENTATION_LABELS = ['upright photo', 'sideways photo', 'upside down photo'];
 
+/** Comparative CLIP orientation score (higher = more upright vs sideways/upside-down). */
+export function orientationScoreFromResults(
+  results: Array<{ label: string; score: number }>,
+): number {
+  const upright = Number(results.find((r) => r.label === 'upright photo')?.score ?? 0);
+  const sideways = Number(results.find((r) => r.label === 'sideways photo')?.score ?? 0);
+  const upsideDown = Number(results.find((r) => r.label === 'upside down photo')?.score ?? 0);
+  return upright - Math.max(sideways, upsideDown);
+}
+
 /** CLIP score for how upright a decoded image appears (higher = more upright). */
 export async function uprightScoreFromDecoded(decoded: DecodedImage): Promise<number> {
   const clf = await ensureSceneClassifier();
@@ -134,6 +145,5 @@ export async function uprightScoreFromDecoded(decoded: DecodedImage): Promise<nu
     clf(image, ORIENTATION_LABELS, { hypothesis_template: 'a {}' }),
   );
   const results = (Array.isArray(raw) ? raw : [raw]) as Array<{ label: string; score: number }>;
-  const upright = results.find((r) => r.label === 'upright photo');
-  return upright ? Number(upright.score) : 0;
+  return orientationScoreFromResults(results);
 }

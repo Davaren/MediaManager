@@ -12,7 +12,14 @@ import {
   stripCaptionOutputFormatSuffix,
 } from '../../../src/shared/types';
 import { mergeAgentEnabledTools } from '../../../src/shared/agentTools';
+import {
+  migrateAiCapabilities,
+  migrateCaptioningSettings,
+  migrateModalityProviders,
+  syncFlatSettingsFromModalities,
+} from './aiModalitySettings';
 import { detectLikenessPreset } from '../../../src/shared/likenessPresets';
+import { detectAutoAssignPreset } from '../../../src/shared/autoAssignPresets';
 import { isAuraFaceModelPresent, AURAFACE_MODELS } from './auraFaceDownload';
 import { modelsDir } from '../paths';
 
@@ -40,6 +47,7 @@ function migrateCaptionProvider(raw: Partial<AiSettings> | undefined): AiSetting
 
 function migrateAgentProvider(raw: Partial<AiSettings> | undefined): AiSettings['agentProvider'] {
   if (raw?.agentProvider) return raw.agentProvider;
+  if (raw?.remoteLlmAgentModel?.trim()) return 'remote';
   return DEFAULT_AI_SETTINGS.agentProvider;
 }
 
@@ -110,7 +118,7 @@ function migrateRemoteLlmVisionModel(
 }
 
 export function looksLikeVisionModel(name: string): boolean {
-  return /vision|vl|llava|moondream|bakllava|qwen2\.5vl|qwen3-vl|qwen3\.6/i.test(name);
+  return /vision|vl|llava|moondream|bakllava|qwen2\.5vl|qwen3-vl/i.test(name);
 }
 
 export function resolveCaptionModel(ai: AiSettings): string {
@@ -121,8 +129,60 @@ export function resolveVisionModel(ai: AiSettings): string {
   return ai.remoteLlmVisionModel ?? 'llava';
 }
 
+/** Dot-notation or informal slugs → valid xAI API model ids (same model family). */
+const XAI_AGENT_SLUG_ALIASES: Record<string, string> = {
+  'grok-4.1': 'grok-4-1-fast-non-reasoning',
+  'grok-4.1-fast': 'grok-4-1-fast-non-reasoning',
+  'grok-4.1-fast-reasoning': 'grok-4-1-fast-reasoning',
+  'grok-4.1-fast-non-reasoning': 'grok-4-1-fast-non-reasoning',
+};
+
+/** Retired slugs outside the grok-4.1 family mapped to replacement API ids. */
+const XAI_RETIRED_AGENT_MODELS: Record<string, string> = {
+  'grok-4-fast-reasoning': 'grok-4-1-fast-reasoning',
+  'grok-4-fast-non-reasoning': 'grok-4-1-fast-non-reasoning',
+  'grok-4-0709': 'grok-4.3',
+  'grok-3': 'grok-4.3',
+  'grok-3-mini-fast': 'grok-4.3',
+  'grok-code-fast-1': 'grok-build-0.1',
+};
+
+/** Resolve stored model slug to the xAI API model id used on the wire (does not upgrade 4.1 → 4.3). */
+export function normalizeXaiAgentModel(model: string): string {
+  const base = model.split(':')[0]?.trim() ?? model.trim();
+  const lower = base.toLowerCase();
+  const alias = XAI_AGENT_SLUG_ALIASES[lower];
+  if (alias) return alias;
+  const retired = XAI_RETIRED_AGENT_MODELS[lower];
+  if (retired) return retired;
+  if (/^grok$/i.test(base)) return 'grok-4.3';
+  return base;
+}
+
+function usesXaiAgentEndpoint(ai: AiSettings): boolean {
+  return ai.remoteLlmPreset === 'grok' || (ai.remoteLlmBaseUrl ?? '').includes('api.x.ai');
+}
+
 export function resolveAgentModel(ai: AiSettings): string | undefined {
-  return ai.remoteLlmAgentModel?.trim() || undefined;
+  const raw = ai.remoteLlmAgentModel?.trim();
+  if (!raw || raw === 'auto') return undefined;
+  return usesXaiAgentEndpoint(ai) ? normalizeXaiAgentModel(raw) : raw;
+}
+
+/** True when normalizeAiSettings would add migrated structure missing from on-disk settings. */
+export function migratedAiSettingsNeedPersist(
+  raw: Partial<AiSettings> | undefined,
+  normalized: AiSettings,
+): boolean {
+  if (!raw) return true;
+  const fingerprint = (ai: Partial<AiSettings> | undefined) =>
+    JSON.stringify({
+      agentProvider: ai?.agentProvider,
+      chat: ai?.aiModalityProviders?.chat?.provider,
+      captioning: ai?.captioning?.provider,
+      capabilities: ai?.aiCapabilities,
+    });
+  return fingerprint(raw) !== fingerprint(normalized);
 }
 
 export function normalizeAiSettings(raw: Partial<AiSettings> | undefined): AiSettings {
@@ -173,6 +233,10 @@ export function normalizeAiSettings(raw: Partial<AiSettings> | undefined): AiSet
     merged.likenessPreset = detectLikenessPreset(merged);
   }
 
+  if (!merged.faceAutoAssignPreset) {
+    merged.faceAutoAssignPreset = detectAutoAssignPreset(merged);
+  }
+
   if (merged.captionPrompt) {
     merged.captionPrompt =
       stripCaptionOutputFormatSuffix(merged.captionPrompt) || DEFAULT_CAPTION_PROMPT;
@@ -183,6 +247,22 @@ export function normalizeAiSettings(raw: Partial<AiSettings> | undefined): AiSet
   }
 
   merged.agentEnabledTools = mergeAgentEnabledTools(raw?.agentEnabledTools);
+
+  if (merged.nsfwCheckEnabled === undefined) {
+    merged.nsfwCheckEnabled = DEFAULT_AI_SETTINGS.nsfwCheckEnabled ?? true;
+  }
+  if (merged.nsfwThreshold === undefined) {
+    merged.nsfwThreshold = DEFAULT_AI_SETTINGS.nsfwThreshold ?? 0.7;
+  }
+
+  merged.captioning = migrateCaptioningSettings(raw, merged);
+  merged.aiModalityProviders = migrateModalityProviders(raw, merged);
+  merged.aiCapabilities = migrateAiCapabilities(raw, merged);
+  syncFlatSettingsFromModalities(merged);
+
+  if (!merged.xaiTtsVoiceId) {
+    merged.xaiTtsVoiceId = 'eve';
+  }
 
   return merged;
 }

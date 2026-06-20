@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type MouseEvent } from 'react';
 import { api } from '../api';
 import { supportsOpenExternal } from '../platform';
 import { mediaUrl } from '../mediaUrls';
@@ -8,7 +8,17 @@ import {
   updateLayoutPrefs,
   type PreviewDetailsTab,
 } from '../shared/layoutPrefs';
+import {
+  filterAnalyzableIds,
+  filterBackupIds,
+  filterDeletableIds,
+  filterStraightenableIds,
+  isCopyOnlyScope,
+  resolveContextMenuScopedIds,
+  type PreviewContextMenuScope,
+} from '../shared/contextMenuScope';
 import type { PhoneMessageLink, PhotoSummary } from '../shared/types';
+import PhotoContextMenu, { type PhotoContextMenuState } from './PhotoContextMenu';
 import PhotoSummaryStrip from './viewer/PhotoSummaryStrip';
 import {
   PhotoViewerShellActionBar,
@@ -23,6 +33,10 @@ import ViewerAnalyzeButton from './viewer/ViewerAnalyzeButton';
 import ViewerRotateButtons from './viewer/ViewerRotateButtons';
 import { IconClose, IconInfo, IconMaximize } from './viewer/ViewerIcons';
 import { PhotoViewerRating } from './viewer/PhotoMetaDetails';
+import PersonPhotoViewerContextMenu, {
+  type PersonPhotoViewerContextMenuState,
+  type PersonViewerContext,
+} from './PersonPhotoViewerContextMenu';
 
 export interface PreviewPaneHandlers {
   onNavigate: (photoId: string) => void;
@@ -40,10 +54,13 @@ export interface PreviewPaneHandlers {
   onDelete?: (photoIds: string[]) => void;
   onRepair?: (photoId: string) => void;
   onStraighten?: (photoIds: string[]) => void;
+  onRestoreStraighten?: (photoId: string) => void;
   onFilterPersonByName?: (name: string) => void;
   onFilterSceneTag?: (tag: string) => void;
   onExport?: (photoId: string) => void;
 }
+
+export type { PreviewContextMenuScope };
 
 interface Props {
   photo: PhotoSummary;
@@ -54,7 +71,10 @@ interface Props {
   similarDistance?: number;
   highlightFaceIds?: string[];
   handlers: PreviewPaneHandlers;
+  personViewerContext?: PersonViewerContext;
+  contextMenuScope?: PreviewContextMenuScope;
   defaultDetailsExpanded?: boolean;
+  embedMetadataOnSave?: boolean;
 }
 
 export default function PreviewPane({
@@ -66,7 +86,10 @@ export default function PreviewPane({
   similarDistance,
   highlightFaceIds,
   handlers,
+  personViewerContext,
+  contextMenuScope,
   defaultDetailsExpanded,
+  embedMetadataOnSave,
 }: Props) {
   const {
     onNavigate,
@@ -84,6 +107,7 @@ export default function PreviewPane({
     onDelete,
     onRepair,
     onStraighten,
+    onRestoreStraighten,
     onFilterPersonByName,
     onFilterSceneTag,
     onExport,
@@ -95,6 +119,9 @@ export default function PreviewPane({
   const [detailsTab, setDetailsTab] = useState<PreviewDetailsTab>(
     () => loadLayoutPrefs().previewDetailsTab,
   );
+  const [contextMenu, setContextMenu] = useState<
+    PersonPhotoViewerContextMenuState | PhotoContextMenuState | null
+  >(null);
 
   const shellCallbacks: PhotoViewerShellCallbacks = {
     onEdit,
@@ -109,6 +136,7 @@ export default function PreviewPane({
     onDelete,
     onRepair,
     onStraighten,
+    onRestoreStraighten,
     onFilterPersonByName,
     onFilterSceneTag,
     onExport,
@@ -172,6 +200,56 @@ export default function PreviewPane({
   });
 
   const title = photo.metadata?.caption ?? photo.name;
+
+  useEffect(() => {
+    setContextMenu(null);
+  }, [photo.id]);
+
+  const handleStageContextMenu = useCallback(
+    (e: MouseEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (personViewerContext) {
+        setContextMenu({ x: e.clientX, y: e.clientY });
+        return;
+      }
+      const scopedIds = resolveContextMenuScopedIds(photo.id, contextMenuScope?.selectedIds);
+      setContextMenu({
+        photo,
+        flatIndex: index,
+        x: e.clientX,
+        y: e.clientY,
+        scopedIds,
+      });
+    },
+    [photo, index, personViewerContext, contextMenuScope?.selectedIds],
+  );
+
+  const getContextMenuPhoto = useCallback(
+    (id: string) => {
+      if (id === photo.id) return photo;
+      return contextMenuScope?.getPhoto?.(id);
+    },
+    [photo, contextMenuScope?.getPhoto],
+  );
+
+  const photoContextMenuScopedIds = useMemo(() => {
+    if (!contextMenu || !('scopedIds' in contextMenu)) return [];
+    return contextMenu.scopedIds;
+  }, [contextMenu]);
+
+  const effectivePersonContext = useMemo((): PersonViewerContext | undefined => {
+    if (!personViewerContext) return undefined;
+    let faceIds =
+      personViewerContext.personFaceIdsOnPhoto.length > 0
+        ? personViewerContext.personFaceIdsOnPhoto
+        : (highlightFaceIds ?? []);
+    if (highlightFaceIds?.length === 1) {
+      faceIds = highlightFaceIds;
+    }
+    if (faceIds === personViewerContext.personFaceIdsOnPhoto) return personViewerContext;
+    return { ...personViewerContext, personFaceIdsOnPhoto: faceIds };
+  }, [personViewerContext, highlightFaceIds]);
 
   return (
     <aside className={`preview-pane${detailsExpanded ? ' preview-pane--details-open' : ''}`}>
@@ -255,6 +333,7 @@ export default function PreviewPane({
           <div
             className={`preview-stage${shell.isPlayable ? ' preview-stage--media' : ''}${shell.isAudio ? ' preview-stage--audio' : ''}${shell.tagMode ? ' preview-stage--tagging' : ''}${shell.isAnalyzing ? ' preview-stage--analyzing' : ''}`}
             {...shell.zoomPanHandlers}
+            onContextMenu={handleStageContextMenu}
             style={shell.zoomPanEnabled ? { cursor: shell.stageCursor } : undefined}
             title={
               shell.isPlayable
@@ -294,6 +373,7 @@ export default function PreviewPane({
                     controls
                     playsInline
                     preload="metadata"
+                    onContextMenu={handleStageContextMenu}
                     onError={() => shell.setPlaybackFailed(true)}
                   />
                 </div>
@@ -315,6 +395,7 @@ export default function PreviewPane({
                     src={mediaUrl(photo.id)}
                     controls
                     preload="metadata"
+                    onContextMenu={handleStageContextMenu}
                     onError={() => shell.setPlaybackFailed(true)}
                   />
                 </div>
@@ -322,6 +403,7 @@ export default function PreviewPane({
             ) : (
               <div className="preview-image-wrap" key={`${photo.id}-${shell.mediaCacheKey}`} style={shell.transformStyle}>
                 <img
+                  key={`${photo.id}-${shell.mediaCacheKey}`}
                   src={shell.showOriginal && shell.originalSrc ? shell.originalSrc : shell.resolveMediaUrl(photo.id)}
                   alt={photo.name}
                   draggable={false}
@@ -365,10 +447,140 @@ export default function PreviewPane({
               similarDistance={similarDistance}
               tab={detailsTab}
               onTabChange={handleTabChange}
+              embedMetadataOnSave={embedMetadataOnSave}
             />
           </div>
         )}
       </div>
+
+      {contextMenu && effectivePersonContext && !('scopedIds' in contextMenu) && (
+        <PersonPhotoViewerContextMenu
+          state={contextMenu}
+          photo={photo}
+          personContext={effectivePersonContext}
+          isPlayable={shell.isPlayable}
+          canAnalyze={shell.canAnalyze}
+          onClose={() => setContextMenu(null)}
+          onOpenFullscreen={onOpenFullscreen}
+          onClosePreview={onClose}
+          handlers={{
+            onEdit,
+            onShowSimilar,
+            onAiAnalyze: onAiAnalyze ? () => onAiAnalyze(photo.id) : undefined,
+            onDownload: onDownload ? () => onDownload([photo.id]) : undefined,
+            onDelete: onDelete ? () => onDelete([photo.id]) : undefined,
+          }}
+        />
+      )}
+
+      {contextMenu && 'scopedIds' in contextMenu && !personViewerContext && (
+        <PhotoContextMenu
+          state={contextMenu}
+          selectedCount={photoContextMenuScopedIds.length}
+          onClose={() => setContextMenu(null)}
+          onOpen={() => onOpenFullscreen()}
+          onEditMetadata={() => expandDetails('edit')}
+          onEdit={onEdit}
+          onShowSimilar={onShowSimilar}
+          onViewInMessages={onViewInMessages}
+          onDownload={
+            onDownload &&
+            filterBackupIds(
+              photoContextMenuScopedIds,
+              getContextMenuPhoto,
+              contextMenuScope?.isDownloadablePhoto,
+            ).length > 0
+              ? () =>
+                  onDownload(
+                    filterBackupIds(
+                      photoContextMenuScopedIds,
+                      getContextMenuPhoto,
+                      contextMenuScope?.isDownloadablePhoto,
+                    ),
+                  )
+              : undefined
+          }
+          downloadSelectionCount={(() => {
+            const n = filterBackupIds(
+              photoContextMenuScopedIds,
+              getContextMenuPhoto,
+              contextMenuScope?.isDownloadablePhoto,
+            ).length;
+            return n > 1 ? n : undefined;
+          })()}
+          onSlideshow={
+            contextMenuScope?.onSlideshow
+              ? () => {
+                  contextMenuScope.onSlideshow!(photoContextMenuScopedIds, photo.id);
+                }
+              : undefined
+          }
+          slideshowSelectionCount={
+            photoContextMenuScopedIds.length > 1 ? photoContextMenuScopedIds.length : undefined
+          }
+          onAiAnalyze={
+            filterAnalyzableIds(photoContextMenuScopedIds, getContextMenuPhoto).length > 0 &&
+            (contextMenuScope?.onAiAnalyzeSelection || onAiAnalyze)
+              ? () => {
+                  const ids = filterAnalyzableIds(photoContextMenuScopedIds, getContextMenuPhoto);
+                  if (contextMenuScope?.onAiAnalyzeSelection) {
+                    contextMenuScope.onAiAnalyzeSelection(ids);
+                  } else if (onAiAnalyze) {
+                    onAiAnalyze(ids[0]!);
+                  }
+                }
+              : undefined
+          }
+          aiAnalyzeSelectionCount={(() => {
+            const n = filterAnalyzableIds(photoContextMenuScopedIds, getContextMenuPhoto).length;
+            return n > 1 ? n : undefined;
+          })()}
+          onRepair={onRepair}
+          onStraighten={
+            onStraighten &&
+            filterStraightenableIds(photoContextMenuScopedIds, getContextMenuPhoto).length > 0
+              ? () =>
+                  onStraighten(
+                    filterStraightenableIds(photoContextMenuScopedIds, getContextMenuPhoto),
+                  )
+              : undefined
+          }
+          onRestoreStraighten={
+            onRestoreStraighten && photoContextMenuScopedIds.length === 1
+              ? () => onRestoreStraighten(photoContextMenuScopedIds[0]!)
+              : undefined
+          }
+          straightenSelectionCount={(() => {
+            const n = filterStraightenableIds(photoContextMenuScopedIds, getContextMenuPhoto).length;
+            return n > 1 ? n : undefined;
+          })()}
+          onSendToFolder={
+            onSendToFolder ? () => onSendToFolder(photoContextMenuScopedIds) : undefined
+          }
+          copyOnly={isCopyOnlyScope(
+            photoContextMenuScopedIds,
+            getContextMenuPhoto,
+            contextMenuScope?.isDeletablePhoto,
+          )}
+          onDelete={
+            onDelete &&
+            filterDeletableIds(
+              photoContextMenuScopedIds,
+              getContextMenuPhoto,
+              contextMenuScope?.isDeletablePhoto,
+            ).length > 0
+              ? () =>
+                  onDelete(
+                    filterDeletableIds(
+                      photoContextMenuScopedIds,
+                      getContextMenuPhoto,
+                      contextMenuScope?.isDeletablePhoto,
+                    ),
+                  )
+              : undefined
+          }
+        />
+      )}
     </aside>
   );
 }

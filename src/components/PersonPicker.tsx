@@ -12,6 +12,7 @@ interface Props {
   selectedId?: string | null;
   suggestedId?: string;
   initialQuery?: string;
+  resetKey?: string;
   renameFromName?: string;
   onSelect: (person: PersonWithStats) => void;
   onCreateNew?: (name: string) => void;
@@ -30,6 +31,7 @@ export default function PersonPicker({
   selectedId,
   suggestedId,
   initialQuery = '',
+  resetKey,
   renameFromName,
   onSelect,
   onCreateNew,
@@ -43,10 +45,17 @@ export default function PersonPicker({
   const [query, setQuery] = useState(initialQuery);
   const [highlightIdx, setHighlightIdx] = useState(0);
   const [open, setOpen] = useState(autoFocus ?? false);
+  const queryDirtyRef = useRef(false);
+  const lastResetKeyRef = useRef(resetKey);
 
   useEffect(() => {
-    setQuery(initialQuery);
-  }, [initialQuery]);
+    if (resetKey === undefined) return;
+    if (resetKey !== lastResetKeyRef.current) {
+      lastResetKeyRef.current = resetKey;
+      queryDirtyRef.current = false;
+      setQuery(initialQuery);
+    }
+  }, [resetKey, initialQuery]);
 
   const trimmedQuery = query.trim();
 
@@ -149,6 +158,7 @@ export default function PersonPicker({
           aria-controls={`${listId}-listbox`}
           aria-autocomplete="list"
           onChange={(e) => {
+            queryDirtyRef.current = true;
             setQuery(e.target.value);
             setOpen(true);
           }}

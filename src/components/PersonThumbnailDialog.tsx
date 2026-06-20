@@ -6,7 +6,7 @@ import type { PersonWithStats } from '../shared/types';
 
 interface Props {
   person: PersonWithStats;
-  onSaved: () => void;
+  onSaved: (thumbnailFaceId: string) => void;
   onClose: () => void;
 }
 
@@ -56,7 +56,7 @@ export default function PersonThumbnailDialog({ person, onSaved, onClose }: Prop
     setError(null);
     try {
       await api.updatePerson(person.id, { representativeFaceId: faceId });
-      onSaved();
+      onSaved(faceId);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));

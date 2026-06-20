@@ -1,4 +1,5 @@
 import { useCallback, useState } from 'react';
+import { toErrorMessage } from '../lib/errors';
 
 export function useAsyncAction<T extends unknown[]>(
   fn: (...args: T) => Promise<void>,
@@ -13,7 +14,7 @@ export function useAsyncAction<T extends unknown[]>(
       try {
         await fn(...args);
       } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
+        setError(toErrorMessage(err));
       } finally {
         setLoading(false);
       }

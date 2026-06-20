@@ -14,7 +14,10 @@ import {
 } from './personMatching';
 
 export interface ReviewQueueFacesBuildInput {
+  /** Unassigned faces to cluster for review. */
   allFaces: FaceRecord[];
+  /** Assigned faces used to build person match profiles (must not be limited to unassigned). */
+  assignedFaces: FaceRecord[];
   confirmedPeople: Person[];
   embeddingVersion: number;
   faceTier: string;
@@ -80,7 +83,11 @@ export async function buildReviewQueueFacesAsync(
   const profiles =
     input.faceTier === 'cloud'
       ? []
-      : buildPersonProfiles(input.allFaces, input.confirmedPeople, input.embeddingVersion);
+      : buildPersonProfiles(
+          input.assignedFaces,
+          input.confirmedPeople,
+          input.embeddingVersion,
+        );
   const enrichClusters = createEnricher(input, profiles, indexedSet);
   const pickSample = (faceIds: string[], preferredId?: string) =>
     pickIndexedFaceIds(indexedSet, faceIds, preferredId);

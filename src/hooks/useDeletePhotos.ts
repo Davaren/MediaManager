@@ -1,12 +1,12 @@
 import { useCallback } from 'react';
-import { useBackgroundTasks } from '../context/BackgroundTasks';
+import { useBackgroundTaskActions } from '../context/BackgroundTasks';
 import { deleteConfirmMessage, deleteProgressTitle } from '../deleteCopy';
 import { formatBytes } from '../format';
 import { confirmAsync } from '../lib/globalFeedback';
 import type { PhotoSummary } from '../shared/types';
 
 export function useDeletePhotos(onComplete?: (ids: string[]) => void) {
-  const { startDupeTrash } = useBackgroundTasks();
+  const { startDupeTrash } = useBackgroundTaskActions();
 
   return useCallback(
     async (ids: string[], photos: PhotoSummary[]) => {

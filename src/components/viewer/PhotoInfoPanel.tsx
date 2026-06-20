@@ -24,6 +24,7 @@ interface Props {
   onPersonClick?: (name: string) => void;
   onSceneClick?: (tag: string) => void;
   onMetadataSaved?: () => void;
+  embedMetadataOnSave?: boolean;
   onViewInMessages?: (link: PhoneMessageLink) => void;
   onRescan?: (locationId: string) => void;
   compact?: boolean;
@@ -41,6 +42,7 @@ export default function PhotoInfoPanel({
   onPersonClick,
   onSceneClick,
   onMetadataSaved,
+  embedMetadataOnSave,
   onViewInMessages,
   onRescan,
   compact,
@@ -115,6 +117,8 @@ export default function PhotoInfoPanel({
               photoId={photo.id}
               initial={photo.metadata}
               analysisSummary={photo.analysis}
+              embedMetadataOnSave={embedMetadataOnSave}
+              canEmbedToFile={!photo.fromBackup}
               onSaved={onMetadataSaved}
             />
           </div>

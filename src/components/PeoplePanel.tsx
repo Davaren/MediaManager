@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { api } from '../api';
+import { useState } from 'react';
+import { usePhotoChangeEffect } from '../context/PhotoChangeCoordinator';
 import { useInvalidatePeopleQuery, usePeopleQuery, useReviewStatsQuery } from '../hooks/useDataQueries';
 import { confirmAsync, toastError, toastInfo, toastSuccess } from '../lib/globalFeedback';
 import PeopleListPane from './PeopleListPane';
@@ -8,11 +8,13 @@ import PersonContextMenu, { type PersonContextMenuState } from './PersonContextM
 import EmptyState from './ui/EmptyState';
 import FaceThumb from './FaceThumb';
 import type { PreviewPaneHandlers } from './PreviewPane';
-import type { PersonWithStats } from '../shared/types';
+import type { ManagedLocation, PersonWithStats } from '../shared/types';
+import type { PhotoGridHostActions } from '../shared/photoGridActions';
 
 type PersonPhotoPreviewHandlers = Omit<PreviewPaneHandlers, 'onNavigate' | 'onClose' | 'onOpenFullscreen'>;
 
 interface Props {
+  locations: ManagedLocation[];
   personFilter?: string | null;
   onFilterPerson?: (personId: string | null) => void;
   onPhotosChanged?: () => void;
@@ -22,6 +24,9 @@ interface Props {
     opts?: { highlightFaceIds?: string[]; scopePhotoIds?: string[] },
   ) => void;
   photoPreviewHandlers?: PersonPhotoPreviewHandlers;
+  photoGridHostActions?: PhotoGridHostActions;
+  onEmbedPersonPhotos?: (photoIds: string[]) => void;
+  onExportPersonPhotos?: (photoIds: string[]) => void;
   selectedPersonId?: string;
   onSelectPerson?: (personId: string) => void;
   drillIn?: boolean;
@@ -29,12 +34,16 @@ interface Props {
 }
 
 export default function PeoplePanel({
+  locations,
   personFilter,
   onFilterPerson,
   onPhotosChanged,
   onNavigateReview,
   onOpenPhoto,
   photoPreviewHandlers,
+  photoGridHostActions,
+  onEmbedPersonPhotos,
+  onExportPersonPhotos,
   selectedPersonId,
   onSelectPerson,
   drillIn = false,
@@ -46,7 +55,8 @@ export default function PeoplePanel({
     isError,
     error,
     refetch,
-  } = usePeopleQuery();
+    isLoadingStats,
+  } = usePeopleQuery({ fullStats: true });
   const { data: reviewStats } = useReviewStatsQuery();
   const invalidatePeople = useInvalidatePeopleQuery();
   const [desktopSelectedId, setDesktopSelectedId] = useState<string | null>(null);
@@ -58,13 +68,7 @@ export default function PeoplePanel({
 
   const effectiveSelectedId = drillIn ? (selectedPersonId ?? null) : desktopSelectedId;
 
-  useEffect(
-    () =>
-      api.onPhotosChanged(() => {
-        invalidatePeople();
-      }),
-    [invalidatePeople],
-  );
+  usePhotoChangeEffect(invalidatePeople, 500);
 
   const handleChanged = async () => {
     invalidatePeople();
@@ -252,6 +256,7 @@ export default function PeoplePanel({
           people={people}
           selectedId={effectiveSelectedId}
           reviewPendingCount={reviewCount}
+          statsLoading={isLoadingStats}
           onSelect={handleSelectPerson}
           onFilterPerson={(id) => onFilterPerson?.(id)}
           onAddPerson={(name) => void addPerson(name)}
@@ -271,11 +276,15 @@ export default function PeoplePanel({
           {selectedPerson ? (
             <PersonDetailPane
               person={selectedPerson}
+              locations={locations}
               onChanged={() => void handleChanged()}
               onFilterPerson={onFilterPerson}
               onNavigateReview={onNavigateReview}
               onOpenPhoto={onOpenPhoto}
               photoPreviewHandlers={photoPreviewHandlers}
+              photoGridHostActions={photoGridHostActions}
+              onEmbedPersonPhotos={onEmbedPersonPhotos}
+              onExportPersonPhotos={onExportPersonPhotos}
               onMerge={setMergingPerson}
               onDelete={(p) => void deletePerson(p)}
               onExport={(p) => void exportPerson(p)}

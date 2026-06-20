@@ -1,6 +1,6 @@
 import { ROOT_NAV_ITEMS } from '../app/nav/descriptions';
 import { useAppSession } from '../context/AppSessionContext';
-import { useBackgroundTasks } from '../context/BackgroundTasks';
+import { useBackgroundTaskState } from '../context/BackgroundTasks';
 import { NavIcon } from './NavIcon';
 import { navigateToRootSection } from './navigateFromAction';
 import { useActiveRootNav } from './useActiveRootNav';
@@ -8,7 +8,7 @@ import { useActiveRootNav } from './useActiveRootNav';
 export default function MobileBottomNav() {
   const active = useActiveRootNav();
   const { reviewBadgeCount, tasksBadgeCount } = useAppSession();
-  const { runningTasks } = useBackgroundTasks();
+  const { runningTasks } = useBackgroundTaskState();
   const tasksRunning = runningTasks.length > 0;
 
   return (

@@ -9,6 +9,45 @@ import { decodeSemaphore } from '../semaphore';
 
 const CROP_SIZE = 96;
 const PADDING = 0.15;
+/** Portrait reference for generation — head and shoulders, not a tight face square. */
+export const PORTRAIT_REFERENCE_WIDTH = 1024;
+export const PORTRAIT_REFERENCE_HEIGHT = 1024;
+
+function portraitCropPixels(box: FaceBox, imgW: number, imgH: number) {
+  const faceW = box.w * imgW;
+  const faceH = box.h * imgH;
+  const faceCx = (box.x + box.w / 2) * imgW;
+  const faceCy = (box.y + box.h / 2) * imgH;
+
+  let cropW = faceW * 2.4;
+  let cropH = faceH * 3.6;
+
+  const targetAspect = PORTRAIT_REFERENCE_WIDTH / PORTRAIT_REFERENCE_HEIGHT;
+  if (cropW / cropH > targetAspect) {
+    cropH = cropW / targetAspect;
+  } else {
+    cropW = cropH * targetAspect;
+  }
+
+  const centerY = faceCy + faceH * 0.1;
+  let left = faceCx - cropW / 2;
+  let top = centerY - cropH * 0.34;
+
+  if (left < 0) left = 0;
+  if (top < 0) top = 0;
+  if (left + cropW > imgW) left = Math.max(0, imgW - cropW);
+  if (top + cropH > imgH) top = Math.max(0, imgH - cropH);
+
+  cropW = Math.min(cropW, imgW - left);
+  cropH = Math.min(cropH, imgH - top);
+
+  return {
+    left: Math.round(left),
+    top: Math.round(top),
+    width: Math.max(1, Math.round(cropW)),
+    height: Math.max(1, Math.round(cropH)),
+  };
+}
 
 function getCropDir(): string {
   const dir = path.join(getUserDataDir(), 'face-crops');
@@ -70,6 +109,59 @@ export async function getFaceCropFromDecoded(
   });
 
   return out;
+}
+
+export async function getFaceReferenceBuffer(
+  sourcePath: string,
+  box: FaceBox,
+  photoId: string,
+): Promise<Buffer | null> {
+  let input = sourcePath;
+  let tempPath: string | null = null;
+
+  ({ input, tempPath } = await resolveDecodeInput(sourcePath, photoId));
+
+  try {
+    return await decodeSemaphore.acquire(async () => {
+      const meta = await sharp(input, { sequentialRead: true, failOn: 'none' })
+        .rotate()
+        .metadata();
+      if (!meta.width || !meta.height) return null;
+
+      const { left, top, width, height } = portraitCropPixels(box, meta.width, meta.height);
+
+      return sharp(input, { sequentialRead: true, failOn: 'none' })
+        .rotate()
+        .extract({ left, top, width, height })
+        .resize(PORTRAIT_REFERENCE_WIDTH, PORTRAIT_REFERENCE_HEIGHT, {
+          fit: 'cover',
+          position: 'north',
+        })
+        .jpeg({ quality: 92 })
+        .toBuffer();
+    });
+  } catch {
+    return null;
+  } finally {
+    await cleanupDecodeTempPath(tempPath);
+  }
+}
+
+/** Upscale a small avatar/face crop to portrait reference dimensions for generation. */
+export async function upscalePortraitReferenceBuffer(sourcePath: string): Promise<Buffer | null> {
+  try {
+    return await sharp(sourcePath, { failOn: 'none' })
+      .resize(PORTRAIT_REFERENCE_WIDTH, PORTRAIT_REFERENCE_HEIGHT, {
+        fit: 'cover',
+        position: 'centre',
+        kernel: sharp.kernel.lanczos3,
+      })
+      .sharpen({ sigma: 0.6 })
+      .jpeg({ quality: 92 })
+      .toBuffer();
+  } catch {
+    return null;
+  }
 }
 
 export async function getFaceCrop(

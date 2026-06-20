@@ -6,10 +6,16 @@ export function photosFilterKey(options: PhotosQueryOptions): string {
   const normalized = {
     ...rest,
     search: rest.search?.trim().toLowerCase() || undefined,
+    captionSearch: rest.captionSearch?.trim().toLowerCase() || undefined,
     locationIds: rest.locationIds?.slice().sort(),
     photoIds: rest.photoIds?.slice().sort(),
     personIds: rest.personIds?.slice().sort(),
     personMatch: rest.personMatch,
+    mappedPeopleCount: rest.mappedPeopleCount,
+    minRating: rest.minRating,
+    maxRating: rest.maxRating,
+    tagMatch: rest.tagMatch,
+    captionTagOr: rest.captionTagOr,
     tags: rest.tags?.map((t) => t.toLowerCase()).sort(),
   };
   return JSON.stringify(normalized);

@@ -24,8 +24,20 @@ function isValidAvatarFile(filePath: string): boolean {
   }
 }
 
+const avatarExistsCache = new Map<string, boolean>();
+
+export function invalidatePersonAvatarCache(personId?: string): void {
+  if (personId) avatarExistsCache.delete(personId);
+  else avatarExistsCache.clear();
+}
+
 export function hasPersonAvatar(personId: string): boolean {
-  return isValidAvatarFile(personAvatarPath(personId));
+  let cached = avatarExistsCache.get(personId);
+  if (cached === undefined) {
+    cached = isValidAvatarFile(personAvatarPath(personId));
+    avatarExistsCache.set(personId, cached);
+  }
+  return cached;
 }
 
 /** Copy an existing face crop into the person's persistent avatar slot. */
@@ -38,6 +50,7 @@ export function persistPersonAvatarFromFaceCrop(personId: string, faceId: string
   try {
     fs.copyFileSync(source, tmp);
     fs.renameSync(tmp, dest);
+    invalidatePersonAvatarCache(personId);
     return true;
   } catch {
     try {
@@ -69,6 +82,7 @@ export function deletePersonAvatar(personId: string): void {
   try {
     fs.unlinkSync(personAvatarPath(personId));
   } catch {}
+  invalidatePersonAvatarCache(personId);
   const person = getPeopleStore().get(personId);
   if (person?.avatarEmbedding?.length) {
     getPeopleStore().update(personId, {
@@ -86,6 +100,7 @@ export function copyPersonAvatar(fromPersonId: string, toPersonId: string): bool
   try {
     fs.copyFileSync(source, tmp);
     fs.renameSync(tmp, dest);
+    invalidatePersonAvatarCache(toPersonId);
     return true;
   } catch {
     try {

@@ -1,20 +1,30 @@
-import type { AiSettings, CloudFaceProvider, FaceBox, FaceTier } from '../../../src/shared/types';
+import type { AiSettings, CloudFaceProvider, FaceBox, FaceRecord, FaceTier } from '../../../src/shared/types';
 import {
   AURAFACE_EMBEDDING_VERSION,
   CLOUD_FACE_EMBEDDING_VERSION,
+  DETECTION_ONLY_EMBEDDING_VERSION,
   FACE_API_EMBEDDING_VERSION,
 } from '../../../src/shared/types';
 import type { DownloadProgressCallback } from './auraFaceDownload';
 import {
   auraFaceDetectAndEmbed,
+  auraFaceDetectOnly,
   ensureAuraFaceModels,
   auraFaceEmbedRegion,
 } from './auraFaceBackend';
 import { isAuraFaceModelPresent, AURAFACE_MODELS } from './auraFaceDownload';
+import { isNsfwModelPresent } from './nsfwModelDownload';
+import {
+  embeddedModelBytes,
+  getEmbeddedChatDownloadProgress,
+  isEmbeddedChatReady,
+  resolveDesktopEmbeddedProfile,
+} from './embeddedLlm/download';
 import {
   ensureFaceApiModels,
   faceApiDetectAndEmbed,
   faceApiDetectAndEmbedFromDecoded,
+  faceApiDetectOnlyFromDecoded,
   faceApiEmbedRegion,
   isFaceApiReady,
 } from './faceApiBackend';
@@ -50,6 +60,11 @@ export interface FaceProviderContext {
   persistSettings?: (patch: Partial<AiSettings>) => Promise<void>;
 }
 
+export interface FacePipelineOptions {
+  /** When false, run detection only and return empty embeddings. Default true. */
+  embed?: boolean;
+}
+
 function mergeAi(settings: Partial<AiSettings> | AiSettings): AiSettings {
   return normalizeAiSettings(settings);
 }
@@ -62,14 +77,16 @@ export async function ensureFaceModelsForTier(
   ai: AiSettings,
   onProgress?: DownloadProgressCallback,
   ctx?: FaceProviderContext,
+  options?: FacePipelineOptions,
 ): Promise<void> {
   const settings = mergeAi(ai);
+  const embed = options?.embed !== false;
   if (settings.faceTier === 'essential') {
-    await ensureFaceApiModels(onProgress);
+    await ensureFaceApiModels(onProgress, { embed });
     return;
   }
   if (settings.faceTier === 'enhanced') {
-    await ensureAuraFaceModels(onProgress);
+    await ensureAuraFaceModels(onProgress, { embed });
     return;
   }
   const persist = async (patch: Partial<AiSettings>) => {
@@ -88,9 +105,22 @@ export async function detectFacesForTier(
   ai: AiSettings,
   ctx?: FaceProviderContext,
   decoded?: DecodedImage | null,
+  options?: FacePipelineOptions,
 ): Promise<DetectedFaceResult[]> {
   const settings = mergeAi(ai);
+  const embed = options?.embed !== false;
   if (settings.faceTier === 'essential') {
+    if (!embed) {
+      const image = decoded ?? (await decodeImageForAnalysis(filePath, photoId));
+      if (!image) return [];
+      const faces = await faceApiDetectOnlyFromDecoded(image);
+      return faces.map((f) => ({
+        box: f.box,
+        confidence: f.confidence,
+        embedding: [],
+        embeddingVersion: DETECTION_ONLY_EMBEDDING_VERSION,
+      }));
+    }
     const faces = decoded
       ? await faceApiDetectAndEmbedFromDecoded(decoded)
       : await faceApiDetectAndEmbed(filePath, photoId);
@@ -102,6 +132,15 @@ export async function detectFacesForTier(
   if (settings.faceTier === 'enhanced') {
     const image = decoded ?? (await decodeImageForAnalysis(filePath, photoId));
     if (!image) return [];
+    if (!embed) {
+      const faces = await auraFaceDetectOnly(image);
+      return faces.map((f) => ({
+        box: f.box,
+        confidence: f.confidence,
+        embedding: [],
+        embeddingVersion: DETECTION_ONLY_EMBEDDING_VERSION,
+      }));
+    }
     const faces = await auraFaceDetectAndEmbed(image);
     return faces.map((f) => ({
       box: f.box,
@@ -141,6 +180,37 @@ export async function embedFaceRegionForTier(
   throw new Error('Manual face embedding is not supported for cloud face providers.');
 }
 
+export async function embedExistingFacesForTier(
+  filePath: string,
+  photoId: string,
+  existingFaces: FaceRecord[],
+  ai: AiSettings,
+): Promise<DetectedFaceResult[]> {
+  const settings = mergeAi(ai);
+  if (settings.faceTier === 'cloud') {
+    throw new Error('Embedding existing faces is not supported for cloud face providers.');
+  }
+  const results: DetectedFaceResult[] = [];
+  for (const face of existingFaces) {
+    const { embedding, confidence, embeddingVersion } = await embedFaceRegionForTier(
+      filePath,
+      photoId,
+      face.box,
+      ai,
+    );
+    results.push({
+      box: face.box,
+      confidence: confidence ?? face.confidence,
+      embedding,
+      embeddingVersion,
+      ...(face.personId ? { personId: face.personId } : {}),
+      ...(face.externalFaceId ? { externalFaceId: face.externalFaceId } : {}),
+      ...(face.externalProvider ? { externalProvider: face.externalProvider } : {}),
+    });
+  }
+  return results;
+}
+
 export async function checkCloudFaceStatus(ai: AiSettings): Promise<{
   provider: CloudFaceProvider;
   available: boolean;
@@ -161,12 +231,24 @@ export function getModelInstallStatus(ai: AiSettings): {
   essentialReady: boolean;
   enhancedReady: boolean;
   clipReady: boolean;
+  nsfwModelReady: boolean;
+  embeddedChatReady: boolean;
+  embeddedChatModel?: string;
+  embeddedChatBytes?: number;
+  embeddedChatDownloadProgress?: { label: string; done: number; total: number };
 } {
   const settings = mergeAi(ai);
+  const chatModel = settings.aiModalityProviders?.chat?.provider?.model;
+  const profile = resolveDesktopEmbeddedProfile(chatModel);
   return {
     faceTier: settings.faceTier,
     essentialReady: isFaceApiReady(),
     enhancedReady: isEnhancedReady(),
     clipReady: isClipModelCached(),
+    nsfwModelReady: isNsfwModelPresent(),
+    embeddedChatReady: isEmbeddedChatReady(false, chatModel),
+    embeddedChatModel: profile.label,
+    embeddedChatBytes: embeddedModelBytes(profile.modelId) || undefined,
+    embeddedChatDownloadProgress: getEmbeddedChatDownloadProgress(),
   };
 }

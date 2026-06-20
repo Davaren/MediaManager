@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
-import { useBackgroundTasks } from '../context/BackgroundTasks';
+import { useBackgroundTaskActions } from '../context/BackgroundTasks';
+import { useAsyncAction } from '../hooks/useAsyncAction';
 import { isBackupPhoto } from '../backupPhotos';
 import { folderName } from '../format';
+import { toErrorMessage } from '../lib/errors';
 import type { ManagedLocation, OrganizePlan, PhotoSummary } from '../shared/types';
 import Dialog from './ui/Dialog';
 
@@ -14,12 +16,11 @@ interface Props {
 }
 
 export default function SendToFolderDialog({ photos, locations, onClose, onMoved }: Props) {
-  const { startOrganizeApply } = useBackgroundTasks();
+  const { startOrganizeApply } = useBackgroundTaskActions();
   const [destDir, setDestDir] = useState('');
   const [newFolderName, setNewFolderName] = useState('');
   const [plan, setPlan] = useState<OrganizePlan | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [planError, setPlanError] = useState<string | null>(null);
 
   const defaultPath = useMemo(() => {
     if (photos.length === 0) return locations[0]?.path ?? '';
@@ -38,7 +39,7 @@ export default function SendToFolderDialog({ photos, locations, onClose, onMoved
   useEffect(() => {
     if (!destDir) return;
     let cancelled = false;
-    setError(null);
+    setPlanError(null);
     void api
       .planMoveToFolder(photoIds, destDir)
       .then((next) => {
@@ -47,7 +48,7 @@ export default function SendToFolderDialog({ photos, locations, onClose, onMoved
       .catch((err) => {
         if (!cancelled) {
           setPlan(null);
-          setError(String(err instanceof Error ? err.message : err));
+          setPlanError(toErrorMessage(err));
         }
       });
     return () => {
@@ -55,33 +56,24 @@ export default function SendToFolderDialog({ photos, locations, onClose, onMoved
     };
   }, [destDir, photoIdsKey, photoIds]);
 
-  const browse = async () => {
-    setBusy(true);
-    setError(null);
-    try {
+  const { loading: browsing, error: browseError, run: browse } = useAsyncAction(
+    useCallback(async () => {
       const picked = await api.pickFolder(destDir || defaultPath);
       if (picked) setDestDir(picked);
-    } catch (err) {
-      setError(String(err instanceof Error ? err.message : err));
-    } finally {
-      setBusy(false);
-    }
-  };
+    }, [destDir, defaultPath]),
+  );
 
-  const createFolder = async () => {
-    if (!newFolderName.trim()) return;
-    setBusy(true);
-    setError(null);
-    try {
+  const { loading: creating, error: createError, run: createFolder } = useAsyncAction(
+    useCallback(async () => {
+      if (!newFolderName.trim()) return;
       const created = await api.createFolder(destDir, newFolderName.trim());
       setNewFolderName('');
       setDestDir(created);
-    } catch (err) {
-      setError(String(err instanceof Error ? err.message : err));
-    } finally {
-      setBusy(false);
-    }
-  };
+    }, [destDir, newFolderName]),
+  );
+
+  const busy = browsing || creating;
+  const error = planError ?? browseError ?? createError;
 
   const move = () => {
     if (!plan || plan.moves.length === 0) return;

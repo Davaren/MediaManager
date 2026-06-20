@@ -31,6 +31,11 @@ export function photoMediaCacheVersion(
   return Math.max(localVersion, photo.editUpdatedAt ?? 0, photo.mtimeMs ?? 0);
 }
 
+/** Timestamp for immediate preview/lightbox cache bust (must exceed file mtime). */
+export function bumpPhotoMediaCacheVersion(): number {
+  return Date.now();
+}
+
 export function downloadMediaUrl(photoId: string): string {
   if (isMobile()) return getMobileMediaUrl(photoId);
   return isElectron()
@@ -50,9 +55,13 @@ export function faceUrl(faceId: string): string {
     : `${API_BASE}/media/face/${encoded}`;
 }
 
-export function personAvatarUrl(personId: string): string {
+export function personAvatarUrl(personId: string, cacheVersion?: string | number): string {
   const encoded = encodeURIComponent(personId);
+  const version =
+    cacheVersion !== undefined && cacheVersion !== ''
+      ? `?v=${encodeURIComponent(String(cacheVersion))}`
+      : '';
   return isElectron()
-    ? `person-avatar://person/${encoded}`
-    : `${API_BASE}/media/person-avatar/${encoded}`;
+    ? `person-avatar://person/${encoded}${version}`
+    : `${API_BASE}/media/person-avatar/${encoded}${version}`;
 }

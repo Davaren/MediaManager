@@ -95,6 +95,13 @@ export function clearMediaPrefetchCache(): void {
   inFlight.clear();
 }
 
+export function evictMediaPrefetch(photoId: string): void {
+  const entry = cache.get(photoId);
+  if (entry?.url.startsWith('blob:')) URL.revokeObjectURL(entry.url);
+  cache.delete(photoId);
+  inFlight.delete(photoId);
+}
+
 export function getMediaPrefetchStats(): { entryCount: number; bytes: number } {
   return { entryCount: cache.size, bytes: totalBytes() };
 }

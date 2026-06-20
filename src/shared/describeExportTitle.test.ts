@@ -16,8 +16,16 @@ describe('describeExportTitle', () => {
     expect(title).toBe('Darren and Tammara');
   });
 
-  it('joins multiple people with or by default', () => {
+  it('joins multiple people with and when personMatch is omitted', () => {
     const title = describeExportTitle({ personIds: ['p1', 'p2'] }, PEOPLE);
+    expect(title).toBe('Darren and Tammara');
+  });
+
+  it('joins multiple people with or when personMatch is any', () => {
+    const title = describeExportTitle(
+      { personIds: ['p1', 'p2'], personMatch: 'any' },
+      PEOPLE,
+    );
     expect(title).toBe('Darren or Tammara');
   });
 

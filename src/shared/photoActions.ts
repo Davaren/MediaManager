@@ -24,6 +24,8 @@ export type PhotoActionId =
   | 'sendToFolder'
   | 'repair'
   | 'straighten'
+  | 'restoreStraighten'
+  | 'clearNsfw'
   | 'delete'
   | 'reveal'
   | 'openExternal';
@@ -44,6 +46,7 @@ export interface PhotoActionHandlers {
   onRevert?: (photoId: string) => void;
   onRepair?: (photoId: string) => void;
   onStraighten?: () => void;
+  onRestoreStraighten?: (photoId: string) => void;
   onEditMetadata?: (photoId: string) => void;
 }
 
@@ -173,6 +176,16 @@ export function buildContextMenuActions(opts: PhotoActionOptions): ResolvedPhoto
       run: handlers.onAiAnalyze,
     });
   }
+  if (photo.analysis?.isNsfw) {
+    actions.push({
+      id: 'clearNsfw',
+      label: 'Clear NSFW flag',
+      group: 'enrich',
+      run: () => {
+        void api.clearNsfwFlag({ photoIds: [photo.id] });
+      },
+    });
+  }
   if (handlers.onDownload) {
     actions.push({
       id: 'download',
@@ -222,6 +235,19 @@ export function buildContextMenuActions(opts: PhotoActionOptions): ResolvedPhoto
           : 'Auto straighten',
       group: 'organize',
       run: handlers.onStraighten,
+    });
+  }
+  if (
+    supportsImageStraighten() &&
+    isRepairablePhoto(photo) &&
+    handlers.onRestoreStraighten &&
+    (selectedCount ?? 1) === 1
+  ) {
+    actions.push({
+      id: 'restoreStraighten',
+      label: 'Restore original (undo straighten)',
+      group: 'organize',
+      run: () => handlers.onRestoreStraighten!(photo.id),
     });
   }
   if (supportsRevealInExplorer()) {
@@ -338,6 +364,14 @@ export function buildToolbarActions(opts: PhotoActionOptions): ResolvedPhotoActi
       run: handlers.onStraighten,
     });
   }
+  if (supportsImageStraighten() && isRepairablePhoto(photo) && handlers.onRestoreStraighten) {
+    actions.push({
+      id: 'restoreStraighten',
+      label: 'Restore original',
+      group: 'organize',
+      run: () => handlers.onRestoreStraighten!(photo.id),
+    });
+  }
   if (supportsRevealInExplorer()) {
     actions.push({
       id: 'reveal',
@@ -426,9 +460,6 @@ export function groupPhotoActions(actions: ResolvedPhotoAction[]): ResolvedPhoto
   }
   return groups;
 }
-
-/** @deprecated Use groupPhotoActions */
-export const groupContextMenuActions = groupPhotoActions;
 
 function actionTitle(action: ResolvedPhotoAction): string | undefined {
   return action.shortcut ? `${action.label} (${action.shortcut})` : undefined;

@@ -9,6 +9,7 @@ interface Props {
   onSendToFolder?: () => void;
   onDownload?: () => void;
   onExport?: () => void;
+  onEmbedMetadata?: () => void;
   onStraighten?: () => void;
   onDelete?: () => void;
   onClear: () => void;
@@ -20,6 +21,7 @@ export default function SelectionActionBar({
   onSendToFolder,
   onDownload,
   onExport,
+  onEmbedMetadata,
   onStraighten,
   onDelete,
   onClear,
@@ -48,6 +50,16 @@ export default function SelectionActionBar({
           onClick={onExport}
         >
           {selectionActionLabel('export', copyOnly)}
+        </button>
+      )}
+      {onEmbedMetadata && (
+        <button
+          type="button"
+          className="button-secondary"
+          aria-label="Embed metadata"
+          onClick={onEmbedMetadata}
+        >
+          Embed metadata
         </button>
       )}
       {onSendToFolder && (
@@ -104,6 +116,9 @@ export default function SelectionActionBar({
               ) : null}
               {onExport ? (
                 <MenuItem onSelect={onExport}>{selectionActionLabel('export', copyOnly)}</MenuItem>
+              ) : null}
+              {onEmbedMetadata ? (
+                <MenuItem onSelect={onEmbedMetadata}>Embed metadata</MenuItem>
               ) : null}
               {onStraighten && count === 1 ? (
                 <MenuItem onSelect={onStraighten}>Straighten</MenuItem>

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { PhotoSearchIndex } from '../../src/shared/searchIndex';
-import { buildGridLayout } from '../../src/components/grid/gridLayout';
+import { buildGridLayoutModel, layoutRowGeometry } from '../../src/components/grid/gridLayout';
 
 describe('PhotoSearchIndex', () => {
   it('matches substring tokens with AND semantics', () => {
@@ -17,9 +17,9 @@ describe('PhotoSearchIndex', () => {
   });
 });
 
-describe('buildGridLayout', () => {
+describe('buildGridLayoutModel', () => {
   it('builds rows for grouped boundaries', () => {
-    const model = buildGridLayout({
+    const params = {
       totalCount: 10,
       sectionBoundaries: [
         { flatOffset: 0, title: 'Jan 2024' },
@@ -31,8 +31,14 @@ describe('buildGridLayout', () => {
       showHeaders: true,
       detailsHeaderHeight: 0,
       viewportHeight: 600,
-    });
-    assert.ok(model.rows.some((r) => r.type === 'header'));
+    };
+    const model = buildGridLayoutModel(params);
+    const rows = [];
+    for (let i = 0; i < model.layoutRowCount; i++) {
+      const geo = layoutRowGeometry(i, params, model.sectionChunks);
+      if (geo) rows.push(geo.row);
+    }
+    assert.ok(rows.some((r) => r.type === 'header'));
     assert.ok(model.contentHeight >= 600);
   });
 });

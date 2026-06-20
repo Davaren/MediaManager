@@ -1,12 +1,18 @@
 import { useEffect, useMemo, useState } from 'react';
 import WizardSteps from './ui/WizardSteps';
-import { useBackgroundTasks } from '../context/BackgroundTasks';
+import ProgressTrack from './ui/ProgressTrack';
+import {
+  useBackgroundTaskActions,
+  useBackgroundTaskState,
+} from '../context/BackgroundTasks';
 import { useConfirm } from '../context/Confirm';
 import { useResumeBackgroundTask } from '../hooks/useResumeBackgroundTask';
+import { useWizardLocationScope } from '../hooks/useWizardLocationScope';
+import WizardLocationScopePicker from './WizardLocationScopePicker';
 import { isBackupLocationKind } from '../backupPhotos';
 import { api } from '../api';
-import { locationDisplayName } from '../format';
-import { formatProgressCount, progressPercent } from '../shared/progressLabel';
+import { toErrorMessage } from '../lib/errors';
+import { formatProgressCount } from '../shared/progressLabel';
 import type {
   ManagedLocation,
   OrganizePattern,
@@ -36,10 +42,11 @@ interface Props {
 }
 
 export default function OrganizeWizard({ locations, resumeTaskId, onResumeConsumed }: Props) {
-  const { startOrganizeApply, getTask, findTask } = useBackgroundTasks();
+  const { tasks } = useBackgroundTaskState();
+  const { startOrganizeApply, getTask, findTask } = useBackgroundTaskActions();
   const { confirm } = useConfirm();
   const [step, setStep] = useState<Step>('configure');
-  const [scopeIds, setScopeIds] = useState<Set<string>>(() => new Set(locations.map((l) => l.id)));
+  const { scopeIds, toggleScope } = useWizardLocationScope(locations);
   const [pattern, setPattern] = useState<OrganizePattern>('year-month');
   const [cleanup, setCleanup] = useState(true);
   const [plan, setPlan] = useState<OrganizePlan | null>(null);
@@ -49,7 +56,9 @@ export default function OrganizeWizard({ locations, resumeTaskId, onResumeConsum
   const [cleanupMessage, setCleanupMessage] = useState<string | null>(null);
   const [cleanupError, setCleanupError] = useState<string | null>(null);
 
-  const applyTask = applyTaskId ? getTask(applyTaskId) : undefined;
+  const applyTask = applyTaskId
+    ? tasks.find((t) => t.id === applyTaskId) ?? getTask(applyTaskId)
+    : undefined;
   const progress = applyTask?.progress ?? null;
 
   const backupInScope = useMemo(
@@ -100,15 +109,6 @@ export default function OrganizeWizard({ locations, resumeTaskId, onResumeConsum
     }
   }, [applyTask?.status, applyTask?.result, applyTask]);
 
-  useEffect(() => {
-    setScopeIds((prev) => {
-      const valid = new Set(locations.map((l) => l.id));
-      const next = new Set([...prev].filter((id) => valid.has(id)));
-      for (const l of locations) if (!prev.has(l.id) && next.size === prev.size) next.add(l.id);
-      return next;
-    });
-  }, [locations]);
-
   const buildPlan = async () => {
     const built = await api.planOrganize({
       locationIds: [...scopeIds],
@@ -155,7 +155,7 @@ export default function OrganizeWizard({ locations, resumeTaskId, onResumeConsum
           : `Removed ${removed} empty folder${removed === 1 ? '' : 's'}.`,
       );
     } catch (err) {
-      setCleanupError(err instanceof Error ? err.message : String(err));
+      setCleanupError(toErrorMessage(err));
     } finally {
       setCleanupBusy(false);
     }
@@ -184,25 +184,13 @@ export default function OrganizeWizard({ locations, resumeTaskId, onResumeConsum
                 folder — prefer exporting media to a regular folder first.
               </p>
             )}
-            {locations.length === 0 && (
-              <p className="subtitle">Add a managed location first from the sidebar.</p>
-            )}
-            {locations.map((loc) => (
-              <label key={loc.id} className="check-row">
-                <input
-                  type="checkbox"
-                  checked={scopeIds.has(loc.id)}
-                  onChange={(e) => {
-                    const next = new Set(scopeIds);
-                    if (e.target.checked) next.add(loc.id);
-                    else next.delete(loc.id);
-                    setScopeIds(next);
-                  }}
-                />
-                <span>{locationDisplayName(loc)}</span>
-                <span className="path">{loc.path}</span>
-              </label>
-            ))}
+            <WizardLocationScopePicker
+              locations={locations}
+              scopeIds={scopeIds}
+              onToggle={toggleScope}
+              emptyMessage="Add a managed location first from the sidebar."
+              showBackupWarning={false}
+            />
           </div>
 
           <div className="field-group">
@@ -323,15 +311,12 @@ export default function OrganizeWizard({ locations, resumeTaskId, onResumeConsum
   if (step === 'applying') {
     const total = plan?.moves.length ?? progress?.total ?? 0;
     const done = progress?.done ?? 0;
-    const pct = progressPercent({ done, total });
     return (
       <div className="wizard">
         {steps}
         <div className="wizard-card">
           <h2>Organizing…</h2>
-          <div className="progress-track">
-            <div className="progress-fill" style={{ width: `${pct}%` }} />
-          </div>
+          <ProgressTrack progress={{ done, total }} />
           <p className="progress-label">
             {formatProgressCount(done, total, 'Starting…')}
           </p>

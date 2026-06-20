@@ -20,8 +20,8 @@ export type ParseAppPathContext = {
   locationHasChildren?: (locationId: string) => boolean;
 };
 
-const PEOPLE_TABS = new Set<AiHubTab>(['people', 'analyze', 'review']);
-const TOOL_IDS = new Set<ToolId>(['edit', 'duplicates', 'organize', 'repair', 'straighten']);
+const PEOPLE_TABS = new Set<AiHubTab>(['people', 'analyze', 'review', 'generate']);
+const TOOL_IDS = new Set<ToolId>(['edit', 'repair', 'straighten', 'duplicates', 'organize', 'analyze', 'embed-metadata']);
 const SETTINGS_SECTIONS = new Set<SettingsSection>(['general', 'ai']);
 
 function normalizePathname(pathname: string): string {
@@ -93,10 +93,10 @@ export function parseAppPath(
     case 'assistant':
       return { menuPath: [], content: { screen: 'Assistant' } };
     case 'tools': {
-      const tool = (rest[0] ?? 'duplicates') as ToolId;
+      const tool = (rest[0] ?? 'edit') as ToolId;
       return {
         menuPath: [],
-        content: { screen: 'Tool', tool: TOOL_IDS.has(tool) ? tool : 'duplicates' },
+        content: { screen: 'Tool', tool: TOOL_IDS.has(tool) ? tool : 'edit' },
       };
     }
     case 'settings': {

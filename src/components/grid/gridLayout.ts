@@ -32,10 +32,22 @@ export interface GridLayoutParams {
   viewportHeight: number;
 }
 
+/** Precomputed section block for O(log n) row/flat-index lookups when group-by is active. */
+export interface SectionLayoutChunk {
+  flatOffset: number;
+  size: number;
+  title: string;
+  firstLayoutRow: number;
+  layoutRowCount: number;
+  photoRowCount: number;
+  yHeader: number;
+}
+
 export interface GridLayoutModel {
   contentHeight: number;
   scrubberMarkers: ScrubberMarker[];
   layoutRowCount: number;
+  sectionChunks: SectionLayoutChunk[];
 }
 
 function sectionSize(boundaries: SectionBoundary[], sectionIndex: number, total: number): number {
@@ -46,6 +58,108 @@ function sectionSize(boundaries: SectionBoundary[], sectionIndex: number, total:
 
 function usesSectionHeaders(params: GridLayoutParams): boolean {
   return params.sectionBoundaries.length > 0 && params.showHeaders;
+}
+
+export function buildSectionLayoutChunks(params: GridLayoutParams): SectionLayoutChunk[] {
+  if (!usesSectionHeaders(params)) return [];
+
+  const chunks: SectionLayoutChunk[] = [];
+  let y = PADDING + params.detailsHeaderHeight;
+  let layoutRow = 0;
+
+  for (let si = 0; si < params.sectionBoundaries.length; si++) {
+    const boundary = params.sectionBoundaries[si]!;
+    const size = sectionSize(params.sectionBoundaries, si, params.totalCount);
+    if (size <= 0) continue;
+
+    const photoRowCount = Math.ceil(size / params.columns);
+    const layoutRowCount = 1 + photoRowCount;
+    chunks.push({
+      flatOffset: boundary.flatOffset,
+      size,
+      title: boundary.title,
+      firstLayoutRow: layoutRow,
+      layoutRowCount,
+      photoRowCount,
+      yHeader: y,
+    });
+
+    layoutRow += layoutRowCount;
+    y += SECTION_HEADER_HEIGHT + photoRowCount * (params.rowHeight + params.gap) + SECTION_GAP;
+  }
+
+  return chunks;
+}
+
+function findChunkForLayoutRow(
+  chunks: SectionLayoutChunk[],
+  rowIndex: number,
+): SectionLayoutChunk | null {
+  if (chunks.length === 0 || rowIndex < 0) return null;
+
+  let lo = 0;
+  let hi = chunks.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const chunk = chunks[mid]!;
+    const endRow = chunk.firstLayoutRow + chunk.layoutRowCount;
+    if (rowIndex < chunk.firstLayoutRow) {
+      hi = mid - 1;
+    } else if (rowIndex >= endRow) {
+      lo = mid + 1;
+    } else {
+      return chunk;
+    }
+  }
+  return null;
+}
+
+function findChunkForFlatIndex(
+  chunks: SectionLayoutChunk[],
+  flatIndex: number,
+): SectionLayoutChunk | null {
+  if (chunks.length === 0) return null;
+
+  let lo = 0;
+  let hi = chunks.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const chunk = chunks[mid]!;
+    const sectionEnd = chunk.flatOffset + chunk.size;
+    if (flatIndex < chunk.flatOffset) {
+      hi = mid - 1;
+    } else if (flatIndex >= sectionEnd) {
+      lo = mid + 1;
+    } else {
+      return chunk;
+    }
+  }
+  return null;
+}
+
+function layoutRowGeometryFromChunk(
+  rowIndex: number,
+  params: GridLayoutParams,
+  chunk: SectionLayoutChunk,
+): { y: number; height: number; row: GridLayoutRow } {
+  const offsetInSection = rowIndex - chunk.firstLayoutRow;
+  if (offsetInSection === 0) {
+    return {
+      y: chunk.yHeader,
+      height: SECTION_HEADER_HEIGHT,
+      row: { type: 'header', title: chunk.title, count: chunk.size, y: chunk.yHeader },
+    };
+  }
+
+  const photoRow = offsetInSection - 1;
+  const flatStart = chunk.flatOffset + photoRow * params.columns;
+  const count = Math.min(params.columns, chunk.size - photoRow * params.columns);
+  const y = chunk.yHeader + SECTION_HEADER_HEIGHT + photoRow * (params.rowHeight + params.gap);
+  return {
+    y,
+    height: params.rowHeight,
+    row: { type: 'photos', flatStart, count, y },
+  };
 }
 
 export function computeGridContentHeight(params: GridLayoutParams): number {
@@ -60,15 +174,19 @@ export function computeGridContentHeight(params: GridLayoutParams): number {
     return Math.max(y - gap + PADDING, viewportHeight);
   }
 
-  let y = PADDING + detailsHeaderHeight;
-  for (let si = 0; si < params.sectionBoundaries.length; si++) {
-    const size = sectionSize(params.sectionBoundaries, si, totalCount);
-    if (size <= 0) continue;
-    y += SECTION_HEADER_HEIGHT;
-    y += Math.ceil(size / params.columns) * (rowHeight + gap);
-    y += SECTION_GAP;
+  const chunks = buildSectionLayoutChunks(params);
+  if (chunks.length === 0) {
+    return Math.max(PADDING * 2 + detailsHeaderHeight, viewportHeight);
   }
-  return Math.max(y - SECTION_GAP - gap + PADDING, viewportHeight);
+  const last = chunks[chunks.length - 1]!;
+  const y =
+    last.yHeader +
+    SECTION_HEADER_HEIGHT +
+    last.photoRowCount * (rowHeight + gap) +
+    SECTION_GAP -
+    gap +
+    PADDING;
+  return Math.max(y, viewportHeight);
 }
 
 export function buildScrubberMarkers(params: GridLayoutParams): ScrubberMarker[] {
@@ -82,36 +200,27 @@ export function buildScrubberMarkers(params: GridLayoutParams): ScrubberMarker[]
     return markers;
   }
 
-  let y = PADDING + params.detailsHeaderHeight;
-  for (let si = 0; si < params.sectionBoundaries.length; si++) {
-    const boundary = params.sectionBoundaries[si]!;
-    const size = sectionSize(params.sectionBoundaries, si, params.totalCount);
-    if (size <= 0) continue;
-    markers.push({ y, label: boundary.title });
-    y += SECTION_HEADER_HEIGHT;
-    y += Math.ceil(size / params.columns) * (params.rowHeight + params.gap);
-    y += SECTION_GAP;
+  for (const chunk of buildSectionLayoutChunks(params)) {
+    markers.push({ y: chunk.yHeader, label: chunk.title });
   }
   return markers;
 }
 
-export function countLayoutRows(params: GridLayoutParams): number {
+export function countLayoutRows(params: GridLayoutParams, chunks?: SectionLayoutChunk[]): number {
   if (params.totalCount === 0) return 0;
   if (!usesSectionHeaders(params)) {
     return Math.ceil(params.totalCount / params.columns);
   }
+  const resolved = chunks ?? buildSectionLayoutChunks(params);
   let count = 0;
-  for (let si = 0; si < params.sectionBoundaries.length; si++) {
-    const size = sectionSize(params.sectionBoundaries, si, params.totalCount);
-    if (size <= 0) continue;
-    count += 1 + Math.ceil(size / params.columns);
-  }
+  for (const chunk of resolved) count += chunk.layoutRowCount;
   return count;
 }
 
 export function layoutRowGeometry(
   rowIndex: number,
   params: GridLayoutParams,
+  chunks?: SectionLayoutChunk[],
 ): { y: number; height: number; row: GridLayoutRow } | null {
   if (rowIndex < 0) return null;
 
@@ -128,51 +237,27 @@ export function layoutRowGeometry(
     };
   }
 
-  let cursor = 0;
-  let y = PADDING + params.detailsHeaderHeight;
-  for (let si = 0; si < params.sectionBoundaries.length; si++) {
-    const boundary = params.sectionBoundaries[si]!;
-    const size = sectionSize(params.sectionBoundaries, si, params.totalCount);
-    if (size <= 0) continue;
-
-    if (cursor === rowIndex) {
-      return {
-        y,
-        height: SECTION_HEADER_HEIGHT,
-        row: { type: 'header', title: boundary.title, count: size, y },
-      };
-    }
-    cursor++;
-    y += SECTION_HEADER_HEIGHT;
-
-    const photoRows = Math.ceil(size / params.columns);
-    for (let pr = 0; pr < photoRows; pr++) {
-      if (cursor === rowIndex) {
-        const flatStart = boundary.flatOffset + pr * params.columns;
-        const count = Math.min(params.columns, size - pr * params.columns);
-        return {
-          y,
-          height: params.rowHeight,
-          row: { type: 'photos', flatStart, count, y },
-        };
-      }
-      cursor++;
-      y += params.rowHeight + params.gap;
-    }
-    y += SECTION_GAP;
-  }
-  return null;
+  const resolved = chunks ?? buildSectionLayoutChunks(params);
+  const chunk = findChunkForLayoutRow(resolved, rowIndex);
+  if (!chunk) return null;
+  return layoutRowGeometryFromChunk(rowIndex, params, chunk);
 }
 
 export function buildGridLayoutModel(params: GridLayoutParams): GridLayoutModel {
+  const sectionChunks = buildSectionLayoutChunks(params);
   return {
     contentHeight: computeGridContentHeight(params),
     scrubberMarkers: buildScrubberMarkers(params),
-    layoutRowCount: countLayoutRows(params),
+    layoutRowCount: countLayoutRows(params, sectionChunks),
+    sectionChunks,
   };
 }
 
-export function findYForFlatIndex(params: GridLayoutParams, flatIndex: number): number | null {
+export function findYForFlatIndex(
+  params: GridLayoutParams,
+  flatIndex: number,
+  chunks?: SectionLayoutChunk[],
+): number | null {
   if (flatIndex < 0 || flatIndex >= params.totalCount) return null;
 
   if (!usesSectionHeaders(params)) {
@@ -181,36 +266,72 @@ export function findYForFlatIndex(params: GridLayoutParams, flatIndex: number): 
     return geo?.y ?? null;
   }
 
-  for (let si = 0; si < params.sectionBoundaries.length; si++) {
-    const boundary = params.sectionBoundaries[si]!;
-    const size = sectionSize(params.sectionBoundaries, si, params.totalCount);
-    if (size <= 0) continue;
-    const sectionStart = boundary.flatOffset;
-    const sectionEnd = sectionStart + size;
-    if (flatIndex < sectionStart || flatIndex >= sectionEnd) continue;
-    const offsetInSection = flatIndex - sectionStart;
-    const photoRow = Math.floor(offsetInSection / params.columns);
-    let y = PADDING + params.detailsHeaderHeight;
-    for (let sj = 0; sj < si; sj++) {
-      const sectionSizeCount = sectionSize(params.sectionBoundaries, sj, params.totalCount);
-      if (sectionSizeCount <= 0) continue;
-      y += SECTION_HEADER_HEIGHT;
-      y += Math.ceil(sectionSizeCount / params.columns) * (params.rowHeight + params.gap);
-      y += SECTION_GAP;
-    }
-    y += SECTION_HEADER_HEIGHT;
-    return y + photoRow * (params.rowHeight + params.gap);
-  }
-  return null;
+  const resolved = chunks ?? buildSectionLayoutChunks(params);
+  const chunk = findChunkForFlatIndex(resolved, flatIndex);
+  if (!chunk) return null;
+
+  const offsetInSection = flatIndex - chunk.flatOffset;
+  const photoRow = Math.floor(offsetInSection / params.columns);
+  return chunk.yHeader + SECTION_HEADER_HEIGHT + photoRow * (params.rowHeight + params.gap);
 }
 
-export function findFlatIndexAtScrollTop(params: GridLayoutParams, scrollTop: number): number {
-  const rowCount = countLayoutRows(params);
+export function findFlatIndexAtScrollTop(
+  params: GridLayoutParams,
+  scrollTop: number,
+  chunks?: SectionLayoutChunk[],
+): number {
+  const resolved = chunks ?? buildSectionLayoutChunks(params);
+  const rowCount = countLayoutRows(params, resolved);
+  if (rowCount === 0) return 0;
+
+  const threshold = scrollTop + 24;
+
+  if (!usesSectionHeaders(params)) {
+    const contentTop = PADDING + params.detailsHeaderHeight;
+    if (threshold < contentTop) return 0;
+    const rowStride = params.rowHeight + params.gap;
+    const rowIndex = Math.floor((threshold - contentTop) / rowStride);
+    const photoRows = Math.ceil(params.totalCount / params.columns);
+    const clampedRow = Math.min(Math.max(0, rowIndex), photoRows - 1);
+    return clampedRow * params.columns;
+  }
+
+  let lo = 0;
+  let hi = rowCount - 1;
+  let lastWithin = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const geo = layoutRowGeometry(mid, params, resolved);
+    if (!geo) {
+      hi = mid - 1;
+      continue;
+    }
+    if (geo.y <= threshold) {
+      lastWithin = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+
+  if (lastWithin < 0) return 0;
+
+  for (let i = lastWithin; i >= 0; i--) {
+    const geo = layoutRowGeometry(i, params, resolved);
+    if (geo?.row.type === 'photos') return geo.row.flatStart;
+  }
+  return 0;
+}
+
+/** Linear scan used in tests to validate findFlatIndexAtScrollTop. */
+export function findFlatIndexAtScrollTopBrute(params: GridLayoutParams, scrollTop: number): number {
+  const model = buildGridLayoutModel(params);
+  const rowCount = model.layoutRowCount;
   if (rowCount === 0) return 0;
 
   let best = 0;
   for (let rowIndex = 0; rowIndex < rowCount; rowIndex++) {
-    const geo = layoutRowGeometry(rowIndex, params);
+    const geo = layoutRowGeometry(rowIndex, params, model.sectionChunks);
     if (!geo || geo.row.type !== 'photos') continue;
     if (geo.y <= scrollTop + 24) best = geo.row.flatStart;
     else break;
@@ -222,8 +343,10 @@ export function findVisibleLayoutRowRange(
   params: GridLayoutParams,
   rangeTop: number,
   rangeBottom: number,
+  chunks?: SectionLayoutChunk[],
 ): { first: number; last: number } {
-  const rowCount = countLayoutRows(params);
+  const resolved = chunks ?? buildSectionLayoutChunks(params);
+  const rowCount = countLayoutRows(params, resolved);
   if (rowCount === 0) return { first: 0, last: 0 };
 
   let first = 0;
@@ -231,7 +354,7 @@ export function findVisibleLayoutRowRange(
   let hi = rowCount - 1;
   while (lo <= hi) {
     const mid = (lo + hi) >> 1;
-    const geo = layoutRowGeometry(mid, params);
+    const geo = layoutRowGeometry(mid, params, resolved);
     if (!geo) {
       hi = mid - 1;
       continue;
@@ -249,7 +372,7 @@ export function findVisibleLayoutRowRange(
   hi = rowCount - 1;
   while (lo <= hi) {
     const mid = (lo + hi) >> 1;
-    const geo = layoutRowGeometry(mid, params);
+    const geo = layoutRowGeometry(mid, params, resolved);
     if (!geo) {
       lo = mid + 1;
       continue;
@@ -262,17 +385,6 @@ export function findVisibleLayoutRowRange(
     }
   }
   return { first, last };
-}
-
-/** @deprecated Use buildGridLayoutModel + layout helpers for large libraries. */
-export function buildGridLayout(options: GridLayoutParams): GridLayoutModel & { rows: GridLayoutRow[] } {
-  const model = buildGridLayoutModel(options);
-  const rows: GridLayoutRow[] = [];
-  for (let i = 0; i < model.layoutRowCount; i++) {
-    const geo = layoutRowGeometry(i, options);
-    if (geo) rows.push(geo.row);
-  }
-  return { ...model, rows };
 }
 
 export { PADDING, SECTION_HEADER_HEIGHT };

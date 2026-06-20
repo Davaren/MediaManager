@@ -1,13 +1,18 @@
 import type { PhotoRecord } from '../../src/shared/types';
 import { photoDateInRange } from '../../src/shared/dateRangeQuery';
+import { assignedPeopleCount } from '../../src/shared/assignedPeopleCount';
 import { resolveDateTakenMs } from '../../src/shared/photoDate';
+import { fieldsMatchSearchQuery } from '../../src/shared/searchIndexCore';
 import { getAnalysisStore } from './ai/analysisStore';
 import { getFacesStore } from './ai/facesStore';
 import type { getMetadataStore } from './metadata';
+import { intersectSets, unionSets } from './query/setOps';
+import type { PersonMatchMode, QueryFilterIndex, TagMatchMode } from './query/queryFilterIndex';
+
+export type { PersonMatchMode } from './query/queryFilterIndex';
+export { intersectSets, unionSets } from './query/setOps';
 
 type MetadataStore = ReturnType<typeof getMetadataStore>;
-
-export type PersonMatchMode = 'any' | 'all';
 
 function addToMapSet(map: Map<string, Set<string>>, key: string, photoId: string): void {
   let set = map.get(key);
@@ -25,30 +30,6 @@ function removeFromMapSet(map: Map<string, Set<string>>, key: string, photoId: s
   if (set.size === 0) map.delete(key);
 }
 
-export function intersectSets(sets: Set<string>[]): Set<string> {
-  if (sets.length === 0) return new Set();
-  const sorted = [...sets].sort((a, b) => a.size - b.size);
-  let result = new Set(sorted[0]);
-  for (let i = 1; i < sorted.length; i++) {
-    const next = sorted[i]!;
-    const narrowed = new Set<string>();
-    for (const id of result) {
-      if (next.has(id)) narrowed.add(id);
-    }
-    result = narrowed;
-    if (result.size === 0) break;
-  }
-  return result;
-}
-
-export function unionSets(sets: Set<string>[]): Set<string> {
-  const result = new Set<string>();
-  for (const s of sets) {
-    for (const id of s) result.add(id);
-  }
-  return result;
-}
-
 function collectTagsForPhoto(
   photoId: string,
   metadataStore: MetadataStore,
@@ -61,9 +42,22 @@ function collectTagsForPhoto(
   return [...new Set([...metaTags, ...suggested, ...scene])];
 }
 
-export class FilterIndex {
+function captionFieldsForPhoto(photoId: string, metadataStore: MetadataStore): string[] {
+  const metadata = metadataStore.getForSummary(photoId);
+  const parts: string[] = [];
+  if (metadata?.caption) parts.push(metadata.caption.toLowerCase());
+  if (metadata?.notes) parts.push(metadata.notes.toLowerCase());
+  const analysis = getAnalysisStore().get(photoId);
+  if (analysis?.ollamaCaption) parts.push(analysis.ollamaCaption.toLowerCase());
+  return parts;
+}
+
+export class FilterIndex implements QueryFilterIndex {
   private photosByPerson = new Map<string, Set<string>>();
   private photosByTag = new Map<string, Set<string>>();
+  private photosByAssignedCount = new Map<number, Set<string>>();
+  private photosByRating = new Map<number, Set<string>>();
+  private captionFieldsByPhoto = new Map<string, string[]>();
   private photosWithFaces = new Set<string>();
   private dateTakenMsByPhoto = new Map<string, number>();
   private dateEntries: { ms: number; photoId: string }[] = [];
@@ -72,6 +66,9 @@ export class FilterIndex {
   clear(): void {
     this.photosByPerson.clear();
     this.photosByTag.clear();
+    this.photosByAssignedCount.clear();
+    this.photosByRating.clear();
+    this.captionFieldsByPhoto.clear();
     this.photosWithFaces.clear();
     this.dateTakenMsByPhoto.clear();
     this.dateEntries = [];
@@ -88,10 +85,38 @@ export class FilterIndex {
     return personMatch === 'all' ? intersectSets(sets) : unionSets(sets);
   }
 
-  getPhotosForTags(tags: string[]): Set<string> {
+  getPhotosForTags(tags: string[], tagMatch: TagMatchMode = 'all'): Set<string> {
     if (tags.length === 0) return new Set();
     const sets = tags.map((t) => new Set(this.photosByTag.get(t.toLowerCase()) ?? []));
-    return intersectSets(sets);
+    return tagMatch === 'all' ? intersectSets(sets) : unionSets(sets);
+  }
+
+  getPhotosWithAssignedPeopleCount(count: number): Set<string> {
+    return new Set(this.photosByAssignedCount.get(count) ?? []);
+  }
+
+  getPhotosInRatingRange(min?: number, max?: number): Set<string> {
+    if (min === undefined && max === undefined) return new Set();
+    const lo = min ?? 1;
+    const hi = max ?? 5;
+    const result = new Set<string>();
+    for (let r = lo; r <= hi; r++) {
+      const set = this.photosByRating.get(r);
+      if (set) for (const id of set) result.add(id);
+    }
+    return result;
+  }
+
+  getPhotosForCaptionSearch(query: string): Set<string> {
+    const trimmed = query.trim();
+    if (!trimmed) return new Set();
+    const result = new Set<string>();
+    for (const [photoId, fields] of this.captionFieldsByPhoto) {
+      if (fields.length > 0 && fieldsMatchSearchQuery(fields, trimmed)) {
+        result.add(photoId);
+      }
+    }
+    return result;
   }
 
   getPhotosWithFaces(): Set<string> {
@@ -130,11 +155,24 @@ export class FilterIndex {
     }
     if (faces.length > 0) this.photosWithFaces.add(photoId);
 
+    const count = assignedPeopleCount(faces);
+    if (count > 0) addToMapSet(this.photosByAssignedCount, count, photoId);
+
     for (const tag of collectTagsForPhoto(photoId, metadataStore)) {
       addToMapSet(this.photosByTag, tag, photoId);
     }
 
     const metadata = metadataStore.getForSummary(photoId);
+    const captionFields = captionFieldsForPhoto(photoId, metadataStore);
+    if (captionFields.length > 0) {
+      this.captionFieldsByPhoto.set(photoId, captionFields);
+    }
+
+    const rating = metadata?.rating;
+    if (rating != null && rating >= 1 && rating <= 5) {
+      addToMapSet(this.photosByRating, rating, photoId);
+    }
+
     const ms = resolveDateTakenMs(record, metadata);
     if (Number.isFinite(ms) && ms > 0) {
       this.dateTakenMsByPhoto.set(photoId, ms);
@@ -151,6 +189,13 @@ export class FilterIndex {
     for (const [tag, set] of this.photosByTag) {
       if (set.delete(photoId) && set.size === 0) this.photosByTag.delete(tag);
     }
+    for (const [count, set] of this.photosByAssignedCount) {
+      if (set.delete(photoId) && set.size === 0) this.photosByAssignedCount.delete(count);
+    }
+    for (const [rating, set] of this.photosByRating) {
+      if (set.delete(photoId) && set.size === 0) this.photosByRating.delete(rating);
+    }
+    this.captionFieldsByPhoto.delete(photoId);
     this.photosWithFaces.delete(photoId);
     if (this.dateTakenMsByPhoto.delete(photoId)) {
       this.dateEntries = this.dateEntries.filter((e) => e.photoId !== photoId);

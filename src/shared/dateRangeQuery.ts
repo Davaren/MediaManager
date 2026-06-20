@@ -32,9 +32,226 @@ export function photoDateInRange(dateTakenMs: number, range: DateRangeMs): boole
   return true;
 }
 
+export function parseRelativeDateRange(
+  phrase: string,
+  referenceDate: Date = new Date(),
+): DateRangeMs | null {
+  const text = phrase.trim().toLowerCase();
+  if (!text) return null;
+
+  const y = referenceDate.getFullYear();
+  const m = referenceDate.getMonth() + 1;
+  const d = referenceDate.getDate();
+
+  const startOfWeek = (ref: Date): Date => {
+    const copy = new Date(ref.getFullYear(), ref.getMonth(), ref.getDate());
+    const day = copy.getDay();
+    const diff = day === 0 ? -6 : 1 - day;
+    copy.setDate(copy.getDate() + diff);
+    return copy;
+  };
+
+  const endOfWeek = (ref: Date): Date => {
+    const start = startOfWeek(ref);
+    const end = new Date(start);
+    end.setDate(end.getDate() + 6);
+    return end;
+  };
+
+  if (text === 'today') {
+    return { dateFromMs: localDayStartMs(y, m, d), dateToMs: localDayEndMs(y, m, d) };
+  }
+  if (text === 'yesterday') {
+    const prev = new Date(y, m - 1, d);
+    prev.setDate(prev.getDate() - 1);
+    return {
+      dateFromMs: localDayStartMs(prev.getFullYear(), prev.getMonth() + 1, prev.getDate()),
+      dateToMs: localDayEndMs(prev.getFullYear(), prev.getMonth() + 1, prev.getDate()),
+    };
+  }
+
+  if (text === 'this week') {
+    const start = startOfWeek(referenceDate);
+    const end = endOfWeek(referenceDate);
+    return {
+      dateFromMs: localDayStartMs(start.getFullYear(), start.getMonth() + 1, start.getDate()),
+      dateToMs: localDayEndMs(end.getFullYear(), end.getMonth() + 1, end.getDate()),
+    };
+  }
+  if (text === 'last week') {
+    const prev = new Date(referenceDate);
+    prev.setDate(prev.getDate() - 7);
+    const start = startOfWeek(prev);
+    const end = endOfWeek(prev);
+    return {
+      dateFromMs: localDayStartMs(start.getFullYear(), start.getMonth() + 1, start.getDate()),
+      dateToMs: localDayEndMs(end.getFullYear(), end.getMonth() + 1, end.getDate()),
+    };
+  }
+
+  if (text === 'this month') {
+    const lastDay = new Date(y, m, 0).getDate();
+    return { dateFromMs: localDayStartMs(y, m, 1), dateToMs: localDayEndMs(y, m, lastDay) };
+  }
+  if (text === 'past 30 days') {
+    const from = new Date(y, m - 1, d);
+    from.setDate(from.getDate() - 29);
+    return {
+      dateFromMs: localDayStartMs(from.getFullYear(), from.getMonth() + 1, from.getDate()),
+      dateToMs: localDayEndMs(y, m, d),
+    };
+  }
+  if (text === 'last month') {
+    const prev = new Date(y, m - 2, 1);
+    const lastDay = new Date(prev.getFullYear(), prev.getMonth() + 1, 0).getDate();
+    return {
+      dateFromMs: localDayStartMs(prev.getFullYear(), prev.getMonth() + 1, 1),
+      dateToMs: localDayEndMs(prev.getFullYear(), prev.getMonth() + 1, lastDay),
+    };
+  }
+
+  if (text === 'this year') {
+    return { dateFromMs: localDayStartMs(y, 1, 1), dateToMs: localDayEndMs(y, 12, 31) };
+  }
+  if (text === 'last year') {
+    return {
+      dateFromMs: localDayStartMs(y - 1, 1, 1),
+      dateToMs: localDayEndMs(y - 1, 12, 31),
+    };
+  }
+  if (text === 'past 12 months') {
+    const from = new Date(y, m - 1, d);
+    from.setFullYear(from.getFullYear() - 1);
+    from.setDate(from.getDate() + 1);
+    return {
+      dateFromMs: localDayStartMs(from.getFullYear(), from.getMonth() + 1, from.getDate()),
+      dateToMs: localDayEndMs(y, m, d),
+    };
+  }
+
+  const pastDays = text.match(/^past (\d+) days?$/);
+  if (pastDays) {
+    const n = Math.min(365, Math.max(1, Number(pastDays[1])));
+    const from = new Date(y, m - 1, d);
+    from.setDate(from.getDate() - (n - 1));
+    return {
+      dateFromMs: localDayStartMs(from.getFullYear(), from.getMonth() + 1, from.getDate()),
+      dateToMs: localDayEndMs(y, m, d),
+    };
+  }
+
+  const pastMonths = text.match(/^past (\d+) months?$/);
+  if (pastMonths) {
+    const n = Math.min(24, Math.max(1, Number(pastMonths[1])));
+    const from = new Date(y, m - 1 - n, d);
+    return {
+      dateFromMs: localDayStartMs(from.getFullYear(), from.getMonth() + 1, from.getDate()),
+      dateToMs: localDayEndMs(y, m, d),
+    };
+  }
+
+  if (text === 'last summer') {
+    const year = m <= 8 ? y - 1 : y;
+    return { dateFromMs: localDayStartMs(year, 6, 1), dateToMs: localDayEndMs(year, 8, 31) };
+  }
+
+  if (text === 'springtime' || text === 'spring') {
+    return { dateFromMs: localDayStartMs(y, 3, 1), dateToMs: localDayEndMs(y, 5, 31) };
+  }
+  if (text === 'summer') {
+    return { dateFromMs: localDayStartMs(y, 6, 1), dateToMs: localDayEndMs(y, 8, 31) };
+  }
+  if (text === 'fall' || text === 'autumn') {
+    return { dateFromMs: localDayStartMs(y, 9, 1), dateToMs: localDayEndMs(y, 11, 30) };
+  }
+  if (text === 'winter') {
+    return { dateFromMs: localDayStartMs(y, 12, 1), dateToMs: localDayEndMs(y, 12, 31) };
+  }
+
+  const summer = text.match(/^summer (\d{4})$/);
+  if (summer) {
+    const year = Number(summer[1]);
+    return { dateFromMs: localDayStartMs(year, 6, 1), dateToMs: localDayEndMs(year, 8, 31) };
+  }
+
+  return null;
+}
+
+/** US Thanksgiving — fourth Thursday of November. */
+function thanksgivingRange(year: number): DateRangeMs {
+  const nov1 = new Date(year, 10, 1);
+  const day = nov1.getDay();
+  const firstThu = day <= 4 ? 5 - day : 12 - day;
+  const thanksgiving = firstThu + 21;
+  return {
+    dateFromMs: localDayStartMs(year, 11, thanksgiving),
+    dateToMs: localDayEndMs(year, 11, thanksgiving),
+  };
+}
+
+export function parseNaturalDatePhrase(
+  phrase: string,
+  referenceDate: Date = new Date(),
+): DateRangeMs | null {
+  const text = phrase.trim().toLowerCase();
+  if (!text) return null;
+
+  const relative = parseRelativeDateRange(text, referenceDate);
+  if (relative) return relative;
+
+  const betweenYears = text.match(/^between\s+(\d{4})\s+and\s+(\d{4})$/);
+  if (betweenYears) {
+    const y1 = Number(betweenYears[1]);
+    const y2 = Number(betweenYears[2]);
+  const lo = Math.min(y1, y2);
+  const hi = Math.max(y1, y2);
+    return { dateFromMs: localDayStartMs(lo, 1, 1), dateToMs: localDayEndMs(hi, 12, 31) };
+  }
+
+  const thanksgivingYear = text.match(/^thanksgiving(?:\s+(\d{4}))?$/);
+  if (thanksgivingYear) {
+    const year = thanksgivingYear[1]
+      ? Number(thanksgivingYear[1])
+      : referenceDate.getFullYear();
+    return thanksgivingRange(year);
+  }
+
+  if (text === "new year's eve" || text === 'new years eve') {
+    const y = referenceDate.getFullYear();
+    return { dateFromMs: localDayStartMs(y, 12, 31), dateToMs: localDayEndMs(y, 12, 31) };
+  }
+
+  const christmasYear = text.match(/^christmas(?:\s+(\d{4}))?$/);
+  if (christmasYear) {
+    const year = christmasYear[1]
+      ? Number(christmasYear[1])
+      : referenceDate.getFullYear();
+    return { dateFromMs: localDayStartMs(year, 12, 25), dateToMs: localDayEndMs(year, 12, 25) };
+  }
+
+  const inYear = text.match(/^(?:from|in|during)\s+(\d{4})$/);
+  if (inYear) {
+    const year = Number(inYear[1]);
+    return { dateFromMs: localDayStartMs(year, 1, 1), dateToMs: localDayEndMs(year, 12, 31) };
+  }
+
+  return null;
+}
+
 export function parseAgentDateRangeArgs(
   args: Record<string, unknown>,
+  referenceDate: Date = new Date(),
 ): DateRangeMs | { error: string } {
+  if (args.clearDate === true) {
+    return {};
+  }
+
+  if (typeof args.relativeDate === 'string' && args.relativeDate.trim()) {
+    const relative = parseRelativeDateRange(args.relativeDate, referenceDate);
+    if (relative) return relative;
+    return { error: `Unrecognized relative date "${args.relativeDate}".` };
+  }
+
   if (typeof args.date === 'string' && args.date.trim()) {
     const p = parseIsoDateLocal(args.date);
     if (!p) return { error: `Invalid date "${args.date}". Use YYYY-MM-DD.` };
