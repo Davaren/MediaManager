@@ -9,6 +9,7 @@ import {
   type ManifestBrowserHistoryRef,
 } from '../../ios/mediaQuery';
 import { queryMbdbBrowserHistoryRefs } from '../../ios/mbdb';
+import { queryMdinfoBrowserHistoryRefs } from '../../ios/mdinfo';
 import { backupPhotoId } from '../../handlers/shared/backupPhotoId';
 import type { IosKeybagSession, AndroidAbSession } from '../../types';
 import type { BrowserHistoryDbRef } from '../../handlers/types';
@@ -75,7 +76,16 @@ async function discoverIosBrowserHistoryDbs(
         wrappedKeyB64: rec.wrappedKey?.toString('base64'),
       });
     }
-  } else {
+  } else if (session.handlerId === 'ios-manifest-mdinfo' && session.manifestMdinfoRoot) {
+    for (const rec of queryMdinfoBrowserHistoryRefs(session.manifestMdinfoRoot)) {
+      refs.push({
+        fileID: rec.fileID,
+        domain: rec.domain,
+        relativePath: rec.relativePath,
+        fileBlob: null,
+      });
+    }
+  } else if (session.handlerId === 'ios-manifest-db') {
     const info = loadIosManifest(session.backupRoot, session.keybag);
     try {
       for (const ref of queryManifestBrowserHistoryRefs(info.manifestDb)) {
@@ -152,6 +162,10 @@ export function iosManifestHasBrowserHistory(session: IosKeybagSession): boolean
   if (session.handlerId === 'ios-manifest-mbdb' && session.manifestMbdbPath) {
     return queryMbdbBrowserHistoryRefs(session.manifestMbdbPath).length > 0;
   }
+  if (session.handlerId === 'ios-manifest-mdinfo' && session.manifestMdinfoRoot) {
+    return queryMdinfoBrowserHistoryRefs(session.manifestMdinfoRoot).length > 0;
+  }
+  if (session.handlerId !== 'ios-manifest-db') return false;
   const info = loadIosManifest(session.backupRoot, session.keybag);
   try {
     return queryManifestBrowserHistoryRefs(info.manifestDb).length > 0;

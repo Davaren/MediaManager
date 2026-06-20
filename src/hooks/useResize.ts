@@ -19,9 +19,18 @@ export function useResize({ initial, min, max, axis, invert = false, onCommit }:
     setSize(initial);
   }, [initial]);
 
+  useEffect(() => {
+    return () => {
+      document.body.classList.remove('is-resizing');
+      document.body.style.removeProperty('cursor');
+    };
+  }, []);
+
   const endDrag = useCallback(() => {
     if (!dragging.current) return;
     dragging.current = false;
+    document.body.classList.remove('is-resizing');
+    document.body.style.removeProperty('cursor');
     setSize((current) => {
       onCommit?.(current);
       return current;
@@ -52,6 +61,8 @@ export function useResize({ initial, min, max, axis, invert = false, onCommit }:
       e.preventDefault();
       e.stopPropagation();
       dragging.current = true;
+      document.body.classList.add('is-resizing');
+      document.body.style.cursor = axis === 'horizontal' ? 'col-resize' : 'row-resize';
       start.current = {
         pointer: axis === 'horizontal' ? e.clientX : e.clientY,
         size,

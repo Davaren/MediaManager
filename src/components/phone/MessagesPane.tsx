@@ -7,6 +7,9 @@ import ConversationMediaPane from './ConversationMediaPane';
 import type { CameraRollMediaActions } from './CameraRollPane';
 import { collectConversationMedia } from '../../shared/messageAttachments';
 import NavBackButton from '../ui/NavBackButton';
+import VirtualList from '../ui/VirtualList';
+import PhoneSearchField, { PhonePaneMeta } from './primitives/PhoneSearchField';
+import PhoneListRow from './primitives/PhoneListRow';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue';
 
 type ConversationTab = 'messages' | 'media';
@@ -55,6 +58,14 @@ export default function MessagesPane({
   useEffect(() => {
     setSelectedChatId(initialChatId ?? null);
   }, [initialChatId]);
+
+  useEffect(() => {
+    if (initialChatId == null || !shellDrillIn || !onOpenChat) return;
+    const chat = chats.find((c) => c.id === initialChatId);
+    if (chat) {
+      onOpenChat(chat.id, chat.title || 'Conversation');
+    }
+  }, [initialChatId, shellDrillIn, onOpenChat, chats]);
 
   const loadChats = useCallback(async () => {
     setLoadingChats(true);
@@ -213,44 +224,45 @@ export default function MessagesPane({
     return (
       <div className="phone-pane phone-messages">
         <div className="phone-pane-toolbar">
-          <input
-            type="search"
-            placeholder="Search messages…"
+          <PhoneSearchField
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={setSearch}
+            placeholder="Search messages…"
             aria-label="Search messages"
           />
           {!loadingChats && !chatError && chats.length > 0 && (
-            <span className="phone-list-meta">{chats.length.toLocaleString()} conversations</span>
+            <PhonePaneMeta>{chats.length.toLocaleString()} conversations</PhonePaneMeta>
           )}
         </div>
         <div className="phone-list">
-          {loadingChats && <div className="phone-empty">Loading conversations…</div>}
+          {loadingChats && <div className="phone-pane-loading">Loading conversations…</div>}
           {chatError && <div className="phone-error">{chatError}</div>}
           {!loadingChats && !chatError && chats.length === 0 && (
             <div className="phone-empty">No conversations found.</div>
           )}
-          {chats.map((chat) => (
-            <button
-              key={chat.id}
-              type="button"
-              className="phone-list-item"
-              onClick={() => {
-                const title = chat.title || 'Conversation';
-                if (shellDrillIn && onOpenChat) {
-                  onOpenChat(chat.id, title);
-                } else {
-                  setSelectedChatId(chat.id);
-                }
-              }}
-            >
-              <div className="phone-list-title">{chat.title}</div>
-              {chat.preview && <div className="phone-list-preview">{chat.preview}</div>}
-              {chat.lastMessageAt && (
-                <div className="phone-list-meta">{formatDate(chat.lastMessageAt)}</div>
+          {!loadingChats && !chatError && chats.length > 0 && (
+            <VirtualList
+              className="phone-list"
+              items={chats}
+              estimateSize={72}
+              getKey={(chat) => chat.id}
+              renderItem={(chat) => (
+                <PhoneListRow
+                  title={chat.title}
+                  preview={chat.preview}
+                  meta={chat.lastMessageAt ? formatDate(chat.lastMessageAt) : undefined}
+                  onClick={() => {
+                    const title = chat.title || 'Conversation';
+                    if (shellDrillIn && onOpenChat) {
+                      onOpenChat(chat.id, title);
+                    } else {
+                      setSelectedChatId(chat.id);
+                    }
+                  }}
+                />
               )}
-            </button>
-          ))}
+            />
+          )}
         </div>
       </div>
     );

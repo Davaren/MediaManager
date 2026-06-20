@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { confirmAsync } from '../lib/globalFeedback';
-import type { PhotoAnalysisSummary, PhotoMetadata, PhotoMetadataUpdate } from '../shared/types';
+import type { PhotoAnalysisSummary, PhotoGeoSummary, PhotoMetadata, PhotoMetadataUpdate } from '../shared/types';
 
 interface Props {
   photoId: string;
   initial?: PhotoMetadata;
+  geo?: PhotoGeoSummary;
   /** Compact analysis summary; when it changes, AI caption data is refetched. */
   analysisSummary?: PhotoAnalysisSummary;
   embedMetadataOnSave?: boolean;
@@ -26,9 +27,21 @@ function fromDateInputValue(value: string): number | null {
   return Number.isFinite(ms) ? ms : null;
 }
 
+function formatCoord(value?: number): string {
+  return value !== undefined && Number.isFinite(value) ? String(value) : '';
+}
+
+function parseCoordInput(value: string): number | null {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const n = Number(trimmed);
+  return Number.isFinite(n) ? n : null;
+}
+
 export default function MetadataEditor({
   photoId,
   initial,
+  geo,
   analysisSummary,
   embedMetadataOnSave = false,
   canEmbedToFile = false,
@@ -39,6 +52,9 @@ export default function MetadataEditor({
   const [rating, setRating] = useState<number | undefined>(initial?.rating);
   const [notes, setNotes] = useState(initial?.notes ?? '');
   const [dateTaken, setDateTaken] = useState(toDateInputValue(initial?.dateTakenMs));
+  const [gpsLat, setGpsLat] = useState(formatCoord(initial?.gpsLatitude ?? geo?.latitude));
+  const [gpsLng, setGpsLng] = useState(formatCoord(initial?.gpsLongitude ?? geo?.longitude));
+  const [gpsRemoved, setGpsRemoved] = useState(initial?.gpsCleared === true);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -54,14 +70,28 @@ export default function MetadataEditor({
       .split(',')
       .map((t) => t.trim())
       .filter(Boolean);
-    return {
+    const patch: PhotoMetadataUpdate = {
       caption,
       tags,
       rating: rating ?? null,
       notes,
       dateTakenMs: fromDateInputValue(dateTaken),
     };
-  }, [caption, tagsText, rating, notes, dateTaken]);
+    if (gpsRemoved) {
+      patch.gpsCleared = true;
+      patch.gpsLatitude = null;
+      patch.gpsLongitude = null;
+    } else {
+      const lat = parseCoordInput(gpsLat);
+      const lng = parseCoordInput(gpsLng);
+      if (lat !== null && lng !== null) {
+        patch.gpsLatitude = lat;
+        patch.gpsLongitude = lng;
+        patch.gpsCleared = false;
+      }
+    }
+    return patch;
+  }, [caption, tagsText, rating, notes, dateTaken, gpsLat, gpsLng, gpsRemoved]);
 
   const hasEmbeddableFields = useMemo(() => {
     const patch = buildPatch();
@@ -80,6 +110,9 @@ export default function MetadataEditor({
     setRating(initial?.rating);
     setNotes(initial?.notes ?? '');
     setDateTaken(toDateInputValue(initial?.dateTakenMs));
+    setGpsLat(formatCoord(initial?.gpsLatitude ?? geo?.latitude));
+    setGpsLng(formatCoord(initial?.gpsLongitude ?? geo?.longitude));
+    setGpsRemoved(initial?.gpsCleared === true);
     setSaved(false);
   }, [
     photoId,
@@ -88,6 +121,11 @@ export default function MetadataEditor({
     initial?.rating,
     initial?.notes,
     initial?.dateTakenMs,
+    initial?.gpsLatitude,
+    initial?.gpsLongitude,
+    initial?.gpsCleared,
+    geo?.latitude,
+    geo?.longitude,
   ]);
 
   useEffect(() => {
@@ -363,8 +401,85 @@ export default function MetadataEditor({
         />
       </label>
 
+      <div className="metadata-field preview-geo">
+        <span>Location</span>
+        {(geo?.displayName || geo?.city || geo?.country) && !gpsRemoved ? (
+          <p className="preview-geo__place">
+            {geo.displayName ?? [geo.city, geo.country].filter(Boolean).join(', ')}
+          </p>
+        ) : null}
+        {!gpsRemoved ? (
+          <div className="metadata-gps-row">
+            <label>
+              Latitude
+              <input
+                type="text"
+                inputMode="decimal"
+                value={gpsLat}
+                onChange={(e) => {
+                  setGpsLat(e.target.value);
+                  scheduleSave();
+                }}
+              />
+            </label>
+            <label>
+              Longitude
+              <input
+                type="text"
+                inputMode="decimal"
+                value={gpsLng}
+                onChange={(e) => {
+                  setGpsLng(e.target.value);
+                  scheduleSave();
+                }}
+              />
+            </label>
+          </div>
+        ) : (
+          <p className="metadata-hint">GPS removed for this photo.</p>
+        )}
+        <div className="metadata-gps-actions">
+          {parseCoordInput(gpsLat) !== null && parseCoordInput(gpsLng) !== null && !gpsRemoved ? (
+            <a
+              className="button-secondary"
+              href={`https://www.openstreetmap.org/?mlat=${encodeURIComponent(gpsLat)}&mlon=${encodeURIComponent(gpsLng)}#map=15/${encodeURIComponent(gpsLat)}/${encodeURIComponent(gpsLng)}`}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Show on map
+            </a>
+          ) : null}
+          {!gpsRemoved && (gpsLat || gpsLng || geo) ? (
+            <button
+              type="button"
+              className="button-secondary"
+              onClick={() => {
+                setGpsRemoved(true);
+                setGpsLat('');
+                setGpsLng('');
+                scheduleSave();
+              }}
+            >
+              Remove GPS
+            </button>
+          ) : gpsRemoved ? (
+            <button
+              type="button"
+              className="button-secondary"
+              onClick={() => {
+                setGpsRemoved(false);
+                setGpsLat(formatCoord(geo?.latitude));
+                setGpsLng(formatCoord(geo?.longitude));
+                scheduleSave();
+              }}
+            >
+              Restore GPS
+            </button>
+          ) : null}
+        </div>
+      </div>
+
       <label className="metadata-field">
-        <span>Notes</span>
         <textarea
           rows={3}
           value={notes}

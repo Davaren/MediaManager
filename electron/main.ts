@@ -145,13 +145,14 @@ function createSecretCrypto() {
 }
 
 function createWindow(): void {
+  const isDev = Boolean(process.env.VITE_DEV_SERVER_URL);
   mainWindow = new BrowserWindow({
     width: 1360,
     height: 860,
     minWidth: 880,
     minHeight: 560,
     backgroundColor: '#101216',
-    show: false,
+    show: isDev,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -159,7 +160,9 @@ function createWindow(): void {
     },
   });
 
-  mainWindow.once('ready-to-show', () => mainWindow?.show());
+  if (!isDev) {
+    mainWindow.once('ready-to-show', () => mainWindow?.show());
+  }
   mainWindow.setMenuBarVisibility(false);
 
   mainWindow.webContents.on('console-message', (_event, level, message, line, sourceId) => {
@@ -175,7 +178,9 @@ function createWindow(): void {
 
   const devUrl = process.env.VITE_DEV_SERVER_URL;
   if (devUrl) {
-    mainWindow.loadURL(devUrl);
+    void mainWindow.loadURL(devUrl).catch((err) => {
+      console.error('[renderer] loadURL failed', err);
+    });
   } else {
     mainWindow.loadFile(path.join(__dirname, '../dist/index.html'));
   }
@@ -319,6 +324,18 @@ function createIpcHandlerMap(): Record<string, (...args: unknown[]) => unknown> 
     'photos:messageLink': (photoId) => ctx.getPhotoMessageLink(photoId as string),
     'photos:query': (options) => ctx.queryPhotos(options as PhotosQueryOptions),
     'photos:snapshot': (options) => ctx.queryPhotosSnapshot(options as PhotosQueryOptions),
+    'geo:places': (options) =>
+      ctx.listGeoPlaces(options as { kind?: 'country' | 'city'; limit?: number } | undefined),
+    'geo:searchPlaces': (query, limit) =>
+      ctx.searchGeoPlaces(query as string, limit as number | undefined),
+    'geo:mapPoints': (options) => ctx.getGeoMapPoints(options as PhotosQueryOptions),
+    'geo:geocode': () => ctx.startGeocodeJob(),
+    'geo:geocodeCancel': () => {
+      ctx.cancelGeocodeJob();
+    },
+    'geo:gpsBackfill': async () => ({ processed: await ctx.rerunGpsBackfill() }),
+    'geo:updateSettings': (patch) =>
+      ctx.updateGeoSettings(patch as import('../src/shared/types').GeoSettings),
     'photos:get': (id) => ctx.getPhoto(id as string),
     'photos:getMetadata': (id) => ctx.getPhotoMetadata(id as string),
     'photos:updateMetadata': (id, patch) =>
@@ -455,13 +472,13 @@ function registerIpc(): void {
   registerIpcRoutes(ipcMain, createIpcHandlerMap());
 
   ipcMain.handle('locations:add', async (_e, folderPath?: string) => {
-    if (folderPath) return clientSettings(ctx.addLocation(folderPath));
+    if (folderPath) return clientSettings(await ctx.addLocation(folderPath));
     const result = await dialog.showOpenDialog(mainWindow!, {
       title: 'Add managed location',
       properties: ['openDirectory'],
     });
     if (result.canceled || result.filePaths.length === 0) return clientSettings(ctx.getSettings());
-    return clientSettings(ctx.addLocation(result.filePaths[0]));
+    return clientSettings(await ctx.addLocation(result.filePaths[0]));
   });
 
   ipcMain.handle('locations:addBackupPath', (_e, backupPath: string) =>
@@ -485,19 +502,12 @@ function registerIpc(): void {
     return clientSettings(ctx.addBackupLocation(file.filePaths[0]));
   });
 
-  ipcMain.handle('phone:exportBackup', async (_e, locationId: string, destDir?: string) => {
-    let folder = destDir;
-    if (!folder) {
-      const picked = await dialog.showOpenDialog(mainWindow!, {
-        title: 'Choose export destination folder',
-        properties: ['openDirectory', 'createDirectory'],
-      });
-      if (picked.canceled || picked.filePaths.length === 0) {
-        return { rootDir: '', exported: [], media: { saved: 0, failed: 0 }, errors: [] };
-      }
-      folder = picked.filePaths[0];
-    }
-    return ctx.exportPhoneBackup(locationId, folder);
+  ipcMain.handle('phone:exportBackups', async (_e, options: import('../src/shared/types').PhoneBackupExportOptions) => {
+    return ctx.exportPhoneBackups(options);
+  });
+
+  ipcMain.handle('phone:exportBackupsCancel', () => {
+    ctx.cancelPhoneBackupExport();
   });
 
   ipcMain.handle('people:export', async (_e, personId: string, destDir?: string) => {
@@ -642,16 +652,17 @@ app.whenReady().then(async () => {
     trashItem: (filePath) => shell.trashItem(filePath),
     secretCrypto: createSecretCrypto(),
   });
-  await ctx.autoUnlockSavedBackups();
   wireContextEvents();
+  registerProtocols();
+  registerIpc();
+  createWindow();
+  await ctx.autoUnlockSavedBackups();
 
   if (process.env.VITE_DEV_SERVER_URL) {
     console.log(
       `[PhotoManager] Indexed ${ctx.getIndexedCount().toLocaleString()} photos (revision ${ctx.getRevision()})`,
     );
-    try {
-      await listenHttpApi(ctx, { serveStatic: false });
-    } catch (err) {
+    void listenHttpApi(ctx, { serveStatic: false }).catch((err) => {
       const code = (err as NodeJS.ErrnoException).code;
       if (code === 'EADDRINUSE') {
         console.log(
@@ -660,12 +671,8 @@ app.whenReady().then(async () => {
       } else {
         console.error('[PhotoManager] Failed to start HTTP API for browser dev:', err);
       }
-    }
+    });
   }
-
-  registerProtocols();
-  registerIpc();
-  createWindow();
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

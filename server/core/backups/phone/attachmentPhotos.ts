@@ -12,6 +12,7 @@ import { backupPhotoId } from '../handlers/shared/backupPhotoId';
 import {
   createManifestDbAdapter,
   createManifestMbdbAdapter,
+  createManifestMdinfoAdapter,
 } from '../handlers/ios/manifestAdapter';
 import type { ManifestAdapter } from '../handlers/types';
 
@@ -107,7 +108,9 @@ export class IosAttachmentPhotoResolver {
       this.adapter =
         session.handlerId === 'ios-manifest-mbdb'
           ? createManifestMbdbAdapter(session)
-          : createManifestDbAdapter(session);
+          : session.handlerId === 'ios-manifest-mdinfo'
+            ? createManifestMdinfoAdapter(session)
+            : createManifestDbAdapter(session);
       return this.adapter;
     } catch {
       return null;

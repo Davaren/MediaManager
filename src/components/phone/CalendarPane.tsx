@@ -4,12 +4,16 @@ import { formatDate } from '../../format';
 import type { ManagedLocation } from '../../shared/types';
 import { usePhonePaneLoad } from '../../hooks/usePhonePaneLoad';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue';
+import VirtualList from '../ui/VirtualList';
+import PhonePaneShell from './primitives/PhonePaneShell';
+import PhoneListRow from './primitives/PhoneListRow';
 
 interface Props {
   location: ManagedLocation;
+  unavailableReason?: string;
 }
 
-export default function CalendarPane({ location }: Props) {
+export default function CalendarPane({ location, unavailableReason }: Props) {
   const [search, setSearch] = useState('');
   const debouncedSearch = useDebouncedValue(search, 250);
 
@@ -28,40 +32,46 @@ export default function CalendarPane({ location }: Props) {
   }, [events, debouncedSearch]);
 
   return (
-    <div className="phone-pane">
-      <div className="phone-pane-toolbar">
-        <input
-          type="search"
-          placeholder="Search events…"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          aria-label="Search calendar events"
-        />
-        {!loading && !error && filteredEvents.length > 0 && (
-          <span className="phone-list-meta">{filteredEvents.length.toLocaleString()} events</span>
-        )}
-      </div>
+    <PhonePaneShell
+      unavailableReason={unavailableReason}
+      search={{
+        value: search,
+        onChange: setSearch,
+        placeholder: 'Search events…',
+        ariaLabel: 'Search calendar events',
+      }}
+      meta={
+        !loading && !error && filteredEvents.length > 0
+          ? `${filteredEvents.length.toLocaleString()} events`
+          : undefined
+      }
+      loading={loading}
+      error={error}
+      empty={
+        !loading && !error && filteredEvents.length === 0
+          ? debouncedSearch.trim()
+            ? 'No events match your search.'
+            : 'No calendar events found.'
+          : undefined
+      }
+    >
       <div className="phone-list">
-        {loading && <div className="phone-empty">Loading calendar…</div>}
-        {error && <div className="phone-error">{error}</div>}
-        {!loading && !error && filteredEvents.length === 0 && (
-          <div className="phone-empty">
-            {debouncedSearch.trim() ? 'No events match your search.' : 'No calendar events found.'}
-          </div>
-        )}
         {filteredEvents.map((ev) => (
-          <div key={ev.id} className="phone-list-item static">
-            <div className="phone-list-title">{ev.title}</div>
-            <div className="phone-list-preview">
-              {formatDate(ev.startMs)}
-              {ev.endMs ? ` – ${formatDate(ev.endMs)}` : ''}
-              {ev.allDay ? ' (all day)' : ''}
-            </div>
-            {ev.location && <div className="phone-list-meta">{ev.location}</div>}
-            {ev.notes && <div className="phone-list-preview">{ev.notes}</div>}
-          </div>
+          <PhoneListRow
+            key={ev.id}
+            title={ev.title}
+            staticRow
+            showAvatar={false}
+            preview={`${formatDate(ev.startMs)}${ev.endMs ? ` – ${formatDate(ev.endMs)}` : ''}${ev.allDay ? ' (all day)' : ''}`}
+            meta={
+              <>
+                {ev.location}
+                {ev.notes ? ` · ${ev.notes}` : ''}
+              </>
+            }
+          />
         ))}
       </div>
-    </div>
+    </PhonePaneShell>
   );
 }

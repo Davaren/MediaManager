@@ -1,8 +1,8 @@
 import * as fs from 'fs';
-import type { ManagedLocation, PhotoRecord } from '../../../../src/shared/types';
+import type { ManagedLocation } from '../../../../src/shared/types';
 import type { IosKeybagSession } from '../../types';
 import { decryptIosFileToCache } from '../../ios/decrypt';
-import type { BackupHandler, BackupHandlerId } from '../types';
+import type { BackupHandler } from '../types';
 import {
   readIosCalendar,
   readIosChats,
@@ -22,24 +22,19 @@ import {
   initIosSession as initIosSessionBase,
   tryUnlockIosBackup as tryUnlockIosBackupBase,
 } from '../../ios/manifest';
-import {
-  discoverBrowserHistoryDbs,
-} from '../../phone/browserHistory/discovery';
+import { discoverBrowserHistoryDbs } from '../../phone/browserHistory/discovery';
 import { readBrowserHistoryFromDb } from '../../phone/browserHistory/readers';
-
-function iosHandlerId(manifestFormat: 'db' | 'mbdb'): BackupHandlerId {
-  return manifestFormat === 'mbdb' ? 'ios-manifest-mbdb' : 'ios-manifest-db';
-}
+import { iosHandlerIdFromFormat } from '../../ios/handlerId';
 
 function withHandlerId(session: IosKeybagSession): IosKeybagSession {
   return {
     ...session,
-    handlerId: iosHandlerId(session.manifestFormat),
+    handlerId: iosHandlerIdFromFormat(session.manifestFormat),
   };
 }
 
-function createIosHandler(manifestFormat: 'db' | 'mbdb'): BackupHandler {
-  const id = iosHandlerId(manifestFormat);
+function createIosHandler(manifestFormat: 'db' | 'mbdb' | 'mdinfo'): BackupHandler {
+  const id = iosHandlerIdFromFormat(manifestFormat);
 
   return {
     id,
@@ -92,8 +87,8 @@ function createIosHandler(manifestFormat: 'db' | 'mbdb'): BackupHandler {
       return resolveIosPhoneDbPath(location, key);
     },
 
-    availablePhoneCategories(resolvedPaths, manifestKeys) {
-      return iosAvailableCategories(resolvedPaths, manifestKeys);
+    availablePhoneCategories(resolvedPaths, manifestKeys, indexHasMedia) {
+      return iosAvailableCategories(resolvedPaths, manifestKeys, indexHasMedia);
     },
 
     readChats: readIosChats,
@@ -115,3 +110,4 @@ function createIosHandler(manifestFormat: 'db' | 'mbdb'): BackupHandler {
 
 export const iosManifestDbHandler = createIosHandler('db');
 export const iosManifestMbdbHandler = createIosHandler('mbdb');
+export const iosManifestMdinfoHandler = createIosHandler('mdinfo');

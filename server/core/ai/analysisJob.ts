@@ -30,6 +30,7 @@ import {
 } from './personMatching';
 import { getPeopleStore } from './peopleStore';
 import { syncAllPersonAvatarEmbeddings } from './personAvatarEmbedding';
+import { regenerateAllPersonAvatars } from './personAvatar';
 import { ensureSceneClassifier } from './sceneClassification';
 import { normalizeAiSettings, getExpectedEmbeddingVersion } from './aiSettingsMigration';
 import { triggerAzureTrainIfNeeded } from './cloud/azureFaceProvider';
@@ -600,6 +601,7 @@ export async function runAnalysisJob(
 
   if (ai.faceTier !== 'cloud' && steps.faceEmbeddings) {
     await syncAllPersonAvatarEmbeddings(ai);
+    await regenerateAllPersonAvatars();
   }
 
   if (steps.captions) {

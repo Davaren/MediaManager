@@ -19,12 +19,13 @@ import type { PhotoIndex } from '../../store';
 import type { ScanLocationOptions } from '../../scanner';
 import type { BackupSession, DetectedLocation } from '../types';
 
-export type BackupHandlerId =
-  | 'ios-manifest-db'
-  | 'ios-manifest-mbdb'
-  | 'android-ab';
-
-export type PhoneDbKey = 'sms' | 'contacts' | 'calendar' | 'notes' | 'mail' | 'browser-history';
+export type {
+  BackupHandlerId,
+  PhoneDbKey,
+  PhonePlatformId,
+  IosManifestFormat,
+} from '../../../../src/shared/types';
+import type { BackupHandlerId, PhoneDbKey } from '../../../../src/shared/types';
 
 export type PhoneDbPaths = Partial<Record<PhoneDbKey, string | null>>;
 
@@ -55,6 +56,7 @@ export interface BackupHandler {
   availablePhoneCategories(
     resolvedPaths: PhoneDbPaths,
     manifestKeys?: Partial<Record<PhoneDbKey, boolean>>,
+    indexHasMedia?: { mail?: boolean; music?: boolean; camera?: boolean },
   ): PhoneCategory[];
   readChats(dbPath: string, search?: string): PhoneChatSummary[];
   readMessages(dbPath: string, query: PhoneMessagesQuery): PhoneMessagesResult;

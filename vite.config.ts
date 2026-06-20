@@ -47,14 +47,18 @@ export default defineConfig({
     extensions: ['.web.tsx', '.web.ts', '.tsx', '.ts', '.web.js', '.js', '.json'],
   },
   optimizeDeps: {
-    exclude: ['@huggingface/transformers', 'onnxruntime-web'],
+    exclude: [
+      '@huggingface/transformers',
+      'onnxruntime-web',
+      'react-native-gesture-handler',
+      'react-native-safe-area-context',
+    ],
     include: [
       'react-native-web',
       'use-latest-callback',
       'use-sync-external-store',
       'use-sync-external-store/with-selector',
     ],
-    exclude: ['react-native-gesture-handler', 'react-native-safe-area-context'],
   },
   define: {
     global: 'globalThis',
@@ -64,8 +68,12 @@ export default defineConfig({
     host: process.env.VITE_DEV_HOST ?? '0.0.0.0',
     port: 2958,
     strictPort: true,
+    // Required when base is relative — otherwise Vite dev module URLs break in Electron.
+    origin: 'http://127.0.0.1:2958',
     // davaren.com: public tunnel; .local + hostname: iPhone/LAN access via Bonjour or PC name.
     allowedHosts: [
+      'localhost',
+      '127.0.0.1',
       '.local',
       machineHostname,
       machineHostname.toLowerCase(),

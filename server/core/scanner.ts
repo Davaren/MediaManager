@@ -14,11 +14,15 @@ import { getMetadataStore } from './metadata';
 import { resolveRefreshScanDateTakenMs, resolveScanDateTakenMs } from './scanDate';
 import { finishLocationScanWithLivePhotoLink } from './livePhotoLink';
 import type { PhotoIndex } from './store';
-import { syncScannedPhotoToLibrary } from './library/backupCatalogSync';
+import {
+  flushScannedPhotosToLibrary,
+  type PendingCatalogSync,
+} from './library/backupCatalogSync';
 import { useSqliteLibrary } from './library/storePlan';
 import { resolvePathDateTakenMs } from './scanDate';
 import { deleteThumbnail } from './thumbnails';
 import { deleteHeicCache } from './heic';
+import { yieldEventLoop, yieldIfBusy } from './asyncUtils';
 
 export { IMAGE_EXTENSIONS, VIDEO_EXTENSIONS, AUDIO_EXTENSIONS, mediaKind };
 
@@ -58,9 +62,8 @@ export function shouldReportScanProgress(processed: number): boolean {
 }
 
 /** Yield to the event loop periodically during large scans. */
-const SCAN_YIELD_EVERY = 50;
-
-import { yieldEventLoop } from './asyncUtils';
+const SCAN_YIELD_EVERY = 25;
+const SCAN_YIELD_INTERVAL_MS = 24;
 
 /** Display folder for paths inside a phone backup (relative archive paths). */
 export function formatBackupScanFolder(relativePath: string): string {
@@ -130,6 +133,18 @@ export async function scanLocation(
   let processed = 0;
   let currentFolder = location.path;
   let lastFolderReportMs = 0;
+  let lastYieldMs = Date.now();
+  const pendingCatalog: PendingCatalogSync[] = [];
+  const useCatalog = useSqliteLibrary();
+
+  const maybeYield = async (count?: number) => {
+    if (count !== undefined && count % SCAN_YIELD_EVERY === 0) {
+      lastYieldMs = Date.now();
+      await yieldEventLoop();
+      return;
+    }
+    lastYieldMs = await yieldIfBusy(lastYieldMs, SCAN_YIELD_INTERVAL_MS);
+  };
 
   const emitProgress = () => {
     onProgress({
@@ -158,6 +173,7 @@ export async function scanLocation(
         lastFolderReportMs = now;
         emitProgress();
       }
+      await maybeYield();
       continue;
     }
 
@@ -193,13 +209,11 @@ export async function scanLocation(
       if (shouldReportScanProgress(processed)) {
         emitProgress();
       }
-      if (processed % SCAN_YIELD_EVERY === 0) {
-        await yieldEventLoop();
-      }
+      await maybeYield(processed);
       continue; // unchanged, keep cached hashes
     }
 
-    const { dateMs, authoritative } = await resolveScanDateTakenMs(
+    const { dateMs, authoritative, embedded } = await resolveScanDateTakenMs(
       filePath,
       location.path,
       timestamps,
@@ -230,12 +244,20 @@ export async function scanLocation(
 
     index.upsert(nextRecord, false, ['pixels']);
 
-    if (useSqliteLibrary()) {
+    if (useCatalog) {
       const record = index.get(id);
       if (record) {
-        await syncScannedPhotoToLibrary(record, {
-          dateHints: {
-            pathDateMs: resolvePathDateTakenMs(filePath, location.path, stat.mtimeMs),
+        const hasEmbeddedHints =
+          embedded.exifDateMs !== undefined || embedded.exifGps !== undefined;
+        pendingCatalog.push({
+          record,
+          options: {
+            seedEmbedded: !hasEmbeddedHints,
+            dateHints: {
+              pathDateMs: resolvePathDateTakenMs(filePath, location.path, stat.mtimeMs),
+              exifDateMs: embedded.exifDateMs,
+            },
+            gpsHints: embedded.exifGps ? { exifGps: embedded.exifGps } : undefined,
           },
         });
       }
@@ -246,9 +268,7 @@ export async function scanLocation(
     if (shouldReportScanProgress(processed)) {
       emitProgress();
     }
-    if (processed % SCAN_YIELD_EVERY === 0) {
-      await yieldEventLoop();
-    }
+    await maybeYield(processed);
   }
 
   // Drop records for files that disappeared from this location.
@@ -257,6 +277,10 @@ export async function scanLocation(
     if (!seen.has(photo.id)) toRemove.push(photo.id);
   });
   for (const id of toRemove) index.remove(id);
+
+  if (pendingCatalog.length > 0) {
+    await flushScannedPhotosToLibrary(pendingCatalog);
+  }
 
   await finishLocationScanWithLivePhotoLink(
     location,

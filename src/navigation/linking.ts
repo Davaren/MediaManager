@@ -17,7 +17,7 @@ export function getWebLinking(): LinkingOptions<MobileStackParamList> | undefine
         Tool: 'tools/:tool',
         Settings: 'settings/:section',
         Tasks: 'tasks',
-        PhoneBrowser: 'phone/:locationId',
+        PhoneBrowser: 'phone/:locationId/:category?',
       },
     },
     getPathFromState(state, _options) {
@@ -49,6 +49,16 @@ export function getWebLinking(): LinkingOptions<MobileStackParamList> | undefine
         PhoneBrowser: {
           screen: 'PhoneBrowser',
           locationId: (route.params as { locationId: string }).locationId,
+          category: (route.params as { category?: string }).category,
+          chatId:
+            (route.params as { chatId?: number }).chatId != null
+              ? String((route.params as { chatId?: number }).chatId)
+              : undefined,
+          itemId: (route.params as { itemId?: string }).itemId,
+          highlightMessageId:
+            (route.params as { highlightMessageId?: number }).highlightMessageId != null
+              ? String((route.params as { highlightMessageId?: number }).highlightMessageId)
+              : undefined,
         },
       };
 
@@ -89,7 +99,15 @@ export function getWebLinking(): LinkingOptions<MobileStackParamList> | undefine
           case 'PhoneBrowser':
             routes.push({
               name: 'PhoneBrowser',
-              params: { locationId: parsed.content.locationId },
+              params: {
+                locationId: parsed.content.locationId,
+                category: parsed.content.category as import('../shared/types').PhoneCategory | undefined,
+                chatId: parsed.content.chatId ? Number(parsed.content.chatId) : undefined,
+                itemId: parsed.content.itemId,
+                highlightMessageId: parsed.content.highlightMessageId
+                  ? Number(parsed.content.highlightMessageId)
+                  : undefined,
+              },
             });
             break;
         }

@@ -20,6 +20,8 @@ interface Props {
   onBrowseMedia: (location: ManagedLocation) => void;
   onOpenPhoneBrowser: (location: ManagedLocation) => void;
   onExportBackup: (location: ManagedLocation) => void;
+  onMergeBackups?: (location: ManagedLocation) => void;
+  canMergeBackups?: boolean;
   onRename: (location: ManagedLocation) => void;
   onRescan: (location: ManagedLocation) => void;
   onUnlock: (location: ManagedLocation) => void;

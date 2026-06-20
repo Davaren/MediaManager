@@ -59,7 +59,8 @@ export function applySyncDelta(client: QueryClient, delta: PhotosSyncResult): bo
   }
   applyPhotoUpdatesToLookupQueries(client, patches, delta.removed);
   applyPhotoUpdatesToListPages(client, patches);
-  if (delta.added.length > 0) {
+  applyPhotoRemovalsToListPages(client, delta.removed);
+  if (delta.added.length > 0 || delta.removed.length > 0) {
     void client.invalidateQueries({ queryKey: photosListRootKey });
   }
   return true;
@@ -121,6 +122,36 @@ function applyPhotoUpdatesToListPages(client: QueryClient, patches: PhotoSummary
           }),
         };
       });
+      if (pageChanged) changed = true;
+      return pageChanged ? { ...page, sections } : page;
+    });
+    if (changed) {
+      client.setQueryData(key, { ...data, pages });
+    }
+  }
+}
+
+function applyPhotoRemovalsToListPages(client: QueryClient, removedIds: string[]): void {
+  if (removedIds.length === 0) return;
+  const removed = new Set(removedIds);
+
+  const listQueries = client.getQueriesData<{ pages: PhotosQueryResult[] }>({
+    queryKey: photosListRootKey,
+  });
+
+  for (const [key, data] of listQueries) {
+    if (!data?.pages) continue;
+    let changed = false;
+    const pages = data.pages.map((page) => {
+      let pageChanged = false;
+      const sections = page.sections
+        .map((section) => {
+          const photos = section.photos.filter((photo) => !removed.has(photo.id));
+          if (photos.length === section.photos.length) return section;
+          pageChanged = true;
+          return { ...section, photos };
+        })
+        .filter((section) => section.photos.length > 0);
       if (pageChanged) changed = true;
       return pageChanged ? { ...page, sections } : page;
     });

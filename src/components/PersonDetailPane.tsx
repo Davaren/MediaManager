@@ -17,6 +17,7 @@ import ViewLoading from './ViewLoading';
 import { MenuItem } from './ui/Menu';
 import { Toolbar, ToolbarGroups, ToolbarStart } from './ui/Toolbar';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
+import { usePhotoChangeEffect } from '../context/PhotoChangeCoordinator';
 import { usePhotoLookup } from '../hooks/usePhotoLookup';
 import { usePhotoCellTap } from '../hooks/usePhotoCellTap';
 import { usePhotoWindow } from '../hooks/usePhotoWindow';
@@ -24,7 +25,7 @@ import { useResize } from '../hooks/useResize';
 import { useViewport } from '../hooks/useViewport';
 import { isCompactLayout, supportsImageStraighten } from '../platform';
 import { isRepairablePhoto } from '../shared/imageRepair';
-import { loadLayoutPrefs, updateLayoutPrefs } from '../shared/layoutPrefs';
+import { loadLayoutPrefs, PREVIEW_PANEL_MAX_WIDTH, PREVIEW_PANEL_MIN_WIDTH, updateLayoutPrefs } from '../shared/layoutPrefs';
 import type { PhotoGridHostActions } from '../shared/photoGridActions';
 import type { GroupBy, ManagedLocation, PersonDetail, PersonWithStats, PhotoSummary, SortMode } from '../shared/types';
 import { loadViewMode, saveViewMode, type LibraryViewMode } from '../shared/viewMode';
@@ -81,7 +82,8 @@ export default function PersonDetailPane({
   const showResizeHandle = layout === 'desktop';
   const previewResize = useResize({
     initial: useMemo(() => loadLayoutPrefs().previewWidth, []),
-    min: 260,
+    min: PREVIEW_PANEL_MIN_WIDTH,
+    max: PREVIEW_PANEL_MAX_WIDTH,
     axis: 'horizontal',
     invert: true,
     onCommit: (previewWidth) => updateLayoutPrefs({ previewWidth }),
@@ -133,7 +135,31 @@ export default function PersonDetailPane({
     loadingWindow,
     loadedCount,
     loading: photosLoading,
+    refresh: refreshPersonPhotos,
   } = usePhotoWindow(queryOptions, tab === 'photos');
+
+  const handleDeleteSelected = useCallback(
+    (ids: string[]) => {
+      photoGridHostActions?.onDeleteSelected?.(ids);
+    },
+    [photoGridHostActions],
+  );
+
+  usePhotoChangeEffect(() => {
+    void refreshPersonPhotos();
+  }, 150);
+
+  useEffect(() => {
+    setSelectedIds((prev) => {
+      if (prev.size === 0) return prev;
+      const valid = new Set(sortedIds);
+      const next = new Set([...prev].filter((id) => valid.has(id)));
+      return next.size === prev.size ? prev : next;
+    });
+    if (previewPhotoId && !sortedIds.includes(previewPhotoId)) {
+      setPreviewPhotoId(null);
+    }
+  }, [sortedIds, previewPhotoId]);
 
   useEffect(() => {
     setNameInput(person.name);
@@ -608,9 +634,7 @@ export default function PersonDetailPane({
                         : undefined
                     }
                     onDelete={
-                      selectedHasDeletable && photoGridHostActions.onDeleteSelected
-                        ? () => photoGridHostActions.onDeleteSelected!([...selectedIds])
-                        : undefined
+                      selectedHasDeletable ? () => handleDeleteSelected([...selectedIds]) : undefined
                     }
                     onClear={clearSelection}
                   />
@@ -660,7 +684,7 @@ export default function PersonDetailPane({
                       onRepair={photoGridHostActions?.onRepair}
                       onStraighten={photoGridHostActions?.onStraighten}
                       onRestoreStraighten={photoGridHostActions?.onRestoreStraighten}
-                      onDeleteSelected={photoGridHostActions?.onDeleteSelected}
+                      onDeleteSelected={handleDeleteSelected}
                       onSlideshow={photoGridHostActions?.onSlideshow}
                       onViewInMessages={photoGridHostActions?.onViewInMessages}
                       onDownloadBackup={photoGridHostActions?.onDownloadBackup}

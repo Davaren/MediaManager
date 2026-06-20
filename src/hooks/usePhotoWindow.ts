@@ -103,6 +103,7 @@ export interface UsePhotoWindowResult {
   error: string | null;
   refresh: () => Promise<void>;
   refreshInPlace: () => Promise<void>;
+  removePhotos: (ids: string[]) => void;
   patchSparsePhotos: (updates: PhotoSummary[]) => void;
   ensureRange: (start: number, end: number) => Promise<void>;
   ensureLoadedIndex: (flatIndex: number) => Promise<void>;
@@ -294,6 +295,35 @@ export function usePhotoWindow(
     });
   }, [queryClient]);
 
+  const removePhotos = useCallback(
+    (ids: string[]) => {
+      if (ids.length === 0) return;
+      const removeSet = new Set(ids);
+      const prevIds = sortedIdsRef.current;
+      const nextIds = prevIds.filter((id) => !removeSet.has(id));
+      if (nextIds.length === prevIds.length) return;
+
+      sortedIdsRef.current = nextIds;
+      setSortedIds(nextIds);
+      setTotal(nextIds.length);
+      setSparse((prevSparse) => {
+        const idToPhoto = new Map<string, PhotoSummary>();
+        for (const photo of prevSparse.values()) {
+          if (!removeSet.has(photo.id)) idToPhoto.set(photo.id, photo);
+        }
+        const nextSparse = new Map<number, PhotoSummary>();
+        for (let i = 0; i < nextIds.length; i++) {
+          const photo = idToPhoto.get(nextIds[i]!);
+          if (photo) nextSparse.set(i, photo);
+        }
+        return nextSparse;
+      });
+      setLoadedRanges([]);
+      evictPhotos(queryClient, ids);
+    },
+    [queryClient],
+  );
+
   const patchSparsePhotos = useCallback((updates: PhotoSummary[]) => {
     if (updates.length === 0) return;
     const byId = new Map(updates.map((photo) => [photo.id, photo]));
@@ -350,6 +380,7 @@ export function usePhotoWindow(
     error,
     refresh,
     refreshInPlace,
+    removePhotos,
     patchSparsePhotos,
     ensureRange,
     ensureLoadedIndex,

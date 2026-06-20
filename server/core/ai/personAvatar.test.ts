@@ -4,48 +4,41 @@ import * as os from 'os';
 import * as path from 'path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { configurePaths } from '../paths';
-import { faceCropPath } from './faceCrop';
 import {
   deletePersonAvatar,
   hasPersonAvatar,
-  persistPersonAvatarFromFaceCrop,
+  persistPersonAvatarFromRepresentativeFace,
   personAvatarPath,
 } from './personAvatar';
+import { copyAvatarEmbeddingFromFace } from './personAvatarEmbedding';
+import { getPeopleStore, resetPeopleStoreForTests } from './peopleStore';
+import { getFacesStore, resetFacesStoreForTests, flushFacesStore } from './facesStore';
+import { resetLibraryDbForTests } from '../library/libraryDb';
+import { initWritableSqliteBackend } from '../sqlite/writableDb';
+import { CURRENT_EMBEDDING_VERSION } from '../../../src/shared/types';
 
 describe('personAvatar', () => {
   let tmpDir: string;
 
-  beforeEach(() => {
+  beforeEach(async () => {
+    await initWritableSqliteBackend();
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mm-person-avatar-'));
     configurePaths({ userDataDir: tmpDir });
-    fs.mkdirSync(path.join(tmpDir, 'face-crops'), { recursive: true });
+    resetPeopleStoreForTests();
+    resetFacesStoreForTests();
     fs.mkdirSync(path.join(tmpDir, 'person-avatars'), { recursive: true });
   });
 
-  afterEach(() => {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  });
-
-  it('copies a face crop into a persistent person avatar', () => {
-    const faceId = 'face-1';
-    const personId = 'person-1';
-    const cropBytes = Buffer.alloc(128, 1);
-    fs.writeFileSync(faceCropPath(faceId), cropBytes);
-
-    assert.equal(persistPersonAvatarFromFaceCrop(personId, faceId), true);
-    assert.equal(hasPersonAvatar(personId), true);
-    assert.deepEqual(fs.readFileSync(personAvatarPath(personId)), cropBytes);
-  });
-
-  it('keeps the avatar after the face crop is removed', () => {
-    const faceId = 'face-rep';
-    const personId = 'person-rep';
-    fs.writeFileSync(faceCropPath(faceId), Buffer.alloc(128, 1));
-
-    assert.equal(persistPersonAvatarFromFaceCrop(personId, faceId), true);
-    fs.unlinkSync(faceCropPath(faceId));
-
-    assert.equal(hasPersonAvatar(personId), true);
+  afterEach(async () => {
+    await flushFacesStore();
+    resetPeopleStoreForTests();
+    resetFacesStoreForTests();
+    resetLibraryDbForTests();
+    try {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    } catch {
+      /* Windows may briefly retain SQLite file handles after close */
+    }
   });
 
   it('deletePersonAvatar removes the stored file', () => {
@@ -55,5 +48,28 @@ describe('personAvatar', () => {
 
     deletePersonAvatar(personId);
     assert.equal(hasPersonAvatar(personId), false);
+  });
+
+  it('persistPersonAvatarFromRepresentativeFace saves embedding from face record', () => {
+    const peopleStore = getPeopleStore();
+    const facesStore = getFacesStore();
+    const person = peopleStore.create('Alice');
+    facesStore.replaceForPhoto('photo-1', [
+      {
+        box: { x: 0.2, y: 0.2, w: 0.3, h: 0.3 },
+        embedding: [1, 0, 0],
+        confidence: 0.95,
+        embeddingVersion: CURRENT_EMBEDDING_VERSION,
+        personId: person.id,
+      },
+    ]);
+    const face = facesStore.getByPhoto('photo-1')[0]!;
+    peopleStore.update(person.id, { representativeFaceId: face.id });
+
+    assert.equal(copyAvatarEmbeddingFromFace(person.id, face.id), true);
+    assert.equal(persistPersonAvatarFromRepresentativeFace(person.id, face.id), true);
+
+    const updated = peopleStore.get(person.id)!;
+    assert.deepEqual(updated.avatarEmbedding, [1, 0, 0]);
   });
 });

@@ -46,7 +46,7 @@ import { isLibraryAssistantSearchEnabled } from '../shared/aiCapabilities';
 import { buildAssistantScreenContext } from '../shared/assistantContext';
 import { describeExportTitle } from '../shared/describeExportTitle';
 import { effectiveMediaKind } from '../shared/mediaKind';
-import { loadLayoutPrefs, requestPreviewDetails, updateLayoutPrefs } from '../shared/layoutPrefs';
+import { loadLayoutPrefs, PREVIEW_PANEL_MAX_WIDTH, PREVIEW_PANEL_MIN_WIDTH, requestPreviewDetails, updateLayoutPrefs } from '../shared/layoutPrefs';
 import { resolveSlideshowScope } from '../shared/slideshow';
 import type { PhotoGridHostActions } from '../shared/photoGridActions';
 import { useGlobalFeedbackBridge } from '../hooks/useGlobalFeedbackBridge';
@@ -77,6 +77,7 @@ import { useLibraryFilters } from './useLibraryFilters';
 import { useLocationManagement } from './useLocationManagement';
 import { useAppOverlays } from './useAppOverlays';
 import { usePhoneBrowserNavigation } from './usePhoneBrowserNavigation';
+import PhoneBrowserRouteView from './PhoneBrowserRouteView';
 import LibraryView from './LibraryView';
 
 const EditorShell = lazy(() => import('../components/editor/EditorShell'));
@@ -89,8 +90,8 @@ const ImageRepairWizard = lazy(() => import('../components/ImageRepairWizard'));
 const StraightenWizard = lazy(() => import('../components/StraightenWizard'));
 const AnalyzeWizard = lazy(() => import('../components/AnalyzeWizard'));
 const EmbedMetadataWizard = lazy(() => import('../components/EmbedMetadataWizard'));
+const PhoneBackupExportWizard = lazy(() => import('../components/PhoneBackupExportWizard'));
 const SettingsView = lazy(() => import('../components/SettingsView'));
-const PhoneBrowserView = lazy(() => import('../components/phone/PhoneBrowserView'));
 const Lightbox = lazy(() => import('../components/Lightbox'));
 const SendToFolderDialog = lazy(() => import('../components/SendToFolderDialog'));
 const BackupUnlockDialog = lazy(() => import('../components/BackupUnlockDialog'));
@@ -123,7 +124,8 @@ export default function AppContent() {
 
   const [apiConnected, setApiConnected] = useState(!isBrowser());
   const settingsEnabled = !isBrowser() || apiConnected;
-  const { data: settings, updateSettings } = useSettingsQuery(settingsEnabled);
+  const { data: settings, updateSettings, invalidate: invalidateSettings } = useSettingsQuery(settingsEnabled);
+
   const { data: reviewStats } = useReviewStatsQuery(supportsAiAnalysis() && settingsEnabled);
 
   const reviewBadgeCount = reviewStats?.badgeCount ?? 0;
@@ -193,6 +195,16 @@ export default function AppContent() {
     setDateToMs,
     libraryViewMode,
     handleLibraryViewMode,
+    showMapView,
+    setShowMapView,
+    placeIds,
+    setPlaceIds,
+    placeSearch,
+    setPlaceSearch,
+    hasGeoFilter,
+    setHasGeoFilter,
+    geoBounds,
+    setGeoBounds,
     librarySearchState,
     applyLibrarySearchState,
     clearAllLibraryFilters,
@@ -210,7 +222,8 @@ export default function AppContent() {
   );
 
   const librarySyncDebounceMs = useCallback((delta: import('../shared/types').PhotosSyncResult) => {
-    if (delta.added.length > 0 || delta.removed.length > 0) return 1500;
+    if (delta.removed.length > 0) return 0;
+    if (delta.added.length > 0) return 1500;
     const hints = delta.changeHints ? Object.values(delta.changeHints).flat() : [];
     if (
       hints.length > 0 &&
@@ -277,6 +290,7 @@ export default function AppContent() {
   const [contentNavLeafId, setContentNavLeafId] = useState<string | null>(null);
   const closeAssistant = useCallback(() => setAssistantOpen(false), [setAssistantOpen]);
   const [resumeTaskId, setResumeTaskId] = useState<string | null>(null);
+  const [phoneBackupExportInitialScope, setPhoneBackupExportInitialScope] = useState<string[] | undefined>();
   const clearResumeTask = useCallback(() => setResumeTaskId(null), []);
 
   const libraryAssistantAccessible = useMemo(
@@ -355,6 +369,8 @@ export default function AppContent() {
         action = { type: 'tool', tool: 'straighten' };
       } else if (task.kind === 'metadata-embed') {
         action = { type: 'tool', tool: 'embed-metadata' };
+      } else if (task.kind === 'phone-backup-export') {
+        action = { type: 'tool', tool: 'phone-backup-export' };
       }
       if (!action) return;
       if (stackNavLayout && mobileNavigationRef.isReady()) {
@@ -369,13 +385,18 @@ export default function AppContent() {
   const [layoutPrefs] = useState(() => loadLayoutPrefs());
   const previewResize = useResize({
     initial: layoutPrefs.previewWidth,
-    min: 260,
+    min: PREVIEW_PANEL_MIN_WIDTH,
+    max: PREVIEW_PANEL_MAX_WIDTH,
     axis: 'horizontal',
     invert: true,
     onCommit: (previewWidth) => updateLayoutPrefs({ previewWidth }),
   });
 
   const locations = settings?.locations ?? [];
+  const unlockedBackupCount = useMemo(
+    () => locations.filter((loc) => isBackupLocation(loc) && !loc.backupMeta?.locked).length,
+    [locations],
+  );
 
   const { data: people = [] } = usePeopleQuery();
 
@@ -553,6 +574,7 @@ export default function AppContent() {
     loadingWindow: libraryLoadingMore,
     refresh: refreshLibrary,
     refreshInPlace: refreshLibraryInPlace,
+    removePhotos: removeLibraryPhotos,
     patchSparsePhotos,
     ensureRange: ensureLibraryRange,
     ensureLoadedIndex: ensureLibraryLoadedIndex,
@@ -1114,27 +1136,23 @@ export default function AppContent() {
     [resolvePhotoById, locations, showToast, showSuccess, showError],
   );
 
-  const exportPhoneBackup = useCallback(
-    async (location: import('../shared/types').ManagedLocation) => {
-      try {
-        const result = await api.exportPhoneBackup(location.id);
-        if (!result.rootDir) return;
-        const summary = result.exported.map((e) => `${e.category}: ${e.count}`).join('\n');
-        const mediaLine =
-          result.media.saved > 0 || result.media.failed > 0
-            ? ` Media: ${result.media.saved} saved, ${result.media.failed} failed.`
-            : '';
-        const errorLine =
-          result.errors.length > 0
-            ? ` Warnings: ${result.errors.map((e) => `${e.category}: ${e.detail}`).join('; ')}`
-            : '';
-        showSuccess(`Export complete. Saved to ${result.rootDir}. ${summary}${mediaLine}${errorLine}`);
-      } catch (err) {
-        showError(err instanceof Error ? err.message : String(err));
+  const openPhoneBackupExportWizard = useCallback(
+    (location?: import('../shared/types').ManagedLocation) => {
+      setPhoneBackupExportInitialScope(location ? [location.id] : undefined);
+      const action = { type: 'tool' as const, tool: 'phone-backup-export' as const };
+      if (stackNavLayout && mobileNavigationRef.isReady()) {
+        navigateFromAction(mobileNavigationRef as never, action);
+      } else if (contentNavigationRef.isReady()) {
+        navigateFromAction(contentNavigationRef as never, action, { desktop: true });
       }
     },
-    [showSuccess, showError],
+    [stackNavLayout],
   );
+
+  const handlePhoneBackupExportPhotosChanged = useCallback(() => {
+    void invalidateSettings();
+    void syncPhotos(0);
+  }, [invalidateSettings, syncPhotos]);
 
   const isLocationActive = useCallback(
     (loc: import('../shared/types').ManagedLocation) =>
@@ -1268,11 +1286,26 @@ export default function AppContent() {
     [showSuccess, showToast, showError],
   );
 
-  const deletePhotos = useDeletePhotos((ids) => {
-    clearSelection();
-    if (previewPhotoId && ids.includes(previewPhotoId)) setPreviewPhotoId(null);
-    if (lightboxPhotoId && ids.includes(lightboxPhotoId)) setLightboxPhotoId(null);
-  });
+  const handlePhotosRemoved = useCallback(
+    (ids: string[]) => {
+      for (const id of ids) removedFromLibraryRef.current.add(id);
+      removeLibraryPhotos(ids);
+      clearSelection();
+      if (previewPhotoId && ids.includes(previewPhotoId)) setPreviewPhotoId(null);
+      if (lightboxPhotoId && ids.includes(lightboxPhotoId)) setLightboxPhotoId(null);
+      setSimilarFilter((prev) => {
+        if (!prev) return prev;
+        const removed = new Set(ids);
+        if (removed.has(prev.anchorId)) return null;
+        const matchIds = prev.matchIds.filter((m) => !removed.has(m.id));
+        if (matchIds.length === prev.matchIds.length) return prev;
+        return { ...prev, matchIds };
+      });
+    },
+    [removeLibraryPhotos, clearSelection, previewPhotoId, lightboxPhotoId],
+  );
+
+  const deletePhotos = useDeletePhotos({ onRemoved: handlePhotosRemoved });
 
   const openEditor = useCallback(async (photo: PhotoSummary) => {
     try {
@@ -1695,6 +1728,18 @@ export default function AppContent() {
           backupSourceFilter={backupSourceFilter}
           onBackupSourceFilterChange={setBackupSourceFilter}
           showBackupSourceFilter={showBackupSourceFilter}
+          showMapView={showMapView}
+          onShowMapViewChange={setShowMapView}
+          placeIds={placeIds}
+          onPlaceIdsChange={setPlaceIds}
+          placeSearch={placeSearch}
+          onPlaceSearchChange={setPlaceSearch}
+          hasGeoFilter={hasGeoFilter}
+          onHasGeoFilterChange={setHasGeoFilter}
+          libraryQueryOptions={libraryQueryOptions}
+          geoBounds={geoBounds}
+          onSetGeoBounds={setGeoBounds}
+          onClearGeoBounds={() => setGeoBounds(undefined)}
           personFilters={personFilters}
           personFilterLabels={personFilterLabels}
           personMatch={personMatch}
@@ -1830,6 +1875,12 @@ export default function AppContent() {
       togglePreviewPanel,
       backupSourceFilter,
       showBackupSourceFilter,
+      showMapView,
+      placeIds,
+      placeSearch,
+      hasGeoFilter,
+      geoBounds,
+      setGeoBounds,
       personFilters,
       personMatch,
       tagFilters,
@@ -2029,6 +2080,22 @@ export default function AppContent() {
                     onResumeConsumed={clearResumeTask}
                   />
                 )}
+                {tool === 'phone-backup-export' && (
+                  <PhoneBackupExportWizard
+                    locations={locations}
+                    onPhotosChanged={handlePhoneBackupExportPhotosChanged}
+                    onOpenLocation={(locationId) => {
+                      const loc = locations.find((l) => l.id === locationId);
+                      if (loc) {
+                        setLocationFilter(loc.id);
+                        goToLibrary(loc.id, locationDisplayName(loc));
+                      }
+                    }}
+                    initialScopeIds={phoneBackupExportInitialScope}
+                    resumeTaskId={resumeTaskId}
+                    onResumeConsumed={clearResumeTask}
+                  />
+                )}
               </Suspense>
             </AppErrorBoundary>
           </ToolShell>
@@ -2045,6 +2112,10 @@ export default function AppContent() {
                 onThemeChange={setTheme}
                 embedMetadataOnSave={settings.embedMetadataOnSave ?? false}
                 onEmbedMetadataOnSaveChange={setEmbedMetadataOnSave}
+                geo={settings.geo}
+                onGeoSettingsChange={(patch) => void api.updateGeoSettings(patch)}
+                onRerunGpsBackfill={() => void api.rerunGpsBackfill()}
+                onStartGeocode={() => void api.startGeocodeJob()}
                 section={section as SettingsTab}
                 leadingSlot={navLeadingSlot}
               />
@@ -2057,70 +2128,55 @@ export default function AppContent() {
       renderPhoneBrowser: (params: Record<string, unknown>) => {
         const loc = locations.find((l) => l.id === params.locationId);
         if (!loc) return null;
-        const state: PhoneBrowserState = {
-          location: loc,
-          category: params.category as PhoneBrowserState['category'],
-          chatId: params.chatId as number | undefined,
-          itemId: params.itemId as string | undefined,
-          highlightMessageId: params.highlightMessageId as number | undefined,
-          drillTitle:
-            params.chatId != null || params.itemId != null
-              ? (params.title as string | undefined)
-              : undefined,
-        };
-        if (!phoneBrowser || phoneBrowser.location.id !== loc.id) {
-          setPhoneBrowser(state);
-        }
         return (
-          <AppErrorBoundary label="Phone browser">
-            <Suspense fallback={<ViewLoading />}>
-              <PhoneBrowserView
-                state={phoneBrowser ?? state}
-                onExportBackup={exportPhoneBackup}
-                leadingSlot={navLeadingSlot}
-                toolbarTitle={phoneToolbarTitle}
-                shellDrillIn={stackNavLayout}
-                onPhoneDrillIn={(patch) =>
-                  patchPhoneBrowser({
-                    category: patch.category,
-                    chatId: patch.chatId,
-                    itemId: patch.itemId,
-                    drillTitle: patch.title,
-                  })
-                }
-                onPhoneCategoryChange={(category) =>
-                  patchPhoneBrowser({
-                    category,
-                    chatId: undefined,
-                    itemId: undefined,
-                    highlightMessageId: undefined,
-                    drillTitle: undefined,
-                  })
-                }
-                onBrowseMedia={() => openBackupMedia(loc)}
-                onOpenPhoto={(id) => {
-                  setNavScopeIds(null);
-                  setLightboxPhotoId(id);
-                }}
-                cameraRollActions={{
-                  locations,
-                  onOpenLightbox: (id, scopeIds) => {
-                    setNavScopeIds(scopeIds);
-                    setLightboxPhotoId(id);
-                  },
-                  onStartSlideshow: startSlideshowFullscreen,
-                  onEdit: openEditor,
-                  onShowSimilar: showSimilar,
-                  similarLoading,
-                  onSendToFolder: openSendToFolder,
-                  onAiAnalyze: analyzePhotos,
-                  onDownloadBackup: (ids) => void downloadBackupPhotos(ids),
-                  onViewInMessages: openMessageFromPhoto,
-                  onFacesChanged: () => {},
-                }}
-              />
-            </Suspense>
-          </AppErrorBoundary>
+          <PhoneBrowserRouteView
+            params={params}
+            locations={locations}
+            phoneBrowser={phoneBrowser}
+            setPhoneBrowser={setPhoneBrowser}
+            onExportBackup={openPhoneBackupExportWizard}
+            leadingSlot={navLeadingSlot}
+            toolbarTitle={phoneToolbarTitle}
+            shellDrillIn={stackNavLayout}
+            onPhoneDrillIn={(patch) =>
+              patchPhoneBrowser({
+                category: patch.category,
+                chatId: patch.chatId,
+                itemId: patch.itemId,
+                drillTitle: patch.title,
+              })
+            }
+            onPhoneCategoryChange={(category) =>
+              patchPhoneBrowser({
+                category,
+                chatId: undefined,
+                itemId: undefined,
+                highlightMessageId: undefined,
+                drillTitle: undefined,
+              })
+            }
+            onBrowseMedia={() => openBackupMedia(loc)}
+            onOpenPhoto={(id) => {
+              setNavScopeIds(null);
+              setLightboxPhotoId(id);
+            }}
+            cameraRollActions={{
+              locations,
+              onOpenLightbox: (id, scopeIds) => {
+                setNavScopeIds(scopeIds);
+                setLightboxPhotoId(id);
+              },
+              onStartSlideshow: startSlideshowFullscreen,
+              onEdit: openEditor,
+              onShowSimilar: showSimilar,
+              similarLoading,
+              onSendToFolder: openSendToFolder,
+              onAiAnalyze: analyzePhotos,
+              onDownloadBackup: (ids) => void downloadBackupPhotos(ids),
+              onViewInMessages: openMessageFromPhoto,
+              onFacesChanged: () => {},
+            }}
+          />
         );
       },
       canGoBack: canGoBackNav,
@@ -2170,7 +2226,7 @@ export default function AppContent() {
       theme,
       setTheme,
       phoneBrowser,
-      exportPhoneBackup,
+      openPhoneBackupExportWizard,
       patchPhoneBrowser,
       phoneToolbarTitle,
       openBackupMedia,
@@ -2319,7 +2375,9 @@ export default function AppContent() {
               onClose={() => locationMgmt.setLocationContextMenu(null)}
               onBrowseMedia={(loc) => openBackupMedia(loc)}
               onOpenPhoneBrowser={(loc) => openBackupPhoneData(loc)}
-              onExportBackup={(loc) => void exportPhoneBackup(loc)}
+              onExportBackup={(loc) => openPhoneBackupExportWizard(loc)}
+              onMergeBackups={(loc) => openPhoneBackupExportWizard(loc)}
+              canMergeBackups={unlockedBackupCount >= 2}
               onRename={(loc) => locationMgmt.startLocationRename(loc)}
               onRescan={(loc) => {
                 void api.rescanLocation(loc.id);

@@ -1,0 +1,83 @@
+.geo-map-view {
+  position: relative;
+  flex: 1;
+  min-height: 320px;
+  display: flex;
+  flex-direction: column;
+}
+
+.geo-map-view__map {
+  flex: 1;
+  min-height: 280px;
+  width: 100%;
+  border-radius: var(--radius-md, 8px);
+  z-index: 0;
+}
+
+.geo-map-view__status {
+  padding: 0.35rem 0.75rem;
+  font-size: 0.85rem;
+  color: var(--text-muted, #666);
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.geo-map-view__apply-bounds {
+  position: absolute;
+  top: 2.5rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 500;
+  box-shadow: var(--shadow-md, 0 2px 8px rgba(0, 0, 0, 0.15));
+}
+
+.geo-map-view__clear-bounds {
+  margin-left: auto;
+  font-size: 0.8rem;
+  padding: 0.15rem 0.5rem;
+}
+
+.geo-map-view--loading,
+.geo-map-view--error {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 240px;
+  color: var(--text-muted, #666);
+}
+
+.place-filter-control__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.85rem;
+}
+
+.place-filter-control__select {
+  max-width: 12rem;
+}
+
+.preview-geo {
+  margin-top: 0.5rem;
+  font-size: 0.85rem;
+  color: var(--text-muted, #666);
+}
+
+.preview-geo__coords {
+  font-family: var(--font-mono, monospace);
+  font-size: 0.8rem;
+}
+
+.metadata-gps-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+}
+
+.metadata-gps-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.35rem;
+}

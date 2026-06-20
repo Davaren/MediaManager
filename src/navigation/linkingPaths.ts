@@ -9,7 +9,7 @@ export type AppContentRoute =
   | { screen: 'Tool'; tool: ToolId }
   | { screen: 'Settings'; section: SettingsSection }
   | { screen: 'Tasks' }
-  | { screen: 'PhoneBrowser'; locationId: string };
+  | { screen: 'PhoneBrowser'; locationId: string; category?: string; chatId?: string; itemId?: string; highlightMessageId?: string };
 
 export type ParsedAppPath = {
   menuPath: NavPath;
@@ -21,7 +21,7 @@ export type ParseAppPathContext = {
 };
 
 const PEOPLE_TABS = new Set<AiHubTab>(['people', 'analyze', 'review', 'generate']);
-const TOOL_IDS = new Set<ToolId>(['edit', 'repair', 'straighten', 'duplicates', 'organize', 'analyze', 'embed-metadata']);
+const TOOL_IDS = new Set<ToolId>(['edit', 'repair', 'straighten', 'duplicates', 'organize', 'analyze', 'embed-metadata', 'phone-backup-export']);
 const SETTINGS_SECTIONS = new Set<SettingsSection>(['general', 'ai']);
 
 function normalizePathname(pathname: string): string {
@@ -34,6 +34,7 @@ export function parseAppPath(
   pathname: string,
   ctx: ParseAppPathContext = {},
 ): ParsedAppPath {
+  const queryString = pathname.includes('?') ? (pathname.split('?')[1]?.split('#')[0] ?? '') : '';
   const normalized = normalizePathname(pathname);
   if (normalized === '/') {
     return { menuPath: [], content: { screen: 'People' } };
@@ -115,7 +116,22 @@ export function parseAppPath(
     case 'phone': {
       const locationId = rest[0];
       if (!locationId) return { menuPath: [] };
-      return { menuPath: [], content: { screen: 'PhoneBrowser', locationId } };
+      const category = rest[1];
+      const params = new URLSearchParams(queryString);
+      const chatId = params.get('chatId') ?? undefined;
+      const itemId = params.get('itemId') ?? undefined;
+      const highlightMessageId = params.get('highlightMessageId') ?? undefined;
+      return {
+        menuPath: [],
+        content: {
+          screen: 'PhoneBrowser',
+          locationId,
+          category,
+          chatId,
+          itemId,
+          highlightMessageId,
+        },
+      };
     }
     default:
       return { menuPath: [] };
@@ -148,8 +164,16 @@ export function buildAppPath(parsed: ParsedAppPath): string {
         return `/settings/${content.section}`;
       case 'Tasks':
         return '/tasks';
-      case 'PhoneBrowser':
-        return `/phone/${content.locationId}`;
+      case 'PhoneBrowser': {
+        const base = `/phone/${content.locationId}`;
+        const path = content.category ? `${base}/${content.category}` : base;
+        const params = new URLSearchParams();
+        if (content.chatId) params.set('chatId', content.chatId);
+        if (content.itemId) params.set('itemId', content.itemId);
+        if (content.highlightMessageId) params.set('highlightMessageId', content.highlightMessageId);
+        const qs = params.toString();
+        return qs ? `${path}?${qs}` : path;
+      }
     }
   }
 

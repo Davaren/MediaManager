@@ -1,8 +1,9 @@
 import type { PhotoRecord } from '../../../src/shared/types';
 import { getMetadataStore } from '../metadata';
+import { yieldEventLoop } from '../asyncUtils';
 import { seedFromEmbeddedFile } from './importSeeder';
 import { getLibraryDb, scheduleLibraryFlush } from './libraryDb';
-import { syncPhotoCatalogRow, type CatalogSyncDateHints } from './queryIndex';
+import { syncPhotoCatalogRow, type CatalogSyncDateHints, type CatalogSyncGpsHints } from './queryIndex';
 
 export function upsertPhotoBackupRef(
   photoId: string,
@@ -44,10 +45,12 @@ export async function syncScannedPhotoToLibrary(
   options: {
     seedEmbedded?: boolean;
     dateHints?: CatalogSyncDateHints;
+    gpsHints?: CatalogSyncGpsHints;
   } = {},
 ): Promise<void> {
   const metadataStore = getMetadataStore();
   let exifDateMs = options.dateHints?.exifDateMs;
+  let exifGps = options.gpsHints?.exifGps;
   if (options.seedEmbedded !== false && record.path) {
     try {
       const embedded = await seedFromEmbeddedFile({
@@ -57,6 +60,9 @@ export async function syncScannedPhotoToLibrary(
         metadata: metadataStore.get(record.id),
       });
       if (embedded.exifDateMs !== undefined) exifDateMs = embedded.exifDateMs;
+      if (embedded.gpsLatitude !== undefined && embedded.gpsLongitude !== undefined) {
+        exifGps = { latitude: embedded.gpsLatitude, longitude: embedded.gpsLongitude };
+      }
     } catch {
       /* unreadable embedded metadata */
     }
@@ -69,9 +75,35 @@ export async function syncScannedPhotoToLibrary(
     ...options.dateHints,
     exifDateMs,
     messageDateMs,
+    exifGps,
+    iosGps: options.gpsHints?.iosGps,
   });
 
   if (record.backupRef) upsertPhotoBackupRef(record.id, record.backupRef);
+}
+
+export interface PendingCatalogSync {
+  record: PhotoRecord;
+  options: {
+    seedEmbedded?: boolean;
+    dateHints?: CatalogSyncDateHints;
+    gpsHints?: CatalogSyncGpsHints;
+  };
+}
+
+const CATALOG_SYNC_BATCH_SIZE = 150;
+
+/** Flush queued catalog rows after a folder scan with yields between batches. */
+export async function flushScannedPhotosToLibrary(
+  pending: PendingCatalogSync[],
+): Promise<void> {
+  for (let i = 0; i < pending.length; i += CATALOG_SYNC_BATCH_SIZE) {
+    const batch = pending.slice(i, i + CATALOG_SYNC_BATCH_SIZE);
+    for (const item of batch) {
+      await syncScannedPhotoToLibrary(item.record, item.options);
+    }
+    await yieldEventLoop();
+  }
 }
 
 export function syncPhotoCatalogWithIosDate(
@@ -80,4 +112,15 @@ export function syncPhotoCatalogWithIosDate(
 ): void {
   const metadataStore = getMetadataStore();
   syncPhotoCatalogRow(record, metadataStore, { iosDateMs });
+}
+
+export function syncPhotoCatalogWithIosGps(
+  record: PhotoRecord,
+  latitude: number,
+  longitude: number,
+): void {
+  const metadataStore = getMetadataStore();
+  syncPhotoCatalogRow(record, metadataStore, {
+    iosGps: { latitude, longitude },
+  });
 }

@@ -89,6 +89,22 @@ export function collectPlannerSeeds(
     seeds.push(filterIndex.getPhotosInDateRange(options.dateFromMs, options.dateToMs));
   }
 
+  if (options.hasGeo !== undefined) {
+    seeds.push(filterIndex.getPhotosWithGeo(options.hasGeo));
+  }
+
+  if (options.placeIds?.length) {
+    seeds.push(filterIndex.getPhotosByPlaceIds(options.placeIds));
+  }
+
+  if (options.placeSearch?.trim()) {
+    seeds.push(filterIndex.getPhotosMatchingPlaceSearch(options.placeSearch));
+  }
+
+  if (options.geoBounds) {
+    seeds.push(filterIndex.getPhotosInGeoBounds(options.geoBounds));
+  }
+
   const loc = locationSeed(deps, options);
   if (loc) seeds.push(loc);
 

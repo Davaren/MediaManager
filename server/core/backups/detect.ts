@@ -3,6 +3,11 @@ import * as path from 'path';
 import type { DetectedLocation } from './types';
 import { readPlistFile } from './ios/plistUtil';
 import { readAbHeader } from './android/abHeader';
+import { yieldIfBusy } from '../asyncUtils';
+import {
+  computeBackupLocationLabels,
+} from './backupLocationLabel';
+import { resolveOwnerFromDeviceName, resolveOwnerFromIosPlist } from './resolveOwner';
 import {
   findIosBackupCandidates,
   findManifestInDir,
@@ -11,11 +16,17 @@ import {
   hasIosBackupMarkers,
 } from './ios/resolveRoot';
 import { detectBackupHandler } from './handlers/registry';
+import { iosHandlerIdFromFormat } from './ios/handlerId';
 
 const MEDIA_EXTENSIONS = new Set([
   '.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp', '.heic', '.heif',
   '.tif', '.tiff', '.mov', '.mp4', '.m4v', '.avi', '.mkv', '.3gp',
 ]);
+
+/** Max depth for lightweight nested-backup probes during add-location. */
+export const NESTED_BACKUP_PROBE_DEPTH = 8;
+
+const YIELD_INTERVAL_MS = 16;
 
 function hasMediaFiles(dir: string, depth = 0): boolean {
   if (depth > 4) return false;
@@ -58,24 +69,32 @@ function toDetectedIosLocation(iosRoot: import('./ios/resolveRoot').IosBackupRoo
   const meta = readIosBackupMeta(iosRoot.path);
   return {
     kind: 'ios-backup',
-    handlerId: iosRoot.manifestFormat === 'mbdb' ? 'ios-manifest-mbdb' : 'ios-manifest-db',
+    handlerId: iosHandlerIdFromFormat(iosRoot.manifestFormat),
     path: iosRoot.path,
     encrypted: meta.encrypted ?? false,
     deviceName: meta.deviceName,
+    ownerName: meta.ownerName,
+    ownerPhone: meta.ownerPhone,
     productVersion: meta.productVersion,
     lastBackupDate: meta.lastBackupDate,
     label: meta.label,
+    autoLabel: meta.autoLabel,
   };
 }
 
 function toDetectedAndroidLocation(abPath: string): DetectedLocation {
   const header = readAbHeader(abPath);
+  const { label, autoLabel } = computeBackupLocationLabels({
+    kind: 'android-backup',
+    path: abPath,
+  });
   return {
     kind: 'android-backup',
     handlerId: 'android-ab',
     path: abPath,
     encrypted: header.encryption === 'AES-256',
-    label: `Android backup (${path.basename(abPath)})`,
+    label,
+    autoLabel,
   };
 }
 
@@ -147,19 +166,22 @@ export function isDirectBackupRoot(inputPath: string): boolean {
 }
 
 /** Find all nested phone backups under rootPath, excluding rootPath itself. */
-export function discoverNestedBackups(rootPath: string): DetectedLocation[] {
+export function discoverNestedBackups(
+  rootPath: string,
+  maxDepth?: number,
+): DetectedLocation[] {
   const resolved = path.resolve(rootPath).toLowerCase();
   const detected: DetectedLocation[] = [];
   const seen = new Set<string>();
 
-  for (const iosRoot of findIosBackupCandidates(rootPath)) {
+  for (const iosRoot of findIosBackupCandidates(rootPath, maxDepth)) {
     const key = iosRoot.path.toLowerCase();
     if (key === resolved || seen.has(key)) continue;
     seen.add(key);
     detected.push(toDetectedIosLocation(iosRoot));
   }
 
-  for (const abPath of findNestedAndroidAbFiles(rootPath)) {
+  for (const abPath of findNestedAndroidAbFiles(rootPath, maxDepth)) {
     const key = abPath.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
@@ -167,6 +189,43 @@ export function discoverNestedBackups(rootPath: string): DetectedLocation[] {
   }
 
   return detected;
+}
+
+/** Lightweight probe for nested backups when validating a folder mount. */
+export function hasNestedBackupsProbe(
+  rootPath: string,
+  maxDepth = NESTED_BACKUP_PROBE_DEPTH,
+): boolean {
+  const resolved = path.resolve(rootPath).toLowerCase();
+  for (const iosRoot of findIosBackupCandidates(rootPath, maxDepth)) {
+    if (iosRoot.path.toLowerCase() !== resolved) return true;
+  }
+  return findNestedAndroidAbFiles(rootPath, maxDepth).length > 0;
+}
+
+/** Discover nested backups cooperatively for background registration after mount. */
+export async function* discoverNestedBackupsAsync(
+  rootPath: string,
+): AsyncGenerator<DetectedLocation> {
+  const resolved = path.resolve(rootPath).toLowerCase();
+  const seen = new Set<string>();
+  let lastYieldMs = Date.now();
+
+  for (const iosRoot of findIosBackupCandidates(rootPath)) {
+    const key = iosRoot.path.toLowerCase();
+    if (key === resolved || seen.has(key)) continue;
+    seen.add(key);
+    yield toDetectedIosLocation(iosRoot);
+    lastYieldMs = await yieldIfBusy(lastYieldMs, YIELD_INTERVAL_MS);
+  }
+
+  for (const abPath of findNestedAndroidAbFiles(rootPath)) {
+    const key = abPath.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    yield toDetectedAndroidLocation(abPath);
+    lastYieldMs = await yieldIfBusy(lastYieldMs, YIELD_INTERVAL_MS);
+  }
 }
 
 export function canAddAsFolder(inputPath: string): DetectedLocation | null {
@@ -184,7 +243,7 @@ export function canAddAsFolder(inputPath: string): DetectedLocation | null {
     return { kind: 'folder', path: resolved };
   }
 
-  if (discoverNestedBackups(resolved).length > 0) {
+  if (hasNestedBackupsProbe(resolved)) {
     return { kind: 'folder', path: resolved };
   }
 
@@ -207,16 +266,31 @@ export function readIosBackupMeta(backupRoot: string): Partial<DetectedLocation>
       if (plist['Last Backup Date'] instanceof Date) {
         meta.lastBackupDate = (plist['Last Backup Date'] as Date).toISOString();
       }
-      if (plist.IsEncrypted === true) {
+      if (plist.IsEncrypted === true || plist.IsEncrypted === 1) {
         meta.encrypted = true;
       }
+      const parsedOwner = resolveOwnerFromIosPlist(plist as Record<string, unknown>);
+      if (parsedOwner.ownerName && !meta.ownerName) meta.ownerName = parsedOwner.ownerName;
+      if (parsedOwner.ownerPhone && !meta.ownerPhone) meta.ownerPhone = parsedOwner.ownerPhone;
     } catch {
       // ignore unreadable plist
     }
   }
-  meta.label = meta.deviceName
-    ? `iPhone — ${meta.deviceName}`
-    : `iOS backup (${path.basename(backupRoot)})`;
+
+  if (!meta.ownerName && meta.deviceName) {
+    meta.ownerName = resolveOwnerFromDeviceName(meta.deviceName);
+  }
+
+  const { label, autoLabel } = computeBackupLocationLabels({
+    ownerName: meta.ownerName,
+    lastBackupDate: meta.lastBackupDate,
+    productVersion: meta.productVersion,
+    kind: 'ios-backup',
+    deviceName: meta.deviceName,
+    path: backupRoot,
+  });
+  meta.label = label;
+  meta.autoLabel = autoLabel;
   return meta;
 }
 
@@ -244,13 +318,16 @@ export function detectLocationKind(inputPath: string): DetectedLocation {
     const meta = readIosBackupMeta(iosRoot.path);
     return {
       kind: 'ios-backup',
-      handlerId: iosRoot.manifestFormat === 'mbdb' ? 'ios-manifest-mbdb' : 'ios-manifest-db',
+      handlerId: iosHandlerIdFromFormat(iosRoot.manifestFormat),
       path: iosRoot.path,
       encrypted: meta.encrypted ?? false,
       deviceName: meta.deviceName,
+      ownerName: meta.ownerName,
+      ownerPhone: meta.ownerPhone,
       productVersion: meta.productVersion,
       lastBackupDate: meta.lastBackupDate,
       label: meta.label,
+      autoLabel: meta.autoLabel,
     };
   }
 

@@ -13,6 +13,7 @@ import { normalizeSearchInput } from './normalizeSearchInput';
 import { parseMappedPeopleCountIntent } from './parseMappedPeopleCountIntent';
 import { parseMultiPersonClause } from './parseMultiPersonClause';
 import { parsePersonExcludeClause } from './parsePersonExcludeClause';
+import { parsePlaceIntent } from './parsePlaceIntent';
 import { parseRatingIntent } from './parseRatingIntent';
 import { parseTagCaptionIntent } from './parseTagCaptionIntent';
 import { parseResultLimit } from './parseResultLimit';
@@ -262,6 +263,10 @@ export function parseLibrarySearchInput(
   if (rating.maxRating !== undefined) state.maxRating = rating.maxRating;
   if (rating.sort) state.sort = rating.sort;
 
+  const place = parsePlaceIntent(rawInput);
+  if (place.placeSearch) state.placeSearch = place.placeSearch;
+  if (place.hasGeo !== undefined) state.hasGeo = place.hasGeo;
+
   const tagCaption = parseTagCaptionIntent(rawInput, people);
   if (tagCaption.tags?.length) state.tags = [...(state.tags ?? []), ...tagCaption.tags];
   if (tagCaption.tagMatch) state.tagMatch = tagCaption.tagMatch;
@@ -441,6 +446,10 @@ export function librarySearchStateToToolArgs(state: LibrarySearchState): Record<
   if (state.kind && state.kind !== 'all') args.kind = state.kind;
   if (state.backupSource && state.backupSource !== 'all') args.backupSource = state.backupSource;
   if (state.locationIds?.length) args.locationIds = state.locationIds;
+  if (state.placeIds?.length) args.placeIds = state.placeIds;
+  if (state.placeSearch?.trim()) args.placeSearch = state.placeSearch.trim();
+  if (state.hasGeo !== undefined) args.hasGeo = state.hasGeo;
+  if (state.geoBounds) args.geoBounds = state.geoBounds;
   if (state.dateFromMs !== undefined) args.dateFromMs = state.dateFromMs;
   if (state.dateToMs !== undefined) args.dateToMs = state.dateToMs;
   if (state.sort) args.sort = state.sort;
@@ -460,13 +469,24 @@ export function hasActionableSearchState(state: LibrarySearchState): boolean {
   if (state.hasFaces) return true;
   if (state.nsfwOnly || state.hideNsfw) return true;
   if (state.dateFromMs !== undefined || state.dateToMs !== undefined) return true;
+  if (state.placeSearch?.trim()) return true;
+  if ((state.placeIds?.length ?? 0) > 0) return true;
+  if (state.hasGeo !== undefined) return true;
   if (state.resultLimit) return true;
   if (state.kind && state.kind !== 'all') return true;
   return false;
 }
 
 export function parseGroupBy(value: unknown): GroupBy | undefined {
-  if (value === 'none' || value === 'year' || value === 'month' || value === 'day' || value === 'type') {
+  if (
+    value === 'none' ||
+    value === 'year' ||
+    value === 'month' ||
+    value === 'day' ||
+    value === 'type' ||
+    value === 'country' ||
+    value === 'city'
+  ) {
     return value;
   }
   return undefined;

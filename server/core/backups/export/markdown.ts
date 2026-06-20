@@ -50,29 +50,51 @@ export interface AttachmentRef {
   notIndexed?: boolean;
 }
 
-export function formatExportReadme(
-  location: ManagedLocation,
-  exportedAt: Date,
-  counts: { category: string; count: number }[],
-): string {
-  const meta = location.backupMeta;
+export function formatExportReadme(options: {
+  mode: 'single' | 'merge';
+  primaryLocation?: ManagedLocation;
+  sources?: { deviceName?: string; lastBackupDate?: string }[];
+  exportedAt: Date;
+  counts: { category: string; count: number }[];
+  media?: { saved: number; skippedDupes: number; failed: number };
+}): string {
+  const { mode, primaryLocation, sources, exportedAt, counts, media } = options;
+  const isMerge = mode === 'merge';
+
   const lines: string[] = [
     '---',
-    `device: ${meta?.deviceName ?? location.label ?? 'Phone backup'}`,
+    isMerge
+      ? `sources: ${sources?.length ?? 0}`
+      : `device: ${primaryLocation?.backupMeta?.deviceName ?? primaryLocation?.label ?? 'Phone backup'}`,
     `exported: ${exportedAt.toISOString()}`,
     '---',
     '',
-    '# Phone Backup Export',
+    isMerge ? '# Merged Phone Backup Export' : '# Phone Backup Export',
     '',
-    'Exported by Media Manager.',
+    isMerge
+      ? 'Merged and deduplicated by Media Manager.'
+      : 'Exported by Media Manager.',
+    '',
+    'Open `index.html` in a web browser to browse this export interactively.',
     '',
   ];
 
-  if (meta?.deviceName) lines.push(`- **Device:** ${meta.deviceName}`);
-  if (meta?.productVersion) lines.push(`- **OS version:** ${meta.productVersion}`);
-  if (meta?.lastBackupDate) lines.push(`- **Last backup:** ${meta.lastBackupDate}`);
-  lines.push(`- **Export date:** ${formatDate(exportedAt.getTime())}`);
-  lines.push('');
+  if (isMerge && sources?.length) {
+    lines.push('## Source backups', '');
+    for (const source of sources) {
+      const label = source.deviceName ?? 'Phone backup';
+      const date = source.lastBackupDate ? ` (${source.lastBackupDate})` : '';
+      lines.push(`- ${label}${date}`);
+    }
+    lines.push('');
+  } else if (primaryLocation) {
+    const meta = primaryLocation.backupMeta;
+    if (meta?.deviceName) lines.push(`- **Device:** ${meta.deviceName}`);
+    if (meta?.productVersion) lines.push(`- **OS version:** ${meta.productVersion}`);
+    if (meta?.lastBackupDate) lines.push(`- **Last backup:** ${meta.lastBackupDate}`);
+  }
+
+  lines.push(`- **Export date:** ${formatDate(exportedAt.getTime())}`, '');
 
   if (counts.length > 0) {
     lines.push('## Contents', '', '| Category | Count |', '| --- | ---: |');
@@ -82,9 +104,26 @@ export function formatExportReadme(
     lines.push('');
   }
 
+  if (isMerge && media) {
+    lines.push(
+      '## Media deduplication',
+      '',
+      `- **Copied:** ${media.saved}`,
+      `- **Skipped (duplicate content):** ${media.skippedDupes}`,
+      `- **Failed:** ${media.failed}`,
+      '',
+    );
+  }
+
   lines.push(
     '## Notes',
     '',
+    ...(isMerge
+      ? [
+          '- Duplicate media files (identical content) were copied once.',
+          '- Phone-data records were merged using content-based keys; newer backups take precedence when keys match.',
+        ]
+      : []),
     '- Mail entries include headers and preview/snippet text only; full email bodies are not available from the backup readers.',
     '- Message attachments that were not indexed during scan are listed by filename but not copied.',
     '',

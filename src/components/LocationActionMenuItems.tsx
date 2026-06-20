@@ -8,6 +8,8 @@ export interface LocationActionHandlers {
   onBrowseMedia: (location: ManagedLocation) => void;
   onOpenPhoneBrowser: (location: ManagedLocation) => void;
   onExportBackup: (location: ManagedLocation) => void;
+  onMergeBackups?: (location: ManagedLocation) => void;
+  canMergeBackups?: boolean;
   onRename: (location: ManagedLocation) => void;
   onRescan: (location: ManagedLocation) => void;
   onUnlock: (location: ManagedLocation) => void;
@@ -45,6 +47,15 @@ export function LocationActionMenuItems(handlers: LocationActionHandlers) {
           >
             Export backup…
           </MenuItem>
+          {handlers.canMergeBackups && handlers.onMergeBackups && (
+            <MenuItem
+              disabled={locked}
+              title={locked ? 'Unlock backup first' : undefined}
+              onSelect={select(() => handlers.onMergeBackups!(location))}
+            >
+              Merge backups…
+            </MenuItem>
+          )}
         </>
       )}
       {locked && (
@@ -100,6 +111,16 @@ export function LocationActionSheet({
           >
             Export backup…
           </ActionSheetButton>
+          {handlers.canMergeBackups && handlers.onMergeBackups && (
+            <ActionSheetButton
+              onClick={() => {
+                if (locked) return;
+                runAction(handlers, () => handlers.onMergeBackups!(location));
+              }}
+            >
+              Merge backups…
+            </ActionSheetButton>
+          )}
         </>
       )}
       {locked && (

@@ -44,6 +44,9 @@ import type {
   ReviewDeltaEvent,
   ClusterProgressEvent,
   FaceRecord,
+  GeoMapPoint,
+  GeoPlaceSummary,
+  GeoSettings,
   FindSimilarOptions,
   FindSimilarResult,
   ImageRepairOptions,
@@ -101,6 +104,8 @@ import type {
   PhoneNote,
   PhoneBrowserHistoryEntry,
   PhoneBackupExportResult,
+  PhoneBackupExportOptions,
+  PhoneBackupExportProgress,
   PersonExportResult,
   PhotosExportResult,
   MetadataEmbedPlan,
@@ -141,10 +146,18 @@ export interface MediaManagerApi {
   getPhoneBrowserHistory(locationId: string, search?: string): Promise<PhoneBrowserHistoryEntry[]>;
   getPhotoMessageLink(photoId: string): Promise<PhoneMessageLink | null>;
   downloadBackupPhotos(photoIds: string[], destDir?: string): Promise<DownloadPhotosResult>;
-  exportPhoneBackup(locationId: string, destDir?: string): Promise<PhoneBackupExportResult>;
+  exportPhoneBackups(options: PhoneBackupExportOptions): Promise<PhoneBackupExportResult>;
+  cancelPhoneBackupExport(): Promise<void>;
 
   queryPhotos(options: PhotosQueryOptions): Promise<PhotosQueryResult>;
   queryPhotosSnapshot(options: PhotosQueryOptions): Promise<PhotosSnapshotResult>;
+  listGeoPlaces(options?: { kind?: 'country' | 'city'; limit?: number }): Promise<GeoPlaceSummary[]>;
+  searchGeoPlaces(query: string, limit?: number): Promise<GeoPlaceSummary[]>;
+  getGeoMapPoints(options: PhotosQueryOptions): Promise<GeoMapPoint[]>;
+  startGeocodeJob(): Promise<unknown>;
+  cancelGeocodeJob(): Promise<void>;
+  rerunGpsBackfill(): Promise<{ processed: number }>;
+  updateGeoSettings(patch: Partial<GeoSettings>): Promise<GeoSettings>;
   getPhoto(id: string): Promise<(PhotoRecord & { hasEdits?: boolean; metadata?: PhotoMetadata }) | null>;
   getPhotoMetadata(id: string): Promise<PhotoMetadata | null>;
   updatePhotoMetadata(id: string, patch: PhotoMetadataUpdate): Promise<PhotoMetadata>;
@@ -264,7 +277,9 @@ export interface MediaManagerApi {
   onRepairProgress(cb: (p: ImageRepairProgress) => void): () => void;
   onStraightenProgress(cb: (p: ImageStraightenProgress) => void): () => void;
   onMetadataEmbedProgress(cb: (p: MetadataEmbedProgress) => void): () => void;
+  onPhoneBackupExportProgress(cb: (p: PhoneBackupExportProgress) => void): () => void;
   onPhotosChanged(cb: () => void): () => void;
+  onSettingsChanged(cb: () => void): () => void;
   onReviewQueueReady(cb: (payload: ReviewQueueReadyEvent) => void): () => void;
   onReviewDelta(cb: (payload: ReviewDeltaEvent) => void): () => void;
   onClusterProgress(cb: (payload: ClusterProgressEvent) => void): () => void;

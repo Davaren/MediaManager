@@ -17,6 +17,11 @@ export function photosFilterKey(options: PhotosQueryOptions): string {
     tagMatch: rest.tagMatch,
     captionTagOr: rest.captionTagOr,
     tags: rest.tags?.map((t) => t.toLowerCase()).sort(),
+    placeIds: rest.placeIds?.slice().sort(),
+    placeSearch: rest.placeSearch?.trim().toLowerCase() || undefined,
+    hasGeo: rest.hasGeo,
+    geoBounds: rest.geoBounds,
+    groupBy: rest.groupBy,
   };
   return JSON.stringify(normalized);
 }

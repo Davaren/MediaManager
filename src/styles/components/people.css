@@ -313,10 +313,6 @@
   max-width: none;
 }
 
-.person-detail-layout--preview-open .people-detail-pane {
-  max-width: 960px;
-}
-
 .people-detail-pane {
   max-width: 960px;
 }

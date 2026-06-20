@@ -81,13 +81,12 @@ export function useLocationManagement({
         .then((s) => {
           setSettings(s);
           enqueueLockedBackups(before, s.locations);
-          void syncPhotos();
         })
         .catch((err) => {
           setLocationDropError(err instanceof Error ? err.message : String(err));
         });
     },
-    [locations, setSettings, enqueueLockedBackups, syncPhotos],
+    [locations, setSettings, enqueueLockedBackups],
   );
 
   const addLocationPaths = useCallback(
@@ -120,9 +119,8 @@ export function useLocationManagement({
           setLocationDropError(err instanceof Error ? err.message : String(err));
         }
       }
-      void syncPhotos();
     },
-    [locations, syncPhotos, enqueueLockedBackups, setSettings],
+    [locations, enqueueLockedBackups, setSettings],
   );
 
   const handleLocationDragEnter = useCallback((e: React.DragEvent) => {

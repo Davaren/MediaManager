@@ -62,6 +62,6 @@ export function personAvatarUrl(personId: string, cacheVersion?: string | number
       ? `?v=${encodeURIComponent(String(cacheVersion))}`
       : '';
   return isElectron()
-    ? `person-avatar://person/${encoded}${version}`
+    ? `person-avatar://${encoded}${version}`
     : `${API_BASE}/media/person-avatar/${encoded}${version}`;
 }

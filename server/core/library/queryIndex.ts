@@ -3,12 +3,14 @@ import { assignedPeopleCount } from '../../../src/shared/assignedPeopleCount';
 import { toFtsMatchQuery } from '../../../src/shared/searchIndexCore';
 import { intersectSets, unionSets } from '../query/setOps';
 import type { PersonMatchMode, QueryFilterIndex, TagMatchMode } from '../query/queryFilterIndex';
+import type { GeoBounds } from '../../../src/shared/types';
 import { collectSearchFieldsForRecord } from '../searchFields';
 import { rebuildAiSummaryForPhoto } from '../ai/aiSummaryCompute';
 import { getFacesStore } from '../ai/facesStore';
 import { getMetadataStore } from '../metadata';
 import { getLibraryDb, scheduleLibraryFlush } from './libraryDb';
 import { resolveEffectiveDate, type DateProvenance } from './provenance';
+import { resolveEffectiveGeo, type GeoProvenance } from '../geo/geoProvenance';
 
 type MetadataStore = ReturnType<typeof getMetadataStore>;
 
@@ -143,7 +145,56 @@ export class SqliteFilterIndex implements QueryFilterIndex {
     return new Set(rows.map((r) => String(r.id)));
   }
 
+  getPhotosWithGeo(hasGeo: boolean): Set<string> {
+    const sql = hasGeo
+      ? 'SELECT id FROM photos WHERE gps_latitude IS NOT NULL AND gps_longitude IS NOT NULL'
+      : 'SELECT id FROM photos WHERE gps_latitude IS NULL OR gps_longitude IS NULL';
+    const rows = getLibraryDb().prepare(sql).all() as Array<{ id: string }>;
+    return new Set(rows.map((r) => String(r.id)));
+  }
+
+  getPhotosByPlaceIds(placeIds: string[]): Set<string> {
+    if (placeIds.length === 0) return new Set();
+    const placeholders = placeIds.map(() => '?').join(',');
+    const rows = getLibraryDb()
+      .prepare(`SELECT id FROM photos WHERE place_id IN (${placeholders})`)
+      .all(...placeIds) as Array<{ id: string }>;
+    return new Set(rows.map((r) => String(r.id)));
+  }
+
+  getPhotosMatchingPlaceSearch(query: string): Set<string> {
+    const trimmed = query.trim();
+    if (!trimmed) return new Set();
+    const pattern = `%${trimmed.replace(/[%_]/g, '')}%`;
+    const rows = getLibraryDb()
+      .prepare(
+        `SELECT DISTINCT p.id AS id
+         FROM photos p
+         JOIN geo_places g ON g.id = p.place_id
+         WHERE g.country LIKE ? COLLATE NOCASE
+            OR g.locality LIKE ? COLLATE NOCASE
+            OR g.display_name LIKE ? COLLATE NOCASE
+            OR g.admin_area LIKE ? COLLATE NOCASE`,
+      )
+      .all(pattern, pattern, pattern, pattern) as Array<{ id: string }>;
+    return new Set(rows.map((r) => String(r.id)));
+  }
+
+  getPhotosInGeoBounds(bounds: GeoBounds): Set<string> {
+    const rows = getLibraryDb()
+      .prepare(
+        `SELECT id FROM photos
+         WHERE gps_latitude IS NOT NULL AND gps_longitude IS NOT NULL
+           AND gps_latitude <= ? AND gps_latitude >= ?
+           AND gps_longitude >= ? AND gps_longitude <= ?`,
+      )
+      .all(bounds.north, bounds.south, bounds.west, bounds.east) as Array<{ id: string }>;
+    return new Set(rows.map((r) => String(r.id)));
+  }
+
   removePhoto(photoId: string): void {
+    getLibraryDb().prepare('DELETE FROM photos WHERE id = ?').run(photoId);
+    scheduleLibraryFlush();
     this.revision++;
   }
 
@@ -226,34 +277,71 @@ export interface CatalogSyncDateHints {
   messageDateMs?: number;
 }
 
+export interface CatalogSyncGpsHints {
+  exifGps?: { latitude: number; longitude: number } | null;
+  iosGps?: { latitude: number; longitude: number } | null;
+}
+
 export function syncPhotoCatalogRow(
   record: PhotoRecord,
   metadataStore: MetadataStore,
-  dateHints: CatalogSyncDateHints = {},
+  hints: CatalogSyncDateHints & CatalogSyncGpsHints = {},
 ): void {
   const metadata = metadataStore.getForSummary(record.id);
   const assignedCount = assignedPeopleCount(getFacesStore().getByPhoto(record.id));
   const rating = metadata?.rating ?? null;
 
   const existing = getLibraryDb()
-    .prepare('SELECT date_provenance FROM photos WHERE id = ?')
-    .get(record.id) as { date_provenance?: string } | undefined;
+    .prepare(
+      'SELECT date_provenance, gps_provenance, place_id, gps_latitude, gps_longitude FROM photos WHERE id = ?',
+    )
+    .get(record.id) as {
+    date_provenance?: string;
+    gps_provenance?: string;
+    place_id?: string | null;
+    gps_latitude?: number | null;
+    gps_longitude?: number | null;
+  } | undefined;
 
   const effective = resolveEffectiveDate({
     photo: record,
     metadata,
-    exifDateMs: dateHints.exifDateMs,
-    iosDateMs: dateHints.iosDateMs,
-    pathDateMs: dateHints.pathDateMs,
-    messageDateMs: dateHints.messageDateMs,
+    exifDateMs: hints.exifDateMs,
+    iosDateMs: hints.iosDateMs,
+    pathDateMs: hints.pathDateMs,
+    messageDateMs: hints.messageDateMs,
     currentProvenance: existing?.date_provenance as DateProvenance | undefined,
   });
+
+  const effectiveGeo = resolveEffectiveGeo({
+    metadata,
+    exifGps: hints.exifGps,
+    iosGps: hints.iosGps,
+    currentProvenance: existing?.gps_provenance as GeoProvenance | undefined,
+    gpsCleared: metadata?.gpsCleared,
+  });
+
+  let gpsLatitude = effectiveGeo?.latitude ?? null;
+  let gpsLongitude = effectiveGeo?.longitude ?? null;
+  let gpsProvenance = effectiveGeo?.provenance ?? null;
+  if (
+    !effectiveGeo &&
+    existing?.gps_provenance === 'user' &&
+    existing.gps_latitude != null &&
+    existing.gps_longitude != null
+  ) {
+    gpsLatitude = existing.gps_latitude;
+    gpsLongitude = existing.gps_longitude;
+    gpsProvenance = 'user';
+  }
+
   getLibraryDb()
     .prepare(
       `INSERT INTO photos (id, location_id, path, name, ext, kind, size, mtime_ms, birthtime_ms,
         width, height, duration_ms, is_live_photo, live_photo_role, live_photo_companion_id,
-        live_photo_content_id, effective_date_taken_ms, date_provenance, assigned_people_count, rating)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        live_photo_content_id, effective_date_taken_ms, date_provenance, assigned_people_count, rating,
+        gps_latitude, gps_longitude, gps_provenance, place_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
          location_id = excluded.location_id,
          path = excluded.path,
@@ -273,7 +361,16 @@ export function syncPhotoCatalogRow(
          effective_date_taken_ms = excluded.effective_date_taken_ms,
          date_provenance = excluded.date_provenance,
          assigned_people_count = excluded.assigned_people_count,
-         rating = excluded.rating`,
+         rating = excluded.rating,
+         gps_latitude = excluded.gps_latitude,
+         gps_longitude = excluded.gps_longitude,
+         gps_provenance = excluded.gps_provenance,
+         place_id = CASE
+           WHEN excluded.gps_latitude IS NULL OR excluded.gps_longitude IS NULL THEN NULL
+           WHEN photos.gps_latitude IS NOT excluded.gps_latitude
+             OR photos.gps_longitude IS NOT excluded.gps_longitude THEN NULL
+           ELSE photos.place_id
+         END`,
     )
     .run(
       record.id,
@@ -296,6 +393,10 @@ export function syncPhotoCatalogRow(
       effective.provenance,
       assignedCount,
       rating,
+      gpsLatitude,
+      gpsLongitude,
+      gpsProvenance,
+      null,
     );
 
   if (metadata?.tags?.length) {

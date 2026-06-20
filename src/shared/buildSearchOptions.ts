@@ -165,5 +165,24 @@ export function buildSearchOptionsFromToolArgs(
   const locationIds = validLocationIds(args, locations, scopeLocationIds, skipLocationScope);
   if (locationIds?.length) options.locationIds = locationIds;
 
+  const placeIds = stringArray(args.placeIds);
+  if (placeIds?.length) options.placeIds = placeIds;
+  if (typeof args.placeSearch === 'string' && args.placeSearch.trim()) {
+    options.placeSearch = args.placeSearch.trim();
+  }
+  if (args.hasGeo === true) options.hasGeo = true;
+  if (args.hasGeo === false) options.hasGeo = false;
+  if (args.geoBounds && typeof args.geoBounds === 'object') {
+    const b = args.geoBounds as Record<string, unknown>;
+    if (
+      typeof b.north === 'number' &&
+      typeof b.south === 'number' &&
+      typeof b.east === 'number' &&
+      typeof b.west === 'number'
+    ) {
+      options.geoBounds = { north: b.north, south: b.south, east: b.east, west: b.west };
+    }
+  }
+
   return options;
 }

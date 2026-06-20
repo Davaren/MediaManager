@@ -192,7 +192,8 @@ export function createMobileApi(): MediaManagerApi {
     getPhoneBrowserHistory: () => unsupported('Phone browser'),
     getPhotoMessageLink: async () => null,
     downloadBackupPhotos: () => unsupported('Backup download'),
-    exportPhoneBackup: () => unsupported('Backup export'),
+    exportPhoneBackups: () => unsupported('Backup export'),
+    cancelPhoneBackupExport: () => unsupported('Backup export'),
 
     queryPhotos: async (options: PhotosQueryOptions): Promise<PhotosQueryResult> => {
       await ensureGalleryIndexed();
@@ -596,8 +597,10 @@ export function createMobileApi(): MediaManagerApi {
     onAiProgress: (cb) => subscribeMobileEvent('ai:progress', cb),
     onStraightenProgress: (cb) => subscribeMobileEvent('straighten:progress', cb),
     onMetadataEmbedProgress: (cb) => subscribeMobileEvent('metadata-embed:progress', cb),
+    onPhoneBackupExportProgress: (cb) => subscribeMobileEvent('phone-backup-export:progress', cb),
     onRepairProgress: (cb) => subscribeMobileEvent('repair:progress', cb),
     onPhotosChanged: (cb) => subscribeMobileEvent('photos:changed', () => cb()),
+    onSettingsChanged: () => () => undefined,
     onReviewQueueReady: () => () => undefined,
     onReviewDelta: () => () => undefined,
     onClusterProgress: () => () => undefined,

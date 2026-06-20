@@ -11,6 +11,7 @@ import type {
   PhotosExportResult,
   PhotosQueryOptions,
   PhoneBackupExportResult,
+  PhoneBackupExportOptions,
   Settings,
 } from '../src/shared/types';
 import { IPC_EVENT_CHANNELS } from '../src/shared/routes';
@@ -44,8 +45,9 @@ const api: MediaManagerApi = {
   pickBackup: () => invoke('locations:pickBackup') as Promise<string | null>,
   rescanLocation: (id) => invoke('locations:rescan', id).then(() => undefined),
   cancelLocationScan: (id) => invoke('locations:scanCancel', id).then(() => undefined),
-  exportPhoneBackup: (locationId, destDir) =>
-    invoke('phone:exportBackup', locationId, destDir) as Promise<PhoneBackupExportResult>,
+  exportPhoneBackups: (options) =>
+    invoke('phone:exportBackups', options) as Promise<PhoneBackupExportResult>,
+  cancelPhoneBackupExport: () => invoke('phone:exportBackupsCancel').then(() => undefined),
   exportPerson: (personId, destDir) =>
     invoke('people:export', personId, destDir) as Promise<PersonExportResult>,
   exportPhotos: (photoIds, destDir, title) =>
@@ -90,7 +92,9 @@ const api: MediaManagerApi = {
   onRepairProgress: (cb) => subscribeEvent('repair:progress', cb),
   onStraightenProgress: (cb) => subscribeEvent('straighten:progress', cb),
   onMetadataEmbedProgress: (cb) => subscribeEvent('metadata-embed:progress', cb),
+  onPhoneBackupExportProgress: (cb) => subscribeEvent('phone-backup-export:progress', cb),
   onPhotosChanged: (cb) => subscribeEvent('photos:changed', () => cb()),
+  onSettingsChanged: (cb) => subscribeEvent('settings:changed', () => cb()),
   onReviewQueueReady: (cb) => subscribeEvent('ai:reviewQueueReady', cb),
   onReviewDelta: (cb) => subscribeEvent('ai:reviewDelta', cb),
   onClusterProgress: (cb) => subscribeEvent('ai:clusterProgress', cb),

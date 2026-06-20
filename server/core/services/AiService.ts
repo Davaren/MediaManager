@@ -88,9 +88,12 @@ import { deleteFaceCrop } from '../ai/faceCrop';
 import {
   copyPersonAvatar,
   deletePersonAvatar,
+  generatePersonAvatar,
   hasPersonAvatar,
   persistPersonAvatarFromRepresentativeFace,
 } from '../ai/personAvatar';
+import { isValidAvatarCropBox } from '../../../src/shared/avatarCrop';
+import { copyAvatarEmbeddingFromFace } from '../ai/personAvatarEmbedding';
 import { embedFaceRegion } from '../ai/faceAnalysis';
 import { normalizeFaceBox, MIN_FACE_BOX_SIZE } from '../ai/faceBox';
 import { checkCaptionProviderStatus } from '../ai/visionCaption';
@@ -459,10 +462,18 @@ export class AiService {
     const facesStore = getFacesStore();
     const person = peopleStore.get(personId);
     if (!person) throw new Error('Person not found.');
-    const faceIds = facesStore.getFaceIdsByPerson(personId);
+    const allFaceIds = facesStore.getFaceIdsByPerson(personId);
+    const faceIds = this.pickIndexedFaceIds(allFaceIds, person.representativeFaceId, allFaceIds.length);
+    const faces = faceIds
+      .map((faceId) => {
+        const face = facesStore.get(faceId);
+        return face ? { faceId, photoId: face.photoId, box: face.box } : null;
+      })
+      .filter((row): row is { faceId: string; photoId: string; box: FaceBox } => !!row);
     return {
       representativeFaceId: person.representativeFaceId,
-      faceIds: this.pickIndexedFaceIds(faceIds, person.representativeFaceId, faceIds.length),
+      faceIds,
+      faces,
     };
   }
 
@@ -551,19 +562,33 @@ export class AiService {
     const facesStore = getFacesStore();
     const existing = peopleStore.get(personId);
     if (!existing) throw new Error('Person not found.');
+
+    const faceChanging =
+      patch.representativeFaceId !== undefined &&
+      patch.representativeFaceId !== existing.representativeFaceId;
+    const repFaceId = patch.representativeFaceId ?? existing.representativeFaceId;
+
     if (patch.representativeFaceId !== undefined) {
       const face = facesStore.get(patch.representativeFaceId);
       if (!face || face.personId !== personId) {
         throw new Error('Face does not belong to this person.');
       }
-      const hasCrop =
-        this.isFaceIndexed(patch.representativeFaceId) ||
-        persistPersonAvatarFromRepresentativeFace(personId, patch.representativeFaceId);
-      if (!hasCrop && !hasPersonAvatar(personId)) {
-        throw new Error('Face thumbnail is not available.');
+    }
+
+    if (patch.avatarCropBox !== undefined && patch.avatarCropBox !== null && repFaceId) {
+      const face = facesStore.get(repFaceId);
+      const photo = face ? this.deps.index.get(face.photoId) : undefined;
+      if (!face || !photo?.width || !photo?.height) {
+        throw new Error('Cannot validate avatar crop for this face.');
+      }
+      if (!isValidAvatarCropBox(patch.avatarCropBox, photo.width, photo.height)) {
+        throw new Error('Invalid avatar crop region.');
       }
     }
-    const storePatch: Partial<Pick<Person, 'name' | 'representativeFaceId' | 'isPlaceholder'>> = {};
+
+    const storePatch: Partial<
+      Pick<Person, 'name' | 'representativeFaceId' | 'isPlaceholder'>
+    > & { avatarCropBox?: FaceBox | null } = {};
     if (patch.name !== undefined) storePatch.name = patch.name;
     if (patch.representativeFaceId !== undefined) {
       storePatch.representativeFaceId = patch.representativeFaceId;
@@ -571,10 +596,31 @@ export class AiService {
     if (patch.confirmPlaceholder || (patch.name !== undefined && existing.isPlaceholder)) {
       storePatch.isPlaceholder = false;
     }
-    const updated = peopleStore.update(personId, storePatch);
-    if (patch.representativeFaceId) {
-      persistPersonAvatarFromRepresentativeFace(personId, patch.representativeFaceId);
+
+    if (faceChanging && patch.avatarCropBox === undefined) {
+      storePatch.avatarCropBox = null;
+    } else if (patch.avatarCropBox !== undefined) {
+      storePatch.avatarCropBox = patch.avatarCropBox;
     }
+
+    const updated = peopleStore.update(personId, storePatch);
+
+    const shouldRegenerateAvatar =
+      patch.representativeFaceId !== undefined ||
+      patch.avatarCropBox !== undefined;
+    if (shouldRegenerateAvatar && repFaceId) {
+      if (patch.representativeFaceId !== undefined) {
+        copyAvatarEmbeddingFromFace(personId, repFaceId);
+      }
+      const cropForGenerate =
+        patch.avatarCropBox !== undefined
+          ? patch.avatarCropBox
+          : faceChanging
+            ? null
+            : updated.avatarCropBox;
+      void generatePersonAvatar(personId, repFaceId, cropForGenerate).catch(() => undefined);
+    }
+
     if (patch.name !== undefined || patch.confirmPlaceholder) {
       this.refreshSearchIndexForPhotos(facesStore.getPhotoIdsByPerson(personId));
     }

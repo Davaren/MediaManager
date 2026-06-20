@@ -2,11 +2,12 @@ import type { ManagedLocation } from '../../../../src/shared/types';
 import type { BackupHandler, BackupHandlerId } from './types';
 import type { BackupSession, DetectedLocation } from '../types';
 import { androidAbHandler } from './android/androidAbHandler';
-import { iosManifestDbHandler, iosManifestMbdbHandler } from './ios/iosHandlers';
+import { iosManifestDbHandler, iosManifestMbdbHandler, iosManifestMdinfoHandler } from './ios/iosHandlers';
 
 const HANDLERS: BackupHandler[] = [
   iosManifestDbHandler,
   iosManifestMbdbHandler,
+  iosManifestMdinfoHandler,
   androidAbHandler,
 ];
 
@@ -42,7 +43,15 @@ export function getHandlerForLocation(location: ManagedLocation): BackupHandler 
 export function getHandlerForKindAndPath(
   kind: string | undefined,
   path: string,
+  storedHandlerId?: BackupHandlerId,
 ): BackupHandler | null {
+  if (storedHandlerId) {
+    try {
+      return getBackupHandler(storedHandlerId);
+    } catch {
+      // fall through to detection
+    }
+  }
   if (kind === 'android-backup') return androidAbHandler;
   if (kind === 'ios-backup') {
     const detected = detectBackupHandler(path);

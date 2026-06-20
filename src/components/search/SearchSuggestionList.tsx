@@ -21,10 +21,16 @@ export function SearchSuggestionList({ suggestions, activeIndex, onSelect }: Pro
             onClick={() => onSelect(suggestion)}
           >
             <span className="search-hub-suggestion-icon">
-              {suggestion.type === 'person' ? '👤' : suggestion.type === 'tag' ? '🏷' : '↩'}
+              {suggestion.type === 'person'
+                ? '👤'
+                : suggestion.type === 'place'
+                  ? '📍'
+                  : suggestion.type === 'tag'
+                    ? '🏷'
+                    : '↩'}
             </span>
             <span className="search-hub-suggestion-label">{suggestion.label}</span>
-            {suggestion.type === 'person' && suggestion.sublabel ? (
+            {(suggestion.type === 'person' || suggestion.type === 'place') && suggestion.sublabel ? (
               <span className="search-hub-suggestion-meta">{suggestion.sublabel}</span>
             ) : null}
           </button>

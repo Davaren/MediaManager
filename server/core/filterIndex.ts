@@ -2,6 +2,7 @@ import type { PhotoRecord } from '../../src/shared/types';
 import { photoDateInRange } from '../../src/shared/dateRangeQuery';
 import { assignedPeopleCount } from '../../src/shared/assignedPeopleCount';
 import { resolveDateTakenMs } from '../../src/shared/photoDate';
+import type { GeoBounds } from '../../src/shared/types';
 import { fieldsMatchSearchQuery } from '../../src/shared/searchIndexCore';
 import { getAnalysisStore } from './ai/analysisStore';
 import { getFacesStore } from './ai/facesStore';
@@ -136,6 +137,22 @@ export class FilterIndex implements QueryFilterIndex {
       }
     }
     return result;
+  }
+
+  getPhotosWithGeo(_hasGeo: boolean): Set<string> {
+    return new Set();
+  }
+
+  getPhotosByPlaceIds(_placeIds: string[]): Set<string> {
+    return new Set();
+  }
+
+  getPhotosMatchingPlaceSearch(_query: string): Set<string> {
+    return new Set();
+  }
+
+  getPhotosInGeoBounds(_bounds: GeoBounds): Set<string> {
+    return new Set();
   }
 
   removePhoto(photoId: string): void {

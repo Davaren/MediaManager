@@ -1,0 +1,47 @@
+---
+description: Keep code and dependencies compatible with commercial distribution
+alwaysApply: true
+---
+
+# Commercial distribution compatibility
+
+Media Manager is sold commercially. Do not introduce code, dependencies, or practices that prevent proprietary commercial sale.
+
+## Dependencies (`package.json`)
+
+Before adding or upgrading any **production** dependency:
+
+- **Allowed (permissive):** MIT, ISC, BSD-2-Clause, BSD-3-Clause, Apache-2.0, BlueOak-1.0.0, 0BSD, Unlicense, CC0, public domain
+- **Reject:** GPL-1/2/3, AGPL, SSPL, Commons Clause, proprietary or unknown licenses
+- **Avoid without explicit user approval:** LGPL (dynamic-linking obligations)
+- Verify the SPDX identifier in the package's `package.json` before adding
+- When `THIRD_PARTY_NOTICES.md` exists, add new production deps there
+
+```json
+// ❌ BAD — GPL dependency blocks proprietary distribution if linked/bundled
+"dependencies": { "some-gpl-tool": "^1.0.0" }
+
+// ✅ GOOD — permissive license
+"dependencies": { "vcard-parser": "^1.0.0" }
+```
+
+## Code authorship
+
+- Do not copy-paste source from GPL/AGPL projects (backup/forensic tools, `libimobiledevice` utilities, `idevicebackup2`, etc.)
+- Implement from public format specs or write original code; use third-party code only under permissive licenses
+- Do not bundle or ship GPL CLI tools with the app (subprocess to user-installed GPL tools is still risky—prefer first-party implementations)
+- Prefer first-party TypeScript over embedding Python runtimes for MIT libraries when the feature can be implemented natively
+
+## Backup and platform-specific work
+
+Applies especially to `server/core/backups/**` and new import handlers:
+
+- Local backup reading (iTunes/Finder folders, Android `.ab`, user exports) is fine with permissive deps
+- **Google Takeout / Samsung Smart Switch:** parse user-exported files only; no proprietary OEM SDKs
+- **iCloud / Apple network APIs:** flag for legal/ToS review before shipping commercially; do not bundle `libimobiledevice` or GPL backup utilities
+
+## When unsure
+
+- Propose a permissively licensed alternative
+- Ask the user before adding copyleft, LGPL, or unknown-license dependencies
+- Note commercial-licensing impact in PR summaries when touching `package.json` or backup decoders

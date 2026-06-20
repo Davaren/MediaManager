@@ -360,6 +360,21 @@ const iosSmsChatHandlers: PhoneSchemaHandler<string | undefined, PhoneChatSummar
   },
 ];
 
+export function detectIosSmsSchema(dbPath: string): string | null {
+  let db: ReadonlyDb;
+  try {
+    db = openReadonlyDatabase(dbPath);
+  } catch {
+    return null;
+  }
+  try {
+    const chatHandler = pickSchemaHandler(iosSmsChatHandlers, db);
+    return chatHandler?.id ?? null;
+  } finally {
+    db.close();
+  }
+}
+
 export function readIosChats(dbPath: string, search?: string): PhoneChatSummary[] {
   let db: ReadonlyDb;
   try {
@@ -765,6 +780,7 @@ export function readIosMail(dbPath: string, search?: string): PhoneEmail[] {
 export function iosAvailableCategories(
   dbPaths: Partial<Record<'sms' | 'contacts' | 'calendar' | 'notes' | 'mail' | 'browser-history', string | null>>,
   manifestKeys?: Partial<Record<'sms' | 'contacts' | 'calendar' | 'notes' | 'mail' | 'browser-history', boolean>>,
+  indexHasMedia?: { mail?: boolean; music?: boolean; camera?: boolean },
 ): PhoneCategory[] {
   const cats: PhoneCategory[] = [];
   if (dbPaths.sms || manifestKeys?.sms) cats.push('messages');
@@ -772,8 +788,8 @@ export function iosAvailableCategories(
   if (dbPaths.calendar || manifestKeys?.calendar) cats.push('calendar');
   if (dbPaths.notes || manifestKeys?.notes) cats.push('notes');
   if (dbPaths['browser-history'] || manifestKeys?.['browser-history']) cats.push('browser-history');
-  cats.push('mail');
-  cats.push('music');
-  cats.push('camera-roll');
+  if (dbPaths.mail || manifestKeys?.mail) cats.push('mail');
+  if (indexHasMedia?.music) cats.push('music');
+  if (indexHasMedia?.camera) cats.push('camera-roll');
   return cats;
 }

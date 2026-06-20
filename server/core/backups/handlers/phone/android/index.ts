@@ -170,6 +170,21 @@ const androidSmsChatHandlers: PhoneSchemaHandler<string | undefined, PhoneChatSu
   },
 ];
 
+export function detectAndroidSmsSchema(dbPath: string): string | null {
+  let db: PhoneDb;
+  try {
+    db = openReadonlyDatabase(dbPath);
+  } catch {
+    return null;
+  }
+  try {
+    const handler = pickSchemaHandler(androidSmsChatHandlers, db);
+    return handler?.id ?? null;
+  } finally {
+    db.close();
+  }
+}
+
 export function readAndroidChats(dbPath: string, search?: string): PhoneChatSummary[] {
   let db: PhoneDb;
   try {
@@ -474,6 +489,7 @@ export function readAndroidMail(dbPath: string, search?: string): PhoneEmail[] {
 
 export function androidAvailableCategories(
   dbPaths: Partial<Record<'sms' | 'contacts' | 'calendar' | 'notes' | 'mail' | 'browser-history', string | null>>,
+  indexHasMedia?: { mail?: boolean; music?: boolean; camera?: boolean },
 ): PhoneCategory[] {
   const cats: PhoneCategory[] = [];
   if (dbPaths.sms) cats.push('messages');
@@ -481,8 +497,8 @@ export function androidAvailableCategories(
   if (dbPaths.calendar) cats.push('calendar');
   if (dbPaths.notes) cats.push('notes');
   if (dbPaths['browser-history']) cats.push('browser-history');
-  cats.push('mail');
-  cats.push('music');
-  cats.push('camera-roll');
+  if (dbPaths.mail) cats.push('mail');
+  if (indexHasMedia?.music) cats.push('music');
+  if (indexHasMedia?.camera) cats.push('camera-roll');
   return cats;
 }

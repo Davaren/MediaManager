@@ -28,6 +28,10 @@ export interface LibrarySearchState {
   kind?: KindFilter;
   backupSource?: BackupSourceFilter;
   locationIds?: string[];
+  placeIds?: string[];
+  placeSearch?: string;
+  hasGeo?: boolean;
+  geoBounds?: import('../types').GeoBounds;
   dateFromMs?: number;
   dateToMs?: number;
   sort?: SortMode;
@@ -77,6 +81,10 @@ export function hasActiveLibraryFilters(state: LibrarySearchState): boolean {
     (state.backupSource !== undefined && state.backupSource !== 'all') ||
     state.dateFromMs !== undefined ||
     state.dateToMs !== undefined ||
+    (state.placeIds?.length ?? 0) > 0 ||
+    Boolean(state.placeSearch?.trim()) ||
+    state.hasGeo !== undefined ||
+    state.geoBounds !== undefined ||
     state.resultLimit !== undefined
   );
 }

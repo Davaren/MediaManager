@@ -1,5 +1,5 @@
 import * as crypto from 'crypto';
-import type { Person } from '../../../src/shared/types';
+import type { Person, FaceBox } from '../../../src/shared/types';
 import { readJson, userDataJsonFile, writeJsonAtomic } from './jsonStore';
 import { useSqlitePeople } from '../library/storePlan';
 import { initLibraryStore, resetLibraryInitForTests } from '../library/init';
@@ -86,8 +86,9 @@ export class PeopleStore {
         | 'externalProvider'
         | 'avatarEmbedding'
         | 'avatarEmbeddingVersion'
+        | 'avatarCropBox'
       >
-    >,
+    > & { avatarCropBox?: FaceBox | null },
   ): Person {
     const person = this.data.people[id];
     if (!person) throw new Error('Person not found.');
@@ -119,6 +120,10 @@ export class PeopleStore {
     }
     if (patch.avatarEmbeddingVersion !== undefined && patch.avatarEmbedding?.length !== 0) {
       person.avatarEmbeddingVersion = patch.avatarEmbeddingVersion;
+    }
+    if (patch.avatarCropBox !== undefined) {
+      if (patch.avatarCropBox === null) delete person.avatarCropBox;
+      else person.avatarCropBox = patch.avatarCropBox;
     }
     this.save();
     return person;

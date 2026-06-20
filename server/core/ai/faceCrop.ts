@@ -2,6 +2,11 @@ import * as fs from 'fs';
 import * as path from 'path';
 import sharp from 'sharp';
 import type { FaceBox } from '../../../src/shared/types';
+import {
+  avatarCropBoxToPixels,
+  defaultAvatarCropBox,
+  defaultAvatarCropPixels,
+} from '../../../src/shared/avatarCrop';
 import { resolveDecodeInput, cleanupDecodeTempPath, type DecodedImage } from './imageDecode';
 import { getUserDataDir } from '../paths';
 import { preservePersonAvatarsForFaces } from './personAvatar';
@@ -12,41 +17,68 @@ const PADDING = 0.15;
 /** Portrait reference for generation — head and shoulders, not a tight face square. */
 export const PORTRAIT_REFERENCE_WIDTH = 1024;
 export const PORTRAIT_REFERENCE_HEIGHT = 1024;
+export const AVATAR_SIZE = 256;
 
 function portraitCropPixels(box: FaceBox, imgW: number, imgH: number) {
-  const faceW = box.w * imgW;
-  const faceH = box.h * imgH;
-  const faceCx = (box.x + box.w / 2) * imgW;
-  const faceCy = (box.y + box.h / 2) * imgH;
-
-  let cropW = faceW * 2.4;
-  let cropH = faceH * 3.6;
-
-  const targetAspect = PORTRAIT_REFERENCE_WIDTH / PORTRAIT_REFERENCE_HEIGHT;
-  if (cropW / cropH > targetAspect) {
-    cropH = cropW / targetAspect;
-  } else {
-    cropW = cropH * targetAspect;
-  }
-
-  const centerY = faceCy + faceH * 0.1;
-  let left = faceCx - cropW / 2;
-  let top = centerY - cropH * 0.34;
-
-  if (left < 0) left = 0;
-  if (top < 0) top = 0;
-  if (left + cropW > imgW) left = Math.max(0, imgW - cropW);
-  if (top + cropH > imgH) top = Math.max(0, imgH - cropH);
-
-  cropW = Math.min(cropW, imgW - left);
-  cropH = Math.min(cropH, imgH - top);
-
+  const crop = defaultAvatarCropPixels(box, imgW, imgH);
   return {
-    left: Math.round(left),
-    top: Math.round(top),
-    width: Math.max(1, Math.round(cropW)),
-    height: Math.max(1, Math.round(cropH)),
+    left: crop.left,
+    top: crop.top,
+    width: crop.width,
+    height: crop.height,
   };
+}
+
+export function resolveAvatarCropBox(
+  faceBox: FaceBox,
+  imgW: number,
+  imgH: number,
+  cropBox?: FaceBox | null,
+): FaceBox {
+  return cropBox ?? defaultAvatarCropBox(faceBox, imgW, imgH);
+}
+
+export async function writePersonAvatarCrop(
+  destPath: string,
+  sourcePath: string,
+  faceBox: FaceBox,
+  photoId: string,
+  cropBox?: FaceBox | null,
+): Promise<boolean> {
+  let input = sourcePath;
+  let tempPath: string | null = null;
+
+  ({ input, tempPath } = await resolveDecodeInput(sourcePath, photoId));
+
+  const tmp = `${destPath}.tmp-${process.pid}`;
+  try {
+    await decodeSemaphore.acquire(async () => {
+      const meta = await sharp(input, { sequentialRead: true, failOn: 'none' })
+        .rotate()
+        .metadata();
+      if (!meta.width || !meta.height) throw new Error('Cannot read image dimensions');
+
+      const resolved = resolveAvatarCropBox(faceBox, meta.width, meta.height, cropBox);
+      const { left, top, width, height } = avatarCropBoxToPixels(resolved, meta.width, meta.height);
+
+      await sharp(input, { sequentialRead: true, failOn: 'none' })
+        .rotate()
+        .extract({ left, top, width, height })
+        .resize(AVATAR_SIZE, AVATAR_SIZE, { fit: 'cover', position: 'north' })
+        .jpeg({ quality: 85 })
+        .toFile(tmp);
+    });
+
+    fs.renameSync(tmp, destPath);
+    return true;
+  } catch {
+    try {
+      fs.unlinkSync(tmp);
+    } catch {}
+    return false;
+  } finally {
+    await cleanupDecodeTempPath(tempPath);
+  }
 }
 
 function getCropDir(): string {

@@ -40,6 +40,7 @@ import type {
   PhoneMessagesResult,
   PhoneNote,
   PhoneBackupExportResult,
+  PhoneBackupExportOptions,
   PersonExportResult,
   PhotosExportResult,
   PhotoAnalysisDetail,
@@ -95,6 +96,7 @@ import { OrganizeService } from './services/OrganizeService';
 import { QueryService } from './services/QueryService';
 import { ScanService, collectLocationIdsToRemove } from './services/ScanService';
 import { MetadataEmbedService } from './services/MetadataEmbedService';
+import { GeoService } from './services/GeoService';
 import { purgePhotoArtifacts } from './purgeArtifacts';
 import { clearCacheCategories, getCacheStats } from './cacheManagement';
 import type { MediaManagerDeps } from './services/deps';
@@ -102,6 +104,9 @@ import type { EventChannel, MediaFileResult, TrashItemFn } from './services/type
 import { createDefaultTrashItem } from './trashFile';
 import * as fs from 'fs';
 import { personAvatarPath } from './ai/personAvatar';
+import { setPersonAvatarPhotoResolver } from './ai/personAvatarPhoto';
+import { resolvePhotoDiskPath } from './backups/resolve';
+import { resolveEffectivePhotoPath } from './edits';
 
 export type { EventChannel, TrashItemFn, MediaFileResult };
 
@@ -120,6 +125,7 @@ export class MediaManagerContext {
   private backupService: BackupService;
   private organizeService: OrganizeService;
   private metadataEmbedService: MetadataEmbedService;
+  private geoService: GeoService;
 
   constructor(options: MediaManagerOptions = {}) {
     const trashItem = options.trashItem ?? createDefaultTrashItem();
@@ -155,6 +161,21 @@ export class MediaManagerContext {
     );
     this.mediaService = new MediaService(this.deps, this.scanService, this.organizeService);
     this.aiService = new AiService(this.deps, this.scanService);
+    this.geoService = new GeoService(this.deps, this.queryService);
+    setPersonAvatarPhotoResolver(async (photoId) => {
+      const photo = this.deps.index.get(photoId);
+      if (!photo || photo.kind !== 'photo') return null;
+      const location = this.deps.settings.get().locations.find((l) => l.id === photo.locationId);
+      try {
+        const diskPath = await resolvePhotoDiskPath(photo, location);
+        return {
+          sourcePath: resolveEffectivePhotoPath(photoId, diskPath),
+          photoId,
+        };
+      } catch {
+        return null;
+      }
+    });
     this.backupService = new BackupService(this.deps, this.scanService);
     this.deps.scheduleReviewQueueRebuild = (delayMs) =>
       this.aiService.schedulePhotoChangeReviewQueueRebuild(delayMs);
@@ -400,7 +421,7 @@ export class MediaManagerContext {
     return this.aiService.downloadEmbeddedChatModel(isMobile);
   }
 
-  addLocation(dir: string): Settings {
+  addLocation(dir: string): Promise<Settings> {
     return this.scanService.addLocation(dir);
   }
 
@@ -474,6 +495,34 @@ export class MediaManagerContext {
     return this.queryService.queryPhotosSnapshot(options);
   }
 
+  listGeoPlaces(options?: { kind?: 'country' | 'city'; limit?: number }) {
+    return this.geoService.listPlaces(options);
+  }
+
+  searchGeoPlaces(query: string, limit?: number) {
+    return this.geoService.searchPlaces(query, limit);
+  }
+
+  getGeoMapPoints(options: PhotosQueryOptions) {
+    return this.geoService.getMapPoints(options);
+  }
+
+  startGeocodeJob() {
+    return this.geoService.startGeocodeJob();
+  }
+
+  cancelGeocodeJob() {
+    this.geoService.cancelGeocodeJob();
+  }
+
+  rerunGpsBackfill() {
+    return this.geoService.rerunGpsBackfill();
+  }
+
+  updateGeoSettings(patch: Partial<import('../../src/shared/types').GeoSettings>) {
+    return this.geoService.updateGeoSettings(patch);
+  }
+
   getPhoto(id: string) {
     return this.scanService.getPhoto(id);
   }
@@ -483,6 +532,10 @@ export class MediaManagerContext {
   }
 
   async updatePhotoMetadata(id: string, patch: PhotoMetadataUpdate): Promise<PhotoMetadata> {
+    const gpsTouched =
+      patch.gpsLatitude !== undefined ||
+      patch.gpsLongitude !== undefined ||
+      patch.gpsCleared !== undefined;
     const result = this.scanService.updatePhotoMetadata(id, patch);
     if (this.deps.settings.get().embedMetadataOnSave) {
       const embed = await this.metadataEmbedService.embedPhotoMetadata(id);
@@ -491,6 +544,10 @@ export class MediaManagerContext {
       }
     }
     this.queryService.reindexPhoto(id);
+    if (gpsTouched && this.deps.settings.get().geo?.geoGeocodingEnabled) {
+      const { geocodePhotoIfEnabled } = await import('./geo/geocodeJob');
+      void geocodePhotoIfEnabled(id, this.deps.settings.get().geo);
+    }
     return result;
   }
 
@@ -884,8 +941,12 @@ export class MediaManagerContext {
     return this.backupService.getPhotoMessageLink(photoId);
   }
 
-  async exportPhoneBackup(locationId: string, destDir: string): Promise<PhoneBackupExportResult> {
-    return this.backupService.exportPhoneBackup(locationId, destDir);
+  async exportPhoneBackups(options: PhoneBackupExportOptions): Promise<PhoneBackupExportResult> {
+    return this.backupService.exportPhoneBackups(options);
+  }
+
+  cancelPhoneBackupExport(): void {
+    this.backupService.cancelPhoneBackupExport();
   }
 
   getCacheStats(): Promise<CacheStats> {

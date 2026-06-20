@@ -13,6 +13,8 @@ import type {
   PhoneNote,
   PhoneBrowserHistoryEntry,
   PhoneBackupExportResult,
+  PhoneBackupExportOptions,
+  PhoneBackupExportProgress,
   PhotoRecord,
 } from '../../../src/shared/types';
 import { isBackupLocation } from '../backups/detect';
@@ -25,15 +27,22 @@ import {
   setBackupSession,
 } from '../backups/session';
 import { getHandlerForKindAndPath } from '../backups/handlers/registry';
-import { exportPhoneBackupToFolder } from '../backups/export/backupExport';
+import { runPhoneBackupExport } from '../backups/export/runPhoneBackupExport';
+import { normalizePathForCompare } from '../pathNormalize';
 import type { MediaManagerDeps } from './deps';
 import type { ScanService } from './ScanService';
 
 export class BackupService {
+  private exportCancelRequested = false;
+
   constructor(
     private deps: MediaManagerDeps,
     private scan: ScanService,
   ) {}
+
+  cancelPhoneBackupExport(): void {
+    this.exportCancelRequested = true;
+  }
 
   async downloadBackupPhotos(photoIds: string[], destDir: string): Promise<DownloadPhotosResult> {
     const photos: PhotoRecord[] = [];
@@ -117,18 +126,84 @@ export class BackupService {
     return this.deps.phoneBrowser.getPhotoMessageLink(photoId);
   }
 
-  async exportPhoneBackup(locationId: string, destDir: string): Promise<PhoneBackupExportResult> {
-    const location = await this.ensurePhoneBrowserReady(locationId);
-    const photos: PhotoRecord[] = [];
-    this.deps.index.forEachByLocation(locationId, (p) => photos.push(p));
-    return exportPhoneBackupToFolder(
-      location,
-      this.deps.phoneBrowser,
-      (id) => this.scan.getLocationById(id),
-      () => photos,
-      (id) => this.deps.index.get(id),
-      destDir,
+  async exportPhoneBackups(options: PhoneBackupExportOptions): Promise<PhoneBackupExportResult> {
+    const { sourceLocationIds, parentDir, folderName, registerAsLocation } = options;
+    if (sourceLocationIds.length === 0) {
+      throw new Error('Select at least one phone backup.');
+    }
+
+    const sourceLocations: ManagedLocation[] = [];
+    for (const id of sourceLocationIds) {
+      sourceLocations.push(await this.ensurePhoneBrowserReady(id));
+    }
+
+    const shouldRegister =
+      registerAsLocation ?? sourceLocationIds.length >= 2;
+
+    this.exportCancelRequested = false;
+    const emit = this.deps.emit;
+
+    const reportProgress = (progress: PhoneBackupExportProgress) => {
+      emit('phone-backup-export:progress', progress);
+    };
+
+    const exportResult = await runPhoneBackupExport(
+      {
+        sourceLocations,
+        parentDir,
+        folderName,
+        onProgress: reportProgress,
+        isCancelled: () => this.exportCancelRequested,
+      },
+      {
+        phoneBrowser: this.deps.phoneBrowser,
+        hashStore: this.deps.hashStore,
+        getLocation: (id) => this.scan.getLocationById(id),
+        getPhotosForLocation: (locationId) => {
+          const photos: PhotoRecord[] = [];
+          this.deps.index.forEachByLocation(locationId, (p) => photos.push(p));
+          return photos;
+        },
+        getPhoto: (id) => this.deps.index.get(id),
+      },
     );
+
+    if (!shouldRegister) {
+      reportProgress({
+        phase: 'done',
+        done: 1,
+        total: 1,
+        label: 'Export complete',
+      });
+      return exportResult;
+    }
+
+    reportProgress({
+      phase: 'registering',
+      done: 0,
+      total: 1,
+      label: 'Registering location',
+    });
+
+    const settings = await this.scan.addLocation(exportResult.rootDir);
+    const mergedLocation = settings.locations.find(
+      (loc) => normalizePathForCompare(loc.path) === normalizePathForCompare(exportResult.rootDir),
+    );
+    if (!mergedLocation) {
+      throw new Error('Export folder was created but could not be registered as a location.');
+    }
+
+    reportProgress({
+      phase: 'done',
+      done: 1,
+      total: 1,
+      label: 'Done',
+    });
+
+    return {
+      ...exportResult,
+      locationId: mergedLocation.id,
+    };
   }
 
   private assertBackupPhotos(photoIds: string[]): PhotoRecord[] {

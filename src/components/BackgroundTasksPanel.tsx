@@ -60,6 +60,16 @@ function statusLabel(task: BackgroundTask): string {
       if (r.failed > 0) parts.push(`${r.failed} failed`);
       return parts.join(', ');
     }
+    if (task.kind === 'phone-backup-export') {
+      const r = task.result as import('../shared/types').PhoneBackupExportResult | null;
+      if (!r) return 'Complete';
+      const parts = [`Copied ${r.media.saved} file${r.media.saved === 1 ? '' : 's'}`];
+      if (r.media.skippedDupes > 0) {
+        parts.push(`${r.media.skippedDupes} duplicate${r.media.skippedDupes === 1 ? '' : 's'} skipped`);
+      }
+      if (r.media.failed > 0) parts.push(`${r.media.failed} failed`);
+      return parts.join(', ');
+    }
     return 'Complete';
   }
   if (task.status === 'cancelled') {
@@ -80,6 +90,7 @@ function canCancel(kind: BackgroundTaskKind): boolean {
     kind === 'image-repair' ||
     kind === 'image-straighten' ||
     kind === 'metadata-embed' ||
+    kind === 'phone-backup-export' ||
     kind === 'source-scan'
   );
 }
@@ -91,7 +102,8 @@ function canView(task: BackgroundTask): boolean {
       task.kind === 'organize-apply' ||
       task.kind === 'ai-analysis' ||
       task.kind === 'image-repair' ||
-      task.kind === 'image-straighten')
+      task.kind === 'image-straighten' ||
+      task.kind === 'phone-backup-export')
   );
 }
 

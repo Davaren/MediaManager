@@ -329,6 +329,36 @@ Set output dimensions, format, and quality before exporting.
 
 ---
 
+## Places and GPS
+
+Media Manager reads **GPS coordinates from photo EXIF** (and from iOS backup Photos.sqlite when available) during scan. This is separate from **managed folders** (library locations on disk).
+
+### Terminology
+
+| Term | Meaning |
+| --- | --- |
+| **Folder** | A managed library location (toolbar folder filter) |
+| **Place** | Where a photo was taken (city/country from GPS) |
+
+### Reverse geocoding (opt-in)
+
+In **Settings → General → Places & GPS**, you can enable reverse geocoding. When enabled, coordinates are sent to [OpenStreetMap Nominatim](https://nominatim.org/) to resolve city and country names. Results are cached locally.
+
+- **Re-read GPS from files** — backfill EXIF GPS for photos already in the library.
+- **Geocode now** — resolve place names for photos that have coordinates but no cached place.
+
+### Search and filters
+
+- Search for **photos in Paris**, **from Italy**, **with location**, or **no location** in the search hub.
+- Use the **Place** dropdown in the library toolbar to filter by city or geotagged status.
+- **Group by country** or **Group by city** in the toolbar group menu.
+
+### Map view
+
+Click **Map** in the library toolbar to plot geotagged photos from the current filter on an OpenStreetMap map. Click a marker to open the photo.
+
+---
+
 ## People and AI analysis
 
 AI features run locally on desktop and server installations. The mobile app does not include analysis or people management.
@@ -446,6 +476,8 @@ Browse photos, messages, and other data from iOS and Android device backups with
    - **iPhone/iTunes backup folder** — contains `Manifest.db`
    - **Android `.ab` backup file**
 3. For encrypted iOS backups, enter the backup password when prompted.
+
+When the backup includes owner metadata (for example an iOS **Display Name** in `Info.plist`, or a Contacts “Me” card after unlock), the location is labeled automatically, e.g. `Sarah Chen - Jun 15, 2024 iOS 17.5.1`. That **owner name** is separate from the **device name** (`Sarah's iPhone`) shown in backup details. You can rename any location from the sidebar context menu.
 
 ### Browsing backup contents
 

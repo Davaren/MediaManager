@@ -10,7 +10,7 @@ import { useViewport } from '../hooks/useViewport';
 import { confirmAsync, toastError } from '../lib/globalFeedback';
 import { thumbUrl } from '../mediaUrls';
 import { isCompactLayout, supportsRecycleBin } from '../platform';
-import { loadLayoutPrefs, updateLayoutPrefs } from '../shared/layoutPrefs';
+import { loadLayoutPrefs, PREVIEW_PANEL_MAX_WIDTH, PREVIEW_PANEL_MIN_WIDTH, updateLayoutPrefs } from '../shared/layoutPrefs';
 import type { DupeGroup, PhotoSummary, TrashResult } from '../shared/types';
 import Lightbox, { type LightboxHandlers } from './Lightbox';
 import PreviewPane, { type PreviewPaneHandlers } from './PreviewPane';
@@ -496,7 +496,8 @@ export default function DupeReviewView({
   const initialPreviewWidth = useMemo(() => loadLayoutPrefs().previewWidth, []);
   const previewResize = useResize({
     initial: initialPreviewWidth,
-    min: 260,
+    min: PREVIEW_PANEL_MIN_WIDTH,
+    max: PREVIEW_PANEL_MAX_WIDTH,
     axis: 'horizontal',
     invert: true,
     onCommit: (previewWidth) => updateLayoutPrefs({ previewWidth }),

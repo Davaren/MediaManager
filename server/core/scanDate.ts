@@ -4,28 +4,31 @@ import {
   inferDateTakenFromPath,
   shouldCorrectStoredDateTaken,
 } from '../../src/shared/photoDate';
-import { readExifDateTakenMs } from './exifDate';
+import { readScanEmbeddedHints, type ScanEmbeddedHints } from './scanEmbedded';
+
+export type { ScanEmbeddedHints };
 
 export async function resolveScanDateTakenMs(
   filePath: string,
   locationRoot: string,
   timestamps: { mtimeMs: number; birthtimeMs?: number },
   ext: string,
-  options: { readExif?: boolean } = {},
-): Promise<{ dateMs: number; authoritative: boolean }> {
-  if (options.readExif !== false) {
-    const exifDateMs = await readExifDateTakenMs(filePath, ext);
-    if (exifDateMs !== undefined) {
-      return { dateMs: exifDateMs, authoritative: true };
-    }
+  options: { readExif?: boolean; embedded?: ScanEmbeddedHints } = {},
+): Promise<{ dateMs: number; authoritative: boolean; embedded: ScanEmbeddedHints }> {
+  const embedded =
+    options.embedded ??
+    (options.readExif !== false ? await readScanEmbeddedHints(filePath, ext) : {});
+
+  if (embedded.exifDateMs !== undefined) {
+    return { dateMs: embedded.exifDateMs, authoritative: true, embedded };
   }
 
   const pathDateMs = inferDateTakenFromPath(filePath, locationRoot, timestamps.mtimeMs);
   if (pathDateMs !== undefined) {
-    return { dateMs: pathDateMs, authoritative: true };
+    return { dateMs: pathDateMs, authoritative: true, embedded };
   }
 
-  return { dateMs: defaultDateTakenMs(timestamps), authoritative: false };
+  return { dateMs: defaultDateTakenMs(timestamps), authoritative: false, embedded };
 }
 
 export function resolvePathDateTakenMs(

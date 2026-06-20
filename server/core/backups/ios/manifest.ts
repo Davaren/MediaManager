@@ -32,6 +32,8 @@ function openManifestDbFromBuffer(buf: Buffer): ReadonlyDb {
 }
 
 export function resolveIosBlobPath(backupRoot: string, fileID: string): string | null {
+  const mddata = path.join(backupRoot, `${fileID}.mddata`);
+  if (fs.existsSync(mddata)) return mddata;
   const nested = path.join(backupRoot, fileID.substring(0, 2), fileID);
   if (fs.existsSync(nested)) return nested;
   const flat = path.join(backupRoot, fileID);
@@ -95,13 +97,14 @@ export function createIosKeybag(backupRoot: string): Keybag | null {
 
 function sessionManifestPaths(backupRoot: string): Pick<
   IosKeybagSession,
-  'manifestFormat' | 'manifestDbPath' | 'manifestMbdbPath'
+  'manifestFormat' | 'manifestDbPath' | 'manifestMbdbPath' | 'manifestMdinfoRoot'
 > {
   const root = resolveIosBackupRoot(backupRoot);
   return {
     manifestFormat: root.manifestFormat,
     manifestDbPath: root.manifestFormat === 'db' ? path.join(root.path, 'Manifest.db') : null,
     manifestMbdbPath: root.manifestFormat === 'mbdb' ? path.join(root.path, 'Manifest.mbdb') : null,
+    manifestMdinfoRoot: root.manifestFormat === 'mdinfo' ? root.path : null,
   };
 }
 

@@ -30,7 +30,11 @@ async function main(): Promise<void> {
 
   if (exportDir) {
     console.log('exporting', backup.id, 'to', exportDir);
-    const result = await ctx.exportPhoneBackup(backup.id, exportDir);
+    const result = await ctx.exportPhoneBackups({
+      sourceLocationIds: [backup.id],
+      parentDir: exportDir,
+      registerAsLocation: false,
+    });
     console.log('rootDir:', result.rootDir);
     console.log('exported:', result.exported);
     console.log('media:', result.media);
@@ -39,7 +43,11 @@ async function main(): Promise<void> {
   }
 
   const caps = await ctx.getPhoneCapabilities(backup.id);
+  console.log('platform:', caps.platform);
+  console.log('handler:', caps.handlerId);
+  console.log('schemas:', caps.schemas);
   console.log('categories:', caps.categories);
+  if (caps.unavailable?.length) console.log('unavailable:', caps.unavailable);
   console.log('chats:', (await ctx.getPhoneChats(backup.id)).length);
   console.log('contacts:', (await ctx.getPhoneContacts(backup.id)).length);
 }

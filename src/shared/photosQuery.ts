@@ -7,6 +7,10 @@ export type { GroupBy, KindFilter, PhotosQueryOptions };
 
 export function groupTitle(photo: PhotoSummary, groupBy: GroupBy): string {
   if (groupBy === 'type') return photo.ext.replace(/^\./, '').toUpperCase();
+  if (groupBy === 'country') return photo.geo?.country ?? 'Unknown place';
+  if (groupBy === 'city') {
+    return photo.geo?.city ?? photo.geo?.displayName ?? photo.geo?.country ?? 'Unknown place';
+  }
   const d = new Date(resolveDateTakenMs(photo, photo.metadata));
   if (groupBy === 'year') return String(d.getFullYear());
   if (groupBy === 'month') {

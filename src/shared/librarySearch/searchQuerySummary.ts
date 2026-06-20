@@ -16,7 +16,12 @@ export type SearchQueryChip =
         | 'mappedPeopleCount'
         | 'minRating'
         | 'locationIds'
-        | 'excludePersonIds';
+        | 'excludePersonIds'
+        | 'placeSearch'
+        | 'placeIds'
+        | 'hasGeo'
+        | 'geoBounds'
+        | 'groupBy';
     };
 
 export function searchQuerySummary(
@@ -124,8 +129,34 @@ export function searchQuerySummary(
       .filter((l): l is ManagedLocation => Boolean(l))
       .map((l) => l.label || l.path);
     if (labels.length > 0) {
-      chips.push({ key: 'location', label: labels.join(' & '), clear: 'locationIds' });
+      chips.push({ key: 'folder', label: `Folder: ${labels.join(' & ')}`, clear: 'locationIds' });
     }
+  }
+
+  if (state.placeSearch?.trim()) {
+    chips.push({ key: 'placeSearch', label: `Place: ${state.placeSearch}`, clear: 'placeSearch' });
+  }
+
+  if (state.placeIds?.length) {
+    chips.push({ key: 'placeIds', label: `${state.placeIds.length} place(s)`, clear: 'placeIds' });
+  }
+
+  if (state.hasGeo === true) {
+    chips.push({ key: 'hasGeo', label: 'Has GPS', clear: 'hasGeo' });
+  } else if (state.hasGeo === false) {
+    chips.push({ key: 'hasGeo', label: 'No GPS', clear: 'hasGeo' });
+  }
+
+  if (state.geoBounds) {
+    chips.push({ key: 'geoBounds', label: 'Map area', clear: 'geoBounds' });
+  }
+
+  if (state.groupBy === 'country' || state.groupBy === 'city') {
+    chips.push({
+      key: 'groupBy',
+      label: state.groupBy === 'country' ? 'Group: country' : 'Group: city',
+      clear: 'groupBy',
+    });
   }
 
   if (state.dateFromMs !== undefined || state.dateToMs !== undefined) {

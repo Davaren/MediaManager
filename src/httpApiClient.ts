@@ -177,21 +177,21 @@ export function createHttpApi(): MediaManagerApi {
         return photo?.name ?? 'download';
       });
     },
-    exportPhoneBackup: async (locationId, destDir) => {
-      if (isElectron() && typeof window.api.exportPhoneBackup === 'function') {
-        return window.api.exportPhoneBackup(locationId, destDir);
+    exportPhoneBackups: async (options) => {
+      if (isElectron() && typeof window.api.exportPhoneBackups === 'function') {
+        return window.api.exportPhoneBackups(options);
       }
-      let folder = destDir;
-      if (!folder) {
-        folder = await pickExportDestinationFolder();
-        if (!folder) {
-          return { rootDir: '', exported: [], media: { saved: 0, failed: 0 }, errors: [] };
-        }
-      }
-      return request(`/locations/${encodeURIComponent(locationId)}/phone/export`, {
+      return request<import('./shared/types').PhoneBackupExportResult>('/backups/export', {
         method: 'POST',
-        body: JSON.stringify({ destDir: folder }),
+        body: JSON.stringify(options),
       });
+    },
+    cancelPhoneBackupExport: async () => {
+      if (isElectron() && typeof window.api.cancelPhoneBackupExport === 'function') {
+        await window.api.cancelPhoneBackupExport();
+        return;
+      }
+      await request('/backups/export/cancel', { method: 'POST', body: '{}' });
     },
     exportPerson: async (personId, destDir) => {
       if (isElectron() && typeof window.api.exportPerson === 'function') {
@@ -384,11 +384,13 @@ export function createHttpApi(): MediaManagerApi {
     onRepairProgress: (cb) => subscribeEvent('repair:progress', cb),
     onStraightenProgress: (cb) => subscribeEvent('straighten:progress', cb),
     onMetadataEmbedProgress: (cb) => subscribeEvent('metadata-embed:progress', cb),
+    onPhoneBackupExportProgress: (cb) => subscribeEvent('phone-backup-export:progress', cb),
     onPhotosChanged: (cb) => subscribeEvent('photos:changed', () => cb()),
-  onReviewQueueReady: (cb) => subscribeEvent('ai:reviewQueueReady', cb),
-  onReviewDelta: (cb) => subscribeEvent('ai:reviewDelta', cb),
-  onClusterProgress: (cb) => subscribeEvent('ai:clusterProgress', cb),
-  onAutoAssignProgress: (cb) => subscribeEvent('ai:autoAssignProgress', cb),
+    onSettingsChanged: (cb) => subscribeEvent('settings:changed', () => cb()),
+    onReviewQueueReady: (cb) => subscribeEvent('ai:reviewQueueReady', cb),
+    onReviewDelta: (cb) => subscribeEvent('ai:reviewDelta', cb),
+    onClusterProgress: (cb) => subscribeEvent('ai:clusterProgress', cb),
+    onAutoAssignProgress: (cb) => subscribeEvent('ai:autoAssignProgress', cb),
   };
 }
 

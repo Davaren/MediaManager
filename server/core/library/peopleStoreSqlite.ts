@@ -15,6 +15,14 @@ function rowToPerson(row: Record<string, unknown>): Person {
   if (row.representative_face_id) person.representativeFaceId = String(row.representative_face_id);
   if (row.external_person_id) person.externalPersonId = String(row.external_person_id);
   if (row.external_provider) person.externalProvider = String(row.external_provider) as Person['externalProvider'];
+  if (row.avatar_crop_x != null && row.avatar_crop_y != null && row.avatar_crop_w != null && row.avatar_crop_h != null) {
+    person.avatarCropBox = {
+      x: Number(row.avatar_crop_x),
+      y: Number(row.avatar_crop_y),
+      w: Number(row.avatar_crop_w),
+      h: Number(row.avatar_crop_h),
+    };
+  }
   const avatarBlob = row.avatar_embedding as Buffer | undefined;
   if (avatarBlob?.length) {
     person.avatarEmbedding = blobToEmbedding(avatarBlob);
@@ -27,7 +35,8 @@ function rowToPerson(row: Record<string, unknown>): Person {
 
 const PERSON_LIST_SELECT = `
   SELECT p.id, p.name, p.created_at, p.is_placeholder, p.representative_face_id,
-         p.external_person_id, p.external_provider
+         p.external_person_id, p.external_provider,
+         p.avatar_crop_x, p.avatar_crop_y, p.avatar_crop_w, p.avatar_crop_h
   FROM people p`;
 
 const PERSON_SELECT = `
@@ -77,14 +86,19 @@ export class PeopleStoreSqlite {
     getLibraryDb()
       .prepare(
         `INSERT INTO people (id, name, created_at, is_placeholder, representative_face_id,
-          external_person_id, external_provider)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
+          external_person_id, external_provider,
+          avatar_crop_x, avatar_crop_y, avatar_crop_w, avatar_crop_h)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            name = excluded.name,
            is_placeholder = excluded.is_placeholder,
            representative_face_id = excluded.representative_face_id,
            external_person_id = excluded.external_person_id,
-           external_provider = excluded.external_provider`,
+           external_provider = excluded.external_provider,
+           avatar_crop_x = excluded.avatar_crop_x,
+           avatar_crop_y = excluded.avatar_crop_y,
+           avatar_crop_w = excluded.avatar_crop_w,
+           avatar_crop_h = excluded.avatar_crop_h`,
       )
       .run(
         person.id,
@@ -94,6 +108,10 @@ export class PeopleStoreSqlite {
         person.representativeFaceId ?? null,
         person.externalPersonId ?? null,
         person.externalProvider ?? null,
+        person.avatarCropBox?.x ?? null,
+        person.avatarCropBox?.y ?? null,
+        person.avatarCropBox?.w ?? null,
+        person.avatarCropBox?.h ?? null,
       );
     scheduleLibraryFlush();
   }
@@ -133,8 +151,9 @@ export class PeopleStoreSqlite {
         | 'isPlaceholder'
         | 'externalPersonId'
         | 'externalProvider'
+        | 'avatarCropBox'
       >
-    >,
+    > & { avatarCropBox?: import('../../../src/shared/types').FaceBox | null },
   ): Person {
     const person = this.get(id);
     if (!person) throw new Error('Person not found.');
@@ -152,6 +171,10 @@ export class PeopleStoreSqlite {
     }
     if (patch.externalPersonId !== undefined) person.externalPersonId = patch.externalPersonId;
     if (patch.externalProvider !== undefined) person.externalProvider = patch.externalProvider;
+    if (patch.avatarCropBox !== undefined) {
+      if (patch.avatarCropBox === null) delete person.avatarCropBox;
+      else person.avatarCropBox = patch.avatarCropBox;
+    }
     this.savePerson(person);
     return person;
   }

@@ -16,13 +16,19 @@ export function usePhoneBrowserNavigation(
   const openPhoneBrowser = useCallback(
     (
       location: ManagedLocation,
-      opts?: { category?: PhoneBrowserState['category']; chatId?: number; highlightMessageId?: number },
+      opts?: {
+        category?: PhoneBrowserState['category'];
+        chatId?: number;
+        itemId?: string;
+        highlightMessageId?: number;
+      },
     ) => {
       const fresh = locations.find((l) => l.id === location.id) ?? location;
       const state: PhoneBrowserState = {
         location: fresh,
         category: opts?.category,
         chatId: opts?.chatId,
+        itemId: opts?.itemId,
         highlightMessageId: opts?.highlightMessageId,
       };
       window.history.pushState({ [PHONE_BROWSER_HISTORY_KEY]: true }, '');

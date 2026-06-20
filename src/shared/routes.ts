@@ -11,6 +11,7 @@ export type ApiRouteName = Exclude<
   | 'onRepairProgress'
   | 'onStraightenProgress'
   | 'onMetadataEmbedProgress'
+  | 'onPhoneBackupExportProgress'
   | 'onPhotosChanged'
 >;
 
@@ -80,12 +81,20 @@ export const API_ROUTE_MANIFEST: readonly ApiRouteDefinition[] = [
   { name: 'getPhoneNotes', httpMethod: 'GET', httpPath: '/locations/:locationId/phone/notes', ipcChannel: 'phone:notes' },
   { name: 'getPhoneMail', httpMethod: 'GET', httpPath: '/locations/:locationId/phone/mail', ipcChannel: 'phone:mail' },
   { name: 'getPhoneBrowserHistory', httpMethod: 'GET', httpPath: '/locations/:locationId/phone/browser-history', ipcChannel: 'phone:browserHistory' },
-  { name: 'exportPhoneBackup', httpMethod: 'POST', httpPath: '/locations/:locationId/phone/export', ipcChannel: 'phone:exportBackup', ipcCustom: true, clientCustom: true },
+  { name: 'exportPhoneBackups', httpMethod: 'POST', httpPath: '/backups/export', ipcChannel: 'phone:exportBackups', ipcCustom: true, clientCustom: true },
+  { name: 'cancelPhoneBackupExport', httpMethod: 'POST', httpPath: '/backups/export/cancel', ipcChannel: 'phone:exportBackupsCancel' },
   { name: 'getPhotoMessageLink', httpMethod: 'GET', httpPath: '/photos/:photoId/message-link', ipcChannel: 'photos:messageLink', clientCustom: true },
 
   // Photos
   { name: 'queryPhotos', httpMethod: 'POST', httpPath: '/photos/query', ipcChannel: 'photos:query' },
   { name: 'queryPhotosSnapshot', httpMethod: 'POST', httpPath: '/photos/snapshot', ipcChannel: 'photos:snapshot' },
+  { name: 'listGeoPlaces', httpMethod: 'GET', httpPath: '/geo/places', ipcChannel: 'geo:places' },
+  { name: 'searchGeoPlaces', httpMethod: 'GET', httpPath: '/geo/places/search', ipcChannel: 'geo:searchPlaces' },
+  { name: 'getGeoMapPoints', httpMethod: 'POST', httpPath: '/geo/map-points', ipcChannel: 'geo:mapPoints' },
+  { name: 'startGeocodeJob', httpMethod: 'POST', httpPath: '/geo/geocode', ipcChannel: 'geo:geocode' },
+  { name: 'cancelGeocodeJob', httpMethod: 'POST', httpPath: '/geo/geocode/cancel', ipcChannel: 'geo:geocodeCancel' },
+  { name: 'rerunGpsBackfill', httpMethod: 'POST', httpPath: '/geo/gps-backfill', ipcChannel: 'geo:gpsBackfill' },
+  { name: 'updateGeoSettings', httpMethod: 'PATCH', httpPath: '/geo/settings', ipcChannel: 'geo:updateSettings' },
   { name: 'exportPhotos', httpMethod: 'POST', httpPath: '/photos/export', ipcChannel: 'photos:export', ipcCustom: true, clientCustom: true },
   { name: 'exportPhotosFromQuery', httpMethod: 'POST', httpPath: '/photos/export-query', ipcChannel: 'photos:exportQuery', ipcCustom: true, clientCustom: true },
   { name: 'getPhoto', httpMethod: 'GET', httpPath: '/photos/:id', ipcChannel: 'photos:get' },
@@ -225,7 +234,9 @@ export const IPC_EVENT_CHANNELS = [
   'repair:progress',
   'straighten:progress',
   'metadata-embed:progress',
+  'phone-backup-export:progress',
   'photos:changed',
+  'settings:changed',
   'ai:reviewQueueReady',
   'ai:reviewDelta',
   'ai:clusterProgress',

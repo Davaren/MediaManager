@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../../api';
-import type { ManagedLocation, PhoneCategory } from '../../shared/types';
+import type { ManagedLocation, PhoneBrowserCapabilities, PhoneCategory } from '../../shared/types';
 import AppToolbar from '../AppToolbar';
 import { ToolbarGroup } from '../ui/Toolbar';
 import MessagesPane from './MessagesPane';
@@ -10,16 +10,10 @@ import NotesPane from './NotesPane';
 import MailPane from './MailPane';
 import MusicPane from './MusicPane';
 import CameraRollPane, { type CameraRollMediaActions } from './CameraRollPane';
-
-const CATEGORY_LABELS: Record<PhoneCategory, string> = {
-  messages: 'Messages',
-  contacts: 'Contacts',
-  calendar: 'Calendar',
-  notes: 'Notes',
-  mail: 'Email',
-  music: 'Music',
-  'camera-roll': 'Camera roll',
-};
+import BrowserHistoryPane from './BrowserHistoryPane';
+import PhoneCategoryRail from './primitives/PhoneCategoryRail';
+import PhoneDeviceBanner from './primitives/PhoneDeviceBanner';
+import { unavailableReasonFor } from './phoneCategories';
 
 export interface PhoneBrowserState {
   location: ManagedLocation;
@@ -62,15 +56,18 @@ export default function PhoneBrowserView({
   onBrowseMedia,
 }: Props) {
   const { location } = state;
-  const [categories, setCategories] = useState<PhoneCategory[]>([]);
+  const [capabilities, setCapabilities] = useState<PhoneBrowserCapabilities | null>(null);
   const [category, setCategory] = useState<PhoneCategory>(state.category ?? 'messages');
   const [error, setError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
 
+  const categories = capabilities?.categories ?? [];
+  const unavailable = capabilities?.unavailable;
+
   const loadCapabilities = useCallback(async () => {
     try {
       const caps = await api.getPhoneCapabilities(location.id);
-      setCategories(caps.categories);
+      setCapabilities(caps);
       setCategory((current) =>
         caps.categories.length > 0 && !caps.categories.includes(current)
           ? caps.categories[0]
@@ -78,6 +75,7 @@ export default function PhoneBrowserView({
       );
       setError(null);
     } catch (e) {
+      setCapabilities(null);
       setError(e instanceof Error ? e.message : 'Failed to load phone data');
     }
   }, [location.id]);
@@ -101,7 +99,11 @@ export default function PhoneBrowserView({
     [shellDrillIn, onPhoneCategoryChange],
   );
 
-  const deviceLabel = location.backupMeta?.deviceName ?? location.label ?? 'Phone backup';
+  const deviceLabel =
+    location.backupMeta?.ownerName ??
+    location.backupMeta?.deviceName ??
+    location.label ??
+    'Phone backup';
 
   const handleExport = useCallback(async () => {
     if (!onExportBackup || exporting) return;
@@ -112,6 +114,11 @@ export default function PhoneBrowserView({
       setExporting(false);
     }
   }, [exporting, location, onExportBackup]);
+
+  const paneUnavailable = useMemo(
+    () => unavailableReasonFor(category, unavailable),
+    [category, unavailable],
+  );
 
   return (
     <div className="phone-browser">
@@ -145,20 +152,18 @@ export default function PhoneBrowserView({
           </>
         }
       />
+      <PhoneDeviceBanner
+        capabilities={capabilities}
+        locked={!!location.backupMeta?.locked}
+      />
       {error && <div className="phone-error">{error}</div>}
       <div className="phone-browser-body">
-        <nav className="phone-category-rail" aria-label="Phone data categories">
-          {categories.map((cat) => (
-            <button
-              key={cat}
-              type="button"
-              className={category === cat ? 'active' : ''}
-              onClick={() => handleCategoryChange(cat)}
-            >
-              {CATEGORY_LABELS[cat]}
-            </button>
-          ))}
-        </nav>
+        <PhoneCategoryRail
+          categories={categories}
+          unavailable={unavailable}
+          active={category}
+          onChange={handleCategoryChange}
+        />
         <div className="phone-browser-content">
           {categories.length === 0 && !error && (
             <div className="phone-empty">Loading phone data…</div>
@@ -170,6 +175,7 @@ export default function PhoneBrowserView({
               highlightMessageId={state.highlightMessageId}
               onOpenPhoto={onOpenPhoto}
               mediaActions={cameraRollActions}
+              unavailableReason={paneUnavailable}
               shellDrillIn={shellDrillIn}
               onOpenChat={
                 onPhoneDrillIn
@@ -182,6 +188,7 @@ export default function PhoneBrowserView({
             <ContactsPane
               location={location}
               selectedId={category === 'contacts' ? state.itemId : undefined}
+              unavailableReason={paneUnavailable}
               shellDrillIn={shellDrillIn}
               onSelectItem={
                 onPhoneDrillIn
@@ -190,11 +197,14 @@ export default function PhoneBrowserView({
               }
             />
           )}
-          {category === 'calendar' && categories.includes('calendar') && <CalendarPane location={location} />}
+          {category === 'calendar' && categories.includes('calendar') && (
+            <CalendarPane location={location} unavailableReason={paneUnavailable} />
+          )}
           {category === 'notes' && categories.includes('notes') && (
             <NotesPane
               location={location}
               selectedId={category === 'notes' ? state.itemId : undefined}
+              unavailableReason={paneUnavailable}
               shellDrillIn={shellDrillIn}
               onSelectItem={
                 onPhoneDrillIn
@@ -207,6 +217,7 @@ export default function PhoneBrowserView({
             <MailPane
               location={location}
               selectedId={category === 'mail' ? state.itemId : undefined}
+              unavailableReason={paneUnavailable}
               shellDrillIn={shellDrillIn}
               onSelectItem={
                 onPhoneDrillIn
@@ -214,6 +225,9 @@ export default function PhoneBrowserView({
                   : undefined
               }
             />
+          )}
+          {category === 'browser-history' && categories.includes('browser-history') && (
+            <BrowserHistoryPane location={location} unavailableReason={paneUnavailable} />
           )}
           {category === 'music' && categories.includes('music') && cameraRollActions && (
             <MusicPane location={location} actions={cameraRollActions} />

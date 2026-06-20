@@ -13,6 +13,8 @@ export const GROUP_BY_OPTIONS: { value: GroupBy; label: string }[] = [
   { value: 'month', label: 'Group by month' },
   { value: 'day', label: 'Group by day' },
   { value: 'type', label: 'Group by file type' },
+  { value: 'country', label: 'Group by country' },
+  { value: 'city', label: 'Group by city' },
 ];
 
 export const SORT_OPTIONS: { value: SortMode; label: string }[] = [

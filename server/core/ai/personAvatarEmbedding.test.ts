@@ -6,7 +6,6 @@ import { afterEach, beforeEach, describe, it } from 'node:test';
 import { CURRENT_EMBEDDING_VERSION } from '../../../src/shared/types';
 import { configurePaths } from '../paths';
 import { initWritableSqliteBackend } from '../sqlite/writableDb';
-import { faceCropPath } from './faceCrop';
 import { getFacesStore, resetFacesStoreForTests, flushFacesStore } from './facesStore';
 import { getPeopleStore, resetPeopleStoreForTests } from './peopleStore';
 import { resetLibraryDbForTests } from '../library/libraryDb';
@@ -62,7 +61,7 @@ describe('personAvatar embedding capture', () => {
     assert.equal(updated.avatarEmbeddingVersion, CURRENT_EMBEDDING_VERSION);
   });
 
-  it('persistPersonAvatarFromRepresentativeFace saves image and embedding', () => {
+  it('persistPersonAvatarFromRepresentativeFace saves embedding', () => {
     const peopleStore = getPeopleStore();
     const facesStore = getFacesStore();
     const person = peopleStore.create('Bob');
@@ -77,7 +76,6 @@ describe('personAvatar embedding capture', () => {
     ]);
     const face = facesStore.getByPhoto('photo-bob')[0]!;
     peopleStore.update(person.id, { representativeFaceId: face.id });
-    fs.writeFileSync(faceCropPath(face.id), Buffer.alloc(128, 1));
 
     assert.equal(persistPersonAvatarFromRepresentativeFace(person.id, face.id), true);
 

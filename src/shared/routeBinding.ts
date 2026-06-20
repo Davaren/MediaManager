@@ -67,6 +67,23 @@ export function appendQueryFromArgs(httpPath: string, args: unknown[], routeName
     return qs ? `${httpPath}?${qs}` : httpPath;
   }
 
+  if (routeName === 'listGeoPlaces') {
+    const options = args[0] as { kind?: string; limit?: number } | undefined;
+    const params = new URLSearchParams();
+    if (options?.kind) params.set('kind', options.kind);
+    if (options?.limit !== undefined) params.set('limit', String(options.limit));
+    const qs = params.toString();
+    return qs ? `${httpPath}?${qs}` : httpPath;
+  }
+
+  if (routeName === 'searchGeoPlaces') {
+    const params = new URLSearchParams();
+    if (typeof args[0] === 'string') params.set('q', args[0]);
+    if (typeof args[1] === 'number') params.set('limit', String(args[1]));
+    const qs = params.toString();
+    return qs ? `${httpPath}?${qs}` : httpPath;
+  }
+
   const lastArg = args[args.length - 1];
   if (typeof lastArg !== 'object' || lastArg === null || Array.isArray(lastArg)) {
     if (routeName === 'getPhoneChats' || routeName === 'getPhoneContacts' || routeName === 'getPhoneNotes' || routeName === 'getPhoneMail' || routeName === 'getPhoneBrowserHistory') {
@@ -134,9 +151,6 @@ function buildRequestBody(route: ApiRouteDefinition, args: unknown[]): string | 
   }
   if (route.name === 'planMoveToFolder') {
     return JSON.stringify({ photoIds: args[0], destDir: args[1] });
-  }
-  if (route.name === 'exportPhoneBackup') {
-    return JSON.stringify({ destDir: args[1] });
   }
   if (route.name === 'downloadBackupPhotos') {
     return JSON.stringify({ photoIds: args[0], destDir: args[1] });

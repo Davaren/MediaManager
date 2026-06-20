@@ -66,6 +66,7 @@ describe('resolveScanDateTakenMs', () => {
     );
     assert.equal(new Date(result.dateMs).getFullYear(), 2002);
     assert.equal(result.authoritative, true);
+    assert.deepEqual(result.embedded, {});
   });
 
   it('uses default timestamps when path has no date cues', async () => {
@@ -79,5 +80,6 @@ describe('resolveScanDateTakenMs', () => {
     );
     assert.equal(result.dateMs, 987832298000);
     assert.equal(result.authoritative, false);
+    assert.deepEqual(result.embedded, {});
   });
 });

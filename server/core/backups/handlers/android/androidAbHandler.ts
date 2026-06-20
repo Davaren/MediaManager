@@ -21,6 +21,7 @@ import type { DetectedLocation, BackupSession } from '../../types';
 import { getBackupSession } from '../../session';
 import { readAbHeader } from '../../android/abHeader';
 import { isAndroidAbFile } from '../../detect';
+import { computeBackupLocationLabels } from '../../backupLocationLabel';
 import {
   discoverBrowserHistoryDbs,
 } from '../../phone/browserHistory/discovery';
@@ -36,12 +37,17 @@ function isAbPath(resolved: string): boolean {
 
 function toDetectedAndroidLocation(abPath: string): DetectedLocation {
   const header = readAbHeader(fs.readFileSync(abPath).subarray(0, 24));
+  const { label, autoLabel } = computeBackupLocationLabels({
+    kind: 'android-backup',
+    path: abPath,
+  });
   return {
     kind: 'android-backup',
     handlerId: 'android-ab',
     path: abPath,
     encrypted: header.encryption === 'AES-256',
-    label: `Android backup (${path.basename(abPath)})`,
+    label,
+    autoLabel,
   };
 }
 
@@ -81,9 +87,9 @@ export const androidAbHandler: BackupHandler = {
   },
 
   async ensureSession(location: ManagedLocation): Promise<BackupSession> {
-    const session = getBackupSession(location.id) as AndroidAbSession | undefined;
-    if (session) return session;
-    throw new Error('Backup session not initialized. Scan this backup first.');
+    const existing = getBackupSession(location.id) as AndroidAbSession | undefined;
+    if (existing) return existing;
+    return prepareAndroidSession(location.path, location.id);
   },
 
   scan(location, index, onProgress, options) {
@@ -101,8 +107,8 @@ export const androidAbHandler: BackupHandler = {
     return Promise.resolve(findAndroidPhoneDb(session.extractDir, key));
   },
 
-  availablePhoneCategories(resolvedPaths, _manifestKeys?) {
-    return androidAvailableCategories(resolvedPaths);
+  availablePhoneCategories(resolvedPaths, _manifestKeys?, indexHasMedia?) {
+    return androidAvailableCategories(resolvedPaths, indexHasMedia);
   },
 
   readChats: readAndroidChats,

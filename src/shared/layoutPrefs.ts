@@ -29,6 +29,9 @@ export interface LayoutPrefs {
   editorSnapToGrid?: boolean;
 }
 
+export const PREVIEW_PANEL_MIN_WIDTH = 260;
+export const PREVIEW_PANEL_MAX_WIDTH = 720;
+
 const DEFAULTS: LayoutPrefs = {
   sidebarWidth: 264,
   previewWidth: 340,
@@ -116,7 +119,11 @@ function sanitize(raw: unknown): LayoutPrefs {
 
   return {
     sidebarWidth: clamp(Number(data.sidebarWidth) || DEFAULTS.sidebarWidth, 200, 480),
-    previewWidth: clamp(Number(data.previewWidth) || DEFAULTS.previewWidth, 260, Number.MAX_SAFE_INTEGER),
+    previewWidth: clamp(
+      Number(data.previewWidth) || DEFAULTS.previewWidth,
+      PREVIEW_PANEL_MIN_WIDTH,
+      PREVIEW_PANEL_MAX_WIDTH,
+    ),
     likenessTuningWidth: clamp(
       Number(data.likenessTuningWidth) || DEFAULTS.likenessTuningWidth,
       260,

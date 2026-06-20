@@ -3,6 +3,7 @@ import * as path from 'path';
 import type { ManagedLocation } from '../../../../src/shared/types';
 import type { IosKeybagSession } from '../../types';
 import { ensureBackupCacheDir, getBackupSession } from '../../session';
+import { createIosManifestAdapter } from '../../ios/createManifestAdapter';
 import { decryptIosFileToCache } from '../../ios/decrypt';
 import { findManifestFileLike } from '../../ios/mediaQuery';
 import { loadIosManifest, resolveIosBlobPath } from '../../ios/manifest';
@@ -11,8 +12,6 @@ import { backupPhotoId } from '../shared/backupPhotoId';
 import type { PhoneDbKey } from '../types';
 import type { ManifestAdapter, ManifestFileRef } from '../types';
 import {
-  createManifestDbAdapter,
-  createManifestMbdbAdapter,
   findCachedPhoneDbPath,
   IOS_DB_CANDIDATES,
 } from './manifestAdapter';
@@ -20,17 +19,15 @@ import {
 function findCachedPhoneDbForKey(locationId: string, key: PhoneDbKey): string | null {
   if (key === 'browser-history') return null;
   for (const candidate of IOS_DB_CANDIDATES[key]) {
-    if (candidate.includes('%')) continue;
-    const cached = findCachedPhoneDbPath(ensureBackupCacheDir(locationId), candidate);
+    if (candidate.wildcard) continue;
+    const cached = findCachedPhoneDbPath(ensureBackupCacheDir(locationId), candidate.relativePath);
     if (cached) return cached;
   }
   return null;
 }
 
 function createAdapter(session: IosKeybagSession): ManifestAdapter {
-  return session.handlerId === 'ios-manifest-mbdb'
-    ? createManifestMbdbAdapter(session)
-    : createManifestDbAdapter(session);
+  return createIosManifestAdapter(session);
 }
 
 function findIosPhoneDbRefInAdapter(
@@ -44,24 +41,27 @@ function findIosPhoneDbRefInAdapter(
 
   if (!fileRef) {
     for (const candidate of candidates) {
-      if (candidate.includes('%')) {
+      const pathPattern = candidate.relativePath;
+      if (candidate.wildcard) {
         if (session.handlerId === 'ios-manifest-db') {
           const manifest = loadIosManifest(session.backupRoot, session.keybag);
           try {
-            const likeHit = findManifestFileLike(manifest.manifestDb, candidate, 'HomeDomain');
+            const likeHit = findManifestFileLike(manifest.manifestDb, pathPattern, 'HomeDomain');
             if (likeHit) {
               fileRef = {
                 fileID: likeHit.fileID,
-                relativePath: likeHit.relativePath ?? candidate.replace(/%/g, ''),
+                relativePath: likeHit.relativePath ?? pathPattern.replace(/%/g, ''),
                 fileBlob: likeHit.fileBlob,
               };
             }
           } finally {
             manifest.manifestDb.close();
           }
+        } else {
+          fileRef = adapter.findFileLike(pathPattern, 'HomeDomain');
         }
       } else {
-        fileRef = adapter.findFile(candidate, 'HomeDomain');
+        fileRef = adapter.findFile(pathPattern, 'HomeDomain');
       }
       if (fileRef) break;
     }

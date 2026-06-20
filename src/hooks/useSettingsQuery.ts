@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback } from 'react';
+import { useCallback, useEffect } from 'react';
 import { api } from '../api';
 import type { Settings } from '../shared/types';
 
@@ -24,6 +24,13 @@ export function useSettingsQuery(enabled = true) {
 
   const invalidate = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: ['settings'] });
+  }, [queryClient]);
+
+  useEffect(() => {
+    const unsub = api.onSettingsChanged?.(() => {
+      void queryClient.invalidateQueries({ queryKey: ['settings'] });
+    });
+    return () => unsub?.();
   }, [queryClient]);
 
   return { ...query, updateSettings, invalidate };

@@ -15,11 +15,41 @@ export interface ManagedLocation {
   backupMeta?: {
     encrypted?: boolean;
     deviceName?: string;
+    /** Resolved person name when detectable from backup metadata or contacts. */
+    ownerName?: string;
+    /** Plist phone number used for contact-based owner lookup. */
+    ownerPhone?: string;
     productVersion?: string;
     lastBackupDate?: string;
+    /** Last system-generated label; cleared when the user renames the location. */
+    autoLabel?: string;
+    /** When true, scans do not overwrite location.label. */
+    labelCustomized?: boolean;
     locked?: boolean;
+    /** Detected backup handler (persisted after scan/unlock). */
+    handlerId?: BackupHandlerId;
+    /** When handler/schema detection last ran. */
+    detectedAt?: number;
+    /** Resolved SQLite schema handler id per phone DB category. */
+    phoneSchemas?: Partial<Record<PhoneDbKey, string>>;
+    /** iOS manifest format when kind is ios-backup. */
+    manifestFormat?: IosManifestFormat;
+    /** Android .ab header version byte when kind is android-backup. */
+    abVersion?: number;
   };
 }
+
+export type BackupHandlerId =
+  | 'ios-manifest-db'
+  | 'ios-manifest-mbdb'
+  | 'ios-manifest-mdinfo'
+  | 'android-ab';
+
+export type PhonePlatformId = 'ios' | 'android';
+
+export type PhoneDbKey = 'sms' | 'contacts' | 'calendar' | 'notes' | 'mail' | 'browser-history';
+
+export type IosManifestFormat = 'db' | 'mbdb' | 'mdinfo';
 
 export type MediaKind = 'photo' | 'video' | 'audio';
 
@@ -55,6 +85,18 @@ export interface PhotoSummary {
   isLivePhoto?: boolean;
   livePhotoRole?: LivePhotoRole;
   livePhotoCompanionId?: string;
+  /** GPS-derived place summary for grid grouping and search. */
+  geo?: PhotoGeoSummary;
+}
+
+/** Geographic place summary attached to a photo (from EXIF GPS + reverse geocoding). */
+export interface PhotoGeoSummary {
+  latitude: number;
+  longitude: number;
+  country?: string;
+  city?: string;
+  displayName?: string;
+  placeId?: string;
 }
 
 /** User-editable metadata (stored in app data; optionally embedded in files). */
@@ -66,6 +108,12 @@ export interface PhotoMetadata {
   notes?: string;
   /** User override for capture / event date. */
   dateTakenMs?: number;
+  /** User override for GPS latitude. */
+  gpsLatitude?: number;
+  /** User override for GPS longitude. */
+  gpsLongitude?: number;
+  /** When true, user explicitly removed GPS; blocks EXIF re-import. */
+  gpsCleared?: boolean;
   updatedAt?: number;
 }
 
@@ -75,6 +123,9 @@ export type PhotoMetadataUpdate = Partial<{
   rating: number | null;
   notes: string;
   dateTakenMs: number | null;
+  gpsLatitude: number | null;
+  gpsLongitude: number | null;
+  gpsCleared: boolean;
 }>;
 
 export interface BackupRef {
@@ -121,7 +172,14 @@ export interface PhotoRecord {
 }
 
 export type SortMode = 'date-desc' | 'date-asc' | 'name' | 'rating-desc';
-export type GroupBy = 'none' | 'year' | 'month' | 'day' | 'type';
+export type GroupBy = 'none' | 'year' | 'month' | 'day' | 'type' | 'country' | 'city';
+
+export interface GeoBounds {
+  north: number;
+  south: number;
+  east: number;
+  west: number;
+}
 export type KindFilter = 'all' | 'photo' | 'video' | 'audio';
 
 export type PersonMatchMode = 'any' | 'all';
@@ -168,6 +226,14 @@ export interface PhotosQueryOptions {
   dateFromMs?: number;
   /** Inclusive upper bound on capture date (end of local day, ms). */
   dateToMs?: number;
+  /** Filter by cached geo_places record ids. */
+  placeIds?: string[];
+  /** Substring match on country, city, or display name. */
+  placeSearch?: string;
+  /** When true, only geotagged photos; when false, only photos without GPS. */
+  hasGeo?: boolean;
+  /** Bounding box filter (map viewport). */
+  geoBounds?: GeoBounds;
   /** Max photos returned (flat window after filter/sort). */
   limit?: number;
   /** Skip this many photos after filter/sort (for pagination). */
@@ -632,10 +698,33 @@ export const DEFAULT_AI_SETTINGS: AiSettings = {
   },
 };
 
+export interface GeoSettings {
+  /** When true, reverse-geocode GPS coordinates via the configured provider. */
+  geoGeocodingEnabled?: boolean;
+  geoGeocodingProvider?: 'nominatim';
+  /** Custom Nominatim base URL (self-hosted). */
+  geoGeocodingBaseUrl?: string;
+}
+
+export interface GeoPlaceSummary {
+  id: string;
+  country?: string;
+  city?: string;
+  displayName?: string;
+  photoCount: number;
+}
+
+export interface GeoMapPoint {
+  id: string;
+  latitude: number;
+  longitude: number;
+}
+
 export interface Settings {
   theme: ThemePreference;
   locations: ManagedLocation[];
   ai?: AiSettings;
+  geo?: GeoSettings;
   /** Hide companion .mov files paired with Live Photo stills in the library grid. */
   hideLivePhotoCompanions?: boolean;
   /** When true, metadata edits are also embedded into the original file after save. */
@@ -951,6 +1040,8 @@ export interface Person {
   /** Embedding copied from the assigned avatar face for matching after purge. */
   avatarEmbedding?: number[];
   avatarEmbeddingVersion?: number;
+  /** Normalized square crop on the representative face's photo. Cleared when representativeFaceId changes. */
+  avatarCropBox?: FaceBox;
 }
 
 export interface FaceBox {
@@ -1257,15 +1348,24 @@ export interface DeleteFacesBatchResult {
 export interface PersonUpdatePatch {
   name?: string;
   representativeFaceId?: string;
+  /** null resets to the default portrait crop for the current representative face. */
+  avatarCropBox?: FaceBox | null;
   /** Clear isPlaceholder without renaming. */
   confirmPlaceholder?: boolean;
   externalPersonId?: string;
   externalProvider?: CloudFaceProvider;
 }
 
+export interface PersonFaceOption {
+  faceId: string;
+  photoId: string;
+  box: FaceBox;
+}
+
 export interface PersonFacesSummary {
   representativeFaceId?: string;
   faceIds: string[];
+  faces: PersonFaceOption[];
 }
 
 export interface AcceptTagsPayload {
@@ -1685,6 +1785,16 @@ export interface PhoneBrowserHistoryEntry {
 
 export interface PhoneBrowserCapabilities {
   categories: PhoneCategory[];
+  platform?: PhonePlatformId;
+  handlerId?: BackupHandlerId;
+  device?: {
+    name?: string;
+    ownerName?: string;
+    osVersion?: string;
+    lastBackupDate?: number;
+  };
+  /** Detected schema handler id per phone DB key (e.g. sms → ios.sms.modern). */
+  schemas?: Partial<Record<PhoneDbKey, string>>;
   /** Categories listed in the backup manifest but not readable locally yet. */
   unavailable?: PhoneCategoryIssue[];
 }
@@ -1785,9 +1895,26 @@ export interface PhoneCalendarQuery {
 
 export interface PhoneBackupExportResult {
   rootDir: string;
+  mode: 'single' | 'merge';
+  sources: { locationId: string; deviceName?: string }[];
   exported: { category: string; count: number }[];
-  media: { saved: number; failed: number };
+  media: { saved: number; skippedDupes: number; failed: number };
   errors: { category: string; detail: string }[];
+  locationId?: string;
+}
+
+export interface PhoneBackupExportOptions {
+  sourceLocationIds: string[];
+  parentDir: string;
+  folderName?: string;
+  registerAsLocation?: boolean;
+}
+
+export interface PhoneBackupExportProgress {
+  phase: 'hashing' | 'merging-messages' | 'merging-data' | 'copying-media' | 'registering' | 'done';
+  done: number;
+  total: number;
+  label?: string;
 }
 
 export interface PersonExportResult {
@@ -1814,7 +1941,8 @@ export type BackgroundTaskKind =
   | 'ai-analysis'
   | 'image-repair'
   | 'image-straighten'
-  | 'metadata-embed';
+  | 'metadata-embed'
+  | 'phone-backup-export';
 
 export type BackgroundTaskStatus = 'running' | 'completed' | 'failed' | 'cancelled';
 

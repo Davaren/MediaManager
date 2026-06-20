@@ -1,4 +1,5 @@
 import * as fs from 'fs';
+import * as path from 'path';
 import { readJson } from '../../src/shared/jsonStore';
 import type {
   HashBatchEntry,
@@ -31,6 +32,11 @@ CREATE INDEX IF NOT EXISTS idx_location ON photo_hashes(location_id);
 `;
 
 const HASH_FLUSH_INTERVAL = 25;
+
+function isSqliteCorruptError(err: unknown): boolean {
+  const message = err instanceof Error ? err.message : String(err);
+  return /malformed|corrupt|not a database/i.test(message);
+}
 
 function rowToEntry(row: Record<string, unknown> | undefined): HashEntry | undefined {
   if (!row) return undefined;
@@ -74,6 +80,28 @@ export class HashStore implements IHashStore {
     this.stmtSyncMeta = undefined;
     this.stmtClearHashes = undefined;
     this.stmtDelete = undefined;
+  }
+
+  private rebuildDatabase(): void {
+    try {
+      this.db.close();
+    } catch {
+      /* ignore */
+    }
+    const backup = `${this.dbPath}.corrupt-${Date.now()}`;
+    try {
+      if (fs.existsSync(this.dbPath)) fs.renameSync(this.dbPath, backup);
+      for (const suffix of ['-wal', '-shm']) {
+        const sidecar = `${this.dbPath}${suffix}`;
+        if (fs.existsSync(sidecar)) fs.unlinkSync(sidecar);
+      }
+    } catch {
+      /* ignore — fresh file will be created below */
+    }
+    this.invalidateCachedStatements();
+    this.db = openWritableDatabase(this.dbPath);
+    this.db.exec(SCHEMA_SQL);
+    console.warn(`[PhotoManager] Recreated corrupt hash database (backup: ${path.basename(backup)})`);
   }
 
   constructor(options?: { dbPath?: string; legacyJsonPath?: string }) {
@@ -280,13 +308,22 @@ export class HashStore implements IHashStore {
   }
 
   syncMetaBatch(metas: PhotoHashMeta[]): void {
-    const stmt = this.getStmtSyncMeta();
-    this.db.transaction(() => {
-      for (const meta of metas) {
-        stmt.run(meta.photoId, meta.locationId, meta.size, meta.mtimeMs, meta.kind);
-      }
-    });
-    this.flush();
+    const runBatch = (): void => {
+      const stmt = this.getStmtSyncMeta();
+      this.db.transaction(() => {
+        for (const meta of metas) {
+          stmt.run(meta.photoId, meta.locationId, meta.size, meta.mtimeMs, meta.kind);
+        }
+      });
+      this.flush();
+    };
+    try {
+      runBatch();
+    } catch (err) {
+      if (!isSqliteCorruptError(err)) throw err;
+      this.rebuildDatabase();
+      runBatch();
+    }
   }
 
   set(id: string, entry: Partial<HashEntry>): void {

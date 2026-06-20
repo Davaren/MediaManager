@@ -21,11 +21,12 @@ import { enrichSummary } from '../ai/queryFilter';
 import { toSummary } from '../photosQuery';
 import { normalizePathForCompare } from '../pathNormalize';
 import { scanLocation, formatScanFolder } from '../scanner';
+import { runGeocodeJob } from '../geo/geocodeJob';
 import { invalidateQuerySnapshots } from '../querySnapshot';
 import {
   canAddAsFolder,
   detectLocationKind,
-  discoverNestedBackups,
+  discoverNestedBackupsAsync,
   isBackupLocation,
   isDirectBackupRoot,
   isReadOnlyLocation,
@@ -40,6 +41,8 @@ import {
   getBackupHandler,
   getHandlerForKindAndPath,
 } from '../backups/handlers/registry';
+import { buildPhoneDetectionMeta } from '../backups/phone/detectionMeta';
+import { applyBackupOwnerResolution } from '../backups/resolveOwner';
 import type { MediaManagerDeps } from './deps';
 
 export type StartAnalysisFn = (options?: AnalyzeOptions) => Promise<AnalyzeResult>;
@@ -130,7 +133,7 @@ export class ScanService {
     return this.deps.settings.update(patch);
   }
 
-  addLocation(dir: string): Settings {
+  async addLocation(dir: string): Promise<Settings> {
     const resolved = path.resolve(dir);
 
     if (isDirectBackupRoot(resolved)) {
@@ -147,21 +150,11 @@ export class ScanService {
       );
     }
 
-    let settings = this.registerLocation(folder.path, folder);
+    const settings = this.registerLocation(folder.path, folder);
     const parentLocation = settings.locations.find(
       (l) => normalizePathForCompare(l.path) === normalizePathForCompare(folder.path),
     )!;
-
-    for (const detected of discoverNestedBackups(resolved)) {
-      if (
-        !settings.locations.some(
-          (l) => normalizePathForCompare(l.path) === normalizePathForCompare(detected.path),
-        )
-      ) {
-        settings = this.registerLocation(detected.path, detected, parentLocation.id);
-      }
-    }
-
+    this.registerNestedBackupsInBackground(resolved, parentLocation.id);
     return settings;
   }
 
@@ -272,7 +265,21 @@ export class ScanService {
     const trimmed = label.trim();
     return this.deps.settings.update({
       locations: current.locations.map((l) =>
-        l.id === id ? { ...l, label: trimmed || undefined } : l,
+        l.id === id
+          ? {
+              ...l,
+              label: trimmed || undefined,
+              ...(isBackupLocation(l.kind)
+                ? {
+                    backupMeta: {
+                      ...l.backupMeta,
+                      autoLabel: undefined,
+                      labelCustomized: true,
+                    },
+                  }
+                : {}),
+            }
+          : l,
       ),
     });
   }
@@ -458,6 +465,27 @@ export class ScanService {
     if (changed) this.deps.settings.update({ locations });
   }
 
+  private registerNestedBackupsInBackground(rootPath: string, parentId: string): void {
+    void (async () => {
+      let changed = false;
+      for await (const detected of discoverNestedBackupsAsync(rootPath)) {
+        const current = this.deps.settings.get();
+        if (
+          current.locations.some(
+            (l) => normalizePathForCompare(l.path) === normalizePathForCompare(detected.path),
+          )
+        ) {
+          continue;
+        }
+        this.registerLocation(detected.path, detected, parentId);
+        changed = true;
+      }
+      if (changed) {
+        this.deps.emit('settings:changed', null);
+      }
+    })();
+  }
+
   private registerLocation(
     dir: string,
     detected: ReturnType<typeof detectLocationKind>,
@@ -487,9 +515,13 @@ export class ScanService {
         ? {
             encrypted,
             deviceName: detected.deviceName,
+            ownerName: detected.ownerName,
+            ownerPhone: detected.ownerPhone,
             productVersion: detected.productVersion,
             lastBackupDate: detected.lastBackupDate,
+            autoLabel: detected.autoLabel ?? detected.label,
             locked,
+            handlerId: detected.handlerId,
           }
         : undefined,
     };
@@ -516,11 +548,49 @@ export class ScanService {
     return updated;
   }
 
+  private persistPhoneDetection(locationId: string): void {
+    const current = this.deps.settings.get();
+    const location = current.locations.find((l) => l.id === locationId);
+    if (!location || !isBackupLocation(location.kind)) return;
+    void buildPhoneDetectionMeta(location, this.deps.index)
+      .then(async (detectionMeta) => {
+        const latest = this.deps.settings.get();
+        const loc = latest.locations.find((l) => l.id === locationId);
+        if (!loc) return;
+        const merged: ManagedLocation = {
+          ...loc,
+          backupMeta: { ...loc.backupMeta, ...detectionMeta },
+        };
+        const ownerPatch = await applyBackupOwnerResolution(merged);
+        const locations = latest.locations.map((l) => {
+          if (l.id !== locationId) return l;
+          return {
+            ...l,
+            ...(ownerPatch.label ? { label: ownerPatch.label } : {}),
+            backupMeta: {
+              ...l.backupMeta,
+              ...detectionMeta,
+              ...ownerPatch.backupMeta,
+            },
+          };
+        });
+        this.deps.settings.update({ locations });
+      })
+      .catch((err) => {
+        console.warn(`[ScanService] Phone detection metadata failed for ${locationId}:`, err);
+      });
+  }
+
   private async applyBackupUnlock(location: ManagedLocation, password: string): Promise<void> {
-    const handler = getHandlerForKindAndPath(location.kind, location.path);
+    const handler = getHandlerForKindAndPath(
+      location.kind,
+      location.path,
+      location.backupMeta?.handlerId,
+    );
     if (!handler) throw new Error('No backup handler for this location.');
     const session = await handler.unlockSession(location.path, location.id, password);
     setBackupSession(location.id, session);
+    this.persistPhoneDetection(location.id);
   }
 
   private forwardScanProgress(p: ScanProgress): void {
@@ -542,7 +612,7 @@ export class ScanService {
       currentFolder: formatScanFolder(location.path, location.path),
     });
     const kind = location.kind ?? 'folder';
-    const handler = getHandlerForKindAndPath(kind, location.path);
+    const handler = getHandlerForKindAndPath(kind, location.path, location.backupMeta?.handlerId);
     const scanOptions = { shouldCancel };
     if (handler) {
       if (kind === 'android-backup' && !getBackupSession(location.id)) {
@@ -550,6 +620,7 @@ export class ScanService {
         setBackupSession(location.id, session);
       }
       await handler.scan(location, index, onProgress, scanOptions);
+      this.persistPhoneDetection(location.id);
     } else {
       const locationRoot = normalizePathForCompare(path.resolve(location.path));
       const skipPrefixes = settings
@@ -574,6 +645,9 @@ export class ScanService {
       const ai = normalizeAiSettings(settings.get().ai);
       if (ai.autoAnalyzeOnScan) {
         void this.startAnalysis({ locationIds: [location.id] });
+      }
+      if (settings.get().geo?.geoGeocodingEnabled) {
+        void runGeocodeJob(settings.get().geo);
       }
     }
   }

@@ -4,6 +4,7 @@ import { photosFilterKey } from '../../src/shared/filterKey';
 import { PhotoSearchIndex } from '../../src/shared/searchIndex';
 import { computeSectionBoundariesFromRecords } from '../../src/shared/sectionLayout';
 import { enrichSummary } from './ai/queryFilter';
+import { getPhotoGeoSummary } from './geo/geoStore';
 import { listEditedPhotoIds } from './edits';
 import type { FilterIndex } from './filterIndex';
 import type { SqliteFilterIndex, SqliteSearchIndex } from './library/queryIndex';
@@ -119,6 +120,48 @@ function sortRecords(
   return keyed.map((entry) => entry.record);
 }
 
+function placeSortKey(record: PhotoRecord, groupBy: GroupBy): string {
+  const geo = getPhotoGeoSummary(record.id);
+  if (groupBy === 'country') return geo?.country ?? 'Unknown place';
+  if (groupBy === 'city') return geo?.city ?? geo?.displayName ?? geo?.country ?? 'Unknown place';
+  return '';
+}
+
+function sortRecordsForGroup(
+  records: PhotoRecord[],
+  groupBy: GroupBy,
+  metadataStore: MetadataStore,
+  filterIndex: QueryFilterIndex,
+): PhotoRecord[] {
+  const base = sortRecords(records, { sort: 'date-desc' }, metadataStore, filterIndex);
+  if (groupBy !== 'country' && groupBy !== 'city') return base;
+  return [...base].sort((a, b) => {
+    const ta = placeSortKey(a, groupBy);
+    const tb = placeSortKey(b, groupBy);
+    const cmp = ta.localeCompare(tb, undefined, { sensitivity: 'base' });
+    if (cmp !== 0) return cmp;
+    return b.mtimeMs - a.mtimeMs;
+  });
+}
+
+function computePlaceSectionBoundaries(
+  sorted: PhotoRecord[],
+  groupBy: GroupBy,
+): SectionBoundary[] {
+  if (sorted.length === 0) return [];
+  const boundaries: SectionBoundary[] = [];
+  let currentTitle = placeSortKey(sorted[0]!, groupBy);
+  boundaries.push({ flatOffset: 0, title: currentTitle });
+  for (let i = 1; i < sorted.length; i++) {
+    const title = placeSortKey(sorted[i]!, groupBy);
+    if (title !== currentTitle) {
+      currentTitle = title;
+      boundaries.push({ flatOffset: i, title });
+    }
+  }
+  return boundaries;
+}
+
 export function buildQuerySnapshot(
   options: PhotosQueryOptions,
   deps: SnapshotBuildDeps,
@@ -162,17 +205,24 @@ export function buildQuerySnapshot(
     };
   }
 
-  const sorted = sortRecords(candidates, options, deps.metadataStore, deps.filterIndex);
+  const sorted =
+    options.groupBy === 'country' || options.groupBy === 'city'
+      ? sortRecordsForGroup(candidates, options.groupBy, deps.metadataStore, deps.filterIndex)
+      : sortRecords(candidates, options, deps.metadataStore, deps.filterIndex);
   const sortedIds = sorted.map((r) => r.id);
 
   const groupBy = options.groupBy ?? 'none';
   let sectionBoundaries: SectionBoundary[] = [];
   if (groupBy !== 'none' && sorted.length > 0) {
-    sectionBoundaries = computeSectionBoundariesFromRecords(
-      sorted,
-      (record) => deps.metadataStore.getForSummary(record.id),
-      groupBy,
-    );
+    if (groupBy === 'country' || groupBy === 'city') {
+      sectionBoundaries = computePlaceSectionBoundaries(sorted, groupBy);
+    } else {
+      sectionBoundaries = computeSectionBoundariesFromRecords(
+        sorted,
+        (record) => deps.metadataStore.getForSummary(record.id),
+        groupBy,
+      );
+    }
   }
 
   const snapshot: QuerySnapshot = {
@@ -208,7 +258,8 @@ export function enrichWindowSummaries(
         metadata,
       }),
     );
-    map.set(id, summary);
+    const geo = getPhotoGeoSummary(id);
+    map.set(id, geo ? { ...summary, geo } : summary);
   }
   return map;
 }

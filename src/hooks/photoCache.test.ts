@@ -1,6 +1,6 @@
 import { QueryClient } from '@tanstack/react-query';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { PhotoSummary } from '../shared/types';
+import type { PhotoSummary, PhotosQueryResult } from '../shared/types';
 import {
   applyAiPatchesToCache,
   applySyncDelta,
@@ -50,6 +50,35 @@ describe('photoCache', () => {
     const updated = { ...photo, size: 2048 };
     seedPhotos(client, [updated]);
     expect(getPhotoFromCache(client, 'a')?.size).toBe(2048);
+  });
+
+  it('applySyncDelta removes photos from list pages and invalidates list queries', () => {
+    const invalidateSpy = vi.spyOn(client, 'invalidateQueries');
+    const listKey = photosListQueryKey({ locationIds: ['loc-1'] });
+    client.setQueryData(listKey, {
+      pages: [
+        {
+          sections: [{ title: '', photos: [samplePhoto('keep'), samplePhoto('gone')] }],
+          total: 2,
+          hasMore: false,
+          offset: 0,
+          sectionBoundaries: [],
+        },
+      ],
+      pageParams: [0],
+    });
+
+    const changed = applySyncDelta(client, {
+      revision: 2,
+      added: [],
+      updated: [],
+      removed: ['gone'],
+    });
+
+    expect(changed).toBe(true);
+    const listData = client.getQueryData<{ pages: PhotosQueryResult[] }>(listKey);
+    expect(listData?.pages[0]?.sections[0]?.photos.map((p) => p.id)).toEqual(['keep']);
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['photos', 'list'] });
   });
 
   it('applySyncDelta adds, updates, removes, and invalidates list queries', () => {

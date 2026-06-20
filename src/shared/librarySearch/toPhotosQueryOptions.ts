@@ -31,6 +31,10 @@ export function toPhotosQueryOptions(
   if (state.backupSource && state.backupSource !== 'all') options.backupSource = state.backupSource;
   if (state.dateFromMs !== undefined) options.dateFromMs = state.dateFromMs;
   if (state.dateToMs !== undefined) options.dateToMs = state.dateToMs;
+  if (state.placeIds?.length) options.placeIds = [...state.placeIds];
+  if (state.placeSearch?.trim()) options.placeSearch = state.placeSearch.trim();
+  if (state.hasGeo !== undefined) options.hasGeo = state.hasGeo;
+  if (state.geoBounds) options.geoBounds = state.geoBounds;
   if (state.groupBy && state.groupBy !== 'none') options.groupBy = state.groupBy;
   if (state.resultLimit) {
     options.limit = Math.min(200, state.resultLimit);

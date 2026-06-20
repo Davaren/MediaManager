@@ -2,6 +2,7 @@ import type { PhotoRecord } from '../../src/shared/types';
 import { collectDateSearchFields } from '../../src/shared/dateSearchFields';
 import { resolveDateTakenMs } from '../../src/shared/photoDate';
 import type { SearchFieldTexts } from '../../src/shared/searchIndex';
+import { collectPlaceSearchTokens } from './geo/geoStore';
 import { getAnalysisStore } from './ai/analysisStore';
 import { getFacesStore } from './ai/facesStore';
 import { getPeopleStore } from './ai/peopleStore';
@@ -35,6 +36,7 @@ export function collectSearchFieldsForRecord(
 
   const dateTakenMs = resolveDateTakenMs(record, metadata);
   parts.push(...collectDateSearchFields(dateTakenMs));
+  parts.push(...collectPlaceSearchTokens(record.id));
 
   return parts.filter(Boolean);
 }

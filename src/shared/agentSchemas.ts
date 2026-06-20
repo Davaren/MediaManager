@@ -43,7 +43,18 @@ export const queryLibraryArgsSchema = z.object({
   offset: z.number().optional(),
   nsfwOnly: z.boolean().optional(),
   hideNsfw: z.boolean().optional(),
-  groupBy: z.enum(['none', 'year', 'month', 'day', 'type']).optional(),
+  groupBy: z.enum(['none', 'year', 'month', 'day', 'type', 'country', 'city']).optional(),
+  placeIds: z.array(z.string()).optional(),
+  placeSearch: z.string().optional(),
+  hasGeo: z.boolean().optional(),
+  geoBounds: z
+    .object({
+      north: z.number(),
+      south: z.number(),
+      east: z.number(),
+      west: z.number(),
+    })
+    .optional(),
   clearDate: z.boolean().optional(),
   date: z.string().optional(),
   dateFrom: z.string().optional(),

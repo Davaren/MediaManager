@@ -3,7 +3,7 @@ import SegmentedControl from './ui/SegmentedControl';
 import AiSettingsPanel from './AiSettingsPanel';
 import CacheManagementPanel from './CacheManagementPanel';
 import SettingsShell from './SettingsShell';
-import type { AiSettings, ThemePreference } from '../shared/types';
+import type { AiSettings, GeoSettings, ThemePreference } from '../shared/types';
 
 export type SettingsTab = 'general' | 'ai';
 
@@ -20,6 +20,10 @@ interface Props {
   onThemeChange: (theme: ThemePreference) => void;
   embedMetadataOnSave: boolean;
   onEmbedMetadataOnSaveChange: (value: boolean) => void;
+  geo?: GeoSettings;
+  onGeoSettingsChange?: (patch: Partial<GeoSettings>) => void;
+  onRerunGpsBackfill?: () => void;
+  onStartGeocode?: () => void;
   section: SettingsTab;
   leadingSlot?: ReactNode;
 }
@@ -31,6 +35,10 @@ export default function SettingsView({
   onThemeChange,
   embedMetadataOnSave,
   onEmbedMetadataOnSaveChange,
+  geo,
+  onGeoSettingsChange,
+  onRerunGpsBackfill,
+  onStartGeocode,
   section,
   leadingSlot,
 }: Props) {
@@ -74,6 +82,36 @@ export default function SettingsView({
                 Image files may be re-encoded. You can also use Write to file on individual photos
                 or the Embed metadata tool for bulk updates.
               </p>
+            </div>
+            <div className="settings-card">
+              <div className="settings-card-header">
+                <h3>Places &amp; GPS</h3>
+                <p className="settings-section-desc">
+                  Read GPS from photo EXIF at scan time. Optional reverse geocoding sends coordinates
+                  to OpenStreetMap Nominatim to resolve city and country names (opt-in).
+                </p>
+              </div>
+              <label className="check-row">
+                <input
+                  type="checkbox"
+                  checked={geo?.geoGeocodingEnabled === true}
+                  onChange={(e) => onGeoSettingsChange?.({ geoGeocodingEnabled: e.target.checked })}
+                />
+                <span>Enable reverse geocoding (sends coordinates to Nominatim)</span>
+              </label>
+              <div className="settings-actions">
+                <button type="button" className="button-secondary" onClick={() => onRerunGpsBackfill?.()}>
+                  Re-read GPS from files
+                </button>
+                <button
+                  type="button"
+                  className="button-secondary"
+                  disabled={!geo?.geoGeocodingEnabled}
+                  onClick={() => onStartGeocode?.()}
+                >
+                  Geocode now
+                </button>
+              </div>
             </div>
             <div className="settings-card">
               <div className="settings-card-header">

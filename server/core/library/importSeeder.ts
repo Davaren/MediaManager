@@ -3,6 +3,7 @@ import type { PhotoMetadata } from '../../../src/shared/types';
 import { supportsExifDate } from '../../../src/shared/mediaExtensions';
 import { getLibraryDb, scheduleLibraryFlush } from './libraryDb';
 import type { WritableDb } from '../sqlite/writableDb';
+import { isValidGpsCoordinate, normalizeGps } from '../geo/geoUtils';
 
 export interface EmbeddedMetadata {
   caption?: string;
@@ -10,6 +11,8 @@ export interface EmbeddedMetadata {
   rating?: number;
   tags: string[];
   exifDateMs?: number;
+  gpsLatitude?: number;
+  gpsLongitude?: number;
 }
 
 export interface ImportSeederContext {
@@ -46,6 +49,8 @@ export async function readEmbeddedMetadata(
         'UserComment',
         'Rating',
         'Keywords',
+        'latitude',
+        'longitude',
       ],
       iptc: true,
       reviveValues: true,
@@ -77,6 +82,12 @@ export async function readEmbeddedMetadata(
       data.DateTimeOriginal ?? data.CreateDate ?? data.ModifyDate;
     if (date instanceof Date && Number.isFinite(date.getTime())) {
       result.exifDateMs = date.getTime();
+    }
+
+    if (isValidGpsCoordinate(data.latitude, data.longitude)) {
+      const gps = normalizeGps(data.latitude as number, data.longitude as number);
+      result.gpsLatitude = gps.latitude;
+      result.gpsLongitude = gps.longitude;
     }
   } catch {
     /* unreadable EXIF */

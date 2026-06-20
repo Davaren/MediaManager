@@ -1,8 +1,12 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { faceCropPath } from './faceCrop';
+import type { FaceBox } from '../../../src/shared/types';
+import { isValidAvatarCropBox } from '../../../src/shared/avatarCrop';
+import { writePersonAvatarCrop } from './faceCrop';
 import { copyAvatarEmbeddingFromFace } from './personAvatarEmbedding';
+import { getFacesStore } from './facesStore';
 import { getPeopleStore } from './peopleStore';
+import { resolvePersonAvatarPhotoSource } from './personAvatarPhoto';
 import { getUserDataDir } from '../paths';
 
 function getAvatarDir(): string {
@@ -40,30 +44,37 @@ export function hasPersonAvatar(personId: string): boolean {
   return cached;
 }
 
-/** Copy an existing face crop into the person's persistent avatar slot. */
-export function persistPersonAvatarFromFaceCrop(personId: string, faceId: string): boolean {
-  const source = faceCropPath(faceId);
-  if (!isValidAvatarFile(source)) return false;
+export async function generatePersonAvatar(
+  personId: string,
+  faceId: string,
+  cropBox?: FaceBox | null,
+): Promise<boolean> {
+  const facesStore = getFacesStore();
+  const face = facesStore.get(faceId);
+  if (!face) return false;
 
-  const dest = personAvatarPath(personId);
-  const tmp = `${dest}.tmp-${process.pid}`;
-  try {
-    fs.copyFileSync(source, tmp);
-    fs.renameSync(tmp, dest);
-    invalidatePersonAvatarCache(personId);
-    return true;
-  } catch {
-    try {
-      fs.unlinkSync(tmp);
-    } catch {}
-    return false;
-  }
+  const source = await resolvePersonAvatarPhotoSource(face.photoId);
+  if (!source) return false;
+
+  const resolvedCrop =
+    cropBox === undefined
+      ? (getPeopleStore().get(personId)?.avatarCropBox ?? null)
+      : cropBox;
+  const saved = await writePersonAvatarCrop(
+    personAvatarPath(personId),
+    source.sourcePath,
+    face.box,
+    source.photoId,
+    resolvedCrop,
+  );
+  if (saved) invalidatePersonAvatarCache(personId);
+  return saved;
 }
 
 export function persistPersonAvatarFromRepresentativeFace(personId: string, faceId: string): boolean {
-  const imageSaved = persistPersonAvatarFromFaceCrop(personId, faceId);
   const embeddingSaved = copyAvatarEmbeddingFromFace(personId, faceId);
-  return imageSaved || embeddingSaved;
+  void generatePersonAvatar(personId, faceId).catch(() => undefined);
+  return embeddingSaved || hasPersonAvatar(personId);
 }
 
 /** Save avatars for every person who uses one of these faces as their thumbnail. */
@@ -76,6 +87,19 @@ export function preservePersonAvatarsForFaces(faceIds: Iterable<string>): void {
     if (!repFaceId || !faceIdSet.has(repFaceId)) continue;
     persistPersonAvatarFromRepresentativeFace(person.id, repFaceId);
   }
+}
+
+export async function regenerateAllPersonAvatars(): Promise<number> {
+  let regenerated = 0;
+  for (const person of getPeopleStore().getAll()) {
+    if (person.isPlaceholder || !person.representativeFaceId) continue;
+    const face = getFacesStore().get(person.representativeFaceId);
+    if (!face) continue;
+    if (await generatePersonAvatar(person.id, person.representativeFaceId, person.avatarCropBox)) {
+      regenerated++;
+    }
+  }
+  return regenerated;
 }
 
 export function deletePersonAvatar(personId: string): void {
@@ -108,4 +132,15 @@ export function copyPersonAvatar(fromPersonId: string, toPersonId: string): bool
     } catch {}
     return false;
   }
+}
+
+export function validateAvatarCropBoxForFace(
+  faceId: string,
+  cropBox: FaceBox,
+  photoWidth: number,
+  photoHeight: number,
+): boolean {
+  const face = getFacesStore().get(faceId);
+  if (!face) return false;
+  return isValidAvatarCropBox(cropBox, photoWidth, photoHeight);
 }

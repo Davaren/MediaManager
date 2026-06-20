@@ -25,7 +25,7 @@ import { getFaceCrop } from '../ai/faceCrop';
 import { getFacesStore } from '../ai/facesStore';
 import {
   hasPersonAvatar,
-  persistPersonAvatarFromFaceCrop,
+  generatePersonAvatar,
   personAvatarPath,
 } from '../ai/personAvatar';
 import { getPeopleStore } from '../ai/peopleStore';
@@ -381,14 +381,10 @@ export class MediaService {
     const repFaceId = person?.representativeFaceId;
     if (!repFaceId) return null;
 
-    const faceResult = await this.resolveFaceCrop(repFaceId);
-    if (!faceResult) return null;
-
-    persistPersonAvatarFromFaceCrop(personId, repFaceId);
-    if (hasPersonAvatar(personId)) {
+    if (await generatePersonAvatar(personId, repFaceId, person?.avatarCropBox)) {
       return { path: avatarPath, contentType: 'image/jpeg' };
     }
-    return faceResult;
+    return null;
   }
 
   async trashPhotos(ids: string[], options?: TrashOptions): Promise<TrashResult> {

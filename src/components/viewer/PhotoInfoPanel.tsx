@@ -116,6 +116,7 @@ export default function PhotoInfoPanel({
             <MetadataEditor
               photoId={photo.id}
               initial={photo.metadata}
+              geo={photo.geo}
               analysisSummary={photo.analysis}
               embedMetadataOnSave={embedMetadataOnSave}
               canEmbedToFile={!photo.fromBackup}

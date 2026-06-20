@@ -10,7 +10,7 @@ import type {
   PhotoSummary,
   SortMode,
 } from '../../shared/types';
-import { loadLayoutPrefs, updateLayoutPrefs } from '../../shared/layoutPrefs';
+import { loadLayoutPrefs, PREVIEW_PANEL_MAX_WIDTH, PREVIEW_PANEL_MIN_WIDTH, updateLayoutPrefs } from '../../shared/layoutPrefs';
 import { loadViewMode, saveViewMode, type LibraryViewMode } from '../../shared/viewMode';
 import { resolveSlideshowScope } from '../../shared/slideshow';
 import { useResize } from '../../hooks/useResize';
@@ -106,7 +106,8 @@ export default function PhoneMediaPane({
   const [layoutPrefs] = useState(() => loadLayoutPrefs());
   const previewResize = useResize({
     initial: layoutPrefs.previewWidth,
-    min: 260,
+    min: PREVIEW_PANEL_MIN_WIDTH,
+    max: PREVIEW_PANEL_MAX_WIDTH,
     axis: 'horizontal',
     invert: true,
     onCommit: (previewWidth) => updateLayoutPrefs({ previewWidth }),

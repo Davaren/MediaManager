@@ -14,6 +14,13 @@ import {
   mbdbFileId,
   queryMbdbMedia,
 } from '../../ios/mbdb';
+import {
+  findMdinfoFile,
+  findMdinfoFileLike,
+  findMdinfoMailFile,
+  queryMdinfoMedia,
+  resolveMdinfoBlobPath,
+} from '../../ios/mdinfo';
 import type { ManifestAdapter, ManifestFileRef, MediaEntry } from '../types';
 
 export function createManifestDbAdapter(session: IosKeybagSession): ManifestAdapter {
@@ -93,27 +100,55 @@ export function createManifestMbdbAdapter(session: IosKeybagSession): ManifestAd
   };
 }
 
-export const IOS_DB_CANDIDATES = {
-  sms: ['Library/SMS/sms.db'],
-  contacts: [
-    'Library/AddressBook/AddressBook.sqlitedb',
-    'Library/AddressBook/AddressBook-v22.abcddb',
-  ],
-  calendar: ['Library/Calendar/Calendar.sqlitedb'],
-  notes: ['Library/Notes/notes.sqlite', 'Library/Notes/NoteStore.sqlite', '%NoteStore.sqlite'],
-  mail: [
-    'Library/Mail/Envelope Index',
-    'Library/Mail/V2/MailData/Envelope Index',
-    'Library/Mail/V3/MailData/Envelope Index',
-    'Library/Mail/V4/MailData/Envelope Index',
-    'Library/Mail/V5/MailData/Envelope Index',
-    'Library/Mail/V6/MailData/Envelope Index',
-    'Library/Mail/V7/MailData/Envelope Index',
-    '%Envelope Index',
-  ],
-} as const;
+export function createManifestMdinfoAdapter(session: IosKeybagSession): ManifestAdapter {
+  const backupRoot = session.manifestMdinfoRoot ?? session.backupRoot;
 
-export type IosPhoneDbKey = keyof typeof IOS_DB_CANDIDATES;
+  return {
+    queryMedia(): MediaEntry[] {
+      return queryMdinfoMedia(backupRoot).map((entry) => ({
+        fileID: entry.fileID,
+        relativePath: entry.relativePath,
+        domain: entry.domain,
+        source: entry.source,
+        mbdbMeta: entry.mbdbMeta,
+      }));
+    },
+    findFile(relativePath: string, domain = 'HomeDomain'): ManifestFileRef | null {
+      const rec = findMdinfoFile(backupRoot, relativePath, domain);
+      if (!rec) return null;
+      return {
+        fileID: rec.fileID,
+        relativePath,
+        fileBlob: null,
+      };
+    },
+    findFileLike(pathPattern: string, domain = 'HomeDomain'): ManifestFileRef | null {
+      const rec = findMdinfoFileLike(backupRoot, pathPattern, domain);
+      if (!rec) return null;
+      return {
+        fileID: rec.fileID,
+        relativePath: rec.relativePath,
+        fileBlob: null,
+      };
+    },
+    findMailDb(): ManifestFileRef | null {
+      const rec = findMdinfoMailFile(backupRoot);
+      if (!rec) return null;
+      return {
+        fileID: rec.fileID,
+        relativePath: rec.relativePath,
+        fileBlob: null,
+      };
+    },
+    resolveBlobPath(fileID: string): string | null {
+      return resolveMdinfoBlobPath(backupRoot, fileID) ?? resolveIosBlobPath(session.backupRoot, fileID);
+    },
+    close(): void {},
+  };
+}
+
+export { IOS_DB_CANDIDATES, iosDbCandidatePaths, type IosPhoneDbKey } from '../../phone/dbPaths/ios';
+export type { DbPathCandidate } from '../../phone/dbPaths/types';
 
 export function findCachedPhoneDbPath(
   cacheDir: string,

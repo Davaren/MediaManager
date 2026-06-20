@@ -12,9 +12,11 @@
 @import './components/nav-menu.css';
 @import './components/navigation.css';
 @import './components/ai-faces.css';
+@import './components/phone.css';
 @import './components/people.css';
 @import './components/content.css';
 @import './components/settings.css';
 @import './components/ai-settings.css';
+@import './components/geo-map.css';
 @import './components/mobile.css';
 @import './utilities.css';

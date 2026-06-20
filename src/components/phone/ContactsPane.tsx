@@ -5,11 +5,14 @@ import VirtualList from '../ui/VirtualList';
 import { usePhonePaneLoad } from '../../hooks/usePhonePaneLoad';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue';
 import PhoneMasterDetail from './PhoneMasterDetail';
+import PhonePaneShell from './primitives/PhonePaneShell';
+import PhoneListRow from './primitives/PhoneListRow';
 
 interface Props {
   location: ManagedLocation;
   shellDrillIn?: boolean;
   selectedId?: string;
+  unavailableReason?: string;
   onSelectItem?: (itemId: string, title: string) => void;
 }
 
@@ -17,6 +20,7 @@ export default function ContactsPane({
   location,
   shellDrillIn = false,
   selectedId,
+  unavailableReason,
   onSelectItem,
 }: Props) {
   const [search, setSearch] = useState('');
@@ -44,27 +48,31 @@ export default function ContactsPane({
 
   const detailOpen = !!selected;
 
+  if (unavailableReason) {
+    return <PhonePaneShell unavailableReason={unavailableReason} />;
+  }
+
   return (
-    <div className="phone-pane">
-      <div className="phone-pane-toolbar">
-        <input
-          type="search"
-          placeholder="Search contacts…"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          aria-label="Search contacts"
-        />
-        {!loading && !error && contacts.length > 0 && (
-          <span className="phone-list-meta">{contacts.length.toLocaleString()} contacts</span>
-        )}
-      </div>
+    <PhonePaneShell
+      search={{
+        value: search,
+        onChange: setSearch,
+        placeholder: 'Search contacts…',
+        ariaLabel: 'Search contacts',
+      }}
+      meta={
+        !loading && !error && contacts.length > 0
+          ? `${contacts.length.toLocaleString()} contacts`
+          : undefined
+      }
+    >
       <PhoneMasterDetail
         detailOpen={detailOpen}
         shellDrillIn={shellDrillIn}
         onBack={() => setLocalSelected(null)}
         list={
           <>
-            {loading && <div className="phone-empty">Loading contacts…</div>}
+            {loading && <div className="phone-pane-loading">Loading contacts…</div>}
             {error && <div className="phone-error">{error}</div>}
             {!loading && !error && contacts.length === 0 && (
               <div className="phone-empty">No contacts found.</div>
@@ -73,17 +81,15 @@ export default function ContactsPane({
               <VirtualList
                 className="phone-list"
                 items={contacts}
-                estimateSize={56}
+                estimateSize={64}
                 getKey={(c) => c.id}
                 renderItem={(c) => (
-                  <button
-                    type="button"
-                    className={`phone-list-item${selected?.id === c.id ? ' active' : ''}`}
+                  <PhoneListRow
+                    title={c.displayName}
+                    preview={c.organization}
+                    active={selected?.id === c.id}
                     onClick={() => handleSelect(c)}
-                  >
-                    <div className="phone-list-title">{c.displayName}</div>
-                    {c.organization && <div className="phone-list-preview">{c.organization}</div>}
-                  </button>
+                  />
                 )}
               />
             )}
@@ -110,6 +116,6 @@ export default function ContactsPane({
           )
         }
       />
-    </div>
+    </PhonePaneShell>
   );
 }

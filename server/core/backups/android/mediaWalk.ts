@@ -2,6 +2,11 @@ import * as fs from 'fs';
 import * as path from 'path';
 import type { BackupMediaSource } from '../../../../src/shared/types';
 import { isBackupMediaExtension, isBackupMusicPath } from '../mediaPaths';
+import {
+  androidPhoneDbCategoryFromPath,
+  isAndroidBrowserHistoryPath,
+  shouldExtractAndroidPhoneDbEntry,
+} from '../phone/dbPaths';
 
 const MESSAGE_PATH_PATTERNS = [
   /[/\\]mms[/\\]/i,
@@ -11,40 +16,7 @@ const MESSAGE_PATH_PATTERNS = [
   /com\.samsung\.android\.messaging/i,
 ];
 
-/** SQLite DB paths extracted from Android .ab backups for phone browser. */
-const PHONE_DB_PATTERNS = [
-  /mmssms\.db$/i,
-  /telephony\.db$/i,
-  /contacts2?\.db$/i,
-  /calendar\.db$/i,
-  /mailstore\.db$/i,
-  /EmailProvider\.db$/i,
-  /emailprovider\.db$/i,
-  /gmailstore\.db$/i,
-  /gmail\.db$/i,
-  /keep\.db$/i,
-  /notes\.db$/i,
-  /Note\.db$/i,
-  /bugle_db$/i,
-  /messages\.db$/i,
-];
-
-const BROWSER_HISTORY_PATTERNS = [
-  /[/\\]history$/i,
-  /history\.db$/i,
-  /browser2?\.db$/i,
-  /chrome.*[/\\]default[/\\]history$/i,
-  /samsungbrowser.*history/i,
-  /firefox.*browser\.db$/i,
-  /org\.mozilla.*browser\.db$/i,
-  /com\.android\.browser/i,
-];
-
-export function isAndroidBrowserHistoryPath(entryPath: string): boolean {
-  const n = entryPath.replace(/\\/g, '/').toLowerCase();
-  if (n.includes('favicon') || n.includes('web data') || n.includes('cookies')) return false;
-  return BROWSER_HISTORY_PATTERNS.some((p) => p.test(n));
-}
+export { isAndroidBrowserHistoryPath };
 
 export function findAllAndroidBrowserHistoryDbs(
   extractDir: string,
@@ -80,22 +52,11 @@ export function findAllAndroidBrowserHistoryDbs(
 }
 
 export function shouldExtractPhoneDbEntry(entryPath: string): boolean {
-  const normalized = entryPath.replace(/\\/g, '/').toLowerCase();
-  if (!normalized.endsWith('.db') && !normalized.includes('bugle_db') && !normalized.endsWith('/history')) {
-    return false;
-  }
-  if (isAndroidBrowserHistoryPath(normalized)) return true;
-  return PHONE_DB_PATTERNS.some((p) => p.test(normalized));
+  return shouldExtractAndroidPhoneDbEntry(entryPath);
 }
 
 export function phoneDbCategoryFromPath(entryPath: string): string | null {
-  const n = entryPath.replace(/\\/g, '/').toLowerCase();
-  if (/mmssms|telephony|bugle_db|messages\.db/.test(n)) return 'sms';
-  if (/contacts/.test(n)) return 'contacts';
-  if (/calendar/.test(n)) return 'calendar';
-  if (/keep|notes|note\.db/.test(n)) return 'notes';
-  if (/mail|email|gmail/.test(n)) return 'mail';
-  return null;
+  return androidPhoneDbCategoryFromPath(entryPath);
 }
 
 export function isMediaExtension(ext: string): boolean {

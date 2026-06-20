@@ -20,6 +20,7 @@ export default function PhotoSummaryStrip({ photo, canAnalyze, onClick }: Props)
   const parts = [
     dateMs ? formatDate(dateMs) : null,
     photoDimensions(photo),
+    photo.geo?.displayName ?? photo.geo?.city ?? photo.geo?.country ?? null,
     caption ? truncate(caption, 48) : null,
     aiParts.length > 0 ? aiParts.join(' · ') : null,
   ].filter(Boolean);

@@ -12,21 +12,19 @@ import { decryptIosFileToCache } from '../../ios/decrypt';
 import { enrichMessageName, loadSmsAttachmentMeta } from '../../ios/smsDb';
 import { backupPhotoId } from '../shared/backupPhotoId';
 import type { ManifestAdapter } from '../types';
-import { createManifestDbAdapter, createManifestMbdbAdapter } from './manifestAdapter';
+import { createIosManifestAdapter } from '../../ios/createManifestAdapter';
 import { openReadonlyDatabase } from '../../../sqlite/readonlyDb';
-import { queryIosAssetDateMap, queryIosLivePhotoPairs, matchIndexedPhotoByDcimPath } from '../../ios/photosDb';
+import { queryIosAssetDateMap, queryIosAssetGpsMap, queryIosLivePhotoPairs, matchIndexedPhotoByDcimPath } from '../../ios/photosDb';
 import {
   applyLivePhotoPairsByPath,
   buildBackupPathIndex,
   finishLocationScanWithLivePhotoLink,
 } from '../../../livePhotoLink';
 import { useSqliteLibrary } from '../../../library/storePlan';
-import { syncPhotoCatalogWithIosDate, syncScannedPhotoToLibrary } from '../../../library/backupCatalogSync';
+import { syncPhotoCatalogWithIosDate, syncPhotoCatalogWithIosGps, syncScannedPhotoToLibrary } from '../../../library/backupCatalogSync';
 
 function createAdapter(session: IosKeybagSession): ManifestAdapter {
-  return session.handlerId === 'ios-manifest-mbdb'
-    ? createManifestMbdbAdapter(session)
-    : createManifestDbAdapter(session);
+  return createIosManifestAdapter(session);
 }
 
 export async function scanIosBackupWithAdapter(
@@ -214,6 +212,13 @@ export async function scanIosBackupWithAdapter(
                 const record = index.get(photoId);
                 if (record) syncPhotoCatalogWithIosDate(record, dateMs);
               }
+            }
+          }
+          for (const [relPath, gps] of queryIosAssetGpsMap(db)) {
+            const photoId = matchIndexedPhotoByDcimPath(pathIndex, relPath);
+            if (photoId && useSqliteLibrary()) {
+              const record = index.get(photoId);
+              if (record) syncPhotoCatalogWithIosGps(record, gps.latitude, gps.longitude);
             }
           }
         } finally {

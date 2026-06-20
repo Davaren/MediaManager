@@ -1,4 +1,4 @@
-export type ToolId = 'edit' | 'repair' | 'straighten' | 'duplicates' | 'organize' | 'analyze' | 'embed-metadata';
+export type ToolId = 'edit' | 'repair' | 'straighten' | 'duplicates' | 'organize' | 'analyze' | 'embed-metadata' | 'phone-backup-export';
 
 export const ROOT_NAV_ITEMS = [
   { id: 'people', label: 'People', description: 'People, analyze, and review tabs' },
@@ -16,6 +16,7 @@ export const TOOL_ITEMS: { id: ToolId; label: string; description: string }[] = 
   { id: 'organize', label: 'Organize files', description: 'Move photos into dated folders' },
   { id: 'analyze', label: 'AI analysis', description: 'Detect faces, scenes, and captions' },
   { id: 'embed-metadata', label: 'Embed metadata', description: 'Write app metadata into original files' },
+  { id: 'phone-backup-export', label: 'Export phone backups', description: 'Export or merge phone backups into a browsable folder' },
 ];
 
 export const SETTINGS_ITEMS = [
@@ -51,5 +52,7 @@ export function toolTitle(tool: ToolId): string {
       return 'AI analysis';
     case 'embed-metadata':
       return 'Embed metadata';
+    case 'phone-backup-export':
+      return 'Export phone backups';
   }
 }

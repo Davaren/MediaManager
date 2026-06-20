@@ -40,6 +40,11 @@ export function useLibraryFilters() {
   const [tagMatch, setTagMatch] = useState<'any' | 'all' | undefined>();
   const [captionSearch, setCaptionSearch] = useState<string | undefined>();
   const [captionTagOr, setCaptionTagOr] = useState(false);
+  const [placeIds, setPlaceIds] = useState<string[]>([]);
+  const [placeSearch, setPlaceSearch] = useState<string | undefined>();
+  const [hasGeoFilter, setHasGeoFilter] = useState<boolean | undefined>();
+  const [geoBounds, setGeoBounds] = useState<import('../shared/types').GeoBounds | undefined>();
+  const [showMapView, setShowMapView] = useState(false);
   const [libraryViewMode, setLibraryViewMode] = useState<LibraryViewMode>(loadViewMode);
 
   const librarySearchState = useMemo(
@@ -63,6 +68,10 @@ export function useLibraryFilters() {
       backupSource: backupSourceFilter,
       dateFromMs,
       dateToMs,
+      placeIds: placeIds.length > 0 ? placeIds : undefined,
+      placeSearch,
+      hasGeo: hasGeoFilter,
+      geoBounds,
       sort: sortMode,
       groupBy,
       resultLimit,
@@ -87,6 +96,10 @@ export function useLibraryFilters() {
       backupSourceFilter,
       dateFromMs,
       dateToMs,
+      placeIds,
+      placeSearch,
+      hasGeoFilter,
+      geoBounds,
       sortMode,
       groupBy,
       resultLimit,
@@ -116,6 +129,10 @@ export function useLibraryFilters() {
     setBackupSourceFilter(next.backupSource ?? 'all');
     setDateFromMs(next.dateFromMs);
     setDateToMs(next.dateToMs);
+    setPlaceIds(next.placeIds ?? []);
+    setPlaceSearch(next.placeSearch);
+    setHasGeoFilter(next.hasGeo);
+    setGeoBounds(next.geoBounds);
     setSortMode(next.sort ?? 'date-desc');
     setGroupBy(next.groupBy ?? 'none');
     setResultLimit(next.resultLimit);
@@ -146,6 +163,10 @@ export function useLibraryFilters() {
     setTagMatch(undefined);
     setCaptionSearch(undefined);
     setCaptionTagOr(false);
+    setPlaceIds([]);
+    setPlaceSearch(undefined);
+    setHasGeoFilter(undefined);
+    setGeoBounds(undefined);
     setResultLimit(undefined);
     setRecencyIntent(false);
     setSortMode(base.sort ?? 'date-desc');
@@ -225,6 +246,16 @@ export function useLibraryFilters() {
     setDateToMs,
     libraryViewMode,
     handleLibraryViewMode,
+    showMapView,
+    setShowMapView,
+    placeIds,
+    setPlaceIds,
+    placeSearch,
+    setPlaceSearch,
+    hasGeoFilter,
+    setHasGeoFilter,
+    geoBounds,
+    setGeoBounds,
     librarySearchState,
     applyLibrarySearchState,
     mergeLibrarySearchPatch,

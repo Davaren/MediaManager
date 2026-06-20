@@ -19,7 +19,9 @@ import {
 } from '../shared/coalesceProgress';
 import type {
   AnalyzeOptions,
+  PhoneBackupExportOptions,
   BackgroundTask,
+  PhoneBackupExportResult,
   BackgroundTaskKind,
   BackgroundTaskStatus,
   DupeGroup,
@@ -49,12 +51,13 @@ interface BackgroundTasksContextValue {
   startOrganizeApply: (plan: OrganizePlan, title?: string) => string;
   startDupeTrash: (
     ids: string[],
-    options?: { title?: string; cleanupEmptyDirs?: boolean },
+    options?: { title?: string; cleanupEmptyDirs?: boolean; onComplete?: () => void },
   ) => string;
   startAiAnalysis: (options?: AnalyzeOptions, onComplete?: () => void) => string;
   startImageRepair: (options: ImageRepairOptions, onComplete?: () => void) => string;
   startImageStraighten: (options: ImageStraightenOptions, onComplete?: () => void) => string;
   startMetadataEmbed: (scope: MetadataEmbedScope, title?: string, onComplete?: () => void) => string;
+  startPhoneBackupExport: (options: PhoneBackupExportOptions, onComplete?: () => void) => string;
   cancelTask: (taskId: string) => void;
   dismissTask: (taskId: string) => void;
   getTask: (taskId: string) => BackgroundTask | undefined;
@@ -143,6 +146,7 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
   const activeImageRepairId = useRef<string | null>(null);
   const activeImageStraightenId = useRef<string | null>(null);
   const activeMetadataEmbedId = useRef<string | null>(null);
+  const activePhoneBackupExportId = useRef<string | null>(null);
   const activeSourceScanIds = useRef<Map<string, string>>(new Map());
   const scanLocationsRef = useRef<ManagedLocation[]>([]);
   const cancelledIds = useRef<Set<string>>(new Set());
@@ -291,6 +295,20 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
       });
     });
 
+    const unsubPhoneBackupExport = subscribeProgress(api.onPhoneBackupExportProgress, (p) => {
+      const id = activePhoneBackupExportId.current;
+      if (!id) return;
+      const task = tasksRef.current.get(id);
+      if (!task || task.status !== 'running') return;
+      patchTask(id, {
+        progress: {
+          done: p.done,
+          total: p.total,
+          label: p.label ?? (task.title.includes('Merging') ? 'Merging backups' : 'Exporting backup'),
+        },
+      });
+    });
+
     const unsubScan = subscribeProgress(api.onScanProgress, (p) => {
       if (p.phase === 'error') {
         const taskId = activeSourceScanIds.current.get(p.locationId);
@@ -377,6 +395,7 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
       unsubRepair();
       unsubStraighten();
       unsubMetadataEmbed();
+      unsubPhoneBackupExport();
       unsubScan();
     };
   }, [patchTask]);
@@ -475,7 +494,10 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
   );
 
   const startDupeTrash = useCallback(
-    (ids: string[], options?: { title?: string; cleanupEmptyDirs?: boolean }): string => {
+    (
+      ids: string[],
+      options?: { title?: string; cleanupEmptyDirs?: boolean; onComplete?: () => void },
+    ): string => {
       const task = createTask(
         'dupe-trash',
         options?.title ?? deleteProgressTitle(ids.length),
@@ -497,6 +519,7 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
             result,
             progress: { done: ids.length, total: ids.length, label: 'Done' },
           });
+          options?.onComplete?.();
         } catch (err) {
           patchTask(task.id, {
             status: 'failed',
@@ -686,6 +709,61 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
     [patchTask],
   );
 
+  const startPhoneBackupExport = useCallback(
+    (options: PhoneBackupExportOptions, onComplete?: () => void): string => {
+      const existing = [...tasksRef.current.values()].find(
+        (t) => t.kind === 'phone-backup-export' && t.status === 'running',
+      );
+      if (existing) return existing.id;
+
+      const isMerge = options.sourceLocationIds.length >= 2;
+      const task = createTask(
+        'phone-backup-export',
+        isMerge ? 'Merging phone backups' : 'Exporting phone backup',
+      );
+      activePhoneBackupExportId.current = task.id;
+      setTasks((prev) =>
+        new Map(prev).set(task.id, {
+          ...task,
+          progress: {
+            done: 0,
+            total: 0,
+            label: isMerge ? 'Starting merge' : 'Starting export',
+          },
+        }),
+      );
+
+      void (async () => {
+        try {
+          const result = await api.exportPhoneBackups(options);
+          if (cancelledIds.current.has(task.id)) return;
+          if (activePhoneBackupExportId.current === task.id) {
+            activePhoneBackupExportId.current = null;
+          }
+          patchTask(task.id, {
+            status: 'completed',
+            result,
+            progress: { done: 1, total: 1, label: 'Done' },
+          });
+          onComplete?.();
+        } catch (err) {
+          if (cancelledIds.current.has(task.id)) return;
+          patchTask(task.id, {
+            status: 'failed',
+            error: String(err instanceof Error ? err.message : err),
+          });
+        } finally {
+          if (activePhoneBackupExportId.current === task.id) {
+            activePhoneBackupExportId.current = null;
+          }
+        }
+      })();
+
+      return task.id;
+    },
+    [patchTask],
+  );
+
   const cancelTask = useCallback(
     (taskId: string) => {
       const task = tasksRef.current.get(taskId);
@@ -696,6 +774,9 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
       if (task.kind === 'image-repair' && api.cancelImageRepair) void api.cancelImageRepair();
       if (task.kind === 'image-straighten' && api.cancelImageStraighten) void api.cancelImageStraighten();
       if (task.kind === 'metadata-embed' && api.cancelEmbedMetadata) void api.cancelEmbedMetadata();
+      if (task.kind === 'phone-backup-export') {
+        void api.cancelPhoneBackupExport();
+      }
       if (task.kind === 'source-scan' && task.locationId) {
         void api.cancelLocationScan(task.locationId);
         activeSourceScanIds.current.delete(task.locationId);
@@ -741,6 +822,7 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
       startImageRepair,
       startImageStraighten,
       startMetadataEmbed,
+      startPhoneBackupExport,
       cancelTask,
       dismissTask,
       getTask,
@@ -755,6 +837,7 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
       startImageRepair,
       startImageStraighten,
       startMetadataEmbed,
+      startPhoneBackupExport,
       cancelTask,
       dismissTask,
       getTask,

@@ -17,6 +17,7 @@ import type { LibraryViewMode } from '../shared/viewMode';
 import { useViewport } from '../hooks/useViewport';
 import { isCompactLayout } from '../platform';
 import ViewModeSelector from './ViewModeSelector';
+import PlaceFilterControl from './PlaceFilterControl';
 import LibraryFilterSheet from './LibraryFilterSheet';
 import {
   Toolbar,
@@ -60,6 +61,14 @@ interface LibraryToolbarProps {
   onEditedOnlyChange?: (value: boolean) => void;
   hideNsfw?: boolean;
   onHideNsfwChange?: (value: boolean) => void;
+  showMapView?: boolean;
+  onShowMapViewChange?: (value: boolean) => void;
+  placeIds?: string[];
+  onPlaceIdsChange?: (ids: string[]) => void;
+  placeSearch?: string;
+  onPlaceSearchChange?: (search: string | undefined) => void;
+  hasGeoFilter?: boolean;
+  onHasGeoFilterChange?: (value: boolean | undefined) => void;
   endSlot?: ReactNode;
   /** Active filter chips shown below the toolbar */
   filterChips?: ReactNode;
@@ -160,7 +169,7 @@ function renderFilterControls({
         {onLocationFilterChange && locationFilter !== undefined && locations && (
           <ToolbarSelect
             value={locationFilter}
-            aria-label="Filter by location"
+            aria-label="Filter by folder"
             onChange={onLocationFilterChange}
           >
             <option value="all">All locations</option>
@@ -257,6 +266,14 @@ export default function LibraryToolbar({
   onEditedOnlyChange,
   hideNsfw,
   onHideNsfwChange,
+  showMapView,
+  onShowMapViewChange,
+  placeIds,
+  onPlaceIdsChange,
+  placeSearch,
+  onPlaceSearchChange,
+  hasGeoFilter,
+  onHasGeoFilterChange,
   endSlot,
   filterChips,
   'aria-label': ariaLabel = 'Library controls',
@@ -375,6 +392,25 @@ export default function LibraryToolbar({
                 </option>
               ))}
             </ToolbarSelect>
+          )}
+          {onShowMapViewChange && (
+            <ToolbarToggleButton
+              pressed={showMapView === true}
+              aria-label="Map view"
+              onClick={() => onShowMapViewChange(!showMapView)}
+            >
+              Map
+            </ToolbarToggleButton>
+          )}
+          {onPlaceIdsChange && onPlaceSearchChange && onHasGeoFilterChange && (
+            <PlaceFilterControl
+              placeIds={placeIds ?? []}
+              placeSearch={placeSearch}
+              hasGeo={hasGeoFilter}
+              onPlaceIdsChange={onPlaceIdsChange}
+              onPlaceSearchChange={onPlaceSearchChange}
+              onHasGeoChange={onHasGeoFilterChange}
+            />
           )}
           {previewPanel && (
             <ToolbarToggleButton

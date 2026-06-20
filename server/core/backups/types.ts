@@ -7,9 +7,12 @@ export interface DetectedLocation {
   path: string;
   encrypted?: boolean;
   deviceName?: string;
+  ownerName?: string;
+  ownerPhone?: string;
   productVersion?: string;
   lastBackupDate?: string;
   label?: string;
+  autoLabel?: string;
 }
 
 export interface BackupSessionBase {
@@ -21,9 +24,10 @@ export interface IosKeybagSession extends BackupSessionBase {
   backupRoot: string;
   encrypted: boolean;
   keybag: import('./ios/keybag').Keybag | null;
-  manifestFormat: 'db' | 'mbdb';
+  manifestFormat: 'db' | 'mbdb' | 'mdinfo';
   manifestDbPath: string | null;
   manifestMbdbPath: string | null;
+  manifestMdinfoRoot: string | null;
 }
 
 export interface AndroidAbSession extends BackupSessionBase {

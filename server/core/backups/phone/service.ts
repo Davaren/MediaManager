@@ -1,4 +1,5 @@
 import type { ManagedLocation } from '../../../../src/shared/types';
+import type { PhotoIndex } from '../../store';
 import { isBackupLocation } from '../detect';
 import { getBackupSession } from '../session';
 import { getHandlerForLocation, getHandlerForSession } from '../handlers/registry';
@@ -23,8 +24,8 @@ import type {
   PhoneMessagesQuery,
   PhoneMessagesResult,
   PhoneNote,
+  PhonePlatformId,
 } from '../../../../src/shared/types';
-import type { PhotoIndex } from '../../store';
 import { IosAttachmentPhotoResolver } from './attachmentPhotos';
 import { PhoneDbUnavailableError, phoneDbKeyToCategory } from './phoneDbErrors';
 import { iosManifestHasPhoneDb } from '../handlers/ios/resolvePhoneDb';
@@ -34,6 +35,8 @@ import {
   androidHasBrowserHistory,
 } from './browserHistory/discovery';
 import { mergeBrowserHistoryEntries } from './browserHistory/readers';
+import { detectPhoneSchemasForPaths } from './platform';
+import { backupDisplayName } from '../backupLocationLabel';
 import type { IosKeybagSession } from '../types';
 
 function assertBackupReady(location: ManagedLocation): void {
@@ -50,26 +53,69 @@ function getHandler(location: ManagedLocation) {
   return handler;
 }
 
+function backupMediaCounts(index: PhotoIndex, locationId: string): {
+  mail: boolean;
+  music: boolean;
+  camera: boolean;
+} {
+  let music = false;
+  let camera = false;
+  index.forEachByLocation(locationId, (photo) => {
+    const source = photo.backupRef?.source;
+    if (source === 'music') music = true;
+    if (source === 'camera') camera = true;
+  });
+  return { mail: false, music, camera };
+}
+
+function parseLastBackupMs(lastBackupDate?: string): number | undefined {
+  if (!lastBackupDate) return undefined;
+  const ms = Date.parse(lastBackupDate);
+  return Number.isFinite(ms) ? ms : undefined;
+}
+
 export class PhoneBrowserService {
   constructor(private index: PhotoIndex) {}
 
   async getCapabilities(location: ManagedLocation): Promise<PhoneBrowserCapabilities> {
+    const session = getBackupSession(location.id);
+    if (!session) {
+      const handler = getHandlerForLocation(location);
+      if (handler) {
+        try {
+          await handler.ensureSession(location);
+        } catch {
+          // keep original assert error below
+        }
+      }
+    }
     assertBackupReady(location);
     const handler = getHandler(location);
+    const platform: PhonePlatformId =
+      location.kind === 'android-backup' ? 'android' : 'ios';
     const keys: PhoneDbKey[] = ['sms', 'contacts', 'calendar', 'notes', 'mail', 'browser-history'];
     const paths: Partial<Record<PhoneDbKey, string | null>> = {};
     const unavailable: PhoneCategoryIssue[] = [];
     const manifestKeys: Partial<Record<PhoneDbKey, boolean>> = {};
 
     if (location.kind === 'ios-backup') {
-      const session = getBackupSession(location.id) as IosKeybagSession | undefined;
-      if (session) {
+      const iosSession = getBackupSession(location.id) as IosKeybagSession | undefined;
+      if (iosSession) {
         for (const key of keys) {
           if (key === 'browser-history') {
-            manifestKeys[key] = iosManifestHasBrowserHistory(session);
+            manifestKeys[key] = iosManifestHasBrowserHistory(iosSession);
           } else {
-            manifestKeys[key] = iosManifestHasPhoneDb(session, key);
+            manifestKeys[key] = iosManifestHasPhoneDb(iosSession, key);
           }
+        }
+        if (manifestKeys.mail && !paths.mail) {
+          // mail may exist in manifest but fail wildcard on mbdb
+        }
+        if (iosSession.handlerId === 'ios-manifest-mbdb' && manifestKeys.notes) {
+          unavailable.push({
+            category: 'notes',
+            reason: 'Notes database path lookup is limited on legacy MBDB backups.',
+          });
         }
       }
     }
@@ -78,16 +124,34 @@ export class PhoneBrowserService {
     if (browserHistoryDbs.length > 0) {
       paths['browser-history'] = browserHistoryDbs[0].dbPath;
     } else if (location.kind === 'android-backup') {
-      const session = getBackupSession(location.id);
-      if (session && session.type === 'android' && androidHasBrowserHistory(session.extractDir)) {
+      const androidSession = getBackupSession(location.id);
+      if (androidSession && androidSession.type === 'android' && androidHasBrowserHistory(androidSession.extractDir)) {
         manifestKeys['browser-history'] = true;
       }
+    }
+
+    if (
+      manifestKeys['browser-history'] &&
+      !paths['browser-history'] &&
+      location.kind === 'ios-backup' &&
+      location.backupMeta?.encrypted
+    ) {
+      unavailable.push({
+        category: 'browser-history',
+        reason: 'Safari history is present in the backup but requires a successful decrypt of the history database.',
+      });
     }
 
     await Promise.all(
       keys.filter((key) => key !== 'browser-history').map(async (key) => {
         try {
           paths[key] = await handler.resolvePhoneDb(location, key);
+          if (manifestKeys[key] && !paths[key] && key !== 'mail') {
+            unavailable.push({
+              category: phoneDbKeyToCategory(key),
+              reason: `${phoneDbKeyToCategory(key)} is listed in the backup but could not be read locally.`,
+            });
+          }
         } catch (err) {
           if (err instanceof PhoneDbUnavailableError) {
             unavailable.push({
@@ -102,13 +166,31 @@ export class PhoneBrowserService {
       }),
     );
 
+    const indexHasMedia = backupMediaCounts(this.index, location.id);
     const categories =
       location.kind === 'ios-backup'
-        ? handler.availablePhoneCategories(paths, manifestKeys)
-        : handler.availablePhoneCategories(paths);
+        ? handler.availablePhoneCategories(paths, manifestKeys, indexHasMedia)
+        : handler.availablePhoneCategories(paths, manifestKeys, indexHasMedia);
+
+    const storedSchemas = location.backupMeta?.phoneSchemas;
+    const detectedSchemas =
+      storedSchemas && Object.keys(storedSchemas).length > 0
+        ? storedSchemas
+        : detectPhoneSchemasForPaths(platform, paths);
+
+    const sessionNow = getBackupSession(location.id);
 
     return {
       categories,
+      platform,
+      handlerId: sessionNow?.handlerId ?? location.backupMeta?.handlerId,
+      device: {
+        name: location.backupMeta?.deviceName ?? location.label,
+        ownerName: location.backupMeta?.ownerName,
+        osVersion: location.backupMeta?.productVersion,
+        lastBackupDate: parseLastBackupMs(location.backupMeta?.lastBackupDate),
+      },
+      schemas: Object.keys(detectedSchemas).length > 0 ? detectedSchemas : undefined,
       unavailable: unavailable.length > 0 ? unavailable : undefined,
     };
   }
@@ -179,7 +261,7 @@ export class PhoneBrowserService {
     const dbPath = await handler.resolvePhoneDb(location, 'sms');
     if (!dbPath) return { messages: [], hasMore: false };
     const [result, contactIndex] = await Promise.all([
-      Promise.resolve(handler.readMessages(dbPath, query)),
+      Promise.resolve(this.loadMessagesForQuery(handler, dbPath, query)),
       this.loadContactNameIndex(location),
     ]);
 
@@ -198,6 +280,32 @@ export class PhoneBrowserService {
       }
     } finally {
       attachmentResolver?.close();
+    }
+    return result;
+  }
+
+  private loadMessagesForQuery(
+    handler: ReturnType<typeof getHandler>,
+    dbPath: string,
+    query: PhoneMessagesQuery,
+  ): PhoneMessagesResult {
+    const result = handler.readMessages(dbPath, query);
+    if (
+      query.highlightMessageId == null ||
+      query.beforeId != null ||
+      result.messages.some((m) => m.id === query.highlightMessageId)
+    ) {
+      return result;
+    }
+
+    const limit = Math.min(query.limit ?? 50, 200);
+    const anchored = handler.readMessages(dbPath, {
+      chatId: query.chatId,
+      beforeId: query.highlightMessageId + 1,
+      limit,
+    });
+    if (anchored.messages.some((m) => m.id === query.highlightMessageId)) {
+      return anchored;
     }
     return result;
   }

@@ -32,7 +32,7 @@ import { type AutoAssignValues } from '../shared/autoAssignPresets';
 import { DEFAULT_AI_SETTINGS } from '../shared/types';
 import { formatProgressCount } from '../shared/progressLabel';
 import ProgressTrack from './ui/ProgressTrack';
-import { loadLayoutPrefs, updateLayoutPrefs } from '../shared/layoutPrefs';
+import { loadLayoutPrefs, PREVIEW_PANEL_MAX_WIDTH, PREVIEW_PANEL_MIN_WIDTH, updateLayoutPrefs } from '../shared/layoutPrefs';
 import type { ReviewPreviewSyncContext } from './reviewPreviewContext';
 import { arraysEqual } from './reviewNavigation';
 
@@ -115,7 +115,8 @@ export default function ReviewPanel({
   const showResizeHandle = layout === 'desktop';
   const previewResize = useResize({
     initial: useMemo(() => loadLayoutPrefs().previewWidth, []),
-    min: 260,
+    min: PREVIEW_PANEL_MIN_WIDTH,
+    max: PREVIEW_PANEL_MAX_WIDTH,
     axis: 'horizontal',
     invert: true,
     onCommit: (previewWidth) => updateLayoutPrefs({ previewWidth }),

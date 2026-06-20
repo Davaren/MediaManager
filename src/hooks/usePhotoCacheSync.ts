@@ -1,4 +1,4 @@
-import { useQueryClient } from '@tanstack/react-query';
+import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { startTransition, useCallback, useEffect, useRef } from 'react';
 import { api } from '../api';
 import { useBackgroundTaskActions } from '../context/BackgroundTasks';
@@ -14,6 +14,65 @@ import {
 
 const SYNC_AI_DEBOUNCE_MS = 250;
 const SYNC_AI_BULK_DEBOUNCE_MS = 1500;
+const SYNC_DELTA_CHUNK_SIZE = 500;
+
+function applySyncDeltaDeferred(
+  queryClient: QueryClient,
+  delta: PhotosSyncResult,
+  onApplied: (hasChanges: boolean) => void,
+): void {
+  if (
+    delta.removed.length === 0 &&
+    delta.updated.length === 0 &&
+    delta.added.length === 0
+  ) {
+    onApplied(false);
+    return;
+  }
+
+  if (delta.added.length <= SYNC_DELTA_CHUNK_SIZE) {
+    startTransition(() => {
+      const hasChanges = applySyncDelta(queryClient, delta);
+      onApplied(hasChanges);
+    });
+    return;
+  }
+
+  startTransition(() => {
+    applySyncDelta(queryClient, {
+      revision: delta.revision,
+      removed: delta.removed,
+      updated: delta.updated,
+      added: delta.added.slice(0, SYNC_DELTA_CHUNK_SIZE),
+      changeHints: delta.changeHints,
+    });
+  });
+
+  let offset = SYNC_DELTA_CHUNK_SIZE;
+  const applyNextChunk = () => {
+    if (offset >= delta.added.length) {
+      startTransition(() => {
+        onApplied(true);
+      });
+      return;
+    }
+    const end = Math.min(offset + SYNC_DELTA_CHUNK_SIZE, delta.added.length);
+    const chunk = delta.added.slice(offset, end);
+    offset = end;
+    requestAnimationFrame(() => {
+      startTransition(() => {
+        applySyncDelta(queryClient, {
+          revision: delta.revision,
+          added: chunk,
+          updated: [],
+          removed: [],
+        });
+        applyNextChunk();
+      });
+    });
+  };
+  applyNextChunk();
+}
 
 export function usePhotoCacheSync(onDelta?: (delta: PhotosSyncResult) => void) {
   const queryClient = useQueryClient();
@@ -38,14 +97,20 @@ export function usePhotoCacheSync(onDelta?: (delta: PhotosSyncResult) => void) {
     const delta = await api.syncPhotos(revisionRef.current);
     if (requestId !== syncRequestRef.current) return null;
     revisionRef.current = delta.revision;
-    const hasChanges = applySyncDelta(queryClient, delta);
-    if (hasChanges) {
-      onDeltaRef.current?.(delta);
-      if (delta.added.length > 0 || delta.removed.length > 0) {
-        void queryClient.invalidateQueries({ queryKey: photosRootKey });
-      }
-    }
-    return hasChanges ? delta : null;
+
+    return await new Promise<PhotosSyncResult | null>((resolve) => {
+      applySyncDeltaDeferred(queryClient, delta, (hasChanges) => {
+        if (hasChanges) {
+          onDeltaRef.current?.(delta);
+          if (delta.added.length > 0 || delta.removed.length > 0) {
+            void queryClient.invalidateQueries({ queryKey: photosRootKey });
+          }
+          resolve(delta);
+        } else {
+          resolve(null);
+        }
+      });
+    });
   }, [queryClient]);
 
   const syncAiData = useCallback(

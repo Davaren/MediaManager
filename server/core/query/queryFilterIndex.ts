@@ -1,4 +1,5 @@
 import type { PhotoRecord } from '../../../src/shared/types';
+import type { GeoBounds } from '../../../src/shared/types';
 import type { getMetadataStore } from '../metadata';
 
 export type PersonMatchMode = 'any' | 'all';
@@ -15,6 +16,10 @@ export interface QueryFilterIndex {
   getPhotosForCaptionSearch(query: string): Set<string>;
   getPhotosWithFaces(): Set<string>;
   getPhotosInDateRange(dateFromMs?: number, dateToMs?: number): Set<string>;
+  getPhotosWithGeo(hasGeo: boolean): Set<string>;
+  getPhotosByPlaceIds(placeIds: string[]): Set<string>;
+  getPhotosMatchingPlaceSearch(query: string): Set<string>;
+  getPhotosInGeoBounds(bounds: GeoBounds): Set<string>;
   getDateTakenMs(photoId: string): number | undefined;
   indexPhoto(record: PhotoRecord, metadataStore: MetadataStore): void;
   removePhoto(photoId: string): void;

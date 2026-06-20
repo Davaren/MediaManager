@@ -16,6 +16,8 @@ import type { PreviewContextMenuScope } from '../shared/contextMenuScope';
 import { locationDisplayName } from '../format';
 import { kindAwareMediaLabel, searchQuerySummary } from '../shared/librarySearch';
 import type { LibrarySearchState } from '../shared/librarySearch';
+import type { PhotosQueryOptions } from '../shared/types';
+import GeoMapView from '../components/GeoMapView';
 import type {
   BackupSourceFilter,
   GroupBy,
@@ -51,6 +53,18 @@ export interface LibraryViewProps {
   backupSourceFilter: BackupSourceFilter;
   onBackupSourceFilterChange: (filter: BackupSourceFilter) => void;
   showBackupSourceFilter: boolean;
+  showMapView?: boolean;
+  onShowMapViewChange?: (value: boolean) => void;
+  placeIds?: string[];
+  onPlaceIdsChange?: (ids: string[]) => void;
+  placeSearch?: string;
+  onPlaceSearchChange?: (search: string | undefined) => void;
+  hasGeoFilter?: boolean;
+  onHasGeoFilterChange?: (value: boolean | undefined) => void;
+  libraryQueryOptions?: PhotosQueryOptions;
+  geoBounds?: import('../shared/types').GeoBounds;
+  onSetGeoBounds?: (bounds: import('../shared/types').GeoBounds) => void;
+  onClearGeoBounds?: () => void;
   personFilters: string[];
   personFilterLabels: { id: string; name: string }[];
   personMatch: import('../shared/types').PersonMatchMode;
@@ -167,6 +181,18 @@ function LibraryView({
   backupSourceFilter,
   onBackupSourceFilterChange,
   showBackupSourceFilter,
+  showMapView,
+  onShowMapViewChange,
+  placeIds,
+  onPlaceIdsChange,
+  placeSearch,
+  onPlaceSearchChange,
+  hasGeoFilter,
+  onHasGeoFilterChange,
+  libraryQueryOptions,
+  geoBounds,
+  onSetGeoBounds,
+  onClearGeoBounds,
   personFilters,
   personFilterLabels,
   personMatch,
@@ -433,6 +459,14 @@ function LibraryView({
         onClearTagFilter={tagFilter ? onClearTagFilter : undefined}
         hideNsfw={hideNsfwFilter}
         onHideNsfwChange={onHideNsfwFilterChange}
+        showMapView={showMapView}
+        onShowMapViewChange={onShowMapViewChange}
+        placeIds={placeIds}
+        onPlaceIdsChange={onPlaceIdsChange}
+        placeSearch={placeSearch}
+        onPlaceSearchChange={onPlaceSearchChange}
+        hasGeoFilter={hasGeoFilter}
+        onHasGeoFilterChange={onHasGeoFilterChange}
         searchQuery={searchQuery}
         onSearchQueryChange={onSearchQueryChange}
         onOpenSearchHub={onOpenSearchHub}
@@ -526,6 +560,14 @@ function LibraryView({
                 </button>
               ) : null}
             </div>
+          ) : showMapView && libraryQueryOptions ? (
+            <GeoMapView
+              queryOptions={libraryQueryOptions}
+              activeBounds={geoBounds}
+              onSelectPhoto={(id) => onOpenLightbox(id)}
+              onApplyGeoBounds={onSetGeoBounds}
+              onClearGeoBounds={onClearGeoBounds}
+            />
           ) : (
             <PhotoGrid
               sections={sections}

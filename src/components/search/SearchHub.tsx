@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { ManagedLocation, PersonWithStats } from '../../shared/types';
+import { api } from '../../api';
+import type { GeoPlaceSummary, ManagedLocation, PersonWithStats } from '../../shared/types';
 import {
   parseLibrarySearchInput,
   rankSearchSuggestions,
@@ -26,7 +27,7 @@ export function SearchHub({
   open,
   draft,
   people,
-  locations: _locations,
+  locations,
   recentQueries = [],
   onDraftChange,
   onApply,
@@ -36,6 +37,7 @@ export function SearchHub({
   const [inputValue, setInputValue] = useState(draft.rawInput ?? draft.search ?? '');
   const [activeSuggestion, setActiveSuggestion] = useState(0);
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [placeMatches, setPlaceMatches] = useState<GeoPlaceSummary[]>([]);
 
   useEffect(() => {
     if (open) {
@@ -43,6 +45,21 @@ export function SearchHub({
       setTimeout(() => inputRef.current?.focus(), 0);
     }
   }, [open, draft.rawInput, draft.search]);
+
+  useEffect(() => {
+    const q = inputValue.trim();
+    if (q.length < 2) {
+      setPlaceMatches([]);
+      return;
+    }
+    let cancelled = false;
+    void api.searchGeoPlaces(q, 6).then((places) => {
+      if (!cancelled) setPlaceMatches(places);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [inputValue]);
 
   const parsed = useMemo(
     () =>
@@ -58,11 +75,14 @@ export function SearchHub({
     [parsed, inputValue],
   );
 
-  const chips = useMemo(() => searchQuerySummary(previewState, people), [previewState, people]);
+  const chips = useMemo(
+    () => searchQuerySummary(previewState, people, locations),
+    [previewState, people, locations],
+  );
 
   const suggestions = useMemo(
-    () => rankSearchSuggestions(inputValue, people, recentQueries),
-    [inputValue, people, recentQueries],
+    () => rankSearchSuggestions(inputValue, people, recentQueries, [], placeMatches),
+    [inputValue, people, recentQueries, placeMatches],
   );
 
   const handleApply = () => {
@@ -75,6 +95,12 @@ export function SearchHub({
       onDraftChange({
         ...previewState,
         personIds: [...new Set([...(previewState.personIds ?? []), suggestion.id])],
+        rawInput: inputValue,
+      });
+    } else if (suggestion.type === 'place') {
+      onDraftChange({
+        ...previewState,
+        placeIds: [...new Set([...(previewState.placeIds ?? []), suggestion.id])],
         rawInput: inputValue,
       });
     } else if (suggestion.type === 'tag') {
@@ -105,6 +131,16 @@ export function SearchHub({
       onDraftChange({ ...previewState, kind: 'all' });
     } else if (chip.clear === 'backupSource') {
       onDraftChange({ ...previewState, backupSource: 'all' });
+    } else if (chip.clear === 'placeSearch') {
+      onDraftChange({ ...previewState, placeSearch: undefined });
+    } else if (chip.clear === 'placeIds') {
+      onDraftChange({ ...previewState, placeIds: undefined });
+    } else if (chip.clear === 'hasGeo') {
+      onDraftChange({ ...previewState, hasGeo: undefined });
+    } else if (chip.clear === 'geoBounds') {
+      onDraftChange({ ...previewState, geoBounds: undefined });
+    } else if (chip.clear === 'groupBy') {
+      onDraftChange({ ...previewState, groupBy: 'none' });
     } else {
       onDraftChange({ ...previewState, [chip.clear]: false });
     }
@@ -126,7 +162,7 @@ export function SearchHub({
             ref={inputRef}
             type="search"
             className="search-hub-input"
-            placeholder="Search media, people, dates…"
+            placeholder="Search media, people, places, dates…"
             value={inputValue}
             onChange={(e) => {
               setInputValue(e.target.value);
@@ -228,6 +264,19 @@ export function SearchHub({
                 }
               />
               Hide NSFW
+            </label>
+            <label className="search-hub-check">
+              <input
+                type="checkbox"
+                checked={previewState.hasGeo === true}
+                onChange={(e) =>
+                  onDraftChange({
+                    ...previewState,
+                    hasGeo: e.target.checked ? true : undefined,
+                  })
+                }
+              />
+              Has GPS only
             </label>
           </div>
         ) : null}

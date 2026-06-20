@@ -124,6 +124,36 @@ export function queryIosAssetDateMap(db: ReadonlyDb): Map<string, number> {
   return map;
 }
 
+/** Map normalized DCIM relative paths to GPS from Photos.sqlite. */
+export function queryIosAssetGpsMap(db: ReadonlyDb): Map<string, { latitude: number; longitude: number }> {
+  const table = assetTableName(db);
+  if (!table) return new Map();
+  if (!columnExists(db, table, 'ZLATITUDE') || !columnExists(db, table, 'ZLONGITUDE')) {
+    return new Map();
+  }
+  if (!columnExists(db, table, 'ZDIRECTORY') || !columnExists(db, table, 'ZFILENAME')) {
+    return new Map();
+  }
+
+  const hasTrash = columnExists(db, table, 'ZTRASHEDSTATE');
+  const rows = db
+    .prepare(
+      `SELECT ZDIRECTORY AS dir, ZFILENAME AS file, ZLATITUDE AS lat, ZLONGITUDE AS lng
+       FROM ${table}
+       ${hasTrash ? 'WHERE ZTRASHEDSTATE = 0' : ''}`,
+    )
+    .all() as { dir?: string; file?: string; lat?: number; lng?: number }[];
+
+  const map = new Map<string, { latitude: number; longitude: number }>();
+  for (const row of rows) {
+    if (!row.dir || !row.file || row.lat == null || row.lng == null) continue;
+    if (!Number.isFinite(row.lat) || !Number.isFinite(row.lng)) continue;
+    if (row.lat === 0 && row.lng === 0) continue;
+    map.set(dcimRelativePath(row.dir, row.file), { latitude: row.lat, longitude: row.lng });
+  }
+  return map;
+}
+
 export function resolvePhotosDbRelativePath(manifestRelativePath: string): string {
   return manifestRelativePath.replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
 }

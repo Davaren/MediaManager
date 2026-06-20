@@ -31,6 +31,14 @@ function normalizeMetadata(meta: PhotoMetadata): PhotoMetadata | null {
     meta.dateTakenMs !== undefined && Number.isFinite(meta.dateTakenMs) && meta.dateTakenMs > 0
       ? Math.round(meta.dateTakenMs)
       : undefined;
+  const gpsLatitude =
+    meta.gpsLatitude !== undefined && Number.isFinite(meta.gpsLatitude)
+      ? meta.gpsLatitude
+      : undefined;
+  const gpsLongitude =
+    meta.gpsLongitude !== undefined && Number.isFinite(meta.gpsLongitude)
+      ? meta.gpsLongitude
+      : undefined;
 
   const normalized: PhotoMetadata = {};
   if (caption) normalized.caption = caption;
@@ -38,6 +46,9 @@ function normalizeMetadata(meta: PhotoMetadata): PhotoMetadata | null {
   if (rating) normalized.rating = rating;
   if (notes) normalized.notes = notes;
   if (dateTakenMs) normalized.dateTakenMs = dateTakenMs;
+  if (gpsLatitude !== undefined) normalized.gpsLatitude = gpsLatitude;
+  if (gpsLongitude !== undefined) normalized.gpsLongitude = gpsLongitude;
+  if (meta.gpsCleared) normalized.gpsCleared = true;
   if (meta.updatedAt) normalized.updatedAt = meta.updatedAt;
 
   return Object.keys(normalized).length > 0 ? normalized : null;
@@ -134,6 +145,18 @@ export class MetadataStore {
     if (patch.dateTakenMs !== undefined) {
       if (patch.dateTakenMs === null) delete merged.dateTakenMs;
       else merged.dateTakenMs = patch.dateTakenMs;
+    }
+    if (patch.gpsLatitude !== undefined) {
+      if (patch.gpsLatitude === null) delete merged.gpsLatitude;
+      else merged.gpsLatitude = patch.gpsLatitude;
+    }
+    if (patch.gpsLongitude !== undefined) {
+      if (patch.gpsLongitude === null) delete merged.gpsLongitude;
+      else merged.gpsLongitude = patch.gpsLongitude;
+    }
+    if (patch.gpsCleared !== undefined) {
+      if (patch.gpsCleared) merged.gpsCleared = true;
+      else delete merged.gpsCleared;
     }
 
     const normalized = normalizeMetadata(merged);

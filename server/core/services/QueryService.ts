@@ -274,6 +274,10 @@ export class QueryService {
     };
   }
 
+  getPlannerDeps() {
+    return this.snapshotDeps();
+  }
+
   queryPhotosCount(options: PhotosQueryOptions): number {
     const snapshot = buildQuerySnapshot(options, this.snapshotDeps(), { countOnly: true });
     return snapshot.total;
