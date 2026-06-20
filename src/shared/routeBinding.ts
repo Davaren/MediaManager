@@ -86,7 +86,7 @@ export function appendQueryFromArgs(httpPath: string, args: unknown[], routeName
 
   const lastArg = args[args.length - 1];
   if (typeof lastArg !== 'object' || lastArg === null || Array.isArray(lastArg)) {
-    if (routeName === 'getPhoneChats' || routeName === 'getPhoneContacts' || routeName === 'getPhoneNotes' || routeName === 'getPhoneMail' || routeName === 'getPhoneBrowserHistory') {
+    if (routeName === 'getPhoneChats' || routeName === 'getPhoneContacts' || routeName === 'getPhoneNotes' || routeName === 'getPhoneMail' || routeName === 'getPhoneBrowserHistory' || routeName === 'getPhoneCalls' || routeName === 'getPhoneVoicemail') {
       const search = args[1];
       if (typeof search === 'string' && search.length > 0) {
         return `${httpPath}?search=${encodeURIComponent(search)}`;

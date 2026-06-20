@@ -34,6 +34,8 @@ export function guessMediaContentType(filePath: string, fallback?: string): stri
     '.aiff': 'audio/aiff',
     '.aif': 'audio/aiff',
     '.alac': 'audio/mp4',
+    '.amr': 'audio/amr',
+    '.caf': 'audio/x-caf',
   };
   return map[ext] ?? 'application/octet-stream';
 }

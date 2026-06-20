@@ -24,6 +24,11 @@ export const IOS_DB_CANDIDATES: Record<Exclude<PhoneDbKey, 'browser-history'>, D
     { relativePath: 'Library/Mail/V7/MailData/Envelope Index' },
     { relativePath: '%Envelope Index', wildcard: true },
   ],
+  'call-history': [
+    { relativePath: 'Library/CallHistoryDB/CallHistory.storedata' },
+    { relativePath: 'Library/CallHistoryDB/CallHistoryTemp.storedata' },
+  ],
+  voicemail: [{ relativePath: 'Library/Voicemail/voicemail.db' }],
 };
 
 export type IosPhoneDbKey = keyof typeof IOS_DB_CANDIDATES;

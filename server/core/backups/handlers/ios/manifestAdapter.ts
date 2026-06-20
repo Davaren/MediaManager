@@ -10,6 +10,7 @@ import {
 } from '../../ios/mediaQuery';
 import {
   findMbdbFile,
+  findMbdbFileLike,
   findMbdbMailFile,
   mbdbFileId,
   queryMbdbMedia,
@@ -79,8 +80,16 @@ export function createManifestMbdbAdapter(session: IosKeybagSession): ManifestAd
         wrappedKeyB64: rec.wrappedKey?.toString('base64'),
       };
     },
-    findFileLike(): ManifestFileRef | null {
-      return null;
+    findFileLike(pathPattern: string, domain = 'HomeDomain'): ManifestFileRef | null {
+      const rec = findMbdbFileLike(mbdbPath, pathPattern, domain);
+      if (!rec) return null;
+      return {
+        fileID: rec.fileID,
+        relativePath: rec.relativePath,
+        fileBlob: null,
+        protectionClass: rec.protectionClass,
+        wrappedKeyB64: rec.wrappedKey?.toString('base64'),
+      };
     },
     findMailDb(): ManifestFileRef | null {
       const rec = findMbdbMailFile(mbdbPath);

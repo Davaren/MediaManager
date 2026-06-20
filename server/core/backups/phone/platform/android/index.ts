@@ -53,6 +53,12 @@ export const androidPhonePlatform: PhoneDataPlatform = {
       if (category === 'calendar' && tableExists(db, 'Events')) {
         return schemaId('android', 'calendar', 'calendar');
       }
+      if (category === 'call-history' && tableExists(db, 'calls')) {
+        return schemaId('android', 'call-history', 'calllog');
+      }
+      if (category === 'voicemail' && tableExists(db, 'calls')) {
+        return schemaId('android', 'voicemail', 'calllog');
+      }
     } finally {
       db.close();
     }

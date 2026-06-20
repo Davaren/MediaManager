@@ -6,12 +6,14 @@ import type {
   PhoneCalendarQuery,
   PhoneCategory,
   PhoneChatSummary,
+  PhoneCallEntry,
   PhoneContact,
   PhoneEmail,
   PhoneMessage,
   PhoneMessagesQuery,
   PhoneMessagesResult,
   PhoneNote,
+  PhoneVoicemailEntry,
   PhotoRecord,
   ScanProgress,
 } from '../../../../src/shared/types';
@@ -33,7 +35,12 @@ export type ScanProgressFn = (p: ScanProgress) => void;
 
 export interface BackupHandler {
   readonly id: BackupHandlerId;
-  readonly kind: 'ios-backup' | 'android-backup';
+  readonly kind:
+    | 'ios-backup'
+    | 'android-backup'
+    | 'takeout-backup'
+    | 'smart-switch-backup'
+    | 'icloud-backup';
 
   detect(inputPath: string): DetectedLocation | null;
   initSession(path: string, locationId: string): Promise<BackupSession>;
@@ -64,12 +71,18 @@ export interface BackupHandler {
   readCalendar(dbPath: string, query: PhoneCalendarQuery): PhoneCalendarEvent[];
   readNotes(dbPath: string, search?: string): PhoneNote[];
   readMail(dbPath: string, search?: string): PhoneEmail[];
+  readCallHistory(dbPath: string, search?: string): PhoneCallEntry[];
+  readVoicemail(dbPath: string, search?: string): PhoneVoicemailEntry[];
   readBrowserHistory(
     dbPath: string,
     relativePath: string,
     search?: string,
   ): PhoneBrowserHistoryEntry[];
   discoverBrowserHistoryDbs(location: ManagedLocation): Promise<BrowserHistoryDbRef[]>;
+  resolveVoicemailAudio?(
+    location: ManagedLocation,
+    entry: PhoneVoicemailEntry,
+  ): Promise<string | null>;
 }
 
 export interface BrowserHistoryDbRef {

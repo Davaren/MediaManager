@@ -10,6 +10,8 @@ import {
   readIosMail,
   readIosMessages,
   readIosNotes,
+  readIosCallHistory,
+  readIosVoicemail,
   iosAvailableCategories,
 } from '../phone/ios/index';
 import { resolveIosPhoneDbPath } from './resolvePhoneDb';
@@ -24,6 +26,7 @@ import {
 } from '../../ios/manifest';
 import { discoverBrowserHistoryDbs } from '../../phone/browserHistory/discovery';
 import { readBrowserHistoryFromDb } from '../../phone/browserHistory/readers';
+import { resolveIosVoicemailAudioPath } from '../../phone/voicemail/resolveAudio';
 import { iosHandlerIdFromFormat } from '../../ios/handlerId';
 
 function withHandlerId(session: IosKeybagSession): IosKeybagSession {
@@ -97,6 +100,8 @@ function createIosHandler(manifestFormat: 'db' | 'mbdb' | 'mdinfo'): BackupHandl
     readCalendar: readIosCalendar,
     readNotes: readIosNotes,
     readMail: readIosMail,
+    readCallHistory: readIosCallHistory,
+    readVoicemail: readIosVoicemail,
 
     discoverBrowserHistoryDbs(location) {
       return discoverBrowserHistoryDbs(location);
@@ -104,6 +109,10 @@ function createIosHandler(manifestFormat: 'db' | 'mbdb' | 'mdinfo'): BackupHandl
 
     readBrowserHistory(dbPath, relativePath, search) {
       return readBrowserHistoryFromDb(dbPath, relativePath, search);
+    },
+
+    resolveVoicemailAudio(location, entry) {
+      return resolveIosVoicemailAudioPath(location, entry);
     },
   };
 }

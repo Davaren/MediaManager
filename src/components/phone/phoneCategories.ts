@@ -6,7 +6,9 @@ export const PHONE_CATEGORY_LABELS: Record<PhoneCategory, string> = {
   calendar: 'Calendar',
   notes: 'Notes',
   mail: 'Email',
-  'browser-history': 'History',
+  calls: 'Calls',
+  voicemail: 'Voicemail',
+  'browser-history': 'Web History',
   music: 'Music',
   'camera-roll': 'Camera roll',
 };
@@ -17,6 +19,8 @@ export const PHONE_CATEGORY_ORDER: PhoneCategory[] = [
   'calendar',
   'notes',
   'mail',
+  'calls',
+  'voicemail',
   'browser-history',
   'music',
   'camera-roll',
@@ -34,6 +38,10 @@ export function categoryIcon(category: PhoneCategory): string {
       return '📝';
     case 'mail':
       return '✉️';
+    case 'calls':
+      return '📞';
+    case 'voicemail':
+      return '📩';
     case 'browser-history':
       return '🌐';
     case 'music':

@@ -15,6 +15,7 @@ import {
   findCachedPhoneDbPath,
   IOS_DB_CANDIDATES,
 } from './manifestAdapter';
+import { sortIosDbCandidates } from '../../phone/dbPaths/sortCandidates';
 
 function findCachedPhoneDbForKey(locationId: string, key: PhoneDbKey): string | null {
   if (key === 'browser-history') return null;
@@ -34,9 +35,10 @@ function findIosPhoneDbRefInAdapter(
   session: IosKeybagSession,
   adapter: ManifestAdapter,
   key: PhoneDbKey,
+  productVersion?: string,
 ): ManifestFileRef | null {
   if (key === 'browser-history') return null;
-  const candidates = IOS_DB_CANDIDATES[key];
+  const candidates = sortIosDbCandidates(IOS_DB_CANDIDATES[key], productVersion);
   let fileRef = key === 'mail' ? adapter.findMailDb() : null;
 
   if (!fileRef) {
@@ -98,7 +100,12 @@ export async function resolveIosPhoneDbPath(
 
   const adapter = createAdapter(session);
   try {
-    const fileRef = findIosPhoneDbRefInAdapter(session, adapter, key);
+    const fileRef = findIosPhoneDbRefInAdapter(
+      session,
+      adapter,
+      key,
+      location.backupMeta?.productVersion,
+    );
     if (!fileRef) return null;
 
     const blobPath = resolveIosBlobPath(session.backupRoot, fileRef.fileID);

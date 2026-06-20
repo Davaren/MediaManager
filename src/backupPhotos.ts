@@ -1,7 +1,13 @@
 import type { ManagedLocation, PhotoSummary } from './shared/types';
 
 export function isBackupLocationKind(kind?: string): boolean {
-  return kind === 'ios-backup' || kind === 'android-backup';
+  return (
+    kind === 'ios-backup' ||
+    kind === 'android-backup' ||
+    kind === 'takeout-backup' ||
+    kind === 'smart-switch-backup' ||
+    kind === 'icloud-backup'
+  );
 }
 
 export function isBackupLocation(loc: Pick<{ kind?: string }, 'kind'>): boolean {

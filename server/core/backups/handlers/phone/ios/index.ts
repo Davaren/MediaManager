@@ -16,6 +16,7 @@ import { iosMessageDateToMs } from '../../../ios/smsDb';
 import { readLegacyMessageAttachments } from '../../../ios/legacyAttachments';
 import { likePattern, resolveIosMessageText } from '../../../ios/messageText';
 import { columnExists, coreDataDateToMs, filterBySearch, tableExists } from '../dbUtils';
+import { iosContactHasAvatar } from '../../../phone/contactAvatar';
 import { pickSchemaHandler, type PhoneSchemaHandler } from '../types';
 
 function messageTextMatchSql(db: ReadonlyDb, alias: string): string {
@@ -508,43 +509,117 @@ export function readIosContacts(dbPath: string, search?: string): PhoneContact[]
     return [];
   }
   try {
+    if (tableExists(db, 'ZABCDRECORD')) {
+      return readZabcdIosContacts(db, search);
+    }
     if (tableExists(db, 'ABPerson')) {
-      let sql = `SELECT p.ROWID AS id,
-                        TRIM(COALESCE(p.First, '') || ' ' || COALESCE(p.Last, '')) AS name,
-                        p.Organization AS org
-                 FROM ABPerson p`;
-      let rows = db.prepare(sql).all() as { id: number; name: string; org?: string }[];
-      if (search?.trim()) {
-        const q = search.trim().toLowerCase();
-        rows = rows.filter(
-          (r) => r.name.toLowerCase().includes(q) || (r.org ?? '').toLowerCase().includes(q),
-        );
-      }
-      return rows.map((r) => {
-        const phones: string[] = [];
-        const emails: string[] = [];
-        if (tableExists(db, 'ABMultiValue')) {
-          const mv = db
-            .prepare('SELECT property, value FROM ABMultiValue WHERE record_id = ?')
-            .all(r.id) as { property: number; value: string }[];
-          for (const v of mv) {
-            if (v.property === 3) phones.push(v.value);
-            if (v.property === 4) emails.push(v.value);
-          }
-        }
-        return {
-          id: String(r.id),
-          displayName: r.name.trim() || 'Unknown',
-          phones: phones.length ? phones : undefined,
-          emails: emails.length ? emails : undefined,
-          organization: r.org ?? undefined,
-        };
-      });
+      return readAbPersonIosContacts(db, search);
     }
     return [];
   } finally {
     db.close();
   }
+}
+
+export function detectIosContactsSchema(dbPath: string): string | null {
+  let db: ReadonlyDb;
+  try {
+    db = openReadonlyDatabase(dbPath);
+  } catch {
+    return null;
+  }
+  try {
+    if (tableExists(db, 'ZABCDRECORD')) return 'zabcd';
+    if (tableExists(db, 'ABPerson')) return 'abperson';
+    return null;
+  } finally {
+    db.close();
+  }
+}
+
+function readZabcdIosContacts(db: ReadonlyDb, search?: string): PhoneContact[] {
+  const hasPhone = tableExists(db, 'ZABCDPHONENUMBER');
+  const hasEmail = tableExists(db, 'ZABCDEMAILADDRESS');
+  let rows = db
+    .prepare(
+      `SELECT Z_PK AS id,
+              TRIM(COALESCE(ZFIRSTNAME, '') || ' ' || COALESCE(ZLASTNAME, '')) AS name,
+              ZORGANIZATION AS org
+       FROM ZABCDRECORD
+       WHERE ZCONTACTINDEX IS NOT NULL OR ZFIRSTNAME IS NOT NULL OR ZLASTNAME IS NOT NULL`,
+    )
+    .all() as { id: number; name: string; org?: string }[];
+
+  if (search?.trim()) {
+    const q = search.trim().toLowerCase();
+    rows = rows.filter(
+      (r) => r.name.toLowerCase().includes(q) || (r.org ?? '').toLowerCase().includes(q),
+    );
+  }
+
+  return rows.map((r) => {
+    const phones: string[] = [];
+    const emails: string[] = [];
+    if (hasPhone) {
+      const phoneRows = db
+        .prepare('SELECT ZFULLNUMBER FROM ZABCDPHONENUMBER WHERE ZOWNER = ?')
+        .all(r.id) as { ZFULLNUMBER?: string }[];
+      for (const p of phoneRows) {
+        if (p.ZFULLNUMBER) phones.push(p.ZFULLNUMBER);
+      }
+    }
+    if (hasEmail) {
+      const emailRows = db
+        .prepare('SELECT ZADDRESS FROM ZABCDEMAILADDRESS WHERE ZOWNER = ?')
+        .all(r.id) as { ZADDRESS?: string }[];
+      for (const e of emailRows) {
+        if (e.ZADDRESS) emails.push(e.ZADDRESS);
+      }
+    }
+    return {
+      id: String(r.id),
+      displayName: r.name.trim() || 'Unknown',
+      phones: phones.length ? phones : undefined,
+      emails: emails.length ? emails : undefined,
+      organization: r.org ?? undefined,
+      hasAvatar: iosContactHasAvatar(db, r.id),
+    };
+  });
+}
+
+function readAbPersonIosContacts(db: ReadonlyDb, search?: string): PhoneContact[] {
+  let sql = `SELECT p.ROWID AS id,
+                    TRIM(COALESCE(p.First, '') || ' ' || COALESCE(p.Last, '')) AS name,
+                    p.Organization AS org
+             FROM ABPerson p`;
+  let rows = db.prepare(sql).all() as { id: number; name: string; org?: string }[];
+  if (search?.trim()) {
+    const q = search.trim().toLowerCase();
+    rows = rows.filter(
+      (r) => r.name.toLowerCase().includes(q) || (r.org ?? '').toLowerCase().includes(q),
+    );
+  }
+  return rows.map((r) => {
+    const phones: string[] = [];
+    const emails: string[] = [];
+    if (tableExists(db, 'ABMultiValue')) {
+      const mv = db
+        .prepare('SELECT property, value FROM ABMultiValue WHERE record_id = ?')
+        .all(r.id) as { property: number; value: string }[];
+      for (const v of mv) {
+        if (v.property === 3) phones.push(v.value);
+        if (v.property === 4) emails.push(v.value);
+      }
+    }
+    return {
+      id: String(r.id),
+      displayName: r.name.trim() || 'Unknown',
+      phones: phones.length ? phones : undefined,
+      emails: emails.length ? emails : undefined,
+      organization: r.org ?? undefined,
+      hasAvatar: iosContactHasAvatar(db, r.id),
+    };
+  });
 }
 
 function calendarDateToMs(raw: number, usesCoreDataEpoch: boolean): number {
@@ -723,7 +798,10 @@ export function readIosMail(dbPath: string, search?: string): PhoneEmail[] {
       date_sent?: number;
       summary?: string;
       preview?: string;
+      to_addrs?: string;
     }[] = [];
+
+    const hasAddresses = tableExists(db, 'addresses');
 
     if (tableExists(db, 'messages')) {
       const hasPreview = tableExists(db, 'subjects');
@@ -755,6 +833,17 @@ export function readIosMail(dbPath: string, search?: string): PhoneEmail[] {
         .all() as typeof rows;
     }
 
+    if (hasAddresses && rows.length > 0) {
+      const toStmt = db.prepare(
+        `SELECT GROUP_CONCAT(address, ', ') AS to_addrs
+         FROM addresses WHERE message = ? AND (type = 1 OR type = 'to')`,
+      );
+      for (const row of rows) {
+        const toRow = toStmt.get(row.id) as { to_addrs?: string } | undefined;
+        row.to_addrs = toRow?.to_addrs ?? undefined;
+      }
+    }
+
     if (search?.trim()) {
       const q = search.trim().toLowerCase();
       rows = rows.filter(
@@ -769,6 +858,7 @@ export function readIosMail(dbPath: string, search?: string): PhoneEmail[] {
       id: String(r.id),
       subject: r.subject ?? '(No subject)',
       from: r.sender ?? undefined,
+      to: r.to_addrs ?? undefined,
       dateMs: r.date_sent ? iosMessageDateToMs(r.date_sent) : undefined,
       preview: r.preview ?? r.summary ?? undefined,
     }));
@@ -778,8 +868,18 @@ export function readIosMail(dbPath: string, search?: string): PhoneEmail[] {
 }
 
 export function iosAvailableCategories(
-  dbPaths: Partial<Record<'sms' | 'contacts' | 'calendar' | 'notes' | 'mail' | 'browser-history', string | null>>,
-  manifestKeys?: Partial<Record<'sms' | 'contacts' | 'calendar' | 'notes' | 'mail' | 'browser-history', boolean>>,
+  dbPaths: Partial<
+    Record<
+      'sms' | 'contacts' | 'calendar' | 'notes' | 'mail' | 'call-history' | 'voicemail' | 'browser-history',
+      string | null
+    >
+  >,
+  manifestKeys?: Partial<
+    Record<
+      'sms' | 'contacts' | 'calendar' | 'notes' | 'mail' | 'call-history' | 'voicemail' | 'browser-history',
+      boolean
+    >
+  >,
   indexHasMedia?: { mail?: boolean; music?: boolean; camera?: boolean },
 ): PhoneCategory[] {
   const cats: PhoneCategory[] = [];
@@ -787,9 +887,14 @@ export function iosAvailableCategories(
   if (dbPaths.contacts || manifestKeys?.contacts) cats.push('contacts');
   if (dbPaths.calendar || manifestKeys?.calendar) cats.push('calendar');
   if (dbPaths.notes || manifestKeys?.notes) cats.push('notes');
+  if (dbPaths['call-history'] || manifestKeys?.['call-history']) cats.push('calls');
+  if (dbPaths.voicemail || manifestKeys?.voicemail) cats.push('voicemail');
   if (dbPaths['browser-history'] || manifestKeys?.['browser-history']) cats.push('browser-history');
   if (dbPaths.mail || manifestKeys?.mail) cats.push('mail');
   if (indexHasMedia?.music) cats.push('music');
   if (indexHasMedia?.camera) cats.push('camera-roll');
   return cats;
 }
+
+export { readIosCallHistory } from '../../../phone/calls/readers';
+export { readIosVoicemail } from '../../../phone/voicemail/readers';

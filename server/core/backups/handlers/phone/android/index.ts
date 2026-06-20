@@ -11,7 +11,7 @@ import type {
   PhoneMessagesResult,
   PhoneNote,
 } from '../../../../../src/shared/types';
-import { tableExists, type PhoneDb } from '../dbUtils';
+import { tableExists, columnExists, type PhoneDb } from '../dbUtils';
 import { pickSchemaHandler, type PhoneSchemaHandler } from '../types';
 
 function isBugleDb(db: PhoneDb): boolean {
@@ -76,8 +76,25 @@ function readBugleChats(db: PhoneDb, search?: string): PhoneChatSummary[] {
   }));
 }
 
+function getBugleSelfParticipantId(db: PhoneDb): number | null {
+  if (tableExists(db, 'participants') && columnExists(db, 'participants', 'is_self')) {
+    const row = db
+      .prepare('SELECT _id FROM participants WHERE is_self = 1 LIMIT 1')
+      .get() as { _id?: number } | undefined;
+    if (row?._id !== undefined) return row._id;
+  }
+  if (tableExists(db, 'conversation') && columnExists(db, 'conversation', 'self_id')) {
+    const row = db
+      .prepare('SELECT self_id FROM conversation WHERE self_id IS NOT NULL LIMIT 1')
+      .get() as { self_id?: number } | undefined;
+    if (row?.self_id !== undefined) return row.self_id;
+  }
+  return null;
+}
+
 function readBugleMessages(db: PhoneDb, query: PhoneMessagesQuery): PhoneMessagesResult {
   const limit = Math.min(query.limit ?? 50, 200);
+  const selfId = getBugleSelfParticipantId(db);
   let sql = `SELECT m._id AS id, m.conversation_id AS chat_id, m.received_timestamp AS date,
                     (SELECT GROUP_CONCAT(p.text, char(10)) FROM parts p WHERE p.message_id = m._id) AS text,
                     m.sender_id
@@ -106,7 +123,10 @@ function readBugleMessages(db: PhoneDb, query: PhoneMessagesQuery): PhoneMessage
     chatId: r.chat_id,
     text: r.text?.trim() || undefined,
     dateMs: r.date > 1e12 ? r.date : r.date * 1000,
-    isFromMe: r.sender_id === 1 || r.sender_id === 0,
+    isFromMe:
+      selfId !== null
+        ? r.sender_id === selfId
+        : r.sender_id === 1 || r.sender_id === 0,
   }));
   messages.reverse();
   return { messages, hasMore };
@@ -157,6 +177,81 @@ function readMmsChats(db: PhoneDb, search?: string): PhoneChatSummary[] {
   }));
 }
 
+function readTelephonyChats(db: PhoneDb, search?: string): PhoneChatSummary[] {
+  if (!tableExists(db, 'sms')) return [];
+  const pattern = search?.trim() ? likePattern(search.trim()) : null;
+  let rows: { id: number; title: string; last_date?: number; preview?: string }[];
+
+  if (pattern) {
+    rows = db
+      .prepare(
+        `SELECT DISTINCT thread_id AS id,
+                COALESCE(address, 'Thread') AS title,
+                MAX(date) AS last_date,
+                (SELECT body FROM sms s2 WHERE s2.thread_id = sms.thread_id ORDER BY date DESC LIMIT 1) AS preview
+         FROM sms
+         WHERE body LIKE ? OR address LIKE ?
+         GROUP BY thread_id
+         ORDER BY last_date DESC`,
+      )
+      .all(pattern, pattern) as typeof rows;
+  } else {
+    rows = db
+      .prepare(
+        `SELECT thread_id AS id,
+                COALESCE(address, 'Thread') AS title,
+                MAX(date) AS last_date,
+                (SELECT body FROM sms s2 WHERE s2.thread_id = sms.thread_id ORDER BY date DESC LIMIT 1) AS preview
+         FROM sms
+         GROUP BY thread_id
+         ORDER BY last_date DESC`,
+      )
+      .all() as typeof rows;
+  }
+
+  return rows.map((r) => ({
+    id: r.id,
+    title: r.title || 'Unknown',
+    lastMessageAt: r.last_date ? (r.last_date > 1e12 ? r.last_date : r.last_date * 1000) : undefined,
+    preview: r.preview ?? undefined,
+  }));
+}
+
+function readTelephonyMessages(db: PhoneDb, query: PhoneMessagesQuery): PhoneMessagesResult {
+  const limit = Math.min(query.limit ?? 50, 200);
+  let sql = `SELECT _id AS id, thread_id AS chat_id, body AS text, date, type, address AS handle
+             FROM sms WHERE thread_id = ?`;
+  const params: number[] = [query.chatId];
+  if (query.beforeId !== undefined) {
+    sql += ` AND _id < ?`;
+    params.push(query.beforeId);
+  }
+  sql += ` ORDER BY date DESC, _id DESC LIMIT ?`;
+  params.push(limit + 1);
+
+  const rows = db.prepare(sql).all(...params) as {
+    id: number;
+    chat_id: number;
+    text?: string;
+    date: number;
+    type: number;
+    handle?: string;
+  }[];
+
+  const hasMore = rows.length > limit;
+  const slice = hasMore ? rows.slice(0, limit) : rows;
+  const messages: PhoneMessage[] = slice.map((r) => ({
+    id: r.id,
+    chatId: r.chat_id,
+    text: r.text ?? undefined,
+    dateMs: r.date > 1e12 ? r.date : r.date * 1000,
+    isFromMe: r.type === 2,
+    handle: r.handle,
+  }));
+  messages.reverse();
+  return { messages, hasMore };
+}
+
 const androidSmsChatHandlers: PhoneSchemaHandler<string | undefined, PhoneChatSummary[]>[] = [
   {
     id: 'bugle',
@@ -167,6 +262,11 @@ const androidSmsChatHandlers: PhoneSchemaHandler<string | undefined, PhoneChatSu
     id: 'mms',
     canHandle: (db) => tableExists(db, 'threads'),
     read: (db, search) => readMmsChats(db, search),
+  },
+  {
+    id: 'telephony',
+    canHandle: (db) => tableExists(db, 'sms') && !tableExists(db, 'threads'),
+    read: (db, search) => readTelephonyChats(db, search),
   },
 ];
 
@@ -271,6 +371,11 @@ const androidSmsMessageHandlers: PhoneSchemaHandler<PhoneMessagesQuery, PhoneMes
     id: 'mms',
     canHandle: (db) => tableExists(db, 'pdu'),
     read: (db, query) => readMmsMessages(db, query),
+  },
+  {
+    id: 'telephony',
+    canHandle: (db) => tableExists(db, 'sms') && !tableExists(db, 'pdu'),
+    read: (db, query) => readTelephonyMessages(db, query),
   },
 ];
 
@@ -387,19 +492,30 @@ export function readAndroidNotes(dbPath: string, search?: string): PhoneNote[] {
   }
   try {
     if (tableExists(db, 'tree_entity')) {
-      let rows = db
-        .prepare(
-          `SELECT _id AS id, title, user_edited_timestamp AS mod FROM tree_entity
-           WHERE type = 1 ORDER BY user_edited_timestamp DESC LIMIT 500`,
-        )
-        .all() as { id: string; title?: string; mod?: number }[];
+      const hasSearchableText = tableExists(db, 'searchable_text');
+      const hasBodyCol = columnExists(db, 'tree_entity', 'body');
+      let sql = `SELECT te._id AS id, te.title, te.user_edited_timestamp AS mod`;
+      if (hasBodyCol) sql += `, te.body`;
+      else if (hasSearchableText) sql += `, st.content AS body`;
+      sql += ` FROM tree_entity te`;
+      if (hasSearchableText && !hasBodyCol) {
+        sql += ` LEFT JOIN searchable_text st ON st.entity_id = te._id`;
+      }
+      sql += ` WHERE te.type = 1 ORDER BY te.user_edited_timestamp DESC LIMIT 500`;
+
+      let rows = db.prepare(sql).all() as { id: string; title?: string; mod?: number; body?: string }[];
       if (search?.trim()) {
         const q = search.trim().toLowerCase();
-        rows = rows.filter((r) => (r.title ?? '').toLowerCase().includes(q));
+        rows = rows.filter(
+          (r) =>
+            (r.title ?? '').toLowerCase().includes(q) ||
+            (r.body ?? '').toLowerCase().includes(q),
+        );
       }
       return rows.map((r) => ({
         id: r.id,
         title: r.title ?? 'Untitled',
+        body: r.body ?? undefined,
         modifiedMs: r.mod,
       }));
     }
@@ -438,23 +554,34 @@ export function readAndroidMail(dbPath: string, search?: string): PhoneEmail[] {
       id: number;
       subject?: string;
       sender?: string;
+      to_addrs?: string;
       date_sent?: number;
       summary?: string;
     };
     let rows: MailRow[] = [];
 
     if (tableExists(db, 'Message')) {
+      const hasTo = columnExists(db, 'Message', 'toList');
       rows = db
         .prepare(
-          `SELECT _id AS id, subject, fromAddress AS sender, dateReceived AS date_sent, snippet AS summary
-           FROM Message ORDER BY dateReceived DESC LIMIT 500`,
+          hasTo
+            ? `SELECT _id AS id, subject, fromAddress AS sender, toList AS to_addrs,
+                      dateReceived AS date_sent, snippet AS summary
+               FROM Message ORDER BY dateReceived DESC LIMIT 500`
+            : `SELECT _id AS id, subject, fromAddress AS sender, dateReceived AS date_sent, snippet AS summary
+               FROM Message ORDER BY dateReceived DESC LIMIT 500`,
         )
         .all() as MailRow[];
     } else if (tableExists(db, 'messages')) {
+      const hasTo = columnExists(db, 'messages', 'toList');
       rows = db
         .prepare(
-          `SELECT _id AS id, subject, fromAddress AS sender, dateReceived AS date_sent, snippet AS summary
-           FROM messages ORDER BY dateReceived DESC LIMIT 500`,
+          hasTo
+            ? `SELECT _id AS id, subject, fromAddress AS sender, toList AS to_addrs,
+                      dateReceived AS date_sent, snippet AS summary
+               FROM messages ORDER BY dateReceived DESC LIMIT 500`
+            : `SELECT _id AS id, subject, fromAddress AS sender, dateReceived AS date_sent, snippet AS summary
+               FROM messages ORDER BY dateReceived DESC LIMIT 500`,
         )
         .all() as MailRow[];
     } else if (tableExists(db, 'message')) {
@@ -472,6 +599,7 @@ export function readAndroidMail(dbPath: string, search?: string): PhoneEmail[] {
         (r) =>
           (r.subject ?? '').toLowerCase().includes(q) ||
           (r.sender ?? '').toLowerCase().includes(q) ||
+          (r.to_addrs ?? '').toLowerCase().includes(q) ||
           (r.summary ?? '').toLowerCase().includes(q),
       );
     }
@@ -479,6 +607,7 @@ export function readAndroidMail(dbPath: string, search?: string): PhoneEmail[] {
       id: String(r.id),
       subject: r.subject ?? '(No subject)',
       from: r.sender ?? undefined,
+      to: r.to_addrs ?? undefined,
       dateMs: r.date_sent,
       preview: r.summary ?? undefined,
     }));
@@ -488,7 +617,12 @@ export function readAndroidMail(dbPath: string, search?: string): PhoneEmail[] {
 }
 
 export function androidAvailableCategories(
-  dbPaths: Partial<Record<'sms' | 'contacts' | 'calendar' | 'notes' | 'mail' | 'browser-history', string | null>>,
+  dbPaths: Partial<
+    Record<
+      'sms' | 'contacts' | 'calendar' | 'notes' | 'mail' | 'call-history' | 'voicemail' | 'browser-history',
+      string | null
+    >
+  >,
   indexHasMedia?: { mail?: boolean; music?: boolean; camera?: boolean },
 ): PhoneCategory[] {
   const cats: PhoneCategory[] = [];
@@ -496,9 +630,14 @@ export function androidAvailableCategories(
   if (dbPaths.contacts) cats.push('contacts');
   if (dbPaths.calendar) cats.push('calendar');
   if (dbPaths.notes) cats.push('notes');
+  if (dbPaths['call-history']) cats.push('calls');
+  if (dbPaths.voicemail || dbPaths['call-history']) cats.push('voicemail');
   if (dbPaths['browser-history']) cats.push('browser-history');
   if (dbPaths.mail) cats.push('mail');
   if (indexHasMedia?.music) cats.push('music');
   if (indexHasMedia?.camera) cats.push('camera-roll');
   return cats;
 }
+
+export { readAndroidCallHistory } from '../../../phone/calls/readers';
+export { readAndroidVoicemail } from '../../../phone/voicemail/readers';

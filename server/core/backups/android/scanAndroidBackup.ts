@@ -26,37 +26,12 @@ import {
   lookupAndroidMmsMeta,
 } from './smsDb';
 import { finishLocationScanWithLivePhotoLink } from '../../livePhotoLink';
+import { findAndroidPhoneDb, androidPhoneDbDir } from './findPhoneDb';
+
+export { findAndroidPhoneDb, androidPhoneDbDir } from './findPhoneDb';
 
 export function backupPhotoId(locationId: string, relativePath: string): string {
   return sharedBackupPhotoId('android-ab', locationId, relativePath);
-}
-
-export function androidPhoneDbDir(extractDir: string): string {
-  return path.join(extractDir, 'phone-db');
-}
-
-export function findAndroidPhoneDb(extractDir: string, category: string): string | null {
-  const dbDir = androidPhoneDbDir(extractDir);
-  if (!fs.existsSync(dbDir)) return null;
-  let found: string | null = null;
-  const walk = (dir: string): void => {
-    let entries: fs.Dirent[];
-    try {
-      entries = fs.readdirSync(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const entry of entries) {
-      const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) walk(full);
-      else if (entry.isFile()) {
-        const rel = path.relative(dbDir, full).replace(/\\/g, '/');
-        if (phoneDbCategoryFromPath(rel) === category) found = full;
-      }
-    }
-  };
-  walk(dbDir);
-  return found;
 }
 
 export async function prepareAndroidSession(
@@ -78,6 +53,7 @@ export async function prepareAndroidSession(
     encrypted: header.encryption === 'AES-256',
     password,
     extractDir,
+    abVersion: header.version,
   };
 }
 
@@ -145,7 +121,7 @@ export async function scanAndroidBackup(
   if (!session) throw new Error('Android backup session not initialized');
 
   let mmsMeta = new Map<string, import('./smsDb').AndroidMmsAttachmentMeta>();
-  const smsDbPath = findAndroidPhoneDb(session.extractDir, 'sms');
+  const smsDbPath = findAndroidPhoneDb(session.extractDir, 'sms', session.abVersion);
   if (smsDbPath) {
     try {
       mmsMeta = loadAndroidMmsAttachmentMeta(smsDbPath);

@@ -14,7 +14,16 @@ export async function collectPhoneDbPaths(
   const session = getBackupSession(location.id);
   if (!session) return {};
   const handler = getHandlerForSession(session);
-  const keys: PhoneDbKey[] = ['sms', 'contacts', 'calendar', 'notes', 'mail', 'browser-history'];
+  const keys: PhoneDbKey[] = [
+    'sms',
+    'contacts',
+    'calendar',
+    'notes',
+    'mail',
+    'call-history',
+    'voicemail',
+    'browser-history',
+  ];
   const paths: Partial<Record<PhoneDbKey, string | null>> = {};
   await Promise.all(
     keys.map(async (key) => {
@@ -34,7 +43,9 @@ export async function buildPhoneDetectionMeta(
 ): Promise<NonNullable<ManagedLocation['backupMeta']>> {
   const session = getBackupSession(location.id);
   const platform: PhonePlatformId =
-    location.kind === 'android-backup' ? 'android' : 'ios';
+    location.kind === 'android-backup' || location.kind === 'smart-switch-backup'
+      ? 'android'
+      : 'ios';
   const paths = await collectPhoneDbPaths(location);
   const phoneSchemas = detectPhoneSchemasForPaths(platform, paths);
 

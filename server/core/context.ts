@@ -164,7 +164,7 @@ export class MediaManagerContext {
     this.geoService = new GeoService(this.deps, this.queryService);
     setPersonAvatarPhotoResolver(async (photoId) => {
       const photo = this.deps.index.get(photoId);
-      if (!photo || photo.kind !== 'photo') return null;
+      if (!photo || (photo.kind !== 'photo' && photo.kind !== 'video')) return null;
       const location = this.deps.settings.get().locations.find((l) => l.id === photo.locationId);
       try {
         const diskPath = await resolvePhotoDiskPath(photo, location);
@@ -918,6 +918,14 @@ export class MediaManagerContext {
     return this.backupService.getPhoneContacts(locationId, search);
   }
 
+  async getPhoneContactMedia(locationId: string, contactId: string) {
+    return this.backupService.getPhoneContactMedia(locationId, contactId);
+  }
+
+  async resolveContactAvatar(locationId: string, contactId: string) {
+    return this.backupService.resolveContactAvatar(locationId, contactId);
+  }
+
   async getPhoneCalendarEvents(
     locationId: string,
     query: PhoneCalendarQuery,
@@ -935,6 +943,18 @@ export class MediaManagerContext {
 
   async getPhoneBrowserHistory(locationId: string, search?: string) {
     return this.backupService.getPhoneBrowserHistory(locationId, search);
+  }
+
+  async getPhoneCalls(locationId: string, search?: string) {
+    return this.backupService.getPhoneCalls(locationId, search);
+  }
+
+  async getPhoneVoicemail(locationId: string, search?: string) {
+    return this.backupService.getPhoneVoicemail(locationId, search);
+  }
+
+  async resolveVoicemailAudio(locationId: string, entryId: string) {
+    return this.backupService.resolveVoicemailAudio(locationId, entryId);
   }
 
   getPhotoMessageLink(photoId: string): PhoneMessageLink | null {

@@ -17,6 +17,7 @@ export const ANDROID_PHONE_DB_PATTERNS: DbPathPattern[] = [
   { regex: /EmailProvider\.db$/i, category: 'mail' },
   { regex: /gmailstore\.db$/i, category: 'mail' },
   { regex: /gmail\.db$/i, category: 'mail' },
+  { regex: /calllog\.db$/i, category: 'call-history' },
 ];
 
 export const ANDROID_BROWSER_HISTORY_PATTERNS: RegExp[] = [
@@ -57,5 +58,6 @@ export function androidPhoneDbCategoryFromPath(entryPath: string): Exclude<Phone
   if (/calendar/.test(n)) return 'calendar';
   if (/keep|notes|note\.db/.test(n)) return 'notes';
   if (/mail|email|gmail/.test(n)) return 'mail';
+  if (/calllog/.test(n)) return 'call-history';
   return null;
 }

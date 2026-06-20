@@ -25,6 +25,10 @@ export function phoneDbKeyToCategory(key: PhoneDbKey): PhoneCategory {
       return 'notes';
     case 'mail':
       return 'mail';
+    case 'call-history':
+      return 'calls';
+    case 'voicemail':
+      return 'voicemail';
     case 'browser-history':
       return 'browser-history';
   }

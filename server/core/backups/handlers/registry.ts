@@ -2,6 +2,10 @@ import type { ManagedLocation } from '../../../../src/shared/types';
 import type { BackupHandler, BackupHandlerId } from './types';
 import type { BackupSession, DetectedLocation } from '../types';
 import { androidAbHandler } from './android/androidAbHandler';
+import { androidFolderHandler } from './android/androidFolderHandler';
+import { googleTakeoutHandler } from './takeout/googleTakeoutHandler';
+import { samsungSmartSwitchHandler } from './samsung/smartSwitchHandler';
+import { icloudBackupHandler } from './icloud/icloudBackupHandler';
 import { iosManifestDbHandler, iosManifestMbdbHandler, iosManifestMdinfoHandler } from './ios/iosHandlers';
 
 const HANDLERS: BackupHandler[] = [
@@ -9,6 +13,10 @@ const HANDLERS: BackupHandler[] = [
   iosManifestMbdbHandler,
   iosManifestMdinfoHandler,
   androidAbHandler,
+  googleTakeoutHandler,
+  samsungSmartSwitchHandler,
+  androidFolderHandler,
+  icloudBackupHandler,
 ];
 
 const HANDLER_BY_ID = new Map<BackupHandlerId, BackupHandler>(
@@ -52,7 +60,14 @@ export function getHandlerForKindAndPath(
       // fall through to detection
     }
   }
-  if (kind === 'android-backup') return androidAbHandler;
+  if (kind === 'android-backup') {
+    const detected = detectBackupHandler(path);
+    if (detected?.handler.kind === 'android-backup') return detected.handler;
+    return androidAbHandler;
+  }
+  if (kind === 'takeout-backup') return googleTakeoutHandler;
+  if (kind === 'smart-switch-backup') return samsungSmartSwitchHandler;
+  if (kind === 'icloud-backup') return icloudBackupHandler;
   if (kind === 'ios-backup') {
     const detected = detectBackupHandler(path);
     if (detected?.handler.kind === 'ios-backup') return detected.handler;

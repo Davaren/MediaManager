@@ -1,6 +1,12 @@
 export type ThemePreference = 'system' | 'light' | 'dark';
 
-export type LocationKind = 'folder' | 'ios-backup' | 'android-backup';
+export type LocationKind =
+  | 'folder'
+  | 'ios-backup'
+  | 'android-backup'
+  | 'takeout-backup'
+  | 'smart-switch-backup'
+  | 'icloud-backup';
 
 export type BackupMediaSource = 'camera' | 'messages' | 'music';
 
@@ -43,11 +49,23 @@ export type BackupHandlerId =
   | 'ios-manifest-db'
   | 'ios-manifest-mbdb'
   | 'ios-manifest-mdinfo'
-  | 'android-ab';
+  | 'android-ab'
+  | 'android-folder'
+  | 'google-takeout'
+  | 'samsung-smart-switch'
+  | 'icloud-backup';
 
 export type PhonePlatformId = 'ios' | 'android';
 
-export type PhoneDbKey = 'sms' | 'contacts' | 'calendar' | 'notes' | 'mail' | 'browser-history';
+export type PhoneDbKey =
+  | 'sms'
+  | 'contacts'
+  | 'calendar'
+  | 'notes'
+  | 'mail'
+  | 'call-history'
+  | 'voicemail'
+  | 'browser-history';
 
 export type IosManifestFormat = 'db' | 'mbdb' | 'mdinfo';
 
@@ -509,7 +527,11 @@ export interface AiSettings {
   nsfwCheckEnabled?: boolean;
   /** Confidence threshold for dedicated/CLIP NSFW classifiers (0–1). */
   nsfwThreshold?: number;
+  /** How videos are analyzed for faces during batch AI analyze. */
+  videoFaceMode?: VideoFaceMode;
 }
+
+export type VideoFaceMode = 'off' | 'poster' | 'multi_sample';
 
 export interface AnalysisSteps {
   faceDetection: boolean;
@@ -685,6 +707,7 @@ export const DEFAULT_AI_SETTINGS: AiSettings = {
   facePlaceholderAutoCreate: false,
   nsfwCheckEnabled: true,
   nsfwThreshold: 0.7,
+  videoFaceMode: 'poster',
   aiCapabilities: {
     libraryAssistantSearch: true,
     libraryAssistantChat: true,
@@ -1761,6 +1784,8 @@ export type PhoneCategory =
   | 'calendar'
   | 'notes'
   | 'mail'
+  | 'calls'
+  | 'voicemail'
   | 'browser-history'
   | 'music'
   | 'camera-roll';
@@ -1781,6 +1806,31 @@ export interface PhoneBrowserHistoryEntry {
   visitCount?: number;
   source: PhoneBrowserSource;
   sourceLabel: string;
+}
+
+export interface PhoneCallEntry {
+  id: string;
+  dateMs: number;
+  number?: string;
+  contactName?: string;
+  direction: 'incoming' | 'outgoing' | 'missed' | 'unknown';
+  durationSec?: number;
+  answered?: boolean;
+  location?: string;
+}
+
+export interface PhoneVoicemailEntry {
+  id: string;
+  dateMs: number;
+  sender?: string;
+  contactName?: string;
+  durationSec?: number;
+  transcript?: string;
+  /** Set when audio blob is resolvable in backup */
+  audioAvailable: boolean;
+  /** Relative backup path to voicemail audio (iOS) */
+  audioRelativePath?: string;
+  flags?: string;
 }
 
 export interface PhoneBrowserCapabilities {
@@ -1838,6 +1888,12 @@ export interface PhoneContact {
   phones?: string[];
   emails?: string[];
   organization?: string;
+  /** True when the backup address book has a photo for this contact. */
+  hasAvatar?: boolean;
+}
+
+export interface PhoneContactMediaResult {
+  photoIds: string[];
 }
 
 export interface PhoneCalendarEvent {

@@ -359,12 +359,18 @@ export function detectLocationKind(inputPath: string): DetectedLocation {
   }
 
   throw new Error(
-    'Could not detect a supported backup or media folder. Choose an iOS backup folder (with Manifest.db or Manifest.mbdb), an Android .ab file, or a folder containing photos.',
+    'Could not detect a supported backup or media folder. Choose an iOS backup folder, Android .ab or folder backup, Google Takeout, Samsung Smart Switch export, or a folder containing photos.',
   );
 }
 
 export function isBackupLocation(kind?: string): boolean {
-  return kind === 'ios-backup' || kind === 'android-backup';
+  return (
+    kind === 'ios-backup' ||
+    kind === 'android-backup' ||
+    kind === 'takeout-backup' ||
+    kind === 'smart-switch-backup' ||
+    kind === 'icloud-backup'
+  );
 }
 
 export function isReadOnlyLocation(kind?: string): boolean {

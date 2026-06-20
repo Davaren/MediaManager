@@ -110,6 +110,28 @@ protocol.registerSchemesAsPrivileged([
       bypassCSP: true,
     },
   },
+  {
+    scheme: 'contact-avatar',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      stream: true,
+      corsEnabled: true,
+      bypassCSP: true,
+    },
+  },
+  {
+    scheme: 'voicemail-audio',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      stream: true,
+      corsEnabled: true,
+      bypassCSP: true,
+    },
+  },
 ]);
 
 let mainWindow: BrowserWindow | null = null;
@@ -197,6 +219,22 @@ function extractId(requestUrl: string): string {
   }
 }
 
+function extractContactAvatarRef(requestUrl: string): { locationId: string; contactId: string } | null {
+  const url = new URL(requestUrl);
+  const locationId = decodeURIComponent(url.hostname);
+  const contactId = decodeURIComponent(url.pathname.replace(/^\/+/, ''));
+  if (!locationId || !contactId) return null;
+  return { locationId, contactId };
+}
+
+function extractVoicemailAudioRef(requestUrl: string): { locationId: string; entryId: string } | null {
+  const url = new URL(requestUrl);
+  const locationId = decodeURIComponent(url.hostname);
+  const entryId = decodeURIComponent(url.pathname.replace(/^\/+/, ''));
+  if (!locationId || !entryId) return null;
+  return { locationId, entryId };
+}
+
 function registerProtocols(): void {
   protocol.handle('thumb', async (request) => {
     const id = extractId(request.url);
@@ -229,6 +267,22 @@ function registerProtocols(): void {
   protocol.handle('person-avatar', async (request) => {
     const id = extractId(request.url);
     const result = await ctx.resolvePersonAvatar(id);
+    if (!result) return new Response(null, { status: 404 });
+    return serveMediaFetchResponse(request, result.path, result.contentType);
+  });
+
+  protocol.handle('contact-avatar', async (request) => {
+    const ref = extractContactAvatarRef(request.url);
+    if (!ref) return new Response(null, { status: 404 });
+    const result = await ctx.resolveContactAvatar(ref.locationId, ref.contactId);
+    if (!result) return new Response(null, { status: 404 });
+    return serveMediaFetchResponse(request, result.path, result.contentType);
+  });
+
+  protocol.handle('voicemail-audio', async (request) => {
+    const ref = extractVoicemailAudioRef(request.url);
+    if (!ref) return new Response(null, { status: 404 });
+    const result = await ctx.resolveVoicemailAudio(ref.locationId, ref.entryId);
     if (!result) return new Response(null, { status: 404 });
     return serveMediaFetchResponse(request, result.path, result.contentType);
   });
@@ -312,6 +366,8 @@ function createIpcHandlerMap(): Record<string, (...args: unknown[]) => unknown> 
     'phone:messages': (locationId, query) =>
       ctx.getPhoneMessages(locationId as string, query as PhoneMessagesQuery),
     'phone:contacts': (locationId, search) => ctx.getPhoneContacts(locationId as string, search as string | undefined),
+    'phone:contactMedia': (locationId, contactId) =>
+      ctx.getPhoneContactMedia(locationId as string, contactId as string),
     'phone:calendar': (locationId, query) =>
       ctx.getPhoneCalendarEvents(
         locationId as string,
@@ -321,6 +377,10 @@ function createIpcHandlerMap(): Record<string, (...args: unknown[]) => unknown> 
     'phone:mail': (locationId, search) => ctx.getPhoneMail(locationId as string, search as string | undefined),
     'phone:browserHistory': (locationId, search) =>
       ctx.getPhoneBrowserHistory(locationId as string, search as string | undefined),
+    'phone:calls': (locationId, search) =>
+      ctx.getPhoneCalls(locationId as string, search as string | undefined),
+    'phone:voicemail': (locationId, search) =>
+      ctx.getPhoneVoicemail(locationId as string, search as string | undefined),
     'photos:messageLink': (photoId) => ctx.getPhotoMessageLink(photoId as string),
     'photos:query': (options) => ctx.queryPhotos(options as PhotosQueryOptions),
     'photos:snapshot': (options) => ctx.queryPhotosSnapshot(options as PhotosQueryOptions),

@@ -11,6 +11,8 @@ import MailPane from './MailPane';
 import MusicPane from './MusicPane';
 import CameraRollPane, { type CameraRollMediaActions } from './CameraRollPane';
 import BrowserHistoryPane from './BrowserHistoryPane';
+import CallsPane from './CallsPane';
+import VoicemailPane from './VoicemailPane';
 import PhoneCategoryRail from './primitives/PhoneCategoryRail';
 import PhoneDeviceBanner from './primitives/PhoneDeviceBanner';
 import { unavailableReasonFor } from './phoneCategories';
@@ -189,6 +191,7 @@ export default function PhoneBrowserView({
               location={location}
               selectedId={category === 'contacts' ? state.itemId : undefined}
               unavailableReason={paneUnavailable}
+              mediaActions={cameraRollActions}
               shellDrillIn={shellDrillIn}
               onSelectItem={
                 onPhoneDrillIn
@@ -225,6 +228,12 @@ export default function PhoneBrowserView({
                   : undefined
               }
             />
+          )}
+          {category === 'calls' && categories.includes('calls') && (
+            <CallsPane location={location} unavailableReason={paneUnavailable} />
+          )}
+          {category === 'voicemail' && categories.includes('voicemail') && (
+            <VoicemailPane location={location} unavailableReason={paneUnavailable} />
           )}
           {category === 'browser-history' && categories.includes('browser-history') && (
             <BrowserHistoryPane location={location} unavailableReason={paneUnavailable} />

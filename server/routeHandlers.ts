@@ -37,6 +37,7 @@ import type { ApiRouteDefinition, HttpOnlyRoute, MediaRoute } from '../src/share
 import { MediaManagerContext } from './core/context';
 import { sanitizeSettingsForClient } from './settingsSanitize';
 import * as fs from 'fs';
+import * as path from 'path';
 import { streamFileToHttpResponse } from './core/mediaServe';
 import { pickFolder, pickBackup } from './dialog';
 
@@ -159,6 +160,10 @@ export function createManifestHttpHandlers(): Record<string, HttpRouteHandler> {
       sendJson(200, await ctx.getPhoneContacts(params.locationId, search));
     },
 
+    getPhoneContactMedia: async ({ ctx, params, sendJson }) => {
+      sendJson(200, await ctx.getPhoneContactMedia(params.locationId, params.contactId));
+    },
+
     getPhoneCalendarEvents: async ({ ctx, params, url, sendJson }) => {
       const startMs = url.searchParams.get('startMs');
       const endMs = url.searchParams.get('endMs');
@@ -184,6 +189,16 @@ export function createManifestHttpHandlers(): Record<string, HttpRouteHandler> {
     getPhoneBrowserHistory: async ({ ctx, params, url, sendJson }) => {
       const search = url.searchParams.get('search') ?? undefined;
       sendJson(200, await ctx.getPhoneBrowserHistory(params.locationId, search));
+    },
+
+    getPhoneCalls: async ({ ctx, params, url, sendJson }) => {
+      const search = url.searchParams.get('search') ?? undefined;
+      sendJson(200, await ctx.getPhoneCalls(params.locationId, search));
+    },
+
+    getPhoneVoicemail: async ({ ctx, params, url, sendJson }) => {
+      const search = url.searchParams.get('search') ?? undefined;
+      sendJson(200, await ctx.getPhoneVoicemail(params.locationId, search));
     },
 
     exportPhoneBackups: async ({ ctx, readJsonBody, sendJson }) => {
@@ -903,6 +918,32 @@ export async function handleMediaRoute(
         'Cache-Control': 'public, max-age=31536000, immutable',
         ETag: `"person-avatar-${params.id}-${stat.mtimeMs}"`,
       });
+      return true;
+    }
+
+    case 'mediaContactAvatar': {
+      const result = await ctx.resolveContactAvatar(params.locationId, params.contactId);
+      if (!result) {
+        sendJson(404, { error: 'Not found' });
+        return true;
+      }
+      const stat = await fs.promises.stat(result.path);
+      await streamFileToHttpResponse(req, res, result.path, result.contentType, undefined, {
+        'Cache-Control': 'public, max-age=31536000, immutable',
+        ETag: `"contact-avatar-${params.locationId}-${params.contactId}-${stat.mtimeMs}"`,
+      });
+      return true;
+    }
+
+    case 'mediaVoicemailAudio': {
+      const result = await ctx.resolveVoicemailAudio(params.locationId, params.entryId);
+      if (!result) {
+        sendJson(404, { error: 'Not found' });
+        return true;
+      }
+      const download = url.searchParams.get('download') === '1';
+      const fileName = download ? `voicemail-${params.entryId}${path.extname(result.path) || '.amr'}` : undefined;
+      await streamFileToHttpResponse(req, res, result.path, result.contentType, fileName);
       return true;
     }
 

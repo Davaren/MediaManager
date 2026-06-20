@@ -12,6 +12,7 @@ import type {
 } from '../../../../../../src/shared/types';
 import {
   detectIosSmsSchema,
+  detectIosContactsSchema,
   readIosCalendar,
   readIosChats,
   readIosContacts,
@@ -30,6 +31,10 @@ export const iosPhonePlatform: PhoneDataPlatform = {
       const id = detectIosSmsSchema(dbPath);
       return id ? schemaId('ios', 'sms', id) : null;
     }
+    if (category === 'contacts') {
+      const id = detectIosContactsSchema(dbPath);
+      return id ? schemaId('ios', 'contacts', id) : null;
+    }
     let db;
     try {
       db = openReadonlyDatabase(dbPath);
@@ -37,9 +42,6 @@ export const iosPhonePlatform: PhoneDataPlatform = {
       return null;
     }
     try {
-      if (category === 'contacts' && db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ABPerson'").get()) {
-        return schemaId('ios', 'contacts', 'abperson');
-      }
       if (category === 'notes') {
         if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ZICCLOUDSYNCINGOBJECT'").get()) {
           return schemaId('ios', 'notes', 'ziccloud');
@@ -58,6 +60,17 @@ export const iosPhonePlatform: PhoneDataPlatform = {
       }
       if (category === 'calendar') {
         return schemaId('ios', 'calendar', 'calendar');
+      }
+      if (category === 'call-history' && tableExists(db, 'ZCALLRECORD')) {
+        return schemaId('ios', 'call-history', 'zcallrecord');
+      }
+      if (category === 'voicemail') {
+        const vmTable = db
+          .prepare(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'Z%VOICE%' LIMIT 1",
+          )
+          .get() as { name?: string } | undefined;
+        if (vmTable?.name) return schemaId('ios', 'voicemail', vmTable.name.toLowerCase());
       }
     } finally {
       db.close();

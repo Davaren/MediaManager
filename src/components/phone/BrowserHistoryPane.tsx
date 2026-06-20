@@ -29,8 +29,8 @@ export default function BrowserHistoryPane({ location, unavailableReason }: Prop
       search={{
         value: search,
         onChange: setSearch,
-        placeholder: 'Search browser history…',
-        ariaLabel: 'Search browser history',
+        placeholder: 'Search web history…',
+        ariaLabel: 'Search web history',
       }}
       meta={
         !loading && !error && entries.length > 0
@@ -43,7 +43,7 @@ export default function BrowserHistoryPane({ location, unavailableReason }: Prop
         !loading && !error && entries.length === 0
           ? debouncedSearch.trim()
             ? 'No visits match your search.'
-            : 'No browser history found in this backup. Safari history requires an encrypted iOS backup; Android Chrome history is often excluded from .ab backups.'
+            : 'No web history found in this backup. Safari history requires an encrypted iOS backup; Android Chrome history is often excluded from .ab backups.'
           : undefined
       }
     >

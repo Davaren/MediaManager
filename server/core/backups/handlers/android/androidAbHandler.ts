@@ -15,6 +15,8 @@ import {
   readAndroidMail,
   readAndroidMessages,
   readAndroidNotes,
+  readAndroidCallHistory,
+  readAndroidVoicemail,
   androidAvailableCategories,
 } from '../phone/android/index';
 import type { DetectedLocation, BackupSession } from '../../types';
@@ -104,7 +106,7 @@ export const androidAbHandler: BackupHandler = {
   resolvePhoneDb(location, key) {
     const session = getBackupSession(location.id) as AndroidAbSession | undefined;
     if (!session) return Promise.resolve(null);
-    return Promise.resolve(findAndroidPhoneDb(session.extractDir, key));
+    return Promise.resolve(findAndroidPhoneDb(session.extractDir, key, session.abVersion));
   },
 
   availablePhoneCategories(resolvedPaths, _manifestKeys?, indexHasMedia?) {
@@ -117,6 +119,8 @@ export const androidAbHandler: BackupHandler = {
   readCalendar: readAndroidCalendar,
   readNotes: readAndroidNotes,
   readMail: readAndroidMail,
+  readCallHistory: readAndroidCallHistory,
+  readVoicemail: readAndroidVoicemail,
 
   discoverBrowserHistoryDbs(location) {
     return discoverBrowserHistoryDbs(location);

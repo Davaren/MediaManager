@@ -6,12 +6,15 @@ import type {
   PhoneCalendarQuery,
   PhoneChatSummary,
   PhoneContact,
+  PhoneContactMediaResult,
   PhoneEmail,
   PhoneMessageLink,
   PhoneMessagesQuery,
   PhoneMessagesResult,
   PhoneNote,
   PhoneBrowserHistoryEntry,
+  PhoneCallEntry,
+  PhoneVoicemailEntry,
   PhoneBackupExportResult,
   PhoneBackupExportOptions,
   PhoneBackupExportProgress,
@@ -96,6 +99,22 @@ export class BackupService {
     return this.deps.phoneBrowser.listContacts(location, search);
   }
 
+  async getPhoneContactMedia(
+    locationId: string,
+    contactId: string,
+  ): Promise<PhoneContactMediaResult> {
+    const location = await this.ensurePhoneBrowserReady(locationId);
+    return this.deps.phoneBrowser.listContactMedia(location, contactId);
+  }
+
+  async resolveContactAvatar(
+    locationId: string,
+    contactId: string,
+  ): Promise<{ path: string; contentType: string } | null> {
+    const location = await this.ensurePhoneBrowserReady(locationId);
+    return this.deps.phoneBrowser.resolveContactAvatar(location, contactId);
+  }
+
   async getPhoneCalendarEvents(
     locationId: string,
     query: PhoneCalendarQuery,
@@ -120,6 +139,24 @@ export class BackupService {
   ): Promise<PhoneBrowserHistoryEntry[]> {
     const location = await this.ensurePhoneBrowserReady(locationId);
     return this.deps.phoneBrowser.listBrowserHistory(location, search);
+  }
+
+  async getPhoneCalls(locationId: string, search?: string): Promise<PhoneCallEntry[]> {
+    const location = await this.ensurePhoneBrowserReady(locationId);
+    return this.deps.phoneBrowser.listCalls(location, search);
+  }
+
+  async getPhoneVoicemail(locationId: string, search?: string): Promise<PhoneVoicemailEntry[]> {
+    const location = await this.ensurePhoneBrowserReady(locationId);
+    return this.deps.phoneBrowser.listVoicemail(location, search);
+  }
+
+  async resolveVoicemailAudio(
+    locationId: string,
+    entryId: string,
+  ): Promise<{ path: string; contentType: string } | null> {
+    const location = await this.ensurePhoneBrowserReady(locationId);
+    return this.deps.phoneBrowser.resolveVoicemailAudioPath(location, entryId);
   }
 
   getPhotoMessageLink(photoId: string): PhoneMessageLink | null {

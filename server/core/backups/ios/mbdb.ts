@@ -159,6 +159,29 @@ export function findMbdbMailFile(mbdbPath: string): MbdbRecord | null {
   );
 }
 
+export function findMbdbFileLike(
+  mbdbPath: string,
+  pathPattern: string,
+  domain = 'HomeDomain',
+): MbdbRecord | null {
+  return matchMbdbPathLike(getMbdbRecords(mbdbPath), pathPattern, domain);
+}
+
+export function matchMbdbPathLike(
+  records: MbdbRecord[],
+  pathPattern: string,
+  domain = 'HomeDomain',
+): MbdbRecord | null {
+  const needle = pathPattern.replace(/%/g, '').replace(/\\/g, '/').toLowerCase();
+  const matches = records.filter((r) => {
+    if (r.domain !== domain) return false;
+    return r.relativePath.replace(/\\/g, '/').toLowerCase().includes(needle);
+  });
+  if (matches.length === 0) return null;
+  matches.sort((a, b) => a.relativePath.length - b.relativePath.length);
+  return matches[0];
+}
+
 export function queryMbdbBrowserHistoryRefs(mbdbPath: string): MbdbRecord[] {
   const seen = new Set<string>();
   const refs: MbdbRecord[] = [];

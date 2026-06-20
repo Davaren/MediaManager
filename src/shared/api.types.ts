@@ -97,12 +97,15 @@ import type {
   PhoneCalendarQuery,
   PhoneChatSummary,
   PhoneContact,
+  PhoneContactMediaResult,
   PhoneEmail,
   PhoneMessageLink,
   PhoneMessagesQuery,
   PhoneMessagesResult,
   PhoneNote,
   PhoneBrowserHistoryEntry,
+  PhoneCallEntry,
+  PhoneVoicemailEntry,
   PhoneBackupExportResult,
   PhoneBackupExportOptions,
   PhoneBackupExportProgress,
@@ -140,10 +143,13 @@ export interface MediaManagerApi {
   getPhoneChats(locationId: string, search?: string): Promise<PhoneChatSummary[]>;
   getPhoneMessages(locationId: string, query: PhoneMessagesQuery): Promise<PhoneMessagesResult>;
   getPhoneContacts(locationId: string, search?: string): Promise<PhoneContact[]>;
+  getPhoneContactMedia(locationId: string, contactId: string): Promise<PhoneContactMediaResult>;
   getPhoneCalendarEvents(locationId: string, query?: PhoneCalendarQuery): Promise<PhoneCalendarEvent[]>;
   getPhoneNotes(locationId: string, search?: string): Promise<PhoneNote[]>;
   getPhoneMail(locationId: string, search?: string): Promise<PhoneEmail[]>;
   getPhoneBrowserHistory(locationId: string, search?: string): Promise<PhoneBrowserHistoryEntry[]>;
+  getPhoneCalls(locationId: string, search?: string): Promise<PhoneCallEntry[]>;
+  getPhoneVoicemail(locationId: string, search?: string): Promise<PhoneVoicemailEntry[]>;
   getPhotoMessageLink(photoId: string): Promise<PhoneMessageLink | null>;
   downloadBackupPhotos(photoIds: string[], destDir?: string): Promise<DownloadPhotosResult>;
   exportPhoneBackups(options: PhoneBackupExportOptions): Promise<PhoneBackupExportResult>;

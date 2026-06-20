@@ -65,3 +65,20 @@ export function personAvatarUrl(personId: string, cacheVersion?: string | number
     ? `person-avatar://${encoded}${version}`
     : `${API_BASE}/media/person-avatar/${encoded}${version}`;
 }
+
+export function contactAvatarUrl(locationId: string, contactId: string): string {
+  const loc = encodeURIComponent(locationId);
+  const contact = encodeURIComponent(contactId);
+  return isElectron()
+    ? `contact-avatar://${loc}/${contact}`
+    : `${API_BASE}/locations/${loc}/phone/contacts/${contact}/avatar`;
+}
+
+export function voicemailAudioUrl(locationId: string, entryId: string, download = false): string {
+  const loc = encodeURIComponent(locationId);
+  const entry = encodeURIComponent(entryId);
+  const qs = download ? '?download=1' : '';
+  return isElectron()
+    ? `voicemail-audio://${loc}/${entry}${qs}`
+    : `${API_BASE}/locations/${loc}/phone/voicemail/${entry}/audio${qs}`;
+}

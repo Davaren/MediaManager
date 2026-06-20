@@ -14,6 +14,9 @@ export function formatBackupDateLabel(iso: string | undefined): string | undefin
 
 function formatPhoneType(kind: LocationKind, productVersion?: string): string {
   if (kind === 'android-backup') return 'Android';
+  if (kind === 'takeout-backup') return 'Google Takeout';
+  if (kind === 'smart-switch-backup') return 'Samsung Smart Switch';
+  if (kind === 'icloud-backup') return 'iCloud backup';
   if (productVersion?.trim()) return `iOS ${productVersion.trim()}`;
   return 'iPhone';
 }
@@ -39,6 +42,15 @@ export function fallbackBackupLocationLabel(input: {
 }): string {
   if (input.kind === 'android-backup') {
     return `Android backup (${path.basename(input.path)})`;
+  }
+  if (input.kind === 'takeout-backup') {
+    return `Google Takeout (${path.basename(input.path)})`;
+  }
+  if (input.kind === 'smart-switch-backup') {
+    return `Samsung Smart Switch (${path.basename(input.path)})`;
+  }
+  if (input.kind === 'icloud-backup') {
+    return `iCloud backup (${path.basename(input.path)})`;
   }
   if (input.deviceName?.trim()) {
     return `iPhone — ${input.deviceName.trim()}`;

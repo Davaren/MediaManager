@@ -36,9 +36,16 @@ export interface AndroidAbSession extends BackupSessionBase {
   encrypted: boolean;
   password?: string;
   extractDir: string;
+  abVersion?: number;
+  /** Folder root when handler is android-folder (no .ab file). */
+  folderRoot?: string;
 }
 
-export type BackupSession = IosKeybagSession | AndroidAbSession;
+export type BackupSession =
+  | IosKeybagSession
+  | AndroidAbSession
+  | import('./handlers/takeout/googleTakeoutHandler').TakeoutSession
+  | import('./handlers/icloud/icloudBackupHandler').IcloudBackupSession;
 
 export interface LocationStatus {
   id: string;

@@ -6,7 +6,7 @@ function normalizeEmail(value: string): string {
   return value.trim().toLowerCase();
 }
 
-function phoneLookupKeys(phone: string): string[] {
+export function phoneLookupKeys(phone: string): string[] {
   const digits = phone.replace(/\D/g, '');
   if (!digits) return [];
   const keys = new Set<string>([digits]);
@@ -35,6 +35,35 @@ export function buildContactNameIndex(contacts: PhoneContact[]): ContactNameInde
     for (const email of contact.emails ?? []) indexEmail(index, email, name);
   }
   return index;
+}
+
+export function contactHandleKeys(contact: PhoneContact): Set<string> {
+  const keys = new Set<string>();
+  for (const phone of contact.phones ?? []) {
+    for (const key of phoneLookupKeys(phone)) keys.add(key);
+  }
+  for (const email of contact.emails ?? []) {
+    const key = normalizeEmail(email);
+    if (key) keys.add(key);
+  }
+  return keys;
+}
+
+export function handleMatchesContactKeys(
+  handle: string | undefined,
+  keys: Set<string>,
+): boolean {
+  if (!handle?.trim() || keys.size === 0) return false;
+
+  const trimmed = handle.trim();
+  if (trimmed.includes('@')) {
+    return keys.has(normalizeEmail(trimmed));
+  }
+
+  for (const key of phoneLookupKeys(trimmed)) {
+    if (keys.has(key)) return true;
+  }
+  return false;
 }
 
 export function resolveHandleToName(handle: string, index: ContactNameIndex): string | undefined {

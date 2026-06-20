@@ -77,10 +77,13 @@ export const API_ROUTE_MANIFEST: readonly ApiRouteDefinition[] = [
   { name: 'getPhoneChats', httpMethod: 'GET', httpPath: '/locations/:locationId/phone/messages/chats', ipcChannel: 'phone:chats' },
   { name: 'getPhoneMessages', httpMethod: 'GET', httpPath: '/locations/:locationId/phone/messages/chats/:chatId', ipcChannel: 'phone:messages', clientCustom: true },
   { name: 'getPhoneContacts', httpMethod: 'GET', httpPath: '/locations/:locationId/phone/contacts', ipcChannel: 'phone:contacts' },
+  { name: 'getPhoneContactMedia', httpMethod: 'GET', httpPath: '/locations/:locationId/phone/contacts/:contactId/media', ipcChannel: 'phone:contactMedia' },
   { name: 'getPhoneCalendarEvents', httpMethod: 'GET', httpPath: '/locations/:locationId/phone/calendar', ipcChannel: 'phone:calendar', clientCustom: true },
   { name: 'getPhoneNotes', httpMethod: 'GET', httpPath: '/locations/:locationId/phone/notes', ipcChannel: 'phone:notes' },
   { name: 'getPhoneMail', httpMethod: 'GET', httpPath: '/locations/:locationId/phone/mail', ipcChannel: 'phone:mail' },
   { name: 'getPhoneBrowserHistory', httpMethod: 'GET', httpPath: '/locations/:locationId/phone/browser-history', ipcChannel: 'phone:browserHistory' },
+  { name: 'getPhoneCalls', httpMethod: 'GET', httpPath: '/locations/:locationId/phone/calls', ipcChannel: 'phone:calls' },
+  { name: 'getPhoneVoicemail', httpMethod: 'GET', httpPath: '/locations/:locationId/phone/voicemail', ipcChannel: 'phone:voicemail' },
   { name: 'exportPhoneBackups', httpMethod: 'POST', httpPath: '/backups/export', ipcChannel: 'phone:exportBackups', ipcCustom: true, clientCustom: true },
   { name: 'cancelPhoneBackupExport', httpMethod: 'POST', httpPath: '/backups/export/cancel', ipcChannel: 'phone:exportBackupsCancel' },
   { name: 'getPhotoMessageLink', httpMethod: 'GET', httpPath: '/photos/:photoId/message-link', ipcChannel: 'photos:messageLink', clientCustom: true },
@@ -222,6 +225,16 @@ export const MEDIA_ROUTES: readonly MediaRoute[] = [
   { name: 'mediaEditBase', httpMethod: 'GET', httpPath: '/media/edit-base/:id' },
   { name: 'mediaFace', httpMethod: 'GET', httpPath: '/media/face/:id' },
   { name: 'mediaPersonAvatar', httpMethod: 'GET', httpPath: '/media/person-avatar/:id' },
+  {
+    name: 'mediaContactAvatar',
+    httpMethod: 'GET',
+    httpPath: '/locations/:locationId/phone/contacts/:contactId/avatar',
+  },
+  {
+    name: 'mediaVoicemailAudio',
+    httpMethod: 'GET',
+    httpPath: '/locations/:locationId/phone/voicemail/:entryId/audio',
+  },
   { name: 'generationPreview', httpMethod: 'GET', httpPath: '/ai/generate/:jobId/preview' },
 ];
 

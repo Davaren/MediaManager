@@ -5,6 +5,7 @@ interface Props {
   title: string;
   preview?: string;
   meta?: ReactNode;
+  avatarUrl?: string;
   active?: boolean;
   staticRow?: boolean;
   showAvatar?: boolean;
@@ -15,6 +16,7 @@ export default function PhoneListRow({
   title,
   preview,
   meta,
+  avatarUrl,
   active,
   staticRow,
   showAvatar = true,
@@ -24,9 +26,13 @@ export default function PhoneListRow({
   const body = (
     <>
       {showAvatar ? (
-        <span className="phone-list-avatar" aria-hidden>
-          {initialsFromTitle(title)}
-        </span>
+        avatarUrl ? (
+          <img className="phone-list-avatar phone-list-avatar-image" src={avatarUrl} alt="" />
+        ) : (
+          <span className="phone-list-avatar" aria-hidden>
+            {initialsFromTitle(title)}
+          </span>
+        )
       ) : null}
       <span className="phone-list-row-body">
         <div className="phone-list-title">{title}</div>
