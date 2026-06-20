@@ -1,4 +1,4 @@
-import type { AiSettings, FaceBox, FaceRecord } from '../../../src/shared/types';
+import type { AiSettings, FaceBox, FaceRecord, MediaKind } from '../../../src/shared/types';
 import type { DownloadProgressCallback } from './auraFaceDownload';
 import type { FacePipelineOptions, FaceProviderContext } from './faceProvider';
 import type { DecodedImage } from './imageDecode';
@@ -75,8 +75,9 @@ export async function embedExistingFaces(
   photoId: string,
   existingFaces: FaceRecord[],
   ai: AiSettings,
+  mediaKind: MediaKind = 'photo',
 ): Promise<DetectedFace[]> {
-  return embedExistingFacesForTier(filePath, photoId, existingFaces, ai);
+  return embedExistingFacesForTier(filePath, photoId, existingFaces, ai, mediaKind);
 }
 
 export async function embedFaceRegion(
@@ -84,18 +85,23 @@ export async function embedFaceRegion(
   photoId: string,
   box: FaceBox,
   ai?: AiSettings,
+  mediaKind: MediaKind = 'photo',
 ): Promise<{ embedding: number[]; confidence: number; embeddingVersion: number }> {
   if (!ai) {
     const { auraFaceEmbedRegion, ensureAuraFaceModels } = await import('./auraFaceBackend');
     const { decodeImageForAnalysis } = await import('./imageDecode');
+    const { decodeVideoPosterFrame } = await import('./videoFrameDecode');
     const { AURAFACE_EMBEDDING_VERSION } = await import('../../../src/shared/types');
     await ensureAuraFaceModels();
-    const decoded = await decodeImageForAnalysis(filePath, photoId);
+    const decoded =
+      mediaKind === 'video'
+        ? await decodeVideoPosterFrame(filePath)
+        : await decodeImageForAnalysis(filePath, photoId);
     if (!decoded) throw new Error('Cannot decode image for face tagging.');
     const result = await auraFaceEmbedRegion(decoded, box);
     return { ...result, embeddingVersion: AURAFACE_EMBEDDING_VERSION };
   }
-  return embedFaceRegionForTier(filePath, photoId, box, ai);
+  return embedFaceRegionForTier(filePath, photoId, box, ai, mediaKind);
 }
 
 export async function resetFaceModels(): Promise<void> {

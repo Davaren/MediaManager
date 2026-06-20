@@ -13,7 +13,7 @@ import {
 } from '../../hooks/usePhotoViewerKeyboard';
 import { loadLayoutPrefs, updateLayoutPrefs, type PreviewDetailsTab } from '../../shared/layoutPrefs';
 import { isRepairablePhoto } from '../../shared/imageRepair';
-import { effectiveMediaKind, isPlayableMedia } from '../../shared/mediaKind';
+import { effectiveMediaKind, isFaceAnalyzableMedia, isPlayableMedia } from '../../shared/mediaKind';
 import { supportsImageStraighten } from '../../platform';
 import type { PhoneMessageLink, PhotoSummary, RotateDirection } from '../../shared/types';
 import type { PhotoActionHandlers } from '../../shared/photoActions';
@@ -200,7 +200,7 @@ export function usePhotoViewerShell({
   const isPhoto = photo ? effectiveMediaKind(photo) === 'photo' : false;
   const isVideo = photo ? effectiveMediaKind(photo) === 'video' : false;
   const isAudio = photo ? effectiveMediaKind(photo) === 'audio' : false;
-  const canAnalyze = isPhoto && !!onAiAnalyze && !!photo;
+  const canAnalyze = isFaceAnalyzableMedia(photo) && !!onAiAnalyze && !!photo;
   const canRotate = isPhoto && !isPlayable && !!photo;
   const canStraighten =
     !!photo && canRotate && supportsImageStraighten() && isRepairablePhoto(photo);

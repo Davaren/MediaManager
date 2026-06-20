@@ -1,13 +1,14 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import sharp from 'sharp';
-import type { FaceBox } from '../../../src/shared/types';
+import type { FaceBox, MediaKind } from '../../../src/shared/types';
 import {
   avatarCropBoxToPixels,
   defaultAvatarCropBox,
   defaultAvatarCropPixels,
 } from '../../../src/shared/avatarCrop';
 import { resolveDecodeInput, cleanupDecodeTempPath, type DecodedImage } from './imageDecode';
+import { writeVideoPosterTempJpeg } from './videoFrameDecode';
 import { getUserDataDir } from '../paths';
 import { preservePersonAvatarsForFaces } from './personAvatar';
 import { decodeSemaphore } from '../semaphore';
@@ -38,17 +39,30 @@ export function resolveAvatarCropBox(
   return cropBox ?? defaultAvatarCropBox(faceBox, imgW, imgH);
 }
 
+export async function resolveFaceAnalysisInput(
+  kind: MediaKind,
+  sourcePath: string,
+  photoId: string,
+): Promise<{ input: string; tempPath: string | null }> {
+  if (kind === 'video') {
+    const tempPath = await writeVideoPosterTempJpeg(sourcePath, photoId);
+    return { input: tempPath, tempPath };
+  }
+  return resolveDecodeInput(sourcePath, photoId);
+}
+
 export async function writePersonAvatarCrop(
   destPath: string,
   sourcePath: string,
   faceBox: FaceBox,
   photoId: string,
   cropBox?: FaceBox | null,
+  kind: MediaKind = 'photo',
 ): Promise<boolean> {
   let input = sourcePath;
   let tempPath: string | null = null;
 
-  ({ input, tempPath } = await resolveDecodeInput(sourcePath, photoId));
+  ({ input, tempPath } = await resolveFaceAnalysisInput(kind, sourcePath, photoId));
 
   const tmp = `${destPath}.tmp-${process.pid}`;
   try {
@@ -147,11 +161,12 @@ export async function getFaceReferenceBuffer(
   sourcePath: string,
   box: FaceBox,
   photoId: string,
+  kind: MediaKind = 'photo',
 ): Promise<Buffer | null> {
   let input = sourcePath;
   let tempPath: string | null = null;
 
-  ({ input, tempPath } = await resolveDecodeInput(sourcePath, photoId));
+  ({ input, tempPath } = await resolveFaceAnalysisInput(kind, sourcePath, photoId));
 
   try {
     return await decodeSemaphore.acquire(async () => {
@@ -201,6 +216,7 @@ export async function getFaceCrop(
   sourcePath: string,
   box: FaceBox,
   photoId: string,
+  kind: MediaKind = 'photo',
 ): Promise<string> {
   const out = faceCropPath(faceId);
   if (isValidCropFile(out)) return out;
@@ -213,7 +229,7 @@ export async function getFaceCrop(
   let input = sourcePath;
   let tempPath: string | null = null;
 
-  ({ input, tempPath } = await resolveDecodeInput(sourcePath, photoId));
+  ({ input, tempPath } = await resolveFaceAnalysisInput(kind, sourcePath, photoId));
 
   try {
     return await decodeSemaphore.acquire(async () => {

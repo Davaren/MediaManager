@@ -42,8 +42,14 @@ export function effectiveMediaKind(photo: Pick<PhotoSummary, 'kind' | 'ext'>): M
   return photo.kind ?? mediaKind(photo.ext);
 }
 
-/** Video or audio — playable media that skips photo-only features (edit, faces, similar). */
+/** Video or audio — playable media that skips photo-only features (edit, similar). */
 export function isPlayableMedia(photo: Pick<PhotoSummary, 'kind' | 'ext'>): boolean {
   const kind = effectiveMediaKind(photo);
   return kind === 'video' || kind === 'audio';
+}
+
+/** Photos and videos eligible for AI face analysis (audio excluded). */
+export function isFaceAnalyzableMedia(photo: Pick<PhotoSummary, 'kind' | 'ext'>): boolean {
+  const kind = effectiveMediaKind(photo);
+  return kind === 'photo' || kind === 'video';
 }

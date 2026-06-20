@@ -1,4 +1,4 @@
-import type { AiSettings, CloudFaceProvider, FaceBox, FaceRecord, FaceTier } from '../../../src/shared/types';
+import type { AiSettings, CloudFaceProvider, FaceBox, FaceRecord, FaceTier, MediaKind } from '../../../src/shared/types';
 import {
   AURAFACE_EMBEDDING_VERSION,
   CLOUD_FACE_EMBEDDING_VERSION,
@@ -39,6 +39,7 @@ import {
   checkAzureFaceStatus,
 } from './cloud/azureFaceProvider';
 import { decodeImageForAnalysis, decodedToJpegBytes, type DecodedImage } from './imageDecode';
+import { decodeVideoPosterFrame } from './videoFrameDecode';
 import { normalizeAiSettings, isClipModelCached } from './aiSettingsMigration';
 
 export interface DetectedFaceResult {
@@ -165,14 +166,18 @@ export async function embedFaceRegionForTier(
   photoId: string,
   box: FaceBox,
   ai: AiSettings,
+  mediaKind: MediaKind = 'photo',
 ): Promise<{ embedding: number[]; confidence: number; embeddingVersion: number }> {
   const settings = mergeAi(ai);
   if (settings.faceTier === 'essential') {
-    const r = await faceApiEmbedRegion(filePath, photoId, box);
+    const r = await faceApiEmbedRegion(filePath, photoId, box, mediaKind);
     return { ...r, embeddingVersion: FACE_API_EMBEDDING_VERSION };
   }
   if (settings.faceTier === 'enhanced') {
-    const decoded = await decodeImageForAnalysis(filePath, photoId);
+    const decoded =
+      mediaKind === 'video'
+        ? await decodeVideoPosterFrame(filePath)
+        : await decodeImageForAnalysis(filePath, photoId);
     if (!decoded) throw new Error('Cannot decode image for face tagging.');
     const r = await auraFaceEmbedRegion(decoded, box);
     return { ...r, embeddingVersion: AURAFACE_EMBEDDING_VERSION };
@@ -185,6 +190,7 @@ export async function embedExistingFacesForTier(
   photoId: string,
   existingFaces: FaceRecord[],
   ai: AiSettings,
+  mediaKind: MediaKind = 'photo',
 ): Promise<DetectedFaceResult[]> {
   const settings = mergeAi(ai);
   if (settings.faceTier === 'cloud') {
@@ -197,6 +203,7 @@ export async function embedExistingFacesForTier(
       photoId,
       face.box,
       ai,
+      mediaKind,
     );
     results.push({
       box: face.box,

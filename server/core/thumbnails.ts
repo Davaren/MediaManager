@@ -4,7 +4,8 @@ import * as path from 'path';
 import sharp from 'sharp';
 import type { MediaKind } from '../../src/shared/types';
 import { bmpToTempPng, isBmpPath } from './bmp';
-import { extractFfmpegFrame, runFfmpeg } from './ffmpeg';
+import { extractVideoPosterBuffer } from './ai/videoFrameDecode';
+import { runFfmpeg } from './ffmpeg';
 import { getHeicDisplayPath, isHeicPath } from './heic';
 import { getUserDataDir } from './paths';
 import { decodeSemaphore, videoThumbSemaphore } from './semaphore';
@@ -44,20 +45,7 @@ function parseDuration(stderr: string): number | undefined {
 
 /** Extracts a poster frame (fast keyframe seek first, then ~1s, then full decode). */
 async function extractVideoFrame(sourcePath: string): Promise<FrameExtraction> {
-  const seeks: (string | undefined)[] = ['0', '1', undefined];
-  let lastErr: Error | undefined;
-  for (const seek of seeks) {
-    try {
-      const { buffer, stderr } =
-        seek !== undefined
-          ? await extractFfmpegFrame(sourcePath, seek)
-          : await extractFfmpegFrame(sourcePath);
-      return { buffer, durationMs: parseDuration(stderr) };
-    } catch (err) {
-      lastErr = err instanceof Error ? err : new Error(String(err));
-    }
-  }
-  throw lastErr ?? new Error(`ffmpeg could not extract a frame from ${sourcePath}`);
+  return extractVideoPosterBuffer(sourcePath);
 }
 
 async function probeAudioDuration(sourcePath: string): Promise<number | undefined> {

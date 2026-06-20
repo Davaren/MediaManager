@@ -1518,6 +1518,7 @@ export class AiService {
       photoId,
       normalized,
       ai,
+      photo.kind,
     );
     const facesStore = getFacesStore();
     const face = facesStore.addFace(photoId, {

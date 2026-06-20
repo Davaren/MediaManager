@@ -254,6 +254,9 @@ export function normalizeAiSettings(raw: Partial<AiSettings> | undefined): AiSet
   if (merged.nsfwThreshold === undefined) {
     merged.nsfwThreshold = DEFAULT_AI_SETTINGS.nsfwThreshold ?? 0.7;
   }
+  if (merged.videoFaceMode === undefined) {
+    merged.videoFaceMode = DEFAULT_AI_SETTINGS.videoFaceMode ?? 'poster';
+  }
 
   merged.captioning = migrateCaptioningSettings(raw, merged);
   merged.aiModalityProviders = migrateModalityProviders(raw, merged);

@@ -1,4 +1,4 @@
-import { effectiveMediaKind } from './mediaKind';
+import { isFaceAnalyzableMedia } from './mediaKind';
 import { isRepairablePhoto } from './imageRepair';
 import type { PhotoSummary } from './types';
 
@@ -30,7 +30,7 @@ export function filterAnalyzableIds(
 ): string[] {
   return scopedIds.filter((id) => {
     const photo = getPhoto(id);
-    return photo != null && effectiveMediaKind(photo) === 'photo';
+    return photo != null && isFaceAnalyzableMedia(photo);
   });
 }
 

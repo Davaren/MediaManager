@@ -1,12 +1,12 @@
 import { api } from '../api';
 import { confirmAsync } from '../lib/globalFeedback';
 import { supportsImageRepair, supportsImageStraighten, supportsOpenExternal, supportsRevealInExplorer } from '../platform';
-import { effectiveMediaKind } from './mediaKind';
+import { isFaceAnalyzableMedia } from './mediaKind';
 import { isRepairablePhoto } from './imageRepair';
 import type { PhoneMessageLink, PhotoSummary } from './types';
 
 function isAnalyzablePhoto(photo: PhotoSummary): boolean {
-  return effectiveMediaKind(photo) === 'photo';
+  return isFaceAnalyzableMedia(photo);
 }
 
 export type PhotoActionId =

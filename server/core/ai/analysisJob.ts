@@ -12,6 +12,7 @@ import { resolveAnalysisSteps } from '../../../src/shared/analysisSteps';
 import { shouldReportItemProgress } from '../../../src/shared/progressReporting';
 import {
   DETECTION_ONLY_EMBEDDING_VERSION,
+  DEFAULT_CLUSTER_THRESHOLD,
 } from '../../../src/shared/types';
 import { detectFaces, embedExistingFaces, ensureFaceModels, type DetectedFace } from './faceAnalysis';
 import { classifySceneFromDecoded } from './sceneClassification';
@@ -49,6 +50,12 @@ import { detectNsfwFromDecoded, ensureDedicatedNsfwModel, type NsfwDetectionResu
 import { checkCaptionLlmStatus } from './remoteLlmClient';
 import { isNsfwModelPresent } from './nsfwModelDownload';
 import { createThrottledDownloadProgress } from '../progressReporting';
+import { isFaceAnalyzableMedia, analysisStepsForMedia } from './analysisMedia';
+import {
+  decodeVideoFramesForFacePipeline,
+  mergeDetectedFacesAcrossFrames,
+  type DetectedFaceWithSource,
+} from './videoFrameDecode';
 
 const MAX_FILE_BYTES = 80 * 1024 * 1024;
 /** Max photos whose compute results are held in memory before persisting. */
@@ -77,7 +84,7 @@ interface StepTimings {
 
 
 function photoNeedsAnalysis(
-  photoId: string,
+  photo: PhotoRecord,
   mtimeMs: number,
   force: boolean | undefined,
   steps: AnalysisSteps,
@@ -85,18 +92,19 @@ function photoNeedsAnalysis(
   analysisStore: ReturnType<typeof getAnalysisStore>,
   facesStore: ReturnType<typeof getFacesStore>,
 ): boolean {
+  const mediaSteps = analysisStepsForMedia(photo, steps);
   if (force === true) return true;
-  if (analysisStore.needsAnalysis(photoId, mtimeMs, false)) return true;
+  if (analysisStore.needsAnalysis(photo.id, mtimeMs, false)) return true;
 
-  const entry = analysisStore.get(photoId);
+  const entry = analysisStore.get(photo.id);
   if (entry?.status !== 'done') return false;
 
-  const editUpdatedAt = getEditUpdatedAt(photoId);
+  const editUpdatedAt = getEditUpdatedAt(photo.id);
   if (editUpdatedAt !== undefined && editUpdatedAt > entry.analyzedAt) return true;
 
-  if (!steps.faceEmbeddings) return false;
+  if (!mediaSteps.faceEmbeddings) return false;
 
-  const faces = facesStore.getByPhoto(photoId);
+  const faces = facesStore.getByPhoto(photo.id);
   if (faces.length === 0) return false;
 
   return faces.some(
@@ -114,7 +122,8 @@ function logStepTimings(photo: PhotoRecord, timings: StepTimings): void {
 interface PhotoComputeResult {
   photo: PhotoRecord;
   index: number;
-  detected: DetectedFace[];
+  mediaSteps: AnalysisSteps;
+  detected: DetectedFaceWithSource[];
   sceneTags: SceneTagScore[];
   llmCaption?: string;
   llmTags: string[];
@@ -147,7 +156,8 @@ async function storePhotoResult(
   computed: PhotoComputeResult,
   ctx: StoreContext,
 ): Promise<void> {
-  const { photo, detected, sceneTags, llmCaption, llmTags, nsfwResult, step, error, timings, decoded } = computed;
+  const { photo, detected, sceneTags, llmCaption, llmTags, nsfwResult, step, error, timings, decoded, mediaSteps } =
+    computed;
   const {
     ai,
     settings,
@@ -186,7 +196,7 @@ async function storePhotoResult(
       const priorEntry = analysisStore.get(photo.id);
       const queryEmbeddingLength = detected.find((d) => d.embedding.length > 0)?.embedding.length;
       let matchProfiles: ReturnType<typeof buildPersonProfiles> = [];
-      if (ctx.steps.faceEmbeddings && ai.faceAutoAssignEnabled && ai.faceTier !== 'cloud') {
+      if (mediaSteps.faceEmbeddings && ai.faceAutoAssignEnabled && ai.faceTier !== 'cloud') {
         const cacheKey = `${embeddingVersion}:${queryEmbeddingLength ?? 'none'}`;
         if (cacheKey !== ctx.matchProfilesCacheKey) {
           ctx.matchProfilesCache = buildAutoAssignProfiles(peopleStore, {
@@ -199,14 +209,14 @@ async function storePhotoResult(
         matchProfiles = ctx.matchProfilesCache;
       }
 
-      const dedupedDetected = sanitizeFaceDetections(detected);
+      const dedupedDetected = sanitizeFaceDetections(detected) as DetectedFaceWithSource[];
       let faceRecords: FaceRecord[];
-      if (ctx.steps.faceDetection) {
+      if (mediaSteps.faceDetection) {
         faceRecords = facesStore.replaceForPhoto(
           photo.id,
           dedupedDetected.map((d) => {
             let personId = d.personId;
-            if (ctx.steps.faceEmbeddings && ai.faceAutoAssignEnabled && ai.faceTier !== 'cloud' && d.embedding.length > 0) {
+            if (mediaSteps.faceEmbeddings && ai.faceAutoAssignEnabled && ai.faceTier !== 'cloud' && d.embedding.length > 0) {
               if (retagKnownPeople || !personId) {
                 const match = findBestPersonMatchWithMargin(
                   d.embedding,
@@ -218,9 +228,9 @@ async function storePhotoResult(
             }
             return {
               box: d.box,
-              embedding: ctx.steps.faceEmbeddings ? d.embedding : [],
+              embedding: mediaSteps.faceEmbeddings ? d.embedding : [],
               confidence: d.confidence,
-              embeddingVersion: ctx.steps.faceEmbeddings ? d.embeddingVersion : DETECTION_ONLY_EMBEDDING_VERSION,
+              embeddingVersion: mediaSteps.faceEmbeddings ? d.embeddingVersion : DETECTION_ONLY_EMBEDDING_VERSION,
               ...(d.externalFaceId ? { externalFaceId: d.externalFaceId } : {}),
               ...(d.externalProvider ? { externalProvider: d.externalProvider } : {}),
               ...(personId ? { personId } : {}),
@@ -228,7 +238,7 @@ async function storePhotoResult(
           }),
           { preservePriorAssignments: !retagKnownPeople, skipSummaryRebuild: true },
         );
-      } else if (ctx.steps.faceEmbeddings && dedupedDetected.length > 0) {
+      } else if (mediaSteps.faceEmbeddings && dedupedDetected.length > 0) {
         const existing = facesStore.getByPhoto(photo.id);
         for (let i = 0; i < dedupedDetected.length && i < existing.length; i++) {
           const d = dedupedDetected[i];
@@ -270,9 +280,9 @@ async function storePhotoResult(
         ctx.matchProfilesCacheKey = '';
       }
 
-      const effectiveSceneTags = ctx.steps.sceneTags ? sceneTags : (priorEntry?.sceneTags ?? []);
-      const effectiveCaption = ctx.steps.captions ? llmCaption : priorEntry?.ollamaCaption;
-      const effectiveLlmTags = ctx.steps.captions ? llmTags : [];
+      const effectiveSceneTags = mediaSteps.sceneTags ? sceneTags : (priorEntry?.sceneTags ?? []);
+      const effectiveCaption = mediaSteps.captions ? llmCaption : priorEntry?.ollamaCaption;
+      const effectiveLlmTags = mediaSteps.captions ? llmTags : [];
       const nsfwDismissed = priorEntry?.nsfwDismissed === true;
       const effectiveIsNsfw = nsfwDismissed
         ? false
@@ -318,19 +328,19 @@ async function storePhotoResult(
 
       try {
         const cropsStart = Date.now();
-        if (ctx.steps.faceDetection && faceRecords.length > 0) {
-          if (decoded) {
-            await Promise.all(
-              faceRecords.map((face) => getFaceCropFromDecoded(face.id, decoded, face.box)),
-            );
-          } else {
-            const location = settings.locations.find((l) => l.id === photo.locationId);
-            const diskPath = await resolvePhotoDiskPath(photo, location);
-            const sourcePath = resolveEffectivePhotoPath(photo.id, diskPath);
-            await Promise.all(
-              faceRecords.map((face) => getFaceCrop(face.id, sourcePath, face.box, photo.id)),
-            );
-          }
+        if (mediaSteps.faceDetection && faceRecords.length > 0) {
+          const location = settings.locations.find((l) => l.id === photo.locationId);
+          const diskPath = await resolvePhotoDiskPath(photo, location);
+          const sourcePath = resolveEffectivePhotoPath(photo.id, diskPath);
+          await Promise.all(
+            faceRecords.map((face, i) => {
+              const srcDecoded = dedupedDetected[i]?.sourceDecoded ?? decoded;
+              if (srcDecoded) {
+                return getFaceCropFromDecoded(face.id, srcDecoded, face.box);
+              }
+              return getFaceCrop(face.id, sourcePath, face.box, photo.id, photo.kind);
+            }),
+          );
         }
         timings.cropsMs = Date.now() - cropsStart;
       } catch {
@@ -369,6 +379,7 @@ async function computePhotoAnalysis(
   llmNsfwAvailable = false,
   hashStore?: HashStore,
 ): Promise<PhotoComputeResult> {
+  const mediaSteps = analysisStepsForMedia(photo, steps);
   const timings: StepTimings = {
     decodeMs: 0,
     facesMs: 0,
@@ -380,11 +391,14 @@ async function computePhotoAnalysis(
   };
   let step = 'decode';
 
-  const runFaces = steps.faceDetection || steps.faceEmbeddings;
+  const runFaces = mediaSteps.faceDetection || mediaSteps.faceEmbeddings;
 
   try {
     const sourcePath = resolveEffectivePhotoPath(photo.id, photo.path);
-    const runDecode = runFaces || steps.sceneTags || steps.captions || ai.nsfwCheckEnabled;
+    const runDecode =
+      photo.kind === 'video'
+        ? runFaces
+        : runFaces || mediaSteps.sceneTags || mediaSteps.captions || ai.nsfwCheckEnabled;
     if (hashStore && photo.kind !== 'video' && photo.kind !== 'audio') {
       const { input } = await resolveDecodeInput(sourcePath, photo.id);
       await opportunisticDhashFromResolvedInput(
@@ -400,28 +414,57 @@ async function computePhotoAnalysis(
       );
     }
     const decodeStart = Date.now();
-    const decoded = runDecode
-      ? await decodePhotoForFacePipeline(sourcePath, photo.id)
-      : null;
+    let decoded: DecodedImage | null = null;
+    let videoFrames: DecodedImage[] = [];
+    if (photo.kind === 'video') {
+      const mode = ai.videoFaceMode === 'multi_sample' ? 'multi_sample' : 'poster';
+      const result = await decodeVideoFramesForFacePipeline(sourcePath, mode, photo.durationMs);
+      decoded = result.primaryDecoded;
+      videoFrames = result.allDecoded;
+    } else if (runDecode) {
+      decoded = await decodePhotoForFacePipeline(sourcePath, photo.id);
+    }
     timings.decodeMs = Date.now() - decodeStart;
-    if ((runFaces || steps.sceneTags || steps.captions || ai.nsfwCheckEnabled) && !decoded) {
-      throw new Error('Cannot decode image');
+    if (runDecode && !decoded) {
+      throw new Error(photo.kind === 'video' ? 'Cannot decode video frame' : 'Cannot decode image');
     }
 
     step = 'faces';
     const facesStart = Date.now();
-    let detected: DetectedFace[] = [];
+    let detected: DetectedFaceWithSource[] = [];
     if (runFaces) {
-      if (steps.faceDetection) {
-        detected = await detectFaces(sourcePath, photo.id, ai, providerCtx, decoded, {
-          embed: steps.faceEmbeddings,
-        });
+      if (mediaSteps.faceDetection) {
+        if (photo.kind === 'video') {
+          const mode = ai.videoFaceMode === 'multi_sample' ? 'multi_sample' : 'poster';
+          const perFrame: DetectedFaceWithSource[] = [];
+          for (const frame of videoFrames) {
+            const frameDetections = await detectFaces(sourcePath, photo.id, ai, providerCtx, frame, {
+              embed: mediaSteps.faceEmbeddings,
+            });
+            for (const d of frameDetections) {
+              perFrame.push({ ...d, sourceDecoded: frame });
+            }
+          }
+          if (mode === 'multi_sample' && videoFrames.length > 1) {
+            detected = mergeDetectedFacesAcrossFrames(
+              perFrame,
+              ai.faceClusterThreshold ?? DEFAULT_CLUSTER_THRESHOLD,
+              mediaSteps.faceEmbeddings,
+            );
+          } else {
+            detected = perFrame;
+          }
+        } else {
+          detected = await detectFaces(sourcePath, photo.id, ai, providerCtx, decoded, {
+            embed: mediaSteps.faceEmbeddings,
+          });
+        }
       } else {
         const existing = facesStore.getByPhoto(photo.id);
         detected =
           existing.length === 0
             ? []
-            : await embedExistingFaces(sourcePath, photo.id, existing, ai);
+            : await embedExistingFaces(sourcePath, photo.id, existing, ai, photo.kind);
       }
     }
     timings.facesMs = Date.now() - facesStart;
@@ -431,7 +474,7 @@ async function computePhotoAnalysis(
     const captionsStart = Date.now();
     const nsfwStart = Date.now();
 
-    const scenePromise = steps.sceneTags && decoded
+    const scenePromise = mediaSteps.sceneTags && decoded
       ? classifySceneFromDecoded(decoded, ai.minSceneTagConfidence).then((r) => {
           timings.sceneMs = Date.now() - sceneStart;
           return r;
@@ -439,12 +482,12 @@ async function computePhotoAnalysis(
       : Promise.resolve([] as SceneTagScore[]);
 
     const captionPromise =
-      steps.captions && decoded
+      mediaSteps.captions && decoded
         ? captionSemaphore.acquire(() => describePhotoWithCaptionFromDecoded(decoded, ai))
         : Promise.resolve(null);
 
     const nsfwPromise =
-      ai.nsfwCheckEnabled && decoded
+      ai.nsfwCheckEnabled && decoded && photo.kind !== 'video'
         ? (() => {
             const run = () =>
               detectNsfwFromDecoded(decoded, ai, { llmAvailable: llmNsfwAvailable });
@@ -479,6 +522,7 @@ async function computePhotoAnalysis(
     return {
       photo,
       index,
+      mediaSteps,
       detected,
       sceneTags,
       llmCaption,
@@ -492,6 +536,7 @@ async function computePhotoAnalysis(
     return {
       photo,
       index,
+      mediaSteps,
       detected: [],
       sceneTags: [],
       llmTags: [],
@@ -526,11 +571,11 @@ export async function runAnalysisJob(
     options.photoIds && options.photoIds.length > 0 ? new Set(options.photoIds) : null;
 
   const candidates = photos.filter((p) => {
-    if (p.kind !== 'photo') return false;
+    if (!isFaceAnalyzableMedia(p, ai)) return false;
     if (p.size > MAX_FILE_BYTES) return false;
     if (photoIdSet && !photoIdSet.has(p.id)) return false;
     return photoNeedsAnalysis(
-      p.id,
+      p,
       p.mtimeMs,
       options.force,
       steps,
@@ -656,6 +701,7 @@ export async function runAnalysisJob(
           return {
             photo,
             index,
+            mediaSteps: analysisStepsForMedia(photo, steps),
             detected: [],
             sceneTags: [],
             llmTags: [],
@@ -748,9 +794,13 @@ export async function runReembedJob(
   isCancelled: () => boolean,
   providerCtx?: FaceProviderContext,
 ): Promise<AnalyzeResult> {
+  const ai = normalizeAiSettings(settings.ai);
   const analysisStore = getAnalysisStore();
   const analyzed = photos.filter(
-    (p) => p.kind === 'photo' && p.size <= MAX_FILE_BYTES && analysisStore.get(p.id)?.status === 'done',
+    (p) =>
+      isFaceAnalyzableMedia(p, ai) &&
+      p.size <= MAX_FILE_BYTES &&
+      analysisStore.get(p.id)?.status === 'done',
   );
 
   return runAnalysisJob(

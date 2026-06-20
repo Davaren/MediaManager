@@ -359,12 +359,12 @@ export class MediaService {
     const meta = getFacesStore().getFaceCropMeta(faceId);
     if (!meta) return null;
     const photo = this.deps.index.get(meta.photoId);
-    if (!photo || photo.kind !== 'photo') return null;
+    if (!photo || (photo.kind !== 'photo' && photo.kind !== 'video')) return null;
     const location = this.deps.settings.get().locations.find((l) => l.id === photo.locationId);
     try {
       const diskPath = await resolvePhotoDiskPath(photo, location);
       const sourcePath = resolveEffectivePhotoPath(meta.photoId, diskPath);
-      const cropPath = await getFaceCrop(faceId, sourcePath, meta.box, photo.id);
+      const cropPath = await getFaceCrop(faceId, sourcePath, meta.box, photo.id, photo.kind);
       return { path: cropPath, contentType: 'image/jpeg' };
     } catch {
       return null;

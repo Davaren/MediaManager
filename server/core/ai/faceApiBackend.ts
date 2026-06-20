@@ -180,9 +180,14 @@ export async function faceApiEmbedRegion(
   filePath: string,
   photoId: string,
   box: FaceBox,
+  mediaKind: import('../../../src/shared/types').MediaKind = 'photo',
 ): Promise<{ embedding: number[]; confidence: number }> {
   await ensureFaceApiModels();
-  const decoded = await decodeImageForAnalysis(filePath, photoId);
+  const { decodeVideoPosterFrame } = await import('./videoFrameDecode');
+  const decoded =
+    mediaKind === 'video'
+      ? await decodeVideoPosterFrame(filePath)
+      : await decodeImageForAnalysis(filePath, photoId);
   if (!decoded) throw new Error('Cannot decode image for face tagging.');
 
   const faceapi = requireMod('@vladmandic/face-api') as typeof import('@vladmandic/face-api');

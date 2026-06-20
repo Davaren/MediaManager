@@ -1,9 +1,10 @@
-import type { AiSettings } from '../../shared/types';
+import type { AiSettings, VideoFaceMode } from '../../shared/types';
 import {
   DEFAULT_CLUSTER_THRESHOLD,
   DEFAULT_FACE_MATCH_MIN_MARGIN,
   DEFAULT_FACE_MATCH_MIN_SCORE,
 } from '../../shared/types';
+import SegmentedControl from '../ui/SegmentedControl';
 import { likenessSettingsPatch, type LikenessValues } from '../../shared/likenessPresets';
 import {
   autoAssignSettingsPatch,
@@ -69,6 +70,30 @@ export default function AiSettingsFacesSection({
           }
         }}
       />
+
+      <div className="ai-capability-card" style={{ marginTop: 'var(--space-4)' }}>
+        <div className="ai-capability-card-body">
+          <div className="settings-field-group">
+            <span className="settings-field-label">Video face detection</span>
+            <p className="settings-section-desc">
+              Map people in videos by analyzing poster frames or multiple samples across the clip.
+            </p>
+            <SegmentedControl<VideoFaceMode>
+              aria-label="Video face detection"
+              value={draft.videoFaceMode ?? 'poster'}
+              options={[
+                { value: 'off', label: 'Off' },
+                { value: 'poster', label: 'Poster frame' },
+                { value: 'multi_sample', label: 'Multi-sample' },
+              ]}
+              onChange={(value) => {
+                void save({ videoFaceMode: value });
+                setDraft((d) => ({ ...d, videoFaceMode: value }));
+              }}
+            />
+          </div>
+        </div>
+      </div>
 
       <div className="ai-capability-card" style={{ marginTop: 'var(--space-4)' }}>
         <div className="ai-capability-card-body">
