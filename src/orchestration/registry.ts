@@ -500,9 +500,7 @@ export const ORCHESTRATION_SUBSCRIBERS: OrchestrationSubscriber[] = [
     topics: ['catalog.aiProgress'],
     debugOrder: 32,
     handle: (ctx, event) => {
-      if (event.payload.photoId) {
-        ctx.handlers.handleAiAnalysisProgress?.(event.payload.photoId, event.payload);
-      }
+      ctx.handlers.handleAiAnalysisProgress?.(event.payload);
     },
   },
   {

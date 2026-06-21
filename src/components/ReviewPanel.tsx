@@ -227,16 +227,12 @@ export default function ReviewPanel({
     return () => window.clearTimeout(timer);
   }, [autoAssignOptions, showAutoAssignOptions, tab, settings?.faceTier]);
 
-  useEffect(
-    () =>
-      api.onAutoAssignProgress((progress) => {
-        setAutoAssignProgress(progress);
-        if (progress.phase === 'clustering') {
-          setQueueBuilding(true);
-        }
-      }),
-    [],
-  );
+  const handleReviewAutoAssignProgress = useCallback((progress: AutoAssignProgress) => {
+    setAutoAssignProgress(progress);
+    if (progress.phase === 'clustering') {
+      setQueueBuilding(true);
+    }
+  }, []);
 
   const clearPreview = useCallback(() => {
     previewPhotoIdRef.current = null;
@@ -556,6 +552,7 @@ export default function ReviewPanel({
       applyReviewDelta,
       applyClusterProgress: handleClusterProgressEvent,
       applyReviewQueueReady,
+      handleReviewAutoAssignProgress,
     });
   }, [
     registerHandlers,
@@ -563,6 +560,7 @@ export default function ReviewPanel({
     applyReviewDelta,
     handleClusterProgressEvent,
     applyReviewQueueReady,
+    handleReviewAutoAssignProgress,
   ]);
 
   useEffect(

@@ -4,9 +4,11 @@ Client-side pub/sub layer in `src/orchestration/` unifying catalog IPC events, U
 
 ## Topics
 
-- **catalog.*** — server truth changed (IPC bridged)
+- **catalog.*** — server truth changed (IPC bridged via `ipcBridge.ts`)
 - **ui.*** — client focus/demand (selection, preview, scroll)
-- **task.*** — background task progress and completion
+- **task.*** — background task progress and completion (IPC bridged)
+
+IPC listeners live only in `src/orchestration/bridge/ipcBridge.ts`. UI code registers handlers via `registerHandlers()` or publishes from event handlers.
 
 ## Debug bypass
 
@@ -20,6 +22,17 @@ Registry in `registry.ts` drives the Settings debug panel (`OrchestrationDebugPa
 - Publish via `useOrchestrationPublish()` from event handlers, not effects
 - Register handlers via `registerHandlers()` from hooks/AppContent
 - Bypass UI uses `useSyncExternalStore` via `useOrchestrationBypass()`
+
+## Phase 13 handlers (AI progress UI)
+
+| Subscriber id | Topic | Handler registration |
+|---------------|-------|----------------------|
+| `aiAnalysisSpinner` | `catalog.aiProgress` | `usePhotoAnalysisProgress` |
+| `aiDownloadProgress` | `task.aiProgress` | `AiSettingsPanel` (embedded chat download) |
+| `reviewAutoAssignProgress` | `task.reviewAutoAssignProgress` | `ReviewPanel` |
+| `scanUnlockPrompt` | `task.scanProgress` | `useLocationManagement` |
+
+Catalog sync for AI data uses `aiDataSync` on `catalog.aiProgress` only (`photo-done` / `done` phases). UI-only progress uses `task.*` topics.
 
 ## Migration notes
 

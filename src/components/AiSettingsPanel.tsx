@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
+import { useOrchestrationPublish } from '../orchestration/OrchestrationProvider';
 import { toastError } from '../lib/globalFeedback';
 import type {
   AiCapabilityStatus,
@@ -28,6 +29,7 @@ interface Props {
 }
 
 export default function AiSettingsPanel({ settings, onUpdated }: Props) {
+  const { registerHandlers } = useOrchestrationPublish();
   const [draft, setDraft] = useState(settings);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -43,6 +45,18 @@ export default function AiSettingsPanel({ settings, onUpdated }: Props) {
   const [downloadingEmbeddedChat, setDownloadingEmbeddedChat] = useState(false);
   const [embeddedChatProgress, setEmbeddedChatProgress] = useState<AiProgress | null>(null);
   const mainRef = useRef<HTMLDivElement>(null);
+  const embeddedChatDownloadActiveRef = useRef(false);
+
+  useEffect(() => {
+    return registerHandlers({
+      handleAiDownloadProgress: (p) => {
+        if (!embeddedChatDownloadActiveRef.current) return;
+        if (p.phase === 'loading-models') {
+          setEmbeddedChatProgress(p);
+        }
+      },
+    });
+  }, [registerHandlers]);
 
   const scrollToSection = useCallback((id: AiSettingsSectionId) => {
     const container = mainRef.current;
@@ -141,12 +155,8 @@ export default function AiSettingsPanel({ settings, onUpdated }: Props) {
 
   const downloadEmbeddedChat = async () => {
     setDownloadingEmbeddedChat(true);
+    embeddedChatDownloadActiveRef.current = true;
     setEmbeddedChatProgress({ phase: 'loading-models', done: 0, total: 1, label: 'Starting download…' });
-    const unsubProgress = api.onAiProgress((p) => {
-      if (p.phase === 'loading-models') {
-        setEmbeddedChatProgress(p);
-      }
-    });
     const poll = window.setInterval(() => {
       void api.getModelInstallStatus().then(setInstallStatus);
     }, 750);
@@ -158,7 +168,7 @@ export default function AiSettingsPanel({ settings, onUpdated }: Props) {
       refreshStatus();
     } finally {
       window.clearInterval(poll);
-      unsubProgress();
+      embeddedChatDownloadActiveRef.current = false;
       setDownloadingEmbeddedChat(false);
       setEmbeddedChatProgress(null);
     }

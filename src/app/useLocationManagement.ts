@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
+import { useOrchestrationPublish } from '../orchestration/OrchestrationProvider';
 import { isBackupLocation } from '../backupPhotos';
 import {
   shouldPromptBackupUnlockOnScanError,
@@ -8,7 +9,7 @@ import { locationDisplayName } from '../format';
 import { collectChildLocationIds } from '../locations';
 import { extractDroppedPaths, hasFileDrop } from '../dropPaths';
 import { isElectron } from '../platform';
-import type { ManagedLocation, Settings } from '../shared/types';
+import type { ManagedLocation, ScanProgress, Settings } from '../shared/types';
 import type { LocationContextMenuState } from '../components/LocationContextMenu';
 
 interface UseLocationManagementOptions {
@@ -30,6 +31,7 @@ export function useLocationManagement({
   setSettings,
   onRemoveError,
 }: UseLocationManagementOptions) {
+  const { registerHandlers } = useOrchestrationPublish();
   const [unlockQueue, setUnlockQueue] = useState<ManagedLocation[]>([]);
   const unlockTarget = unlockQueue[0] ?? null;
   const [removeLocationTarget, setRemoveLocationTarget] = useState<ManagedLocation | null>(null);
@@ -99,8 +101,8 @@ export function useLocationManagement({
     });
   }, []);
 
-  useEffect(() => {
-    const unsub = api.onScanProgress?.((progress) => {
+  const handleScanUnlockPrompt = useCallback(
+    (progress: ScanProgress) => {
       if (progress.phase !== 'error' || !progress.error) return;
       const loc = locations.find((l) => l.id === progress.locationId);
       if (
@@ -110,9 +112,13 @@ export function useLocationManagement({
       ) {
         openUnlockDialogInternal(loc);
       }
-    });
-    return () => unsub?.();
-  }, [locations, openUnlockDialogInternal]);
+    },
+    [locations, openUnlockDialogInternal],
+  );
+
+  useEffect(() => {
+    return registerHandlers({ handleScanUnlockPrompt });
+  }, [registerHandlers, handleScanUnlockPrompt]);
 
   const addLocation = useCallback(
     (path?: string) => {

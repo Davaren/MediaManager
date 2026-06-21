@@ -38,7 +38,7 @@ export interface OrchestrationHandlers {
   handlePhotoMetadataSaved?: (photoId: string) => void;
   handlePeopleMutated?: (personId?: string, photoId?: string) => void;
   handleScanUnlockPrompt?: (progress: ScanProgress) => void;
-  handleAiAnalysisProgress?: (photoId: string, progress: AiProgress) => void;
+  handleAiAnalysisProgress?: (progress: AiProgress) => void;
   handleAiDownloadProgress?: (progress: AiProgress) => void;
   handleReviewAutoAssignProgress?: (progress: AutoAssignProgress) => void;
   applyReviewDelta?: (delta: ReviewDeltaEvent) => void;

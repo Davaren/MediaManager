@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api } from '../api';
+import { useOrchestrationPublish } from '../orchestration/OrchestrationProvider';
 import type { AiProgress } from '../shared/types';
 
 /** Clear optimistic analyzing state if the server never reports completion. */
 const ANALYZE_UI_TIMEOUT_MS = 10 * 60 * 1000;
 
 export function usePhotoAnalysisProgress(photoId: string | undefined) {
+  const { registerHandlers } = useOrchestrationPublish();
   const [analyzingPhotoId, setAnalyzingPhotoId] = useState<string | null>(null);
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -23,8 +24,8 @@ export function usePhotoAnalysisProgress(photoId: string | undefined) {
     }, ANALYZE_UI_TIMEOUT_MS);
   }, [clearAnalyzeTimeout]);
 
-  useEffect(() => {
-    return api.onAiProgress((p: AiProgress) => {
+  const onProgress = useCallback(
+    (p: AiProgress) => {
       if (p.phase === 'analyzing' && p.photoId) {
         setAnalyzingPhotoId(p.photoId);
         scheduleAnalyzeTimeout();
@@ -35,8 +36,13 @@ export function usePhotoAnalysisProgress(photoId: string | undefined) {
         setAnalyzingPhotoId(null);
         clearAnalyzeTimeout();
       }
-    });
-  }, [clearAnalyzeTimeout, scheduleAnalyzeTimeout]);
+    },
+    [clearAnalyzeTimeout, scheduleAnalyzeTimeout],
+  );
+
+  useEffect(() => {
+    return registerHandlers({ handleAiAnalysisProgress: onProgress });
+  }, [registerHandlers, onProgress]);
 
   useEffect(() => () => clearAnalyzeTimeout(), [clearAnalyzeTimeout]);
 
