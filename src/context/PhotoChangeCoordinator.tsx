@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from 'react';
 import { api } from '../api';
+import { bypassRefresh } from '../shared/refreshBypass';
 
 type PhotoChangeListener = () => void;
 
@@ -43,6 +44,7 @@ export function PhotoChangeCoordinatorProvider({ children }: { children: ReactNo
   useEffect(() => {
     const timers = timersRef.current;
     const unsub = api.onPhotosChanged(() => {
+      if (bypassRefresh('photosChangedPub')) return;
       for (const [listener, debounceMs] of listenersRef.current.entries()) {
         const existing = timers.get(listener);
         if (existing) clearTimeout(existing);

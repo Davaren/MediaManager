@@ -4,8 +4,8 @@ import { checkApiHealth } from '../httpApiClient';
 import { api } from '../api';
 import { isBrowser } from '../platform';
 import { useSettingsQuery } from '../hooks/useSettingsQuery';
+import { useStartupBypassEnabled } from '../hooks/useBypassToggles';
 import type { Settings, ThemePreference } from '../shared/types';
-import { bypassStartupSettings } from '../shared/startupBypass';
 import { AppBootstrapProvider, type AppBootstrapContextValue } from './AppBootstrapContext';
 
 export interface AppBootstrapProps {
@@ -32,7 +32,8 @@ export default function AppBootstrap({ children }: AppBootstrapProps) {
     };
   }, []);
 
-  const settingsEnabled = platformReady && (!isBrowser() || apiConnected) && !bypassStartupSettings();
+  const settingsLoadEnabled = useStartupBypassEnabled('settings');
+  const settingsEnabled = platformReady && (!isBrowser() || apiConnected) && settingsLoadEnabled;
   const settingsQuery = useSettingsQuery(settingsEnabled);
   const { data: settings, updateSettings, invalidate: invalidateSettings } = settingsQuery;
 

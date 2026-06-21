@@ -33,7 +33,8 @@ import AppShell from './AppShell';
 import { useAppBootstrap } from './AppBootstrapContext';
 import { DEFAULT_SHELL_SETTINGS } from './shellSettings';
 import { markLibraryDataReady } from './bootMetrics';
-import { bypassStartupLocations, bypassStartupLibraryPhotos, bypassStartupPeople } from '../shared/startupBypass';
+import { useRefreshBypassed, useStartupBypassEnabled } from '../hooks/useBypassToggles';
+import { bypassRefresh } from '../shared/refreshBypass';
 import { loadEditorFeatureStyles } from '../styles/loadStyles';
 import { isBackupLocation, isBackupPhoto } from '../backupPhotos';
 import { locationDisplayName } from '../format';
@@ -147,8 +148,13 @@ function AppContentInner() {
   const libraryRouteFocused = useRouteFocused('Library');
   const peopleRouteFocused = useRouteFocused('People');
 
+  const peopleLoadEnabled = useStartupBypassEnabled('people');
+  const libraryPhotosLoadEnabled = useStartupBypassEnabled('libraryPhotos');
+  const locationsLoadEnabled = useStartupBypassEnabled('locations');
+  const gridSelectionBypassed = useRefreshBypassed('gridSelection');
+
   const { data: reviewStats } = useReviewStatsQuery(
-    supportsAiAnalysis() && settingsEnabled && !bypassStartupPeople(),
+    supportsAiAnalysis() && settingsEnabled && peopleLoadEnabled,
   );
 
   const reviewBadgeCount = reviewStats?.badgeCount ?? 0;
@@ -246,6 +252,7 @@ function AppContentInner() {
   }, []);
 
   const queueLibrarySyncDelta = useCallback((delta: import('../shared/types').PhotosSyncResult) => {
+    if (bypassRefresh('libraryGridRefresh')) return;
     pendingLibraryDeltaRef.current = delta;
     if (libraryDeltaTimerRef.current) clearTimeout(libraryDeltaTimerRef.current);
     libraryDeltaTimerRef.current = setTimeout(() => {
@@ -419,7 +426,7 @@ function AppContentInner() {
 
   const { data: people = [] } = usePeopleQuery({
     enabled:
-      !bypassStartupPeople() &&
+      peopleLoadEnabled &&
       (peopleRouteFocused || personFilters.length > 0 || searchHub.open),
   });
 
@@ -588,7 +595,7 @@ function AppContentInner() {
   }, [settings?.locations, locationFilter, librarySearchState, similarFilter, backupSourceFilter]);
 
   const libraryQueryEnabled =
-    !bypassStartupLibraryPhotos() &&
+    libraryPhotosLoadEnabled &&
     settingsEnabled &&
     (libraryRouteFocused || similarFilter != null);
   const libraryGrid = useLibraryGrid(libraryQueryOptions, libraryQueryEnabled);
@@ -653,11 +660,12 @@ function AppContentInner() {
   }, [libraryGrid.loading, libraryRouteFocused]);
 
   useEffect(() => {
-    if (bypassStartupLocations()) return;
+    if (!locationsLoadEnabled) return;
     syncScanLocations(settings.locations);
-  }, [settings.locations, syncScanLocations]);
+  }, [settings.locations, syncScanLocations, locationsLoadEnabled]);
 
   const scheduleReviewStatsInvalidation = useCallback(() => {
+    if (bypassRefresh('reviewStats')) return;
     if (reviewStatsTimerRef.current) clearTimeout(reviewStatsTimerRef.current);
     reviewStatsTimerRef.current = setTimeout(() => {
       reviewStatsTimerRef.current = null;
@@ -669,12 +677,15 @@ function AppContentInner() {
 
   useEffect(() => {
     const unsubReviewReady = api.onReviewQueueReady(() => {
+      if (bypassRefresh('reviewEventsPub')) return;
       scheduleReviewStatsInvalidation();
     });
     const unsubReviewDelta = api.onReviewDelta(() => {
+      if (bypassRefresh('reviewEventsPub')) return;
       scheduleReviewStatsInvalidation();
     });
     const unsubClusterProgress = api.onClusterProgress(() => {
+      if (bypassRefresh('reviewEventsPub')) return;
       scheduleReviewStatsInvalidation();
     });
     return () => {
@@ -690,9 +701,11 @@ function AppContentInner() {
   const prevSourceScanRunningRef = useRef(sourceScanRunning);
   useEffect(() => {
     if (prevSourceScanRunningRef.current && !sourceScanRunning) {
-      startTransition(() => {
-        void libraryGrid.bootstrap();
-      });
+      if (!bypassRefresh('sourceScanBootstrap')) {
+        startTransition(() => {
+          void libraryGrid.bootstrap();
+        });
+      }
     }
     prevSourceScanRunningRef.current = sourceScanRunning;
   }, [sourceScanRunning, libraryGrid.bootstrap]);
@@ -706,12 +719,14 @@ function AppContentInner() {
 
   const lookupPhotoIds = useMemo(() => {
     const ids = new Set<string>();
-    for (const id of selectedIds) ids.add(id);
+    if (!gridSelectionBypassed) {
+      for (const id of selectedIds) ids.add(id);
+    }
     if (sendToFolderIds) {
       for (const id of sendToFolderIds) ids.add(id);
     }
     return [...ids];
-  }, [selectedIds, sendToFolderIds]);
+  }, [selectedIds, sendToFolderIds, gridSelectionBypassed]);
 
   const { photosById: lookupPhotosById, loading: lookupLoading } = usePhotoLookup(lookupPhotoIds);
 
@@ -775,6 +790,7 @@ function AppContentInner() {
 
   const ensurePreviewPhotoAtIndex = useCallback(
     (photoId: string, flatIndex: number) => {
+      if (bypassRefresh('previewPanel')) return;
       if (similarFilter || flatIndex < 0) return;
       const loaded = libraryGrid.getPhotoAt(flatIndex);
       if (loaded?.id === photoId) return;
@@ -947,6 +963,7 @@ function AppContentInner() {
 
   const syncPreviewToSelection = useCallback(
     (photoId: string, flatIndex?: number) => {
+      if (bypassRefresh('gridSelection')) return;
       if (!previewPanelOpen) return;
       setNavScopeIds(null);
       setStartSlideshow(false);
@@ -1444,8 +1461,8 @@ function AppContentInner() {
   };
 
   const handleAiPhotosChanged = useCallback(() => {
-    void syncPhotos();
-    invalidateReviewStats();
+    if (!bypassRefresh('photoCatalogSync')) void syncPhotos();
+    if (!bypassRefresh('reviewStats')) invalidateReviewStats();
   }, [syncPhotos, invalidateReviewStats]);
 
   const personFilterLabels = useMemo(

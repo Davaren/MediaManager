@@ -18,6 +18,8 @@ import { MenuItem } from './ui/Menu';
 import { Toolbar, ToolbarGroups, ToolbarStart } from './ui/Toolbar';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { usePhotoChangeEffect } from '../context/PhotoChangeCoordinator';
+import { bypassRefresh } from '../shared/refreshBypass';
+import { useRefreshBypassed } from '../hooks/useBypassToggles';
 import { usePhotoLookup } from '../hooks/usePhotoLookup';
 import { usePhotoCellTap } from '../hooks/usePhotoCellTap';
 import { useLibraryGrid, libraryGridLoadedScopeIds } from '../libraryGrid/useLibraryGrid';
@@ -109,6 +111,8 @@ export default function PersonDetailPane({
   const [groupBy, setGroupBy] = useState<GroupBy>('none');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [selectionAnchorId, setSelectionAnchorId] = useState<string | null>(null);
+  const gridSelectionBypassed = useRefreshBypassed('gridSelection');
+  const previewPanelBypassed = useRefreshBypassed('previewPanel');
 
   const FACES_PER_PAGE = 48;
 
@@ -140,6 +144,7 @@ export default function PersonDetailPane({
   );
 
   usePhotoChangeEffect(() => {
+    if (bypassRefresh('personDetailPhotos')) return;
     void libraryGrid.bootstrap();
   }, 150);
 
@@ -203,7 +208,8 @@ export default function PersonDetailPane({
     ? Math.max(1, Math.ceil(detail.faces.length / FACES_PER_PAGE))
     : 1;
 
-  const previewLookupIds = previewPhotoId ? [previewPhotoId] : [];
+  const previewLookupIds =
+    previewPanelBypassed || !previewPhotoId ? [] : [previewPhotoId];
   const { photosById: previewPhotosById, loading: previewLookupLoading } =
     usePhotoLookup(previewLookupIds);
 
@@ -237,13 +243,14 @@ export default function PersonDetailPane({
 
   const syncPreviewToSelection = useCallback(
     (photoId: string) => {
+      if (gridSelectionBypassed) return;
       if (!previewPanelOpen) return;
       const facesOnPhoto =
         detail?.faces.filter((f) => f.photoId === photoId).map((f) => f.faceId) ?? [];
       setPreviewPhotoId(photoId);
       setPreviewHighlightFaceIds(facesOnPhoto);
     },
-    [detail?.faces, previewPanelOpen],
+    [detail?.faces, previewPanelOpen, gridSelectionBypassed],
   );
 
   const openPreviewForPerson = useCallback(

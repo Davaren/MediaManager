@@ -18,6 +18,7 @@ import {
   mergePageIntoState,
   resetSessionState,
 } from './patchablePagedStore';
+import { bypassRefresh } from '../shared/refreshBypass';
 import type {
   PatchablePagedStoreConfig,
   PatchablePagedStoreController,
@@ -77,6 +78,7 @@ export function usePatchablePagedStore<TItem, TQuery, TSessionMeta>(
   const inFlightRef = useRef<Promise<void> | null>(null);
   const fetchGenRef = useRef(0);
   const prevSessionKeyRef = useRef(sessionKey);
+  const initialWindowFetchDoneRef = useRef(false);
 
   const loading = state.status === 'bootstrapping';
   const loadingWindow = state.status === 'fetching';
@@ -88,12 +90,14 @@ export function usePatchablePagedStore<TItem, TQuery, TSessionMeta>(
     prevSessionKeyRef.current = sessionKey;
 
     if (keyChanged || stateRef.current.sessionKey !== sessionKey) {
+      initialWindowFetchDoneRef.current = false;
       setState((prev) => resetSessionState(prev, sessionKey, emptyMeta));
     }
   }, [enabled, sessionKey, emptyMeta]);
 
   const runBootstrap = useCallback(
     async (mode: 'hard' | 'refresh') => {
+      if (bypassRefresh('gridBootstrap') && initialWindowFetchDoneRef.current) return;
       const gen = ++fetchGenRef.current;
       const pagesToReload =
         mode === 'refresh' ? [...stateRef.current.loadedPages].sort((a, b) => a - b) : [];
@@ -139,6 +143,7 @@ export function usePatchablePagedStore<TItem, TQuery, TSessionMeta>(
             setState((prev) => mergePageIntoState(prev, pageNum, items, pageSize));
           }
         }
+        initialWindowFetchDoneRef.current = true;
       } catch (e) {
         if (gen !== fetchGenRef.current) return;
         setState((prev) => ({
@@ -161,6 +166,7 @@ export function usePatchablePagedStore<TItem, TQuery, TSessionMeta>(
 
   useEffect(() => {
     if (!enabled) return;
+    if (bypassRefresh('gridBootstrap') && initialWindowFetchDoneRef.current) return;
     if (!needsInitialBootstrap(stateRef.current, sessionKey)) return;
     void bootstrap();
   }, [enabled, sessionKey, bootstrap, state.status, state.total, state.cells.size, state.sessionKey]);
@@ -168,6 +174,9 @@ export function usePatchablePagedStore<TItem, TQuery, TSessionMeta>(
   const ensurePage = useCallback(
     async (pageNum: number) => {
       if (pageNum < 0) return;
+      if (bypassRefresh('gridWindowFetch') && initialWindowFetchDoneRef.current && pageNum > 0) {
+        return;
+      }
       const s = stateRef.current;
       if (s.loadedPages.has(pageNum)) return;
       if (s.status === 'bootstrapping') return;
@@ -179,6 +188,7 @@ export function usePatchablePagedStore<TItem, TQuery, TSessionMeta>(
           const items = await cfg.fetchPage(queryRef.current, pageNum);
           cfg.onItemsLoaded?.(items);
           setState((prev) => mergePageIntoState(prev, pageNum, items, pageSize));
+          if (pageNum === 0) initialWindowFetchDoneRef.current = true;
         } finally {
           setState((prev) =>
             prev.status === 'fetching' ? { ...prev, status: 'ready' } : prev,
@@ -227,6 +237,7 @@ export function usePatchablePagedStore<TItem, TQuery, TSessionMeta>(
 
   const evictOutside = useCallback(
     (anchorIndex: number) => {
+      if (bypassRefresh('gridEviction')) return;
       const cfg = configRef.current;
       setState((prev) => {
         const { state: next, evictedIds } = evictOutsideState(

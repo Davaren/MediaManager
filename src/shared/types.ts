@@ -1625,7 +1625,7 @@ export interface AssistantScreenContext {
   personId?: string;
   personName?: string;
   tool?: 'edit' | 'duplicates' | 'organize' | 'repair' | 'straighten';
-  settingsSection?: 'general' | 'ai';
+  settingsSection?: 'general' | 'ai' | 'debug';
   phoneCategory?: PhoneCategory;
   phoneChatId?: number;
   phoneItemId?: string;

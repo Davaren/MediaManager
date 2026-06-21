@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { bypassStartupLibraryPhotos } from '../shared/startupBypass';
+import { useStartupBypassEnabled } from '../hooks/useBypassToggles';
 import { photosFilterKey } from '../shared/filterKey';
 import type { PhotosQueryOptions, PhotoSummary, SectionBoundary } from '../shared/types';
 import {
@@ -35,7 +35,8 @@ export function useLibraryGrid(
   options: PhotosQueryOptions,
   enabled = true,
 ): UseLibraryGridResult {
-  const queryEnabled = enabled && !bypassStartupLibraryPhotos();
+  const libraryPhotosEnabled = useStartupBypassEnabled('libraryPhotos');
+  const queryEnabled = enabled && libraryPhotosEnabled;
   const baseOptions = useMemo(() => stripPaging(options), [photosFilterKey(options)]);
   const filterKey = photosFilterKey(baseOptions);
   const config = usePhotosStoreConfig();

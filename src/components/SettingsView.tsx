@@ -2,10 +2,11 @@ import type { ReactNode } from 'react';
 import SegmentedControl from './ui/SegmentedControl';
 import AiSettingsPanel from './AiSettingsPanel';
 import CacheManagementPanel from './CacheManagementPanel';
+import DebugBypassPanel from './DebugBypassPanel';
 import SettingsShell from './SettingsShell';
 import type { AiSettings, GeoSettings, ThemePreference } from '../shared/types';
 
-export type SettingsTab = 'general' | 'ai';
+export type SettingsTab = 'general' | 'ai' | 'debug';
 
 const THEME_OPTIONS: { value: ThemePreference; label: string }[] = [
   { value: 'light', label: 'Light' },
@@ -152,6 +153,7 @@ export default function SettingsView({
           </section>
         )}
         {section === 'ai' && <AiSettingsPanel settings={settings} onUpdated={onAiUpdated} />}
+        {section === 'debug' && import.meta.env.DEV && <DebugBypassPanel />}
       </div>
     </SettingsShell>
   );

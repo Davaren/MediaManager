@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { usePhotoChangeEffect } from '../context/PhotoChangeCoordinator';
+import { bypassRefresh } from '../shared/refreshBypass';
 import { useInvalidatePeopleQuery, usePeopleQuery, useReviewStatsQuery } from '../hooks/useDataQueries';
 import { confirmAsync, toastError, toastInfo, toastSuccess } from '../lib/globalFeedback';
 import PeopleListPane from './PeopleListPane';
@@ -59,6 +60,10 @@ export default function PeoplePanel({
   } = usePeopleQuery({ fullStats: true });
   const { data: reviewStats } = useReviewStatsQuery();
   const invalidatePeople = useInvalidatePeopleQuery();
+  const invalidatePeopleOnPhotoChange = useCallback(() => {
+    if (bypassRefresh('people')) return;
+    invalidatePeople();
+  }, [invalidatePeople]);
   const [contextMenu, setContextMenu] = useState<PersonContextMenuState | null>(null);
   const [mergingPerson, setMergingPerson] = useState<PersonWithStats | null>(null);
   const [exporting, setExporting] = useState(false);
@@ -67,7 +72,7 @@ export default function PeoplePanel({
 
   const effectiveSelectedId = selectedPersonId ?? null;
 
-  usePhotoChangeEffect(invalidatePeople, 500);
+  usePhotoChangeEffect(invalidatePeopleOnPhotoChange, 500);
 
   const handleChanged = async () => {
     invalidatePeople();

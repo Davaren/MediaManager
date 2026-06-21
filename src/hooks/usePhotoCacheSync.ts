@@ -3,6 +3,7 @@ import { startTransition, useCallback, useEffect, useRef } from 'react';
 import { api } from '../api';
 import { useBackgroundTaskActions } from '../context/BackgroundTasks';
 import { usePhotoChangeEffect } from '../context/PhotoChangeCoordinator';
+import { bypassRefresh } from '../shared/refreshBypass';
 import type { PhotosSyncResult } from '../shared/types';
 import {
   applyAiPatchesToCache,
@@ -93,6 +94,7 @@ export function usePhotoCacheSync(onDelta?: (delta: PhotosSyncResult) => void) {
   );
 
   const syncPhotos = useCallback(async (): Promise<PhotosSyncResult | null> => {
+    if (bypassRefresh('photoCatalogSync')) return null;
     const requestId = ++syncRequestRef.current;
     const delta = await api.syncPhotos(revisionRef.current);
     if (requestId !== syncRequestRef.current) return null;
@@ -115,6 +117,7 @@ export function usePhotoCacheSync(onDelta?: (delta: PhotosSyncResult) => void) {
 
   const syncAiData = useCallback(
     async (options?: { patchListPages?: boolean }): Promise<boolean> => {
+      if (bypassRefresh('aiDataSync')) return false;
       const delta = await api.syncAiData(aiRevisionRef.current);
       if (delta.updated.length === 0) return false;
       aiRevisionRef.current = delta.revision;
@@ -153,6 +156,7 @@ export function usePhotoCacheSync(onDelta?: (delta: PhotosSyncResult) => void) {
   }, [syncAiData, queryClient]);
 
   const scheduleSync = useCallback(() => {
+    if (bypassRefresh('photoCatalogSync')) return;
     if (findTask('source-scan', 'running')) return;
     void syncPhotos();
   }, [findTask, syncPhotos]);
@@ -161,6 +165,7 @@ export function usePhotoCacheSync(onDelta?: (delta: PhotosSyncResult) => void) {
 
   useEffect(() => {
     const unsubAi = api.onAiProgress((p) => {
+      if (bypassRefresh('aiProgressPub')) return;
       if (p.phase === 'photo-done') scheduleSyncAiData();
       else if (p.phase === 'done') flushSyncAiData();
     });

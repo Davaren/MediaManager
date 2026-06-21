@@ -12,6 +12,7 @@ import type {
 } from '../../shared/types';
 import { loadLayoutPrefs, PREVIEW_PANEL_MAX_WIDTH, PREVIEW_PANEL_MIN_WIDTH, updateLayoutPrefs } from '../../shared/layoutPrefs';
 import { loadViewMode, saveViewMode, type LibraryViewMode } from '../../shared/viewMode';
+import { bypassRefresh } from '../../shared/refreshBypass';
 import { resolveSlideshowScope } from '../../shared/slideshow';
 import { useResize } from '../../hooks/useResize';
 import { useLibraryGrid, libraryGridLoadedScopeIds } from '../../libraryGrid/useLibraryGrid';
@@ -154,6 +155,7 @@ export default function PhoneMediaPane({
 
   const syncPreviewToSelection = useCallback(
     (photoId: string) => {
+      if (bypassRefresh('gridSelection')) return;
       if (!previewPanelOpen) return;
       setPreviewPhotoId(photoId);
     },

@@ -1,6 +1,8 @@
+import { createMutableBypass } from './bypassState';
+
 /**
  * TEMP: isolate startup data loading while debugging SQLite catalog migration.
- * `true` = skip that load. All skip by default — enable one flag at a time (set to false).
+ * `true` = skip that load. Default `false` = normal behavior.
  *
  * RE-ENABLE ORDER — restart app after each step; confirm shell loads before next step:
  *  1. settings         — settings.json / mounted locations list
@@ -15,7 +17,7 @@
  * 10. backupUnlock      — auto-unlock saved backup passwords on startup
  * 11. httpApi           — browser-dev HTTP server on :8787 (browser tab only; Electron uses IPC)
  */
-export const STARTUP_BYPASS = {
+const DEFAULT_STARTUP_BYPASS = {
   settings: false,
   catalogMigration: false,
   locationCounts: true,
@@ -29,57 +31,77 @@ export const STARTUP_BYPASS = {
   httpApi: false,
 } as const;
 
-export type StartupBypassKey = keyof typeof STARTUP_BYPASS;
+export type StartupBypassKey = keyof typeof DEFAULT_STARTUP_BYPASS;
+
+const store = createMutableBypass(DEFAULT_STARTUP_BYPASS);
 
 export function bypassStartupSettings(): boolean {
-  return STARTUP_BYPASS.settings;
+  return store.bypass('settings');
 }
 
 export function bypassStartupCatalogMigration(): boolean {
-  return STARTUP_BYPASS.catalogMigration;
+  return store.bypass('catalogMigration');
 }
 
 export function bypassStartupLocationCounts(): boolean {
-  return STARTUP_BYPASS.locationCounts;
+  return store.bypass('locationCounts');
 }
 
 export function bypassStartupLibraryPhotos(): boolean {
-  return STARTUP_BYPASS.libraryPhotos;
+  return store.bypass('libraryPhotos');
 }
 
 export function bypassStartupLocations(): boolean {
-  return STARTUP_BYPASS.locations;
+  return store.bypass('locations');
 }
 
 export function bypassStartupMetadata(): boolean {
-  return STARTUP_BYPASS.metadata;
+  return store.bypass('metadata');
 }
 
 export function bypassStartupPeople(): boolean {
-  return STARTUP_BYPASS.people;
+  return store.bypass('people');
 }
 
 export function bypassStartupGeo(): boolean {
-  return STARTUP_BYPASS.geo;
+  return store.bypass('geo');
 }
 
 export function bypassStartupAiStatus(): boolean {
-  return STARTUP_BYPASS.aiStatus;
+  return store.bypass('aiStatus');
 }
 
 export function bypassStartupBackupUnlock(): boolean {
-  return STARTUP_BYPASS.backupUnlock;
+  return store.bypass('backupUnlock');
 }
 
 export function bypassStartupHttpApi(): boolean {
-  return STARTUP_BYPASS.httpApi;
+  return store.bypass('httpApi');
+}
+
+export function getStartupBypass(key: StartupBypassKey): boolean {
+  return store.get(key);
+}
+
+export function setStartupBypass(key: StartupBypassKey, value: boolean): void {
+  store.set(key, value);
+}
+
+export function setAllStartupBypass(value: boolean): void {
+  store.setAll(value);
 }
 
 /** Keys currently allowed to load (bypass flag is false). */
 export function enabledDataLoads(): StartupBypassKey[] {
-  return (Object.keys(STARTUP_BYPASS) as StartupBypassKey[]).filter((key) => !STARTUP_BYPASS[key]);
+  return startupBypassKeys().filter((key) => !store.bypass(key));
 }
 
 export function startupBypassSnapshot(): Record<StartupBypassKey, boolean> {
-  return { ...STARTUP_BYPASS };
+  return store.snapshot();
 }
+
+export function startupBypassKeys(): StartupBypassKey[] {
+  return store.keys();
+}
+
+export { store as startupBypassStore };

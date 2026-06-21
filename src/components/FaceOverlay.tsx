@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { usePhotoChangeEffect } from '../context/PhotoChangeCoordinator';
+import { bypassRefresh } from '../shared/refreshBypass';
 import { useInvalidatePeopleQuery, usePeopleQuery } from '../hooks/useDataQueries';
 import { confirmAsync, toastError } from '../lib/globalFeedback';
 import { faceCropLoader } from '../media/faceCropLoader';
@@ -36,6 +37,8 @@ interface Props {
   highlightFaceIds?: string[];
   /** When false, hide face boxes unless tag mode is active. Default true. */
   showBoxes?: boolean;
+  /** Skip initial analysis load (preview panel debug bypass). */
+  skipInitialLoad?: boolean;
 }
 
 interface DraftBox extends FaceBox {}
@@ -69,6 +72,7 @@ export default function FaceOverlay({
   onCreatingChange,
   highlightFaceIds,
   showBoxes = true,
+  skipInitialLoad = false,
 }: Props) {
   const [detail, setDetail] = useState<PhotoAnalysisDetail | null>(null);
   const { data: allPeople = [] } = usePeopleQuery();
@@ -104,10 +108,15 @@ export default function FaceOverlay({
   }, [photoId]);
 
   useEffect(() => {
+    if (skipInitialLoad) {
+      setDetail(null);
+      return;
+    }
     void load();
-  }, [load]);
+  }, [load, skipInitialLoad]);
 
   const reloadAnalysis = useCallback(() => {
+    if (bypassRefresh('faceOverlay')) return;
     void load();
   }, [load]);
 

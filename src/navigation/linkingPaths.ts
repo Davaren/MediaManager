@@ -22,7 +22,7 @@ export type ParseAppPathContext = {
 
 const PEOPLE_TABS = new Set<AiHubTab>(['people', 'analyze', 'review', 'generate']);
 const TOOL_IDS = new Set<ToolId>(['edit', 'repair', 'straighten', 'duplicates', 'organize', 'analyze', 'embed-metadata', 'phone-backup-export']);
-const SETTINGS_SECTIONS = new Set<SettingsSection>(['general', 'ai']);
+const SETTINGS_SECTIONS = new Set<SettingsSection>(['general', 'ai', 'debug']);
 
 function normalizePathname(pathname: string): string {
   const path = pathname.split('?')[0]?.split('#')[0] ?? '';

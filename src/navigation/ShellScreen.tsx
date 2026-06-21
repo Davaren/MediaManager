@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { NavigationIndependentTree, NavigationContainer } from '@react-navigation/native';
 import { useAppSession } from '../context/AppSessionContext';
 import { useBackgroundTaskState } from '../context/BackgroundTasks';
@@ -11,9 +11,17 @@ import ContentStackNavigator from './ContentStackNavigator';
 import { contentNavigationRef, desktopMenuPathRef, desktopSetMenuPathRef } from './navigationRef';
 import { DesktopNavContext } from './DesktopNavContext';
 import { useResize } from '../hooks/useResize';
-import { loadLayoutPrefs, updateLayoutPrefs } from '../shared/layoutPrefs';
+import {
+  DEBUG_PANEL_MAX_WIDTH,
+  DEBUG_PANEL_MIN_WIDTH,
+  loadLayoutPrefs,
+  updateLayoutPrefs,
+} from '../shared/layoutPrefs';
 import ResizeHandle from '../components/ResizeHandle';
+import DebugSidebar from '../components/DebugSidebar';
 import { useViewport } from '../hooks/useViewport';
+import { shouldIgnoreAppShortcuts } from '../keyboard';
+import { registerDebugPanel, unregisterDebugPanel } from './debugPanelRef';
 
 function navigateDesktopContent(action: NavAction): void {
   const run = () => {
@@ -34,6 +42,11 @@ export default function ShellScreen() {
   const { locations, reviewBadgeCount, tasksBadgeCount, activeNavLeafId } = useAppSession();
   const { runningTasks } = useBackgroundTaskState();
   const [menuPath, setMenuPath] = useState<NavPath>([]);
+  const [debugOpen, setDebugOpen] = useState(
+    () => import.meta.env.DEV && loadLayoutPrefs().debugPanelOpen,
+  );
+  const debugOpenRef = useRef(debugOpen);
+  debugOpenRef.current = debugOpen;
   const { layout } = useViewport();
   const showResizeHandle = layout === 'desktop';
 
@@ -44,6 +57,48 @@ export default function ShellScreen() {
     axis: 'horizontal',
     onCommit: (sidebarWidth) => updateLayoutPrefs({ sidebarWidth }),
   });
+
+  const debugResize = useResize({
+    initial: loadLayoutPrefs().debugPanelWidth,
+    min: DEBUG_PANEL_MIN_WIDTH,
+    max: DEBUG_PANEL_MAX_WIDTH,
+    axis: 'horizontal',
+    onCommit: (debugPanelWidth) => updateLayoutPrefs({ debugPanelWidth }),
+  });
+
+  const setDebugPanelOpen = useCallback((open: boolean) => {
+    setDebugOpen(open);
+    updateLayoutPrefs({ debugPanelOpen: open });
+  }, []);
+
+  const openDebugPanel = useCallback(() => setDebugPanelOpen(true), [setDebugPanelOpen]);
+  const closeDebugPanel = useCallback(() => setDebugPanelOpen(false), [setDebugPanelOpen]);
+  const toggleDebugPanel = useCallback(
+    () => setDebugPanelOpen(!debugOpenRef.current),
+    [setDebugPanelOpen],
+  );
+
+  useEffect(() => {
+    if (!import.meta.env.DEV) return undefined;
+    registerDebugPanel({
+      open: openDebugPanel,
+      close: closeDebugPanel,
+      toggle: toggleDebugPanel,
+      isOpen: () => debugOpenRef.current,
+    });
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (shouldIgnoreAppShortcuts(e)) return;
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'd') {
+        e.preventDefault();
+        toggleDebugPanel();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      unregisterDebugPanel();
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [openDebugPanel, closeDebugPanel, toggleDebugPanel]);
 
   const nodes = useMemo(
     () =>
@@ -119,12 +174,27 @@ export default function ShellScreen() {
             />
           )}
         </div>
-        <main className="shell-content">
-          <NavigationIndependentTree>
-            <NavigationContainer ref={contentNavigationRef}>
-              <ContentStackNavigator />
-            </NavigationContainer>
-          </NavigationIndependentTree>
+        <main className={`shell-content${debugOpen ? ' shell-content--debug-open' : ''}`}>
+          {import.meta.env.DEV && debugOpen && (
+            <div className="debug-sidebar-wrap" style={{ width: debugResize.size }}>
+              <DebugSidebar onClose={closeDebugPanel} />
+              {showResizeHandle && (
+                <ResizeHandle
+                  axis="horizontal"
+                  edge="end"
+                  label="Resize debug panel"
+                  onPointerDown={debugResize.onPointerDown}
+                />
+              )}
+            </div>
+          )}
+          <div className="shell-content-stack">
+            <NavigationIndependentTree>
+              <NavigationContainer ref={contentNavigationRef}>
+                <ContentStackNavigator />
+              </NavigationContainer>
+            </NavigationIndependentTree>
+          </div>
         </main>
       </div>
     </DesktopNavContext.Provider>

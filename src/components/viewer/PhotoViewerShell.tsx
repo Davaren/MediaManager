@@ -54,6 +54,8 @@ export interface UsePhotoViewerShellOptions {
   trackEdits?: boolean;
   /** When true, reset zoom/pan on photo change (preview pane). */
   resetViewOnPhotoChange?: boolean;
+  /** Skip preview-only API loads (path, edits, straighten backup). */
+  deferSideEffectLoads?: boolean;
   /** Extra condition that disables zoom/pan (e.g. slideshow). */
   zoomPanBlocked?: boolean;
   /** Persist and toggle face-box visibility (lightbox). */
@@ -121,6 +123,7 @@ export function usePhotoViewerShell({
   highlightFaceIds,
   trackEdits = false,
   resetViewOnPhotoChange = false,
+  deferSideEffectLoads = false,
   zoomPanBlocked = false,
   faceBoxPreference,
   keyboard,
@@ -285,15 +288,15 @@ export function usePhotoViewerShell({
   );
 
   useEffect(() => {
-    if (!photo || !canStraighten) {
+    if (deferSideEffectLoads || !photo || !canStraighten) {
       setStraightenBackupAvailable(false);
       return;
     }
     void api.hasStraightenBackup(photo.id).then(setStraightenBackupAvailable);
-  }, [photo?.id, photo?.mtimeMs, canStraighten]);
+  }, [photo?.id, photo?.mtimeMs, canStraighten, deferSideEffectLoads]);
 
   useEffect(() => {
-    if (!photo) {
+    if (deferSideEffectLoads || !photo) {
       setHasEdits(false);
       return;
     }
@@ -302,15 +305,15 @@ export function usePhotoViewerShell({
     } else {
       setHasEdits(false);
     }
-  }, [photo?.id, isPhoto, trackEdits, photo]);
+  }, [photo?.id, isPhoto, trackEdits, photo, deferSideEffectLoads]);
 
   useEffect(() => {
-    if (!photo) {
+    if (deferSideEffectLoads || !photo) {
       setPhotoPath(null);
       return;
     }
     void api.getPhoto(photo.id).then((full) => setPhotoPath(full?.path ?? null));
-  }, [photo?.id]);
+  }, [photo?.id, deferSideEffectLoads]);
 
   useEffect(() => {
     if (!photo) return;
@@ -583,6 +586,7 @@ interface PhotoViewerShellFaceOverlayProps {
   highlightFaceIds?: string[];
   hidden?: boolean;
   showBoxes?: boolean;
+  skipInitialLoad?: boolean;
 }
 
 export function PhotoViewerShellFaceOverlay({
@@ -591,6 +595,7 @@ export function PhotoViewerShellFaceOverlay({
   highlightFaceIds,
   hidden,
   showBoxes,
+  skipInitialLoad,
 }: PhotoViewerShellFaceOverlayProps) {
   if (hidden || shell.showOriginal || !shell.photo) return null;
 
@@ -603,6 +608,7 @@ export function PhotoViewerShellFaceOverlay({
       onNamed={callbacks.onFacesChanged}
       highlightFaceIds={highlightFaceIds}
       showBoxes={showBoxes}
+      skipInitialLoad={skipInitialLoad}
     />
   );
 }

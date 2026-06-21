@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { usePhotoChangeEffect } from '../context/PhotoChangeCoordinator';
+import { bypassRefresh } from '../shared/refreshBypass';
 import { useInvalidatePeopleQuery, usePeopleQuery } from '../hooks/useDataQueries';
 import { usePhotoLookup } from '../hooks/usePhotoLookup';
 import { useResize } from '../hooks/useResize';
@@ -430,6 +431,7 @@ export default function ReviewPanel({
   }, [applyQueueUpdate, initialStats]);
 
   const scheduleBackgroundSync = useCallback(() => {
+    if (bypassRefresh('reviewQueue')) return;
     if (Date.now() < skipExternalReloadUntilRef.current) return;
     if (backgroundSyncTimerRef.current) clearTimeout(backgroundSyncTimerRef.current);
     backgroundSyncTimerRef.current = setTimeout(() => {
@@ -521,6 +523,7 @@ export default function ReviewPanel({
   useEffect(
     () =>
       api.onReviewDelta((delta) => {
+        if (bypassRefresh('reviewEventsPub')) return;
         applyReviewDelta(delta);
       }),
     [applyReviewDelta],
@@ -529,6 +532,7 @@ export default function ReviewPanel({
   useEffect(
     () =>
       api.onClusterProgress((event) => {
+        if (bypassRefresh('reviewEventsPub')) return;
         if (likenessApplyInFlightRef.current) return;
         setClusterProgress((prev) => mergeClusterProgress(prev, event.progress));
         setQueueBuilding(event.partial);
@@ -569,6 +573,7 @@ export default function ReviewPanel({
   useEffect(
     () =>
       api.onReviewQueueReady((payload) => {
+        if (bypassRefresh('reviewEventsPub')) return;
         applyReviewQueueReady(payload);
       }),
     [applyReviewQueueReady],

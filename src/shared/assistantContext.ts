@@ -88,10 +88,13 @@ function toolFromLeaf(leaf: string | null): ToolId | undefined {
   return leaf.slice(5) as ToolId;
 }
 
-function settingsSectionFromLeaf(leaf: string | null): 'general' | 'ai' | undefined {
+function settingsSectionFromLeaf(leaf: string | null): 'general' | 'ai' | 'debug' | undefined {
   if (!leaf?.startsWith('settings:')) return undefined;
   const section = leaf.slice(9);
-  return section === 'ai' ? 'ai' : section === 'general' ? 'general' : undefined;
+  if (section === 'ai') return 'ai';
+  if (section === 'debug') return 'debug';
+  if (section === 'general') return 'general';
+  return undefined;
 }
 
 function buildScreenLabel(
@@ -123,7 +126,9 @@ function buildScreenLabel(
     }
     case 'settings': {
       const section = settingsSectionFromLeaf(input.contentNavLeafId) ?? 'general';
-      return section === 'ai' ? 'Settings · AI' : 'Settings · General';
+      if (section === 'ai') return 'Settings · AI';
+      if (section === 'debug') return 'Settings · Debug';
+      return 'Settings · General';
     }
     case 'tasks':
       return 'Tasks';

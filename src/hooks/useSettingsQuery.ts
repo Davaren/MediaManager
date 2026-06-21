@@ -1,12 +1,14 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect } from 'react';
 import { api } from '../api';
-import { bypassStartupSettings } from '../shared/startupBypass';
+import { useStartupBypassEnabled } from './useBypassToggles';
+import { bypassRefresh } from '../shared/refreshBypass';
 import type { Settings } from '../shared/types';
 
 export function useSettingsQuery(enabled = true) {
   const queryClient = useQueryClient();
-  const queryEnabled = enabled && !bypassStartupSettings();
+  const settingsLoadEnabled = useStartupBypassEnabled('settings');
+  const queryEnabled = enabled && settingsLoadEnabled;
 
   const query = useQuery({
     queryKey: ['settings'],
@@ -30,6 +32,7 @@ export function useSettingsQuery(enabled = true) {
 
   useEffect(() => {
     const unsub = api.onSettingsChanged?.(() => {
+      if (bypassRefresh('settingsChangedPub') || bypassRefresh('settings')) return;
       void queryClient.invalidateQueries({ queryKey: ['settings'] });
     });
     return () => unsub?.();
