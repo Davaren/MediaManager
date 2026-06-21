@@ -270,6 +270,26 @@ export function normalizeAiSettings(raw: Partial<AiSettings> | undefined): AiSet
   return merged;
 }
 
+const DEPRECATED_AI_FIELDS = [
+  'useOllamaWhenAvailable',
+  'openAiCompatiblePreset',
+  'ollamaBaseUrl',
+  'ollamaModel',
+  'openAiBaseUrl',
+  'openAiModel',
+  'openAiApiKey',
+  'remoteLlmModel',
+] as const;
+
+/** Omit deprecated flat fields before persisting settings.json. */
+export function stripDeprecatedAiFields(ai: import('../../../src/shared/types').AiSettings): import('../../../src/shared/types').AiSettings {
+  const next = { ...ai };
+  for (const key of DEPRECATED_AI_FIELDS) {
+    delete (next as Record<string, unknown>)[key];
+  }
+  return next;
+}
+
 export function isClipModelCached(): boolean {
   try {
     const dir = modelsDir();

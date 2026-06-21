@@ -82,3 +82,46 @@ export function voicemailAudioUrl(locationId: string, entryId: string, download 
     ? `voicemail-audio://${loc}/${entry}${qs}`
     : `${API_BASE}/locations/${loc}/phone/voicemail/${entry}/audio${qs}`;
 }
+
+const PREVIEWABLE_APP_EXTENSIONS = new Set([
+  '.jpg',
+  '.jpeg',
+  '.png',
+  '.gif',
+  '.webp',
+  '.heic',
+  '.mp4',
+  '.mov',
+  '.m4v',
+  '.pdf',
+  '.txt',
+  '.json',
+  '.xml',
+  '.html',
+  '.mp3',
+  '.m4a',
+]);
+
+export function isPreviewableAppFile(name: string): boolean {
+  const ext = name.includes('.') ? `.${name.split('.').pop()?.toLowerCase()}` : '';
+  return PREVIEWABLE_APP_EXTENSIONS.has(ext);
+}
+
+export function appFileDownloadUrl(
+  locationId: string,
+  appId: string,
+  relativePath: string,
+  download = false,
+): string {
+  const loc = encodeURIComponent(locationId);
+  const app = encodeURIComponent(appId);
+  const filePath = encodeURIComponent(relativePath);
+  const downloadQs = download ? '&download=1' : '';
+  return isElectron()
+    ? `app-file://${loc}/${app}?path=${filePath}${downloadQs}`
+    : `${API_BASE}/locations/${loc}/phone/apps/${app}/file?path=${filePath}${downloadQs}`;
+}
+
+export function appFilePreviewUrl(locationId: string, appId: string, relativePath: string): string {
+  return appFileDownloadUrl(locationId, appId, relativePath, false);
+}

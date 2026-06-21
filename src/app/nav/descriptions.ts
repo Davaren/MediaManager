@@ -1,8 +1,8 @@
 export type ToolId = 'edit' | 'repair' | 'straighten' | 'duplicates' | 'organize' | 'analyze' | 'embed-metadata' | 'phone-backup-export';
 
 export const ROOT_NAV_ITEMS = [
-  { id: 'people', label: 'People', description: 'People, analyze, and review tabs' },
   { id: 'browse', label: 'Browse', description: 'All media and mounted locations' },
+  { id: 'people', label: 'People', description: 'People, analyze, and review tabs' },
   { id: 'tools', label: 'Tools', description: 'Image editor, repair, straighten, deduplicate, organize, and AI analysis' },
   { id: 'settings', label: 'Settings', description: 'General and AI preferences' },
   { id: 'tasks', label: 'Tasks', description: 'Background tasks and progress' },

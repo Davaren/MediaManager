@@ -14,9 +14,63 @@ import {
   createManifestMbdbAdapter,
   createManifestMdinfoAdapter,
 } from '../handlers/ios/manifestAdapter';
-import type { ManifestAdapter } from '../handlers/types';
+import type { ManifestAdapter, ManifestFileRef } from '../handlers/types';
+import { findMbdbAttachmentFile } from '../ios/mbdb';
 
 const MEDIA_DOMAINS = ['HomeDomain', 'MediaDomain'] as const;
+
+const ATTACHMENT_GUID_RE =
+  /[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}/i;
+
+function mbdbRecordToFileRef(rec: {
+  fileID: string;
+  relativePath: string;
+  protectionClass?: number;
+  wrappedKey?: Buffer;
+}): ManifestFileRef {
+  return {
+    fileID: rec.fileID,
+    relativePath: rec.relativePath.replace(/\\/g, '/'),
+    fileBlob: null,
+    protectionClass: rec.protectionClass,
+    wrappedKeyB64: rec.wrappedKey?.toString('base64'),
+  };
+}
+
+function resolveIosAttachmentFileRef(
+  adapter: ManifestAdapter,
+  session: IosKeybagSession,
+  relativePath: string,
+  storagePath: string,
+): ManifestFileRef | null {
+  for (const domain of MEDIA_DOMAINS) {
+    const exact = adapter.findFile(relativePath, domain);
+    if (exact) return exact;
+  }
+
+  const basename = path.basename(relativePath);
+  if (basename) {
+    for (const domain of MEDIA_DOMAINS) {
+      const like = adapter.findFileLike(`%${basename}`, domain);
+      if (like?.relativePath.includes('Library/SMS/Attachments/')) return like;
+    }
+  }
+
+  const guidMatch = relativePath.match(ATTACHMENT_GUID_RE);
+  if (guidMatch) {
+    for (const domain of MEDIA_DOMAINS) {
+      const like = adapter.findFileLike(`%${guidMatch[0]}%`, domain);
+      if (like?.relativePath.includes('Library/SMS/Attachments/')) return like;
+    }
+  }
+
+  if (session.handlerId === 'ios-manifest-mbdb' && session.manifestMbdbPath) {
+    const rec = findMbdbAttachmentFile(session.manifestMbdbPath, storagePath);
+    if (rec) return mbdbRecordToFileRef(rec);
+  }
+
+  return null;
+}
 
 export class IosAttachmentPhotoResolver {
   private adapter: ManifestAdapter | null = null;
@@ -37,18 +91,15 @@ export class IosAttachmentPhotoResolver {
     if (!adapter) return undefined;
 
     const relativePath = normalizeAttachmentPath(storagePath);
-    let fileRef: ReturnType<ManifestAdapter['findFile']> = null;
-    for (const domain of MEDIA_DOMAINS) {
-      fileRef = adapter.findFile(relativePath, domain);
-      if (fileRef) break;
-    }
+    const fileRef = resolveIosAttachmentFileRef(adapter, session, relativePath, storagePath);
     if (!fileRef) return undefined;
 
     const blobPath = adapter.resolveBlobPath(fileRef.fileID);
     if (!blobPath || !fs.existsSync(blobPath)) return undefined;
 
+    const resolvedRelativePath = fileRef.relativePath.replace(/\\/g, '/');
     const id = backupPhotoId(session.handlerId, this.location.id, fileRef.fileID);
-    const ext = path.extname(relativePath).toLowerCase() || path.extname(att.fileName ?? '').toLowerCase();
+    const ext = path.extname(resolvedRelativePath).toLowerCase() || path.extname(att.fileName ?? '').toLowerCase();
     const existing = this.index.get(id);
     if (
       !existing ||
@@ -64,13 +115,12 @@ export class IosAttachmentPhotoResolver {
 
       const timestamps = photoTimestampsFromStat(stat);
       const mtimeMs = msg.dateMs || stat.mtimeMs;
-      getMetadataStore().ensureDefaultDateTaken(id, { mtimeMs });
 
       this.index.upsert({
         id,
         path: blobPath,
         locationId: this.location.id,
-        name: att.fileName ?? path.basename(relativePath),
+        name: att.fileName ?? path.basename(resolvedRelativePath),
         ext,
         kind: mediaKind(ext),
         size: stat.size,
@@ -78,10 +128,13 @@ export class IosAttachmentPhotoResolver {
         birthtimeMs: timestamps.birthtimeMs,
         backupRef: {
           fileID: fileRef.fileID,
-          relativePath,
+          relativePath: resolvedRelativePath,
           domain: 'HomeDomain',
           source: 'messages',
           fileBlob: fileRef.fileBlob,
+          ...(fileRef.protectionClass !== undefined && fileRef.wrappedKeyB64
+            ? { protectionClass: fileRef.protectionClass, wrappedKeyB64: fileRef.wrappedKeyB64 }
+            : {}),
           messageContext: {
             chatId: msg.chatId,
             messageId: msg.id,
@@ -92,6 +145,7 @@ export class IosAttachmentPhotoResolver {
           },
         },
       });
+      getMetadataStore().ensureDefaultDateTaken(id, timestamps);
     }
 
     return id;

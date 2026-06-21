@@ -551,8 +551,12 @@ async function handleStartAnalysis(
   const options: AnalyzeOptions = {
     locationIds: locationIds.length > 0 ? locationIds : undefined,
     photoIds: photoIds.length > 0 ? photoIds : undefined,
-    steps,
-    facesOnly: toolCall.args.facesOnly === true,
+    steps: {
+      ...steps,
+      ...(toolCall.args.facesOnly === true
+        ? { sceneTags: false, captions: false }
+        : {}),
+    },
     force: toolCall.args.force === true,
   };
   const resolvedSteps = resolveAnalysisSteps(ai, options);

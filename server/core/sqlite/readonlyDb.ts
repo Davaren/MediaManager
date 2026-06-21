@@ -89,9 +89,12 @@ function openReadonlyDb(source: string | Buffer): ReadonlyDb {
   }
   const BetterSqlite = tryBetterSqlite();
   if (!BetterSqlite) throw new Error('better-sqlite3 unavailable');
-  return typeof source === 'string'
-    ? new BetterSqlite(source, { readonly: true })
-    : new BetterSqlite(source);
+  const db =
+    typeof source === 'string'
+      ? new BetterSqlite(source, { readonly: true })
+      : new BetterSqlite(source);
+  db.pragma('busy_timeout = 5000');
+  return db;
 }
 
 export function openReadonlyDatabase(filePath: string): ReadonlyDb {

@@ -5,31 +5,23 @@ import type {
   PhotosSnapshotResult,
 } from '../../../src/shared/types';
 import { sectionsForWindow } from '../../../src/shared/sectionLayout';
-import { PhotoSearchIndex } from '../../../src/shared/searchIndex';
 import { listEditedPhotoIds } from '../edits';
 import { FilterIndex } from '../filterIndex';
 import { findSimilarPhotos } from '../duplicates';
-import {
-  buildQuerySnapshot,
-  enrichWindowSummaries,
-  invalidateQuerySnapshots,
-} from '../querySnapshot';
+import { invalidateQuerySnapshots } from '../querySnapshot';
 import { rebuildSearchIndex, reindexPhotoInSearch } from '../querySnapshotSearch';
 import { rebuildFilterIndexForDeps, reindexPhotoInFilter } from '../querySnapshotFilter';
 import { useSqliteQueryIndex } from '../library/storePlan';
 import { initLibraryStore } from '../library/init';
-import { getLibraryDb } from '../library/libraryDb';
 import {
   SqliteFilterIndex,
   SqliteSearchIndex,
   syncPhotoCatalogRow,
 } from '../library/queryIndex';
 import { collectSearchFieldsForRecord } from '../searchFields';
-import {
-  applyLibraryIndexChanges,
-  syncLibraryCatalogFromIndex,
-} from '../library/catalogSync';
+import { InMemoryPhotoQueryRepository } from '../repositories/memory/inMemoryPhotoQueryRepository';
 import type { MediaManagerDeps } from './deps';
+import { PhotoSearchIndex } from '../../../src/shared/searchIndex';
 
 type AnyFilterIndex = FilterIndex | SqliteFilterIndex;
 type AnySearchIndex = PhotoSearchIndex | SqliteSearchIndex;
@@ -39,9 +31,7 @@ export class QueryService {
   private searchIndexBuiltForRevision = -1;
   private filterIndex: AnyFilterIndex | null = null;
   private filterIndexBuiltForRevision = -1;
-  private libraryCatalogSynced = false;
 
-  /** Rebuild when incremental catch-up would process more than this many changes. */
   private static readonly MAX_INCREMENTAL_CHANGES = 2000;
 
   constructor(private deps: MediaManagerDeps) {}
@@ -58,64 +48,10 @@ export class QueryService {
     return this.deps.settings.get().hideLivePhotoCompanions ?? true;
   }
 
-  private ensureLibraryReady(): void {
-    if (!this.useSqliteIndex()) return;
-    initLibraryStore();
-    if (!this.libraryCatalogSynced) {
-      const row = getLibraryDb()
-        .prepare('SELECT COUNT(*) AS c FROM photos')
-        .get() as { c: number } | undefined;
-      if (row && Number(row.c) > 0) {
-        this.libraryCatalogSynced = true;
-        return;
-      }
-      syncLibraryCatalogFromIndex(this.deps, this.getActiveLocationIds());
-      this.libraryCatalogSynced = true;
-    }
-  }
-
-  private applySearchIndexChanges(sinceRevision: number): void {
-    if (!this.searchIndex) return;
-    if (this.useSqliteIndex()) {
-      applyLibraryIndexChanges(
-        this.deps,
-        sinceRevision,
-        this.filterIndex as SqliteFilterIndex,
-        this.searchIndex as SqliteSearchIndex,
-        this.hideLivePhotoCompanions(),
-      );
-      return;
-    }
-    const { index, metadataStore } = this.deps;
-    for (const entry of index.getChangesSince(sinceRevision)) {
-      if (entry.type === 'remove') {
-        this.searchIndex.removePhoto(entry.id);
-      } else {
-        const record = index.get(entry.id);
-        if (record) reindexPhotoInSearch(this.searchIndex as PhotoSearchIndex, record, metadataStore);
-      }
-    }
-  }
-
-  private applyFilterIndexChanges(sinceRevision: number): void {
-    if (!this.filterIndex) return;
-    if (this.useSqliteIndex()) return;
-    const { index, metadataStore } = this.deps;
-    const hide = this.hideLivePhotoCompanions();
-    for (const entry of index.getChangesSince(sinceRevision)) {
-      if (entry.type === 'remove') {
-        this.filterIndex.removePhoto(entry.id);
-      } else {
-        const record = index.get(entry.id);
-        reindexPhotoInFilter(this.filterIndex as FilterIndex, record, metadataStore, hide);
-      }
-    }
-  }
-
   private ensureSearchIndex(): AnySearchIndex {
     const revision = this.deps.index.getRevision();
     if (this.useSqliteIndex()) {
-      this.ensureLibraryReady();
+      initLibraryStore();
       if (!this.searchIndex) {
         this.searchIndex = new SqliteSearchIndex();
         this.filterIndex = this.filterIndex ?? new SqliteFilterIndex();
@@ -125,13 +61,6 @@ export class QueryService {
         return this.searchIndex;
       }
       if (this.searchIndexBuiltForRevision !== revision) {
-        applyLibraryIndexChanges(
-          this.deps,
-          this.searchIndexBuiltForRevision,
-          this.filterIndex as SqliteFilterIndex,
-          this.searchIndex as SqliteSearchIndex,
-          this.hideLivePhotoCompanions(),
-        );
         this.searchIndexBuiltForRevision = revision;
         this.filterIndexBuiltForRevision = revision;
         invalidateQuerySnapshots();
@@ -158,7 +87,16 @@ export class QueryService {
           this.getActiveLocationIds(),
         );
       } else {
-        this.applySearchIndexChanges(this.searchIndexBuiltForRevision);
+        for (const entry of pending) {
+          if (entry.type === 'remove') {
+            this.searchIndex!.removePhoto(entry.id);
+          } else {
+            const record = this.deps.index.get(entry.id);
+            if (record) {
+              reindexPhotoInSearch(this.searchIndex as PhotoSearchIndex, record, this.deps.metadataStore);
+            }
+          }
+        }
       }
       this.searchIndexBuiltForRevision = revision;
       invalidateQuerySnapshots();
@@ -169,7 +107,7 @@ export class QueryService {
   private ensureFilterIndex(): AnyFilterIndex {
     const revision = this.deps.index.getRevision();
     if (this.useSqliteIndex()) {
-      this.ensureLibraryReady();
+      initLibraryStore();
       if (!this.filterIndex) {
         this.filterIndex = new SqliteFilterIndex();
         this.searchIndex = this.searchIndex ?? new SqliteSearchIndex();
@@ -179,13 +117,6 @@ export class QueryService {
         return this.filterIndex;
       }
       if (this.filterIndexBuiltForRevision !== revision) {
-        applyLibraryIndexChanges(
-          this.deps,
-          this.filterIndexBuiltForRevision,
-          this.filterIndex as SqliteFilterIndex,
-          this.searchIndex as SqliteSearchIndex,
-          this.hideLivePhotoCompanions(),
-        );
         this.filterIndexBuiltForRevision = revision;
         this.searchIndexBuiltForRevision = revision;
         invalidateQuerySnapshots();
@@ -214,7 +145,15 @@ export class QueryService {
           this.hideLivePhotoCompanions(),
         );
       } else {
-        this.applyFilterIndexChanges(this.filterIndexBuiltForRevision);
+        const hide = this.hideLivePhotoCompanions();
+        for (const entry of pending) {
+          if (entry.type === 'remove') {
+            this.filterIndex!.removePhoto(entry.id);
+          } else {
+            const record = this.deps.index.get(entry.id);
+            reindexPhotoInFilter(this.filterIndex as FilterIndex, record, this.deps.metadataStore, hide);
+          }
+        }
       }
       this.filterIndexBuiltForRevision = revision;
       invalidateQuerySnapshots();
@@ -227,7 +166,6 @@ export class QueryService {
     this.searchIndexBuiltForRevision = -1;
     this.filterIndex = null;
     this.filterIndexBuiltForRevision = -1;
-    this.libraryCatalogSynced = false;
     invalidateQuerySnapshots();
   }
 
@@ -263,7 +201,7 @@ export class QueryService {
     invalidateQuerySnapshots();
   }
 
-  private snapshotDeps() {
+  getPlannerDeps() {
     return {
       index: this.deps.index,
       metadataStore: this.deps.metadataStore,
@@ -274,67 +212,75 @@ export class QueryService {
     };
   }
 
-  getPlannerDeps() {
-    return this.snapshotDeps();
-  }
-
   queryPhotosCount(options: PhotosQueryOptions): number {
-    const snapshot = buildQuerySnapshot(options, this.snapshotDeps(), { countOnly: true });
-    return snapshot.total;
+    return this.deps.repositories.photoQuery.queryCount(options);
   }
 
   queryPhotosSnapshot(options: PhotosQueryOptions): PhotosSnapshotResult {
-    const snapshot = buildQuerySnapshot(options, this.snapshotDeps());
-    return {
-      total: snapshot.total,
-      sectionBoundaries: snapshot.sectionBoundaries,
-      sortedIds: snapshot.sortedIds,
-    };
+    return this.deps.repositories.photoQuery.querySnapshot(options);
+  }
+
+  iterateQueryPhotoIds(options: PhotosQueryOptions, batchSize = 400): string[] {
+    const ids: string[] = [];
+    for (const chunk of this.deps.repositories.photoQuery.iterateIds(options, batchSize)) {
+      ids.push(...chunk);
+    }
+    return ids;
   }
 
   queryPhotos(options: PhotosQueryOptions): PhotosQueryResult {
-    const { index, metadataStore } = this.deps;
-
+    const { index } = this.deps;
+    const { photoQuery } = this.deps.repositories;
     const edited = listEditedPhotoIds();
     index.setHasEditsFn((id) => edited.has(id));
-    index.setGetMetadataFn((id) => metadataStore.getForSummary(id));
-
-    const snapshot = buildQuerySnapshot(options, this.snapshotDeps());
+    index.setGetMetadataFn((id) => this.deps.repositories.metadata.getForSummary(id));
 
     const offset = options.offset ?? 0;
-    const limit = options.limit ?? snapshot.total;
-    const windowIds = snapshot.sortedIds.slice(offset, offset + limit);
-    const summaries = enrichWindowSummaries(windowIds, index, metadataStore);
     const groupBy = options.groupBy ?? 'none';
-    const sections = sectionsForWindow(
-      snapshot.sortedIds,
-      summaries,
-      snapshot.sectionBoundaries,
-      offset,
-      limit,
-      groupBy,
-    );
+    const limit = options.limit ?? 400;
+
+    const { ids: windowIds, total } = photoQuery.queryPage(options, offset, limit);
+    const summaries = photoQuery.enrichSummaries(windowIds);
+
+    if (photoQuery instanceof InMemoryPhotoQueryRepository && groupBy !== 'none') {
+      const sections = photoQuery.sectionsForWindow(options, offset, limit);
+      return {
+        sections,
+        total,
+        hasMore: offset + windowIds.length < total,
+        offset,
+        sectionBoundaries: this.queryPhotosSnapshot(options).sectionBoundaries,
+      };
+    }
+
+    const photos = windowIds
+      .map((id) => summaries.get(id))
+      .filter((p): p is NonNullable<typeof p> => p != null);
+    const sections =
+      photos.length > 0 ? [{ title: groupBy === 'none' ? '' : 'Results', photos }] : [];
 
     return {
       sections,
-      total: snapshot.total,
-      hasMore: offset + windowIds.length < snapshot.total,
+      total,
+      hasMore: offset + windowIds.length < total,
       offset,
-      sectionBoundaries: snapshot.sectionBoundaries,
+      sectionBoundaries: [],
     };
   }
 
   async findSimilar(targetPhotoId: string, options?: FindSimilarOptions) {
-    const { index } = this.deps;
+    const { catalog } = this.deps.repositories;
     const locationIds = options?.locationIds;
     const candidateIds: string[] = [];
     if (locationIds && locationIds.length > 0) {
       for (const locationId of locationIds) {
-        index.forEachByLocation(locationId, (p) => candidateIds.push(p.id));
+        catalog.forEachByLocation(locationId, (p) => candidateIds.push(p.id));
       }
     } else {
-      candidateIds.push(...index.all().map((p) => p.id));
+      for (const batch of catalog.iterPhotoRecords(500)) {
+        for (const p of batch) candidateIds.push(p.id);
+      }
     }
-    return findSimilarPhotos(targetPhotoId, candidateIds, index, options);
+    return findSimilarPhotos(targetPhotoId, candidateIds, this.deps.index, options);
   }
 }

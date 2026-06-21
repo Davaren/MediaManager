@@ -6,10 +6,67 @@ const FLUSH_INTERVAL = 25;
 
 let db: WritableDb | null = null;
 let writesSinceFlush = 0;
+let flushScheduled = false;
 
 export function libraryDbPath(): string {
   return userDataFile('library.db');
 }
+
+function isSqliteCorruptError(err: unknown): boolean {
+  const message = err instanceof Error ? err.message : String(err);
+  return /malformed|corrupt|not a database/i.test(message);
+}
+
+function integrityCheckOk(database: WritableDb): boolean {
+  try {
+    const rows = database.prepare('PRAGMA integrity_check').all() as Array<
+      Record<string, unknown> | string
+    >;
+    const first = rows[0];
+    const value =
+      typeof first === 'string'
+        ? first
+        : typeof first?.integrity_check === 'string'
+          ? first.integrity_check
+          : '';
+    return value === 'ok';
+  } catch {
+    return false;
+  }
+}
+
+function repairLibraryDbIndexesIfNeeded(database: WritableDb): void {
+  if (integrityCheckOk(database)) return;
+  console.warn(
+    '[PhotoManager] library.db integrity check failed — REINDEX started (this may take a few minutes)…',
+  );
+  try {
+    database.exec('REINDEX');
+    const ok = integrityCheckOk(database);
+    database.checkpoint();
+    if (ok) {
+      console.log('[PhotoManager] REINDEX finished — library.db integrity ok');
+    } else {
+      console.error('[PhotoManager] library.db still corrupt after REINDEX');
+    }
+  } catch (err) {
+    console.error('[PhotoManager] library.db REINDEX failed:', err);
+  }
+}
+
+let maintenanceScheduled = false;
+
+/** Runs integrity check + REINDEX off the critical startup path. */
+export function scheduleLibraryDbMaintenance(): void {
+  if (maintenanceScheduled || !db) return;
+  maintenanceScheduled = true;
+  setImmediate(() => {
+    if (!db) return;
+    repairLibraryDbIndexesIfNeeded(db);
+  });
+}
+
+export { isSqliteCorruptError };
 
 function migrateLibrarySchema(database: WritableDb): void {
   const cols = database
@@ -54,10 +111,18 @@ function migrateLibrarySchema(database: WritableDb): void {
       ALTER TABLE people ADD COLUMN avatar_crop_h REAL;
     `);
   }
+
+  const changelogCols = database
+    .prepare('PRAGMA table_info(sync_changelog)')
+    .all() as Array<{ name: string }>;
+  if (changelogCols.length > 0 && !changelogCols.some((c) => c.name === 'change_hints')) {
+    database.exec('ALTER TABLE sync_changelog ADD COLUMN change_hints TEXT');
+  }
 }
 
 export function getLibraryDb(): WritableDb {
   if (!db) {
+    console.log('[PhotoManager] Opening library.db…');
     db = openWritableDatabase(libraryDbPath());
     db.exec(LIBRARY_TABLES_SQL);
     migrateLibrarySchema(db);
@@ -73,13 +138,17 @@ export function getLibraryDb(): WritableDb {
 
 export function scheduleLibraryFlush(): void {
   writesSinceFlush++;
-  if (writesSinceFlush >= FLUSH_INTERVAL) {
+  if (writesSinceFlush < FLUSH_INTERVAL || flushScheduled) return;
+  flushScheduled = true;
+  setImmediate(() => {
+    flushScheduled = false;
     flushLibraryDb();
-  }
+  });
 }
 
 export function flushLibraryDb(): void {
   if (!db) return;
+  flushScheduled = false;
   db.checkpoint();
   writesSinceFlush = 0;
 }
@@ -93,6 +162,9 @@ export function closeLibraryDb(): void {
 
 export function resetLibraryDbForTests(): void {
   closeLibraryDb();
+  maintenanceScheduled = false;
+  flushScheduled = false;
+  writesSinceFlush = 0;
 }
 
 export function getCatalogMeta(key: string, fallback = 0): number {
@@ -115,4 +187,12 @@ export function isLibraryMigrationComplete(): boolean {
 
 export function markLibraryMigrationComplete(): void {
   setCatalogMeta('json_migrated', 1);
+}
+
+export function isCatalogMigrationComplete(): boolean {
+  return getCatalogMeta('catalog_migrated', 0) === 1;
+}
+
+export function markCatalogMigrationComplete(): void {
+  setCatalogMeta('catalog_migrated', 1);
 }

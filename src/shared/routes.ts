@@ -84,6 +84,10 @@ export const API_ROUTE_MANIFEST: readonly ApiRouteDefinition[] = [
   { name: 'getPhoneBrowserHistory', httpMethod: 'GET', httpPath: '/locations/:locationId/phone/browser-history', ipcChannel: 'phone:browserHistory' },
   { name: 'getPhoneCalls', httpMethod: 'GET', httpPath: '/locations/:locationId/phone/calls', ipcChannel: 'phone:calls' },
   { name: 'getPhoneVoicemail', httpMethod: 'GET', httpPath: '/locations/:locationId/phone/voicemail', ipcChannel: 'phone:voicemail' },
+  { name: 'getPhoneApps', httpMethod: 'GET', httpPath: '/locations/:locationId/phone/apps', ipcChannel: 'phone:apps' },
+  { name: 'getPhoneAppFiles', httpMethod: 'GET', httpPath: '/locations/:locationId/phone/apps/:appId/files', ipcChannel: 'phone:appFiles', clientCustom: true },
+  { name: 'getPhoneAppChats', httpMethod: 'GET', httpPath: '/locations/:locationId/phone/apps/:app/chats', ipcChannel: 'phone:appChats' },
+  { name: 'getPhoneAppMessages', httpMethod: 'GET', httpPath: '/locations/:locationId/phone/apps/:app/chats/:chatId/messages', ipcChannel: 'phone:appMessages', clientCustom: true },
   { name: 'exportPhoneBackups', httpMethod: 'POST', httpPath: '/backups/export', ipcChannel: 'phone:exportBackups', ipcCustom: true, clientCustom: true },
   { name: 'cancelPhoneBackupExport', httpMethod: 'POST', httpPath: '/backups/export/cancel', ipcChannel: 'phone:exportBackupsCancel' },
   { name: 'getPhotoMessageLink', httpMethod: 'GET', httpPath: '/photos/:photoId/message-link', ipcChannel: 'photos:messageLink', clientCustom: true },
@@ -234,6 +238,11 @@ export const MEDIA_ROUTES: readonly MediaRoute[] = [
     name: 'mediaVoicemailAudio',
     httpMethod: 'GET',
     httpPath: '/locations/:locationId/phone/voicemail/:entryId/audio',
+  },
+  {
+    name: 'mediaAppFile',
+    httpMethod: 'GET',
+    httpPath: '/locations/:locationId/phone/apps/:appId/file',
   },
   { name: 'generationPreview', httpMethod: 'GET', httpPath: '/ai/generate/:jobId/preview' },
 ];

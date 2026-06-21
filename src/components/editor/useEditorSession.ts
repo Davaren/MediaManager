@@ -14,7 +14,7 @@ import {
   screenToDoc,
   type ViewTransform,
 } from '../../editor/compositor';
-import { EditorDocument } from '../../editor/document';
+import { createLayer, EditorDocument } from '../../editor/document';
 import {
   createBlankDocument,
   createDocumentFromImage,
@@ -30,7 +30,7 @@ import {
   type ToolId,
 } from '../../editor/tools';
 import type { ToolContext } from '../../editor/tools/types';
-import type { AdjustmentParams, AdjustmentType } from '../../editor/filters/adjustments';
+import { applyAdjustment as runAdjustment, type AdjustmentParams, type AdjustmentType } from '../../editor/filters/adjustments';
 import type { EffectParams, EffectType } from '../../editor/filters/effects';
 import type { TextEditSession } from './TextEditOverlay';
 import { applyEffectAsync, DEFAULT_TOOL_OPTIONS } from './editorSessionUtils';
@@ -416,7 +416,6 @@ export function useEditorSession({
       let doc: EditorDocument;
       if (existing) {
         doc = new EditorDocument(existing.project.width, existing.project.height);
-        const { createLayer } = await import('../../editor/document');
         doc.layers = [];
         for (const layerMeta of existing.project.layers) {
           const payload = existing.layers.find((l) => l.id === layerMeta.id);
@@ -795,9 +794,7 @@ export function useEditorSession({
   };
 
   const applyAdjustment = (type: AdjustmentType, params: AdjustmentParams, label: string) => {
-    void import('../../editor/filters/adjustments').then(({ applyAdjustment: apply }) => {
-      applyToActiveLayer((d) => apply(d, type, params), label);
-    });
+    applyToActiveLayer((d) => runAdjustment(d, type, params), label);
   };
 
   const applyEffect = async (type: EffectType, params: EffectParams, label: string) => {

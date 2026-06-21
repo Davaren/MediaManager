@@ -106,6 +106,21 @@ describe('photoCache', () => {
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['photos', 'list'] });
   });
 
+  it('applySyncDelta clears all photo caches when resetCache is set', () => {
+    seedPhotos(client, [samplePhoto('a'), samplePhoto('b')]);
+    const changed = applySyncDelta(client, {
+      revision: 5,
+      added: [],
+      updated: [],
+      removed: [],
+      resetCache: true,
+    });
+
+    expect(changed).toBe(true);
+    expect(getPhotoFromCache(client, 'a')).toBeUndefined();
+    expect(getPhotoFromCache(client, 'b')).toBeUndefined();
+  });
+
   it('applySyncDelta returns false when delta is empty', () => {
     const invalidateSpy = vi.spyOn(client, 'invalidateQueries');
     expect(

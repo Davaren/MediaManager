@@ -1,6 +1,10 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
 import { api } from '../api';
+import {
+  bypassStartupAiStatus,
+  bypassStartupPeople,
+} from '../shared/startupBypass';
 
 type UsePeopleQueryOptions =
   | boolean
@@ -19,11 +23,12 @@ function resolvePeopleQueryOptions(options: UsePeopleQueryOptions = true) {
 
 export function usePeopleQuery(options: UsePeopleQueryOptions = true) {
   const { enabled, fullStats } = resolvePeopleQueryOptions(options);
+  const queryEnabled = enabled && !bypassStartupPeople();
 
   const basicQuery = useQuery({
     queryKey: ['people', 'basic'],
     queryFn: () => api.listPeopleBasic(),
-    enabled,
+    enabled: queryEnabled,
     staleTime: 60_000,
     retry: 2,
   });
@@ -31,7 +36,7 @@ export function usePeopleQuery(options: UsePeopleQueryOptions = true) {
   const fullQuery = useQuery({
     queryKey: ['people'],
     queryFn: () => api.listPeople(),
-    enabled: enabled && fullStats,
+    enabled: queryEnabled && fullStats,
     staleTime: 60_000,
     retry: 2,
   });
@@ -67,7 +72,7 @@ export function useReviewStatsQuery(enabled = true) {
   return useQuery({
     queryKey: ['reviewStats'],
     queryFn: () => api.getReviewQueueStats(),
-    enabled,
+    enabled: enabled && !bypassStartupPeople(),
     staleTime: 15_000,
   });
 }
@@ -89,7 +94,7 @@ export function useAiStatusQuery(enabled = true) {
       ]);
       return { caption, models };
     },
-    enabled,
+    enabled: enabled && !bypassStartupAiStatus(),
     staleTime: 60_000,
   });
 }

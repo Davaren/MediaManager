@@ -18,7 +18,7 @@ import {
   flushScannedPhotosToLibrary,
   type PendingCatalogSync,
 } from './library/backupCatalogSync';
-import { useSqliteLibrary } from './library/storePlan';
+import { useSqliteCatalog } from './library/storePlan';
 import { resolvePathDateTakenMs } from './scanDate';
 import { deleteThumbnail } from './thumbnails';
 import { deleteHeicCache } from './heic';
@@ -62,8 +62,21 @@ export function shouldReportScanProgress(processed: number): boolean {
 }
 
 /** Yield to the event loop periodically during large scans. */
-const SCAN_YIELD_EVERY = 25;
-const SCAN_YIELD_INTERVAL_MS = 24;
+export const SCAN_YIELD_EVERY = 25;
+export const SCAN_YIELD_INTERVAL_MS = 24;
+
+/** Cooperative yield helper for long-running scan loops. */
+export function createScanYielder() {
+  let lastYieldMs = Date.now();
+  return async (processed?: number): Promise<void> => {
+    if (processed !== undefined && processed % SCAN_YIELD_EVERY === 0) {
+      lastYieldMs = Date.now();
+      await yieldEventLoop();
+      return;
+    }
+    lastYieldMs = await yieldIfBusy(lastYieldMs, SCAN_YIELD_INTERVAL_MS);
+  };
+}
 
 /** Display folder for paths inside a phone backup (relative archive paths). */
 export function formatBackupScanFolder(relativePath: string): string {
@@ -133,18 +146,9 @@ export async function scanLocation(
   let processed = 0;
   let currentFolder = location.path;
   let lastFolderReportMs = 0;
-  let lastYieldMs = Date.now();
+  const maybeYield = createScanYielder();
   const pendingCatalog: PendingCatalogSync[] = [];
-  const useCatalog = useSqliteLibrary();
-
-  const maybeYield = async (count?: number) => {
-    if (count !== undefined && count % SCAN_YIELD_EVERY === 0) {
-      lastYieldMs = Date.now();
-      await yieldEventLoop();
-      return;
-    }
-    lastYieldMs = await yieldIfBusy(lastYieldMs, SCAN_YIELD_INTERVAL_MS);
-  };
+  const useCatalog = useSqliteCatalog();
 
   const emitProgress = () => {
     onProgress({
@@ -221,8 +225,6 @@ export async function scanLocation(
     );
     if (authoritative) {
       metadataStore.applyScanDateTaken(id, dateMs, { authoritative: true });
-    } else {
-      metadataStore.ensureDefaultDateTaken(id, timestamps);
     }
 
     const nextRecord = {
@@ -243,6 +245,10 @@ export async function scanLocation(
     }
 
     index.upsert(nextRecord, false, ['pixels']);
+
+    if (!authoritative) {
+      metadataStore.ensureDefaultDateTaken(id, timestamps);
+    }
 
     if (useCatalog) {
       const record = index.get(id);

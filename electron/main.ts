@@ -48,6 +48,10 @@ import { initLibraryStore } from '../server/core/library/init';
 import { createDefaultSecretCrypto } from '../server/core/secretCrypto';
 import { listenHttpApi } from '../server/index';
 import {
+  bypassStartupBackupUnlock,
+  bypassStartupHttpApi,
+} from '../src/shared/startupBypass';
+import {
   downloadGeneratedImageBuffer,
   suggestGeneratedMediaFilename,
   writeGeneratedImageFile,
@@ -132,10 +136,28 @@ protocol.registerSchemesAsPrivileged([
       bypassCSP: true,
     },
   },
+  {
+    scheme: 'app-file',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      stream: true,
+      corsEnabled: true,
+      bypassCSP: true,
+    },
+  },
 ]);
 
 let mainWindow: BrowserWindow | null = null;
-let ctx: MediaManagerContext;
+let ctx: MediaManagerContext | undefined;
+let backendReady = false;
+let rendererLoaded = false;
+
+function signalStartupReady(): void {
+  if (!backendReady || !rendererLoaded) return;
+  send('startup:ready', {});
+}
 
 function send(channel: string, payload: unknown): void {
   if (mainWindow && !mainWindow.isDestroyed()) {
@@ -143,7 +165,7 @@ function send(channel: string, payload: unknown): void {
   }
 }
 
-function migrateLegacyUserData(): void {
+function importLegacyUserDataDir(): void {
   const userData = app.getPath('userData');
   const legacy = path.join(path.dirname(userData), 'photo-manager');
   if (legacy === userData || !fs.existsSync(legacy)) return;
@@ -179,6 +201,7 @@ function createWindow(): void {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: false,
     },
   });
 
@@ -191,11 +214,18 @@ function createWindow(): void {
     const tag = level === 3 ? 'error' : level === 2 ? 'warn' : 'log';
     console[tag === 'log' ? 'log' : tag](`[renderer] ${message} (${sourceId}:${line})`);
   });
+  mainWindow.webContents.on('preload-error', (_event, preloadPath, error) => {
+    console.error('[renderer] preload-error', preloadPath, error);
+  });
   mainWindow.webContents.on('did-fail-load', (_event, code, description, url) => {
     console.error('[renderer] did-fail-load', code, description, url);
   });
   mainWindow.webContents.on('render-process-gone', (_event, details) => {
     console.error('[renderer] render-process-gone', details.reason, details.exitCode);
+  });
+  mainWindow.webContents.on('did-finish-load', () => {
+    rendererLoaded = true;
+    signalStartupReady();
   });
 
   const devUrl = process.env.VITE_DEV_SERVER_URL;
@@ -203,6 +233,8 @@ function createWindow(): void {
     void mainWindow.loadURL(devUrl).catch((err) => {
       console.error('[renderer] loadURL failed', err);
     });
+    mainWindow.show();
+    mainWindow.focus();
   } else {
     mainWindow.loadFile(path.join(__dirname, '../dist/index.html'));
   }
@@ -235,38 +267,49 @@ function extractVoicemailAudioRef(requestUrl: string): { locationId: string; ent
   return { locationId, entryId };
 }
 
+function extractAppFileRef(
+  requestUrl: string,
+): { locationId: string; appId: string; relativePath: string } | null {
+  const url = new URL(requestUrl);
+  const locationId = decodeURIComponent(url.hostname);
+  const appId = decodeURIComponent(url.pathname.replace(/^\/+/, '').split('/')[0] ?? '');
+  const relativePath = url.searchParams.get('path');
+  if (!locationId || !appId || !relativePath) return null;
+  return { locationId, appId, relativePath };
+}
+
 function registerProtocols(): void {
   protocol.handle('thumb', async (request) => {
     const id = extractId(request.url);
-    const result = await ctx.resolveThumbnail(id);
+    const result = await ctx!.resolveThumbnail(id);
     if (!result) return new Response(null, { status: 404 });
     return serveMediaFetchResponse(request, result.path, result.contentType);
   });
 
   protocol.handle('media', async (request) => {
     const id = extractId(request.url);
-    const result = await ctx.resolveMedia(id);
+    const result = await ctx!.resolveMedia(id);
     if (!result) return new Response(null, { status: 404 });
     return serveMediaFetchResponse(request, result.path, result.contentType);
   });
 
   protocol.handle('edit-base', async (request) => {
     const id = extractId(request.url);
-    const result = await ctx.resolveEditBase(id);
+    const result = await ctx!.resolveEditBase(id);
     if (!result) return new Response(null, { status: 404 });
     return serveMediaFetchResponse(request, result.path, result.contentType);
   });
 
   protocol.handle('face', async (request) => {
     const id = extractId(request.url);
-    const result = await ctx.resolveFaceCrop(id);
+    const result = await ctx!.resolveFaceCrop(id);
     if (!result) return new Response(null, { status: 404 });
     return serveMediaFetchResponse(request, result.path, result.contentType);
   });
 
   protocol.handle('person-avatar', async (request) => {
     const id = extractId(request.url);
-    const result = await ctx.resolvePersonAvatar(id);
+    const result = await ctx!.resolvePersonAvatar(id);
     if (!result) return new Response(null, { status: 404 });
     return serveMediaFetchResponse(request, result.path, result.contentType);
   });
@@ -274,7 +317,7 @@ function registerProtocols(): void {
   protocol.handle('contact-avatar', async (request) => {
     const ref = extractContactAvatarRef(request.url);
     if (!ref) return new Response(null, { status: 404 });
-    const result = await ctx.resolveContactAvatar(ref.locationId, ref.contactId);
+    const result = await ctx!.resolveContactAvatar(ref.locationId, ref.contactId);
     if (!result) return new Response(null, { status: 404 });
     return serveMediaFetchResponse(request, result.path, result.contentType);
   });
@@ -282,15 +325,27 @@ function registerProtocols(): void {
   protocol.handle('voicemail-audio', async (request) => {
     const ref = extractVoicemailAudioRef(request.url);
     if (!ref) return new Response(null, { status: 404 });
-    const result = await ctx.resolveVoicemailAudio(ref.locationId, ref.entryId);
+    const result = await ctx!.resolveVoicemailAudio(ref.locationId, ref.entryId);
     if (!result) return new Response(null, { status: 404 });
     return serveMediaFetchResponse(request, result.path, result.contentType);
+  });
+
+  protocol.handle('app-file', async (request) => {
+    const ref = extractAppFileRef(request.url);
+    if (!ref) return new Response(null, { status: 404 });
+    try {
+      const filePath = await ctx!.resolvePhoneAppFile(ref.locationId, ref.appId, ref.relativePath);
+      const contentType = (await import('../server/core/mediaServe')).guessMediaContentType(filePath) ?? 'application/octet-stream';
+      return serveMediaFetchResponse(request, filePath, contentType);
+    } catch {
+      return new Response(null, { status: 404 });
+    }
   });
 }
 
 function wireContextEvents(): void {
   for (const channel of IPC_EVENT_CHANNELS) {
-    ctx.on(channel, (payload) => send(channel, payload));
+    ctx!.on(channel, (payload) => send(channel, payload));
   }
 }
 
@@ -331,200 +386,220 @@ async function saveAssistantGeneratedImage(body: {
 
 function createIpcHandlerMap(): Record<string, (...args: unknown[]) => unknown> {
   return {
-    'settings:get': () => clientSettings(ctx.getSettings()),
-    'settings:setTheme': (theme) => clientSettings(ctx.setTheme(theme as ThemePreference)),
+    'settings:get': () => clientSettings(ctx!.getSettings()),
+    'settings:setTheme': (theme) => clientSettings(ctx!.setTheme(theme as ThemePreference)),
     'settings:updateAi': (patch) =>
-      clientSettings(ctx.updateAiSettings(patch as Partial<AiSettings>)),
+      clientSettings(ctx!.updateAiSettings(patch as Partial<AiSettings>)),
     'settings:updateGeneral': (patch) =>
       clientSettings(
-        ctx.updateGeneralSettings(
+        ctx!.updateGeneralSettings(
           patch as Pick<Settings, 'embedMetadataOnSave' | 'hideLivePhotoCompanions'>,
         ),
       ),
-    'cache:stats': () => ctx.getCacheStats(),
-    'cache:clear': (request) => ctx.clearCache(request as ClearCacheRequest),
+    'cache:stats': () => ctx!.getCacheStats(),
+    'cache:clear': (request) => ctx!.clearCache(request as ClearCacheRequest),
     'locations:unlock': (id, password, rememberPassword) =>
-      ctx
+      ctx!
         .unlockLocation(id as string, password as string, (rememberPassword as boolean) ?? false)
         .then(clientSettings),
-    'locations:status': (id) => ctx.getLocationStatus(id as string),
-    'locations:counts': () => ctx.getLocationCounts(),
+    'locations:status': (id) => ctx!.getLocationStatus(id as string),
+    'locations:counts': () => ctx!.getLocationCounts(),
     'locations:rename': (id, label) =>
-      clientSettings(ctx.renameLocation(id as string, label as string)),
+      clientSettings(ctx!.renameLocation(id as string, label as string)),
     'locations:remove': (id, options) =>
       clientSettings(
-        ctx.removeLocation(id as string, options as { purgeArtifacts?: boolean } | undefined),
+        ctx!.removeLocation(id as string, options as { purgeArtifacts?: boolean } | undefined),
       ),
     'locations:rescan': (id) => {
-      ctx.rescanLocation(id as string);
+      ctx!.rescanLocation(id as string);
     },
     'locations:scanCancel': (id) => {
-      ctx.cancelLocationScan(id as string);
+      ctx!.cancelLocationScan(id as string);
     },
-    'phone:capabilities': (locationId) => ctx.getPhoneCapabilities(locationId as string),
-    'phone:chats': (locationId, search) => ctx.getPhoneChats(locationId as string, search as string | undefined),
+    'phone:capabilities': (locationId) => ctx!.getPhoneCapabilities(locationId as string),
+    'phone:chats': (locationId, search) => ctx!.getPhoneChats(locationId as string, search as string | undefined),
     'phone:messages': (locationId, query) =>
-      ctx.getPhoneMessages(locationId as string, query as PhoneMessagesQuery),
-    'phone:contacts': (locationId, search) => ctx.getPhoneContacts(locationId as string, search as string | undefined),
+      ctx!.getPhoneMessages(locationId as string, query as PhoneMessagesQuery),
+    'phone:contacts': (locationId, search) => ctx!.getPhoneContacts(locationId as string, search as string | undefined),
     'phone:contactMedia': (locationId, contactId) =>
-      ctx.getPhoneContactMedia(locationId as string, contactId as string),
+      ctx!.getPhoneContactMedia(locationId as string, contactId as string),
     'phone:calendar': (locationId, query) =>
-      ctx.getPhoneCalendarEvents(
+      ctx!.getPhoneCalendarEvents(
         locationId as string,
         (query as PhoneCalendarQuery | undefined) ?? {},
       ),
-    'phone:notes': (locationId, search) => ctx.getPhoneNotes(locationId as string, search as string | undefined),
-    'phone:mail': (locationId, search) => ctx.getPhoneMail(locationId as string, search as string | undefined),
+    'phone:notes': (locationId, search) => ctx!.getPhoneNotes(locationId as string, search as string | undefined),
+    'phone:mail': (locationId, search) => ctx!.getPhoneMail(locationId as string, search as string | undefined),
     'phone:browserHistory': (locationId, search) =>
-      ctx.getPhoneBrowserHistory(locationId as string, search as string | undefined),
+      ctx!.getPhoneBrowserHistory(locationId as string, search as string | undefined),
     'phone:calls': (locationId, search) =>
-      ctx.getPhoneCalls(locationId as string, search as string | undefined),
+      ctx!.getPhoneCalls(locationId as string, search as string | undefined),
     'phone:voicemail': (locationId, search) =>
-      ctx.getPhoneVoicemail(locationId as string, search as string | undefined),
-    'photos:messageLink': (photoId) => ctx.getPhotoMessageLink(photoId as string),
-    'photos:query': (options) => ctx.queryPhotos(options as PhotosQueryOptions),
-    'photos:snapshot': (options) => ctx.queryPhotosSnapshot(options as PhotosQueryOptions),
+      ctx!.getPhoneVoicemail(locationId as string, search as string | undefined),
+    'phone:apps': (locationId) => ctx!.getPhoneApps(locationId as string),
+    'phone:appFiles': (locationId, appId, opts) =>
+      ctx!.getPhoneAppFiles(
+        locationId as string,
+        appId as string,
+        (opts as { pathPrefix?: string; limit?: number; offset?: number } | undefined)?.pathPrefix,
+        opts as { limit?: number; offset?: number } | undefined,
+      ),
+    'phone:appChats': (locationId, app, search) =>
+      ctx!.getPhoneAppChats(
+        locationId as string,
+        app as import('../src/shared/types').PhoneAppReaderKind,
+        search as string | undefined,
+      ),
+    'phone:appMessages': (locationId, app, query) =>
+      ctx!.getPhoneAppMessages(
+        locationId as string,
+        app as import('../src/shared/types').PhoneAppReaderKind,
+        query as import('../src/shared/types').PhoneAppMessagesQuery,
+      ),
+    'photos:messageLink': (photoId) => ctx!.getPhotoMessageLink(photoId as string),
+    'photos:query': (options) => ctx!.queryPhotos(options as PhotosQueryOptions),
+    'photos:snapshot': (options) => ctx!.queryPhotosSnapshot(options as PhotosQueryOptions),
     'geo:places': (options) =>
-      ctx.listGeoPlaces(options as { kind?: 'country' | 'city'; limit?: number } | undefined),
+      ctx!.listGeoPlaces(options as { kind?: 'country' | 'city'; limit?: number } | undefined),
     'geo:searchPlaces': (query, limit) =>
-      ctx.searchGeoPlaces(query as string, limit as number | undefined),
-    'geo:mapPoints': (options) => ctx.getGeoMapPoints(options as PhotosQueryOptions),
-    'geo:geocode': () => ctx.startGeocodeJob(),
+      ctx!.searchGeoPlaces(query as string, limit as number | undefined),
+    'geo:mapPoints': (options) => ctx!.getGeoMapPoints(options as PhotosQueryOptions),
+    'geo:geocode': () => ctx!.startGeocodeJob(),
     'geo:geocodeCancel': () => {
-      ctx.cancelGeocodeJob();
+      ctx!.cancelGeocodeJob();
     },
-    'geo:gpsBackfill': async () => ({ processed: await ctx.rerunGpsBackfill() }),
+    'geo:gpsBackfill': async () => ({ processed: await ctx!.rerunGpsBackfill() }),
     'geo:updateSettings': (patch) =>
-      ctx.updateGeoSettings(patch as import('../src/shared/types').GeoSettings),
-    'photos:get': (id) => ctx.getPhoto(id as string),
-    'photos:getMetadata': (id) => ctx.getPhotoMetadata(id as string),
+      ctx!.updateGeoSettings(patch as import('../src/shared/types').GeoSettings),
+    'photos:get': (id) => ctx!.getPhoto(id as string),
+    'photos:getMetadata': (id) => ctx!.getPhotoMetadata(id as string),
     'photos:updateMetadata': (id, patch) =>
-      ctx.updatePhotoMetadata(id as string, patch as PhotoMetadataUpdate),
-    'photos:embedMetadata': (id) => ctx.embedPhotoMetadata(id as string),
-    'photos:planEmbedMetadata': (scope) => ctx.planEmbedMetadata(scope as MetadataEmbedScope),
-    'photos:embedMetadataBatch': (scope) => ctx.embedPhotos(scope as MetadataEmbedScope),
+      ctx!.updatePhotoMetadata(id as string, patch as PhotoMetadataUpdate),
+    'photos:embedMetadata': (id) => ctx!.embedPhotoMetadata(id as string),
+    'photos:planEmbedMetadata': (scope) => ctx!.planEmbedMetadata(scope as MetadataEmbedScope),
+    'photos:embedMetadataBatch': (scope) => ctx!.embedPhotos(scope as MetadataEmbedScope),
     'photos:embedMetadataCancel': () => {
-      ctx.cancelEmbedMetadata();
+      ctx!.cancelEmbedMetadata();
     },
-    'photos:sync': (sinceRevision) => ctx.syncPhotos(sinceRevision as number),
-    'ai:sync': (sinceRevision) => ctx.syncAiData(sinceRevision as number),
+    'photos:sync': (sinceRevision) => ctx!.syncPhotos(sinceRevision as number),
+    'ai:sync': (sinceRevision) => ctx!.syncAiData(sinceRevision as number),
     'photos:findSimilar': (targetPhotoId, options) =>
-      ctx.findSimilar(targetPhotoId as string, options as FindSimilarOptions | undefined),
-    'photos:createFolder': (parentDir, name) => ctx.createFolder(parentDir as string, name as string),
+      ctx!.findSimilar(targetPhotoId as string, options as FindSimilarOptions | undefined),
+    'photos:createFolder': (parentDir, name) => ctx!.createFolder(parentDir as string, name as string),
     'photos:planMoveToFolder': (photoIds, destDir) =>
-      ctx.planMoveToFolder(photoIds as string[], destDir as string),
-    'organize:plan': (options) => ctx.planOrganize(options as OrganizeOptions),
-    'organize:apply': (plan) => ctx.applyOrganize(plan as OrganizePlan),
+      ctx!.planMoveToFolder(photoIds as string[], destDir as string),
+    'organize:plan': (options) => ctx!.planOrganize(options as OrganizeOptions),
+    'organize:apply': (plan) => ctx!.applyOrganize(plan as OrganizePlan),
     'organize:cleanupEmptyDirs': (options) =>
-      ctx.cleanupEmptyDirs(options as CleanupEmptyDirsOptions),
-    'dupes:scan': (options) => ctx.scanDupes(options as DupeScanOptions),
+      ctx!.cleanupEmptyDirs(options as CleanupEmptyDirsOptions),
+    'dupes:scan': (options) => ctx!.scanDupes(options as DupeScanOptions),
     'dupes:cancel': () => {
-      ctx.cancelDupes();
+      ctx!.cancelDupes();
     },
-    'dupes:trash': (ids, options) => ctx.trashPhotos(ids as string[], options as TrashOptions | undefined),
-    'images:repair': (options) => ctx.repairImages((options as ImageRepairOptions | undefined) ?? {}),
+    'dupes:trash': (ids, options) => ctx!.trashPhotos(ids as string[], options as TrashOptions | undefined),
+    'images:repair': (options) => ctx!.repairImages((options as ImageRepairOptions | undefined) ?? {}),
     'images:repairCancel': () => {
-      ctx.cancelImageRepair();
+      ctx!.cancelImageRepair();
     },
     'images:straighten': (options) =>
-      ctx.straightenImages((options as ImageStraightenOptions | undefined) ?? {}),
+      ctx!.straightenImages((options as ImageStraightenOptions | undefined) ?? {}),
     'images:straightenCancel': () => {
-      ctx.cancelImageStraighten();
+      ctx!.cancelImageStraighten();
     },
-    'photos:straighten': (photoId) => ctx.straightenPhoto(photoId as string),
-    'photos:straightenBackup': (photoId) => ctx.hasStraightenBackup(photoId as string),
-    'photos:straightenRestore': (photoId) => ctx.restoreStraightenBackup(photoId as string),
-    'ai:analyze': (options) => ctx.startAnalysis(options as AnalyzeOptions | undefined),
-    'ai:reembed': () => ctx.startReembedFaces(),
+    'photos:straighten': (photoId) => ctx!.straightenPhoto(photoId as string),
+    'photos:straightenBackup': (photoId) => ctx!.hasStraightenBackup(photoId as string),
+    'photos:straightenRestore': (photoId) => ctx!.restoreStraightenBackup(photoId as string),
+    'ai:analyze': (options) => ctx!.startAnalysis(options as AnalyzeOptions | undefined),
+    'ai:reembed': () => ctx!.startReembedFaces(),
     'ai:cancel': () => {
-      ctx.cancelAnalysis();
+      ctx!.cancelAnalysis();
     },
-    'ai:getPhotoAnalysis': (id) => ctx.getPhotoAnalysis(id as string),
-    'ai:listPeopleBasic': () => ctx.listPeopleBasic(),
-    'ai:listPeople': () => ctx.listPeople(),
-    'ai:listPersonFaces': (personId) => ctx.listPersonFaces(personId as string),
-    'ai:getPersonDetail': (personId) => ctx.getPersonDetail(personId as string),
-    'ai:clearPlaceholders': () => ctx.clearAllPlaceholders(),
+    'ai:getPhotoAnalysis': (id) => ctx!.getPhotoAnalysis(id as string),
+    'ai:listPeopleBasic': () => ctx!.listPeopleBasic(),
+    'ai:listPeople': () => ctx!.listPeople(),
+    'ai:listPersonFaces': (personId) => ctx!.listPersonFaces(personId as string),
+    'ai:getPersonDetail': (personId) => ctx!.getPersonDetail(personId as string),
+    'ai:clearPlaceholders': () => ctx!.clearAllPlaceholders(),
     'ai:createPerson': (name, representativeFaceId) =>
-      ctx.createPerson(name as string, representativeFaceId as string | undefined),
-    'ai:updatePerson': (personId, patch) => ctx.updatePerson(personId as string, patch as PersonUpdatePatch),
+      ctx!.createPerson(name as string, representativeFaceId as string | undefined),
+    'ai:updatePerson': (personId, patch) => ctx!.updatePerson(personId as string, patch as PersonUpdatePatch),
     'ai:deletePerson': (personId) => {
-      ctx.deletePerson(personId as string);
+      ctx!.deletePerson(personId as string);
     },
-    'ai:mergePeople': (sourceId, targetId) => ctx.mergePeople(sourceId as string, targetId as string),
-    'ai:assignFace': (faceId, patch) => ctx.assignFace(faceId as string, patch as FaceAssignPatch),
-    'ai:assignFacesBatch': (payload) => ctx.assignFacesBatch(payload as FaceAssignBatchPayload),
+    'ai:mergePeople': (sourceId, targetId) => ctx!.mergePeople(sourceId as string, targetId as string),
+    'ai:assignFace': (faceId, patch) => ctx!.assignFace(faceId as string, patch as FaceAssignPatch),
+    'ai:assignFacesBatch': (payload) => ctx!.assignFacesBatch(payload as FaceAssignBatchPayload),
     'ai:excludeFacesFromReview': (payload) =>
-      ctx.excludeFacesFromReviewCluster(payload as import('../src/shared/types').ExcludeFacesFromReviewPayload),
+      ctx!.excludeFacesFromReviewCluster(payload as import('../src/shared/types').ExcludeFacesFromReviewPayload),
     'ai:skipFacesFromReview': (payload) =>
-      ctx.skipFacesFromReview(payload as import('../src/shared/types').SkipFacesFromReviewPayload),
+      ctx!.skipFacesFromReview(payload as import('../src/shared/types').SkipFacesFromReviewPayload),
     'ai:deleteFacesBatch': (payload) =>
-      ctx.deleteFacesBatch(payload as import('../src/shared/types').DeleteFacesBatchPayload),
+      ctx!.deleteFacesBatch(payload as import('../src/shared/types').DeleteFacesBatchPayload),
     'ai:includeFacesInReview': (payload) =>
-      ctx.includeFacesInReview(payload as import('../src/shared/types').IncludeFacesInReviewPayload),
-    'ai:getFaceMatchSuggestions': (faceId) => ctx.getFaceMatchSuggestions(faceId as string),
-    'ai:createManualFace': (photoId, box) => ctx.createManualFace(photoId as string, box as FaceBox),
+      ctx!.includeFacesInReview(payload as import('../src/shared/types').IncludeFacesInReviewPayload),
+    'ai:getFaceMatchSuggestions': (faceId) => ctx!.getFaceMatchSuggestions(faceId as string),
+    'ai:createManualFace': (photoId, box) => ctx!.createManualFace(photoId as string, box as FaceBox),
     'ai:deleteFace': (faceId) => {
-      ctx.deleteFace(faceId as string);
+      ctx!.deleteFace(faceId as string);
     },
-    'ai:updateFaceBox': (faceId, box) => ctx.updateFaceBox(faceId as string, box as FaceBox),
+    'ai:updateFaceBox': (faceId, box) => ctx!.updateFaceBox(faceId as string, box as FaceBox),
     'ai:reviewClusters': (preview) =>
-      ctx.getFaceReviewQueue(
+      ctx!.getFaceReviewQueue(
         preview as import('../src/shared/types').ReviewPreviewOptions | undefined,
       ),
-    'ai:reviewRefresh': () => ctx.refreshFaceReviewQueue(),
+    'ai:reviewRefresh': () => ctx!.refreshFaceReviewQueue(),
     'ai:reviewAutoAssignPreview': (options) =>
-      ctx.previewAutoAssignPass(
+      ctx!.previewAutoAssignPass(
         options as import('../src/shared/types').AutoAssignPassOptions | undefined,
       ),
     'ai:reviewAutoAssign': (options) =>
-      ctx.runAutoAssignPass(
+      ctx!.runAutoAssignPass(
         options as import('../src/shared/types').AutoAssignPassOptions | undefined,
       ),
-    'ai:reviewQueueStats': () => ctx.getReviewQueueStats(),
-    'ai:acceptTags': (payload) => ctx.acceptSuggestedTags(payload as AcceptTagsPayload),
+    'ai:reviewQueueStats': () => ctx!.getReviewQueueStats(),
+    'ai:acceptTags': (payload) => ctx!.acceptSuggestedTags(payload as AcceptTagsPayload),
     'ai:acceptTagsBatch': (payload) =>
-      ctx.acceptSuggestedTagsBatch(payload as import('../src/shared/types').AcceptTagsBatchPayload),
+      ctx!.acceptSuggestedTagsBatch(payload as import('../src/shared/types').AcceptTagsBatchPayload),
     'ai:dismissTagsBatch': (payload) =>
-      ctx.dismissSuggestedTagsBatch(payload as import('../src/shared/types').DismissTagsBatchPayload),
+      ctx!.dismissSuggestedTagsBatch(payload as import('../src/shared/types').DismissTagsBatchPayload),
     'ai:clearNsfwFlag': (payload) =>
-      ctx.clearNsfwFlag(payload as import('../src/shared/types').ClearNsfwFlagPayload),
-    'ai:captionProviderStatus': () => ctx.getCaptionProviderStatus(),
-    'ai:agentProviderStatus': () => ctx.getAgentProviderStatus(),
-    'ai:capabilityStatus': () => ctx.getAiCapabilityStatus(),
-    'ai:ollamaModels': (baseUrl) => ctx.getOllamaModels(baseUrl as string | undefined),
-    'ai:assistantChat': (request) => ctx.runAssistantChat(request as import('../src/shared/types').AssistantChatRequest),
-    'ai:assistantConfirm': (request) => ctx.confirmAssistantAction(request as import('../src/shared/types').AssistantConfirmRequest),
+      ctx!.clearNsfwFlag(payload as import('../src/shared/types').ClearNsfwFlagPayload),
+    'ai:captionProviderStatus': () => ctx!.getCaptionProviderStatus(),
+    'ai:agentProviderStatus': () => ctx!.getAgentProviderStatus(),
+    'ai:capabilityStatus': () => ctx!.getAiCapabilityStatus(),
+    'ai:ollamaModels': (baseUrl) => ctx!.getOllamaModels(baseUrl as string | undefined),
+    'ai:assistantChat': (request) => ctx!.runAssistantChat(request as import('../src/shared/types').AssistantChatRequest),
+    'ai:assistantConfirm': (request) => ctx!.confirmAssistantAction(request as import('../src/shared/types').AssistantConfirmRequest),
     'ai:assistantTts': (payload) =>
-      ctx.synthesizeAssistantTts((payload as { text: string }).text),
+      ctx!.synthesizeAssistantTts((payload as { text: string }).text),
     'ai:assistantVoiceSession': (payload) =>
-      ctx.createAssistantVoiceSession(
+      ctx!.createAssistantVoiceSession(
         (payload as import('../src/shared/types').AssistantVoiceSessionRequest) ?? {},
       ),
     'ai:assistantVoiceTool': (payload) =>
-      ctx.runAssistantVoiceTool(payload as import('../src/shared/types').AssistantVoiceToolRequest),
+      ctx!.runAssistantVoiceTool(payload as import('../src/shared/types').AssistantVoiceToolRequest),
     'ai:assistantSaveImage': (payload) =>
       saveAssistantGeneratedImage(payload as { url: string; prompt?: string }),
     'ai:startGeneration': (payload) =>
-      ctx.startGeneration(payload as import('../src/shared/types').StartGenerationRequest),
-    'ai:getGenerationStatus': (jobId) => ctx.getGenerationStatus(jobId as string),
-    'ai:hardwareProfile': () => ctx.getHardwareProfile(),
-    'ai:modelInstallStatus': () => ctx.getModelInstallStatus(),
-    'ai:cloudFaceStatus': () => ctx.getCloudFaceStatus(),
-    'ai:downloadEnhancedModels': () => ctx.downloadEnhancedModels(),
-    'ai:downloadNsfwModel': () => ctx.downloadNsfwModel(),
+      ctx!.startGeneration(payload as import('../src/shared/types').StartGenerationRequest),
+    'ai:getGenerationStatus': (jobId) => ctx!.getGenerationStatus(jobId as string),
+    'ai:hardwareProfile': () => ctx!.getHardwareProfile(),
+    'ai:modelInstallStatus': () => ctx!.getModelInstallStatus(),
+    'ai:cloudFaceStatus': () => ctx!.getCloudFaceStatus(),
+    'ai:downloadEnhancedModels': () => ctx!.downloadEnhancedModels(),
+    'ai:downloadNsfwModel': () => ctx!.downloadNsfwModel(),
     'ai:downloadEmbeddedChatModel': (...args: unknown[]) =>
-      ctx.downloadEmbeddedChatModel(Boolean(args[0])),
-    'edits:has': (photoId) => ctx.hasEdits(photoId as string),
-    'edits:get': (photoId) => ctx.getEditProject(photoId as string),
-    'edits:save': (payload) => ctx.saveEditProject(payload as EditorSavePayload),
-    'edits:revert': (photoId) => ctx.revertEdits(photoId as string),
+      ctx!.downloadEmbeddedChatModel(Boolean(args[0])),
+    'edits:has': (photoId) => ctx!.hasEdits(photoId as string),
+    'edits:get': (photoId) => ctx!.getEditProject(photoId as string),
+    'edits:save': (payload) => ctx!.saveEditProject(payload as EditorSavePayload),
+    'edits:revert': (photoId) => ctx!.revertEdits(photoId as string),
     'photos:rotate': (photoId, direction) =>
-      ctx.rotatePhoto(photoId as string, direction as import('../src/shared/types').RotateDirection),
-    'edits:loadBase': (photoId) => ctx.getEditBaseUrl(photoId as string),
-    'edits:readBaseImage': (photoId) => ctx.readEditBaseImage(photoId as string),
-    'media:readImage': (photoId) => ctx.readMediaImage(photoId as string),
-    'edits:export': (options) => ctx.exportEditedImage(options as ExportOptions),
+      ctx!.rotatePhoto(photoId as string, direction as import('../src/shared/types').RotateDirection),
+    'edits:loadBase': (photoId) => ctx!.getEditBaseUrl(photoId as string),
+    'edits:readBaseImage': (photoId) => ctx!.readEditBaseImage(photoId as string),
+    'media:readImage': (photoId) => ctx!.readMediaImage(photoId as string),
+    'edits:export': (options) => ctx!.exportEditedImage(options as ExportOptions),
   };
 }
 
@@ -532,17 +607,17 @@ function registerIpc(): void {
   registerIpcRoutes(ipcMain, createIpcHandlerMap());
 
   ipcMain.handle('locations:add', async (_e, folderPath?: string) => {
-    if (folderPath) return clientSettings(await ctx.addLocation(folderPath));
+    if (folderPath) return clientSettings(await ctx!.addLocation(folderPath));
     const result = await dialog.showOpenDialog(mainWindow!, {
       title: 'Add managed location',
       properties: ['openDirectory'],
     });
-    if (result.canceled || result.filePaths.length === 0) return clientSettings(ctx.getSettings());
-    return clientSettings(await ctx.addLocation(result.filePaths[0]));
+    if (result.canceled || result.filePaths.length === 0) return clientSettings(ctx!.getSettings());
+    return clientSettings(await ctx!.addLocation(result.filePaths[0]));
   });
 
   ipcMain.handle('locations:addBackupPath', (_e, backupPath: string) =>
-    clientSettings(ctx.addBackupLocation(backupPath)),
+    clientSettings(ctx!.addBackupLocation(backupPath)),
   );
 
   ipcMain.handle('locations:addBackup', async () => {
@@ -551,23 +626,23 @@ function registerIpc(): void {
       properties: ['openDirectory'],
     });
     if (!folder.canceled && folder.filePaths.length > 0) {
-      return clientSettings(ctx.addBackupLocation(folder.filePaths[0]));
+      return clientSettings(ctx!.addBackupLocation(folder.filePaths[0]));
     }
     const file = await dialog.showOpenDialog(mainWindow!, {
       title: 'Select Android backup (.ab)',
       properties: ['openFile'],
       filters: [{ name: 'Android backup', extensions: ['ab'] }],
     });
-    if (file.canceled || file.filePaths.length === 0) return clientSettings(ctx.getSettings());
-    return clientSettings(ctx.addBackupLocation(file.filePaths[0]));
+    if (file.canceled || file.filePaths.length === 0) return clientSettings(ctx!.getSettings());
+    return clientSettings(ctx!.addBackupLocation(file.filePaths[0]));
   });
 
   ipcMain.handle('phone:exportBackups', async (_e, options: import('../src/shared/types').PhoneBackupExportOptions) => {
-    return ctx.exportPhoneBackups(options);
+    return ctx!.exportPhoneBackups(options);
   });
 
   ipcMain.handle('phone:exportBackupsCancel', () => {
-    ctx.cancelPhoneBackupExport();
+    ctx!.cancelPhoneBackupExport();
   });
 
   ipcMain.handle('people:export', async (_e, personId: string, destDir?: string) => {
@@ -582,7 +657,7 @@ function registerIpc(): void {
       }
       folder = picked.filePaths[0];
     }
-    return ctx.exportPerson(personId, folder);
+    return ctx!.exportPerson(personId, folder);
   });
 
   ipcMain.handle('photos:export', async (_e, photoIds: string[], destDir?: string, title?: string) => {
@@ -600,7 +675,7 @@ function registerIpc(): void {
     if (!photoIds?.length) {
       return { rootDir: '', collectionTitle: '', photos: { saved: 0, failed: 0 }, errors: [] };
     }
-    return ctx.exportPhotos(photoIds, folder, title);
+    return ctx!.exportPhotos(photoIds, folder, title);
   });
 
   ipcMain.handle(
@@ -618,7 +693,7 @@ function registerIpc(): void {
         folder = picked.filePaths[0];
       }
       try {
-        return await ctx.exportPhotosFromQuery(query, folder, title);
+        return await ctx!.exportPhotosFromQuery(query, folder, title);
       } catch {
         return { rootDir: '', collectionTitle: '', photos: { saved: 0, failed: 0 }, errors: [] };
       }
@@ -641,12 +716,12 @@ function registerIpc(): void {
   });
 
   ipcMain.handle('photos:reveal', (_e, id: string) => {
-    const photo = ctx.getPhoto(id);
+    const photo = ctx!.getPhoto(id);
     if (photo) shell.showItemInFolder(photo.path);
   });
 
   ipcMain.handle('photos:openExternal', (_e, id: string) => {
-    const photo = ctx.getPhoto(id);
+    const photo = ctx!.getPhoto(id);
     if (photo) void shell.openPath(photo.path);
   });
 
@@ -654,13 +729,13 @@ function registerIpc(): void {
     if (photoIds.length === 0) return { saved: [], failed: [] };
 
     if (photoIds.length === 1 && !destDir) {
-      const photo = ctx.getPhoto(photoIds[0]);
+      const photo = ctx!.getPhoto(photoIds[0]);
       const result = await dialog.showSaveDialog(mainWindow!, {
         title: 'Save photo',
         defaultPath: photo?.name ?? 'photo.jpg',
       });
       if (result.canceled || !result.filePath) return { saved: [], failed: [] };
-      return ctx.downloadBackupPhotoToPath(photoIds[0], result.filePath);
+      return ctx!.downloadBackupPhotoToPath(photoIds[0], result.filePath);
     }
 
     let folder = destDir;
@@ -672,7 +747,7 @@ function registerIpc(): void {
       if (picked.canceled || picked.filePaths.length === 0) return { saved: [], failed: [] };
       folder = picked.filePaths[0];
     }
-    return ctx.downloadBackupPhotos(photoIds, folder);
+    return ctx!.downloadBackupPhotos(photoIds, folder);
   });
 
   ipcMain.handle('photos:pickExportFolder', async () => {
@@ -692,22 +767,20 @@ function registerIpc(): void {
     });
     if (result.canceled || result.filePaths.length === 0) return null;
     const picked = result.filePaths[0];
-    ctx.validateManagedFolder(picked);
+    ctx!.validateManagedFolder(picked);
     return picked;
   });
 }
 
-app.whenReady().then(async () => {
-  migrateLegacyUserData();
-  configurePaths({
-    userDataDir: app.getPath('userData'),
-    tempDir: app.getPath('temp'),
-  });
-
+async function bootstrapBackend(): Promise<void> {
+  console.log('[PhotoManager] Initializing SQLite backends…');
   await initReadonlySqliteBackend();
   await initWritableSqliteBackend();
+
+  console.log('[PhotoManager] Opening library store…');
   initLibraryStore();
 
+  console.log('[PhotoManager] Starting MediaManagerContext…');
   ctx = new MediaManagerContext({
     trashItem: (filePath) => shell.trashItem(filePath),
     secretCrypto: createSecretCrypto(),
@@ -715,23 +788,59 @@ app.whenReady().then(async () => {
   wireContextEvents();
   registerProtocols();
   registerIpc();
-  createWindow();
-  await ctx.autoUnlockSavedBackups();
 
-  if (process.env.VITE_DEV_SERVER_URL) {
-    console.log(
-      `[PhotoManager] Indexed ${ctx.getIndexedCount().toLocaleString()} photos (revision ${ctx.getRevision()})`,
-    );
-    void listenHttpApi(ctx, { serveStatic: false }).catch((err) => {
-      const code = (err as NodeJS.ErrnoException).code;
-      if (code === 'EADDRINUSE') {
-        console.log(
-          `[PhotoManager] HTTP API port ${process.env.MEDIA_MANAGER_PORT ?? 8787} already in use — browser dev will use the existing server`,
-        );
-      } else {
-        console.error('[PhotoManager] Failed to start HTTP API for browser dev:', err);
+  backendReady = true;
+  signalStartupReady();
+  console.log(
+    `[PhotoManager] Indexed ${ctx!.getIndexedCount().toLocaleString()} photos (revision ${ctx!.getRevision()})`,
+  );
+}
+
+function runDeferredStartupTasks(): void {
+  setImmediate(() => {
+    try {
+      if (process.env.VITE_DEV_SERVER_URL && !bypassStartupHttpApi()) {
+        void listenHttpApi(ctx!, { serveStatic: false }).catch((err) => {
+          const code = (err as NodeJS.ErrnoException).code;
+          if (code === 'EADDRINUSE') {
+            console.log(
+              `[PhotoManager] HTTP API port ${process.env.MEDIA_MANAGER_PORT ?? 8787} already in use — browser dev will use the existing server`,
+            );
+          } else {
+            console.error('[PhotoManager] Failed to start HTTP API for browser dev:', err);
+          }
+        });
       }
-    });
+
+      if (!bypassStartupBackupUnlock()) {
+        void ctx!.autoUnlockSavedBackups();
+      }
+    } catch (err) {
+      console.error('[PhotoManager] Deferred startup failed:', err);
+    }
+  });
+}
+
+app.whenReady().then(async () => {
+  console.log('[PhotoManager] Electron main ready');
+  importLegacyUserDataDir();
+  configurePaths({
+    userDataDir: app.getPath('userData'),
+    tempDir: app.getPath('temp'),
+  });
+
+  console.log('[PhotoManager] Opening window…');
+  createWindow();
+
+  try {
+    await bootstrapBackend();
+    runDeferredStartupTasks();
+  } catch (err) {
+    console.error('[PhotoManager] Startup failed:', err);
+    dialog.showErrorBox(
+      'Media Manager startup failed',
+      err instanceof Error ? err.message : String(err),
+    );
   }
 
   app.on('activate', () => {

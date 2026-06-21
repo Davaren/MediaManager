@@ -101,6 +101,8 @@ export function createHttpApi(): MediaManagerApi {
   return {
     ...(manifestMethods as unknown as MediaManagerApi),
 
+    isReady: () => checkApiHealth().then(() => undefined),
+
     addLocation: (path?: string) =>
       request('/locations', {
         method: 'POST',
@@ -154,6 +156,25 @@ export function createHttpApi(): MediaManagerApi {
       if (query?.endMs !== undefined) params.set('endMs', String(query.endMs));
       const qs = params.toString();
       return request(`/locations/${encodeURIComponent(locationId)}/phone/calendar${qs ? `?${qs}` : ''}`);
+    },
+    getPhoneAppFiles: (locationId, appId, opts) => {
+      const params = new URLSearchParams();
+      if (opts?.pathPrefix) params.set('path', opts.pathPrefix);
+      if (opts?.limit !== undefined) params.set('limit', String(opts.limit));
+      if (opts?.offset !== undefined) params.set('offset', String(opts.offset));
+      const qs = params.toString();
+      return request(
+        `/locations/${encodeURIComponent(locationId)}/phone/apps/${encodeURIComponent(appId)}/files${qs ? `?${qs}` : ''}`,
+      );
+    },
+    getPhoneAppMessages: (locationId, app, query) => {
+      const params = new URLSearchParams();
+      if (query.beforeId !== undefined) params.set('beforeId', String(query.beforeId));
+      if (query.limit !== undefined) params.set('limit', String(query.limit));
+      const qs = params.toString();
+      return request(
+        `/locations/${encodeURIComponent(locationId)}/phone/apps/${encodeURIComponent(app)}/chats/${encodeURIComponent(query.chatId)}/messages${qs ? `?${qs}` : ''}`,
+      );
     },
     getPhotoMessageLink: async (photoId) => {
       try {

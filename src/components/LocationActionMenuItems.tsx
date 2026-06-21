@@ -32,7 +32,14 @@ export function LocationActionMenuItems(handlers: LocationActionHandlers) {
     <>
       {isBackup && (
         <>
-          <MenuItem onSelect={select(() => handlers.onBrowseMedia(location))}>Browse media</MenuItem>
+          <MenuItem
+            title={locked ? 'Unlock backup first' : undefined}
+            onSelect={select(() =>
+              locked ? handlers.onUnlock(location) : handlers.onBrowseMedia(location),
+            )}
+          >
+            Browse media
+          </MenuItem>
           <MenuItem
             disabled={locked}
             title={locked ? 'Unlock backup first' : undefined}
@@ -92,7 +99,11 @@ export function LocationActionSheet({
     <ActionSheet open title={title} onClose={onClose}>
       {isBackup && (
         <>
-          <ActionSheetButton onClick={select(() => handlers.onBrowseMedia(location))}>
+          <ActionSheetButton
+            onClick={select(() =>
+              locked ? handlers.onUnlock(location) : handlers.onBrowseMedia(location),
+            )}
+          >
             Browse media
           </ActionSheetButton>
           <ActionSheetButton

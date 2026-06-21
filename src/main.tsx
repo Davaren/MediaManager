@@ -6,10 +6,13 @@ import ReactDOM from 'react-dom/client';
 import App from './App';
 import { ConfirmProvider } from './context/Confirm';
 import { ToastProvider } from './context/Toast';
-import './styles/index.css';
+import './styles/critical.css';
+import { loadDeferredStyles } from './styles/loadStyles';
 
 // Native stack screens are unreliable in the Electron/web bundle; use JS fallback.
 enableScreens(false);
+
+loadDeferredStyles();
 
 const queryClient = new QueryClient({
   defaultOptions: {

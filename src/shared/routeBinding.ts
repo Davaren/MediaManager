@@ -84,6 +84,14 @@ export function appendQueryFromArgs(httpPath: string, args: unknown[], routeName
     return qs ? `${httpPath}?${qs}` : httpPath;
   }
 
+  if (routeName === 'getPhoneAppChats') {
+    const search = args[2];
+    if (typeof search === 'string' && search.length > 0) {
+      return `${httpPath}?search=${encodeURIComponent(search)}`;
+    }
+    return httpPath;
+  }
+
   const lastArg = args[args.length - 1];
   if (typeof lastArg !== 'object' || lastArg === null || Array.isArray(lastArg)) {
     if (routeName === 'getPhoneChats' || routeName === 'getPhoneContacts' || routeName === 'getPhoneNotes' || routeName === 'getPhoneMail' || routeName === 'getPhoneBrowserHistory' || routeName === 'getPhoneCalls' || routeName === 'getPhoneVoicemail') {

@@ -21,9 +21,9 @@ export function getWebLinking(): LinkingOptions<MobileStackParamList> | undefine
       },
     },
     getPathFromState(state, _options) {
-      if (!state?.routes?.length) return '/people';
+      if (!state?.routes?.length) return '/browse';
       const route = state.routes[state.index ?? 0];
-      if (!route) return '/people';
+      if (!route) return '/browse';
 
       const menuPath =
         route.name === 'NavMenu'
@@ -114,7 +114,7 @@ export function getWebLinking(): LinkingOptions<MobileStackParamList> | undefine
       }
 
       if (routes.length === 0) {
-        routes.push({ name: 'People', params: { tab: 'people' } });
+        routes.push({ name: 'Library', params: { locationId: 'all' } });
       }
 
       return {

@@ -20,11 +20,11 @@ const nestedBackup: ManagedLocation = {
 };
 
 describe('buildNavTree', () => {
-  it('returns root nav with People first at empty path', () => {
+  it('returns root nav with Browse first at empty path', () => {
     const nodes = buildNavTree([], []);
     expect(nodes.map((n) => n.label)).toEqual([
-      'People',
       'Browse',
+      'People',
       'Tools',
       'Settings',
       'Tasks',

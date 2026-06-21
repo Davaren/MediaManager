@@ -87,6 +87,7 @@ export default defineConfig({
   },
   build: {
     outDir: 'dist',
+    chunkSizeWarningLimit: 600,
     rollupOptions: {
       output: {
         manualChunks(id) {
@@ -95,6 +96,15 @@ export default defineConfig({
           }
           if (id.includes('src/components/phone/')) {
             return 'phone';
+          }
+          if (id.includes('src/navigation/screens/LibraryScreen')) {
+            return 'route-library';
+          }
+          if (id.includes('src/navigation/screens/PeopleScreen')) {
+            return 'route-people';
+          }
+          if (id.includes('src/navigation/')) {
+            return 'navigation';
           }
         },
       },

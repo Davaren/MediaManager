@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../../api';
-import type { ManagedLocation, PhoneBrowserCapabilities, PhoneCategory } from '../../shared/types';
+import type { ManagedLocation, PhoneAppSummary, PhoneBrowserCapabilities, PhoneCategory } from '../../shared/types';
 import AppToolbar from '../AppToolbar';
 import { ToolbarGroup } from '../ui/Toolbar';
 import MessagesPane from './MessagesPane';
@@ -13,6 +13,9 @@ import CameraRollPane, { type CameraRollMediaActions } from './CameraRollPane';
 import BrowserHistoryPane from './BrowserHistoryPane';
 import CallsPane from './CallsPane';
 import VoicemailPane from './VoicemailPane';
+import AppsPane from './AppsPane';
+import AppFilesPane from './AppFilesPane';
+import AppMessagesPane from './AppMessagesPane';
 import PhoneCategoryRail from './primitives/PhoneCategoryRail';
 import PhoneDeviceBanner from './primitives/PhoneDeviceBanner';
 import { unavailableReasonFor } from './phoneCategories';
@@ -23,6 +26,9 @@ export interface PhoneBrowserState {
   chatId?: number;
   itemId?: string;
   highlightMessageId?: number;
+  appId?: string;
+  appPath?: string;
+  appChatId?: string;
   /** Toolbar title when drilled into a conversation or item. */
   drillTitle?: string;
 }
@@ -39,10 +45,14 @@ interface Props {
     category?: PhoneCategory;
     chatId?: number;
     itemId?: string;
+    appId?: string;
+    appPath?: string;
+    appChatId?: string;
     title?: string;
   }) => void;
   onPhoneCategoryChange?: (category: PhoneCategory) => void;
   onBrowseMedia?: () => void;
+  onUnlock?: () => void;
 }
 
 export default function PhoneBrowserView({
@@ -56,10 +66,13 @@ export default function PhoneBrowserView({
   onPhoneDrillIn,
   onPhoneCategoryChange,
   onBrowseMedia,
+  onUnlock,
 }: Props) {
   const { location } = state;
+  const locked = !!location.backupMeta?.locked;
   const [capabilities, setCapabilities] = useState<PhoneBrowserCapabilities | null>(null);
   const [category, setCategory] = useState<PhoneCategory>(state.category ?? 'messages');
+  const [selectedApp, setSelectedApp] = useState<PhoneAppSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
 
@@ -67,6 +80,7 @@ export default function PhoneBrowserView({
   const unavailable = capabilities?.unavailable;
 
   const loadCapabilities = useCallback(async () => {
+    if (locked) return;
     try {
       const caps = await api.getPhoneCapabilities(location.id);
       setCapabilities(caps);
@@ -80,7 +94,7 @@ export default function PhoneBrowserView({
       setCapabilities(null);
       setError(e instanceof Error ? e.message : 'Failed to load phone data');
     }
-  }, [location.id]);
+  }, [location.id, locked]);
 
   useEffect(() => {
     void loadCapabilities();
@@ -88,7 +102,16 @@ export default function PhoneBrowserView({
 
   useEffect(() => {
     if (state.category) setCategory(state.category);
-  }, [state.category, state.chatId, state.itemId, state.highlightMessageId]);
+  }, [state.category, state.chatId, state.itemId, state.highlightMessageId, state.appId, state.appPath, state.appChatId]);
+
+  useEffect(() => {
+    if (!state.appId || !capabilities?.apps) {
+      setSelectedApp(null);
+      return;
+    }
+    const app = capabilities.apps.find((a) => a.id === state.appId) ?? null;
+    setSelectedApp(app);
+  }, [capabilities?.apps, state.appId]);
 
   const handleCategoryChange = useCallback(
     (cat: PhoneCategory) => {
@@ -156,8 +179,20 @@ export default function PhoneBrowserView({
       />
       <PhoneDeviceBanner
         capabilities={capabilities}
-        locked={!!location.backupMeta?.locked}
+        locked={locked}
+        onUnlock={onUnlock}
       />
+      {locked ? (
+        <div className="phone-locked-panel">
+          <p>This backup is encrypted. Enter the password you used when creating it to browse messages, contacts, and other phone data.</p>
+          {onUnlock ? (
+            <button type="button" className="button-primary" onClick={onUnlock}>
+              Unlock backup…
+            </button>
+          ) : null}
+        </div>
+      ) : (
+        <>
       {error && <div className="phone-error">{error}</div>}
       <div className="phone-browser-body">
         <PhoneCategoryRail
@@ -244,8 +279,78 @@ export default function PhoneBrowserView({
           {category === 'camera-roll' && categories.includes('camera-roll') && cameraRollActions && (
             <CameraRollPane location={location} actions={cameraRollActions} />
           )}
+          {category === 'apps' && categories.includes('apps') && (
+            <>
+              {!selectedApp && !state.appId ? (
+                <AppsPane
+                  location={location}
+                  apps={capabilities?.apps}
+                  unavailableReason={paneUnavailable}
+                  shellDrillIn={shellDrillIn}
+                  selectedAppId={state.appId}
+                  onSelectApp={(app) => {
+                    setSelectedApp(app);
+                    if (shellDrillIn && onPhoneDrillIn) {
+                      onPhoneDrillIn({
+                        category: 'apps',
+                        appId: app.id,
+                        title: app.displayName,
+                      });
+                    }
+                  }}
+                />
+              ) : selectedApp?.kind === 'whatsapp' || selectedApp?.kind === 'telegram' ? (
+                <AppMessagesPane
+                  location={location}
+                  appReader={selectedApp.kind}
+                  appTitle={selectedApp.displayName}
+                  initialChatId={state.appChatId}
+                  shellDrillIn={shellDrillIn}
+                  onOpenChat={(chatId, title) =>
+                    onPhoneDrillIn?.({
+                      category: 'apps',
+                      appId: selectedApp.id,
+                      appChatId: chatId,
+                      title,
+                    })
+                  }
+                  onBack={() => {
+                    if (shellDrillIn && onPhoneDrillIn) {
+                      onPhoneDrillIn({ category: 'apps', appId: selectedApp.id, title: selectedApp.displayName });
+                    } else {
+                      setSelectedApp(null);
+                    }
+                  }}
+                />
+              ) : selectedApp ? (
+                <AppFilesPane
+                  location={location}
+                  app={selectedApp}
+                  pathPrefix={state.appPath ?? ''}
+                  shellDrillIn={shellDrillIn}
+                  onNavigate={(pathPrefix, title) =>
+                    onPhoneDrillIn?.({
+                      category: 'apps',
+                      appId: selectedApp.id,
+                      appPath: pathPrefix,
+                      title,
+                    })
+                  }
+                  onBack={() => {
+                    if (shellDrillIn && onPhoneDrillIn) {
+                      onPhoneDrillIn({ category: 'apps', title: 'Apps' });
+                    } else {
+                      setSelectedApp(null);
+                    }
+                  }}
+                />
+              ) : null}
+            </>
+          )}
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 }

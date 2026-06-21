@@ -1,23 +1,13 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import type {
-  ManagedLocation,
-  PhoneCategory,
-  PhoneChatSummary,
-  PhoneContact,
-  PhoneEmail,
-  PhoneMessagesQuery,
-  PhoneMessagesResult,
-  PhoneNote,
-  PhotoRecord,
-} from '../../../../src/shared/types';
+import type { ManagedLocation, PhotoRecord } from '../../../../src/shared/types';
 import type { PhotoIndex } from '../../../store';
 import type { ScanProgress } from '../../../../src/shared/types';
 import type { ScanLocationOptions } from '../../../scanner';
 import type { BackupSession, DetectedLocation } from '../../types';
 import { computeBackupLocationLabels } from '../../backupLocationLabel';
 import { getBackupSession, ensureBackupCacheDir } from '../../session';
-import type { BackupHandler, PhoneDbPaths } from '../types';
+import type { BackupHandler } from '../types';
 
 /**
  * iCloud backup handler (local cache only).
@@ -95,44 +85,5 @@ export const icloudBackupHandler: BackupHandler = {
   async resolvePhotoPath(photo: PhotoRecord): Promise<string> {
     if (fs.existsSync(photo.path)) return photo.path;
     throw new Error('iCloud backup media not found locally');
-  },
-
-  resolvePhoneDb(_location, _key) {
-    return Promise.resolve(null);
-  },
-
-  availablePhoneCategories(_paths: PhoneDbPaths): PhoneCategory[] {
-    return [];
-  },
-
-  readChats(): PhoneChatSummary[] {
-    return [];
-  },
-  readMessages(_dbPath: string, _query: PhoneMessagesQuery): PhoneMessagesResult {
-    return { messages: [], hasMore: false };
-  },
-  readContacts(_dbPath: string): PhoneContact[] {
-    return [];
-  },
-  readCalendar() {
-    return [];
-  },
-  readNotes(_dbPath: string): PhoneNote[] {
-    return [];
-  },
-  readMail(_dbPath: string): PhoneEmail[] {
-    return [];
-  },
-  discoverBrowserHistoryDbs() {
-    return Promise.resolve([]);
-  },
-  readBrowserHistory() {
-    return [];
-  },
-  readCallHistory() {
-    return [];
-  },
-  readVoicemail() {
-    return [];
   },
 };

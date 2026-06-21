@@ -2,7 +2,7 @@ import type { ManagedLocation, PhonePlatformId } from '../../../../src/shared/ty
 import type { PhotoIndex } from '../../store';
 import { getBackupSession } from '../session';
 import type { PhoneDbKey } from '../handlers/types';
-import { getHandlerForSession } from '../handlers/registry';
+import { getOrCreatePhoneBackupRepository } from '../repositories/factory';
 import { detectPhoneSchemasForPaths } from './platform';
 import type { AndroidAbSession, IosKeybagSession } from '../types';
 import { readAbHeader } from '../android/abHeader';
@@ -10,10 +10,12 @@ import * as fs from 'fs';
 
 export async function collectPhoneDbPaths(
   location: ManagedLocation,
+  index: PhotoIndex,
 ): Promise<Partial<Record<PhoneDbKey, string | null>>> {
   const session = getBackupSession(location.id);
   if (!session) return {};
-  const handler = getHandlerForSession(session);
+
+  const repo = getOrCreatePhoneBackupRepository(location, index);
   const keys: PhoneDbKey[] = [
     'sms',
     'contacts',
@@ -28,7 +30,7 @@ export async function collectPhoneDbPaths(
   await Promise.all(
     keys.map(async (key) => {
       try {
-        paths[key] = await handler.resolvePhoneDb(location, key);
+        paths[key] = await repo.resolveDbPath(key);
       } catch {
         paths[key] = null;
       }
@@ -46,7 +48,7 @@ export async function buildPhoneDetectionMeta(
     location.kind === 'android-backup' || location.kind === 'smart-switch-backup'
       ? 'android'
       : 'ios';
-  const paths = await collectPhoneDbPaths(location);
+  const paths = await collectPhoneDbPaths(location, index);
   const phoneSchemas = detectPhoneSchemasForPaths(platform, paths);
 
   const meta: NonNullable<ManagedLocation['backupMeta']> = {
@@ -70,6 +72,5 @@ export async function buildPhoneDetectionMeta(
     }
   }
 
-  void index;
   return meta;
 }

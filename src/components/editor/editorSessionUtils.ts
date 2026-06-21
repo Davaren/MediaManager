@@ -1,5 +1,5 @@
 import type { EditorDocument } from '../../editor/document';
-import type { EffectParams, EffectType } from '../../editor/filters/effects';
+import { applyEffect, type EffectParams, type EffectType } from '../../editor/filters/effects';
 import { randomId } from '../../shared/randomId';
 
 export async function applyEffectAsync(
@@ -28,7 +28,6 @@ export async function applyEffectAsync(
     });
     applyToActiveLayer(() => result, label);
   } catch {
-    const { applyEffect } = await import('../../editor/filters/effects');
     applyToActiveLayer((d) => applyEffect(d, type, params), label);
   }
 }

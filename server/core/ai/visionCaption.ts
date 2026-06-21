@@ -14,7 +14,7 @@ export function shouldUseCaptions(
 ): boolean {
   const settings = normalizeAiSettings(ai);
   if (!isAiCapabilityEnabled(settings, 'visionCaptions')) return false;
-  if (options.useCaptions === false || options.useOllama === false) return false;
+  if (options.useCaptions === false) return false;
   return true;
 }
 

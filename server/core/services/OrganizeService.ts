@@ -156,8 +156,7 @@ export class OrganizeService {
       this.imageRepairCancelled = false;
       let photos: PhotoRecord[];
       if (options.photoIds && options.photoIds.length > 0) {
-        const idSet = new Set(options.photoIds);
-        photos = index.all().filter((p) => idSet.has(p.id) && p.kind === 'photo');
+        photos = this.deps.repositories.catalog.getBatch(options.photoIds).filter((p) => p.kind === 'photo');
       } else {
         photos = this.getRepairCandidates(options.locationIds ?? []);
       }
@@ -250,8 +249,7 @@ export class OrganizeService {
       this.imageStraightenCancelled = false;
       let photos: PhotoRecord[];
       if (options.photoIds && options.photoIds.length > 0) {
-        const idSet = new Set(options.photoIds);
-        photos = index.all().filter((p) => idSet.has(p.id) && p.kind === 'photo');
+        photos = this.deps.repositories.catalog.getBatch(options.photoIds).filter((p) => p.kind === 'photo');
       } else {
         photos = this.getRepairCandidates(options.locationIds ?? []);
       }

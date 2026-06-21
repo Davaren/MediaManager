@@ -28,7 +28,7 @@ interface Props {
   onEmbedPersonPhotos?: (photoIds: string[]) => void;
   onExportPersonPhotos?: (photoIds: string[]) => void;
   selectedPersonId?: string;
-  onSelectPerson?: (personId: string) => void;
+  onSelectPerson?: (personId: string | null) => void;
   drillIn?: boolean;
   onPersonDeleted?: () => void;
 }
@@ -59,14 +59,13 @@ export default function PeoplePanel({
   } = usePeopleQuery({ fullStats: true });
   const { data: reviewStats } = useReviewStatsQuery();
   const invalidatePeople = useInvalidatePeopleQuery();
-  const [desktopSelectedId, setDesktopSelectedId] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<PersonContextMenuState | null>(null);
   const [mergingPerson, setMergingPerson] = useState<PersonWithStats | null>(null);
   const [exporting, setExporting] = useState(false);
 
   const reviewCount = reviewStats?.badgeCount ?? 0;
 
-  const effectiveSelectedId = drillIn ? (selectedPersonId ?? null) : desktopSelectedId;
+  const effectiveSelectedId = selectedPersonId ?? null;
 
   usePhotoChangeEffect(invalidatePeople, 500);
 
@@ -80,11 +79,7 @@ export default function PeoplePanel({
     : null;
 
   const handleSelectPerson = (personId: string) => {
-    if (drillIn && onSelectPerson) {
-      onSelectPerson(personId);
-    } else {
-      setDesktopSelectedId(personId);
-    }
+    onSelectPerson?.(personId);
   };
 
   const addPerson = async (name: string) => {
@@ -103,7 +98,7 @@ export default function PeoplePanel({
       await api.deletePerson(person.id);
       if (effectiveSelectedId === person.id) {
         if (drillIn) onPersonDeleted?.();
-        else setDesktopSelectedId(null);
+        else onSelectPerson?.(null);
       }
       if (personFilter === person.id) onFilterPerson?.(null);
       await handleChanged();
@@ -117,8 +112,7 @@ export default function PeoplePanel({
       await api.mergePeople(source.id, targetId);
       setMergingPerson(null);
       if (effectiveSelectedId === source.id) {
-        if (drillIn && onSelectPerson) onSelectPerson(targetId);
-        else setDesktopSelectedId(targetId);
+        onSelectPerson?.(targetId);
       }
       if (personFilter === source.id) onFilterPerson?.(targetId);
       await handleChanged();

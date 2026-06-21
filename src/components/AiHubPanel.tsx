@@ -39,7 +39,7 @@ interface Props {
   personFilter?: string | null;
   onFilterPerson?: (personId: string | null) => void;
   selectedPersonId?: string;
-  onSelectPerson?: (personId: string) => void;
+  onSelectPerson?: (personId: string | null) => void;
   drillIn?: boolean;
   onPersonDeleted?: () => void;
   resumeTaskId?: string | null;

@@ -91,7 +91,6 @@ export class AndroidAttachmentPhotoResolver {
       }
       const timestamps = photoTimestampsFromStat(stat);
       const mtimeMs = msg.dateMs || meta?.dateMs || stat.mtimeMs;
-      getMetadataStore().ensureDefaultDateTaken(id, { mtimeMs });
       this.index.upsert({
         id,
         path: blobPath,
@@ -115,6 +114,7 @@ export class AndroidAttachmentPhotoResolver {
           },
         },
       });
+      getMetadataStore().ensureDefaultDateTaken(id, timestamps);
     }
     return id;
   }

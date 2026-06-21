@@ -48,14 +48,17 @@ export default function PhotoInfoPanel({
   compact,
   showTabs = true,
 }: Props) {
-  const [sectionsCollapsed, setSectionsCollapsed] = useState(
-    () => loadLayoutPrefs().previewSectionsCollapsed,
+  const [detailsExpanded, setDetailsExpanded] = useState(
+    () => loadLayoutPrefs().previewDetailsExpanded,
   );
 
   const toggleSection = (key: 'details' | 'ai') => {
-    setSectionsCollapsed((prev) => {
-      const next = { ...prev, [key]: !prev[key] };
-      updateLayoutPrefs({ previewSectionsCollapsed: next });
+    setDetailsExpanded((prev) => {
+      const next = !prev;
+      updateLayoutPrefs({
+        previewDetailsExpanded: next,
+        previewDetailsTab: key === 'ai' ? 'edit' : 'summary',
+      });
       return next;
     });
   };
@@ -82,7 +85,7 @@ export default function PhotoInfoPanel({
         {tab === 'summary' && (
           <CollapsibleSection
             title="Details"
-            collapsed={!!sectionsCollapsed.details}
+            collapsed={!detailsExpanded}
             onToggle={() => toggleSection('details')}
           >
             <div className="preview-meta">
@@ -101,7 +104,7 @@ export default function PhotoInfoPanel({
             {canAnalyze && (
               <CollapsibleSection
                 title="AI analysis"
-                collapsed={!!sectionsCollapsed.ai}
+                collapsed={!detailsExpanded}
                 onToggle={() => toggleSection('ai')}
               >
                 <PhotoAiSection

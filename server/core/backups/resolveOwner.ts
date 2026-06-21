@@ -1,6 +1,5 @@
 import type { ManagedLocation, PhoneContact } from '../../../src/shared/types';
 import { openReadonlyDatabase } from '../sqlite/readonlyDb';
-import { getHandlerForSession } from './handlers/registry';
 import { columnExists, tableExists } from './handlers/phone/dbUtils';
 import {
   buildContactNameIndex,
@@ -12,6 +11,8 @@ import {
   buildOwnerResolutionPatch,
   type OwnerResolutionPatch,
 } from './ownerResolutionPatch';
+import { getOrCreatePhoneBackupRepository } from './repositories/factory';
+import type { PhotoIndex } from './store';
 
 const DEVICE_NAME_OWNER = /^(.+?)'s\s+(iPhone|iPad|iPod touch)\s*$/i;
 
@@ -97,6 +98,7 @@ function readMeContactName(dbPath: string, kind: ManagedLocation['kind']): strin
 export async function resolveBackupOwner(
   location: ManagedLocation,
   session: BackupSession | undefined,
+  index: PhotoIndex,
 ): Promise<string | undefined> {
   if (location.backupMeta?.ownerName?.trim()) {
     return location.backupMeta.ownerName.trim();
@@ -104,10 +106,10 @@ export async function resolveBackupOwner(
 
   if (!session) return undefined;
 
-  const handler = getHandlerForSession(session);
+  const repo = getOrCreatePhoneBackupRepository(location, index);
   let contactsPath: string | null = null;
   try {
-    contactsPath = await handler.resolvePhoneDb(location, 'contacts');
+    contactsPath = await repo.resolveDbPath('contacts');
   } catch {
     contactsPath = null;
   }
@@ -116,7 +118,7 @@ export async function resolveBackupOwner(
     const meName = readMeContactName(contactsPath, location.kind);
     if (meName) return meName;
 
-    const contacts = handler.readContacts(contactsPath);
+    const contacts = await repo.listContacts();
     const fromPhone = resolveOwnerFromContacts(location.backupMeta?.ownerPhone, contacts);
     if (fromPhone) return fromPhone;
   }
@@ -131,8 +133,9 @@ export async function resolveBackupOwner(
 
 export async function applyBackupOwnerResolution(
   location: ManagedLocation,
+  index: PhotoIndex,
 ): Promise<OwnerResolutionPatch> {
   const session = getBackupSession(location.id);
-  const ownerName = await resolveBackupOwner(location, session);
+  const ownerName = await resolveBackupOwner(location, session, index);
   return buildOwnerResolutionPatch(location, ownerName);
 }

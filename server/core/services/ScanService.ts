@@ -21,6 +21,7 @@ import { enrichSummary } from '../ai/queryFilter';
 import { toSummary } from '../photosQuery';
 import { normalizePathForCompare } from '../pathNormalize';
 import { scanLocation, formatScanFolder } from '../scanner';
+import { yieldEventLoop } from '../asyncUtils';
 import { runGeocodeJob } from '../geo/geocodeJob';
 import { invalidateQuerySnapshots } from '../querySnapshot';
 import {
@@ -43,6 +44,9 @@ import {
 } from '../backups/handlers/registry';
 import { buildPhoneDetectionMeta } from '../backups/phone/detectionMeta';
 import { applyBackupOwnerResolution } from '../backups/resolveOwner';
+import { refreshPhoneBackupRepository } from '../backups/repositories/factory';
+import { isBackupEncryptionError } from '../../../src/shared/backupUnlock';
+import type { IosKeybagSession } from '../backups/types';
 import type { MediaManagerDeps } from './deps';
 
 export type StartAnalysisFn = (options?: AnalyzeOptions) => Promise<AnalyzeResult>;
@@ -101,8 +105,17 @@ export class ScanService {
     this.startAnalysis = fn;
   }
 
+  private wirePhoneBackupRepository(location: ManagedLocation): void {
+    if (!isBackupLocation(location.kind)) return;
+    try {
+      refreshPhoneBackupRepository(location, this.deps.index);
+    } catch {
+      // handlerId may not be available until detection completes
+    }
+  }
+
   getIndexedCount(): number {
-    return this.deps.index.all().length;
+    return this.deps.repositories.catalog.count();
   }
 
   getRevision(): number {
@@ -384,7 +397,11 @@ export class ScanService {
 
   getCandidatesByLocation(locationIds: string[]): PhotoRecord[] {
     if (locationIds.length === 0) {
-      return this.deps.index.all();
+      const result: PhotoRecord[] = [];
+      for (const batch of this.deps.repositories.catalog.iterPhotoRecords(500)) {
+        result.push(...batch);
+      }
+      return result;
     }
     const result: PhotoRecord[] = [];
     for (const locationId of locationIds) {
@@ -404,7 +421,12 @@ export class ScanService {
 
   purgeOrphanedPhotos(): number {
     const active = new Set(this.deps.settings.get().locations.map((l) => l.id));
-    const orphans = this.deps.index.all().filter((p) => !active.has(p.locationId));
+    const orphans: PhotoRecord[] = [];
+    for (const batch of this.deps.repositories.catalog.iterPhotoRecords(500)) {
+      for (const p of batch) {
+        if (!active.has(p.locationId)) orphans.push(p);
+      }
+    }
     if (orphans.length === 0) return 0;
     for (const photo of orphans) {
       this.deps.index.remove(photo.id);
@@ -432,17 +454,30 @@ export class ScanService {
         if (loc.kind === 'ios-backup') {
           const handler = getHandlerForKindAndPath(loc.kind, loc.path)!;
           void handler.initSession(loc.path, loc.id).then((session) => {
+            const existing = getBackupSession(loc.id) as IosKeybagSession | undefined;
+            const incoming = session as IosKeybagSession;
+            if (existing?.type === 'ios' && existing.keybag && !incoming.keybag) {
+              return;
+            }
             setBackupSession(loc.id, session);
+            this.wirePhoneBackupRepository(loc);
           });
         }
         if (detected.encrypted) {
-          if (!loc.backupMeta?.locked || !loc.backupMeta?.encrypted) changed = true;
+          const passwordSaved = this.deps.passwordStore.has(loc.id);
+          const locked = !passwordSaved;
+          if (
+            loc.backupMeta?.locked !== locked ||
+            !loc.backupMeta?.encrypted
+          ) {
+            changed = true;
+          }
           return {
             ...loc,
             backupMeta: {
               ...loc.backupMeta,
               encrypted: true,
-              locked: true,
+              locked,
             },
           };
         }
@@ -533,11 +568,13 @@ export class ScanService {
       if (kind === 'ios-backup') {
         void handler.initSession(dir, location.id).then((session) => {
           setBackupSession(location.id, session);
+          this.wirePhoneBackupRepository(location);
           if (!locked) this.enqueueScan(location);
         });
       } else if (kind === 'android-backup' && !locked) {
         void handler.initSession(dir, location.id).then((session) => {
           setBackupSession(location.id, session);
+          this.wirePhoneBackupRepository(location);
           this.enqueueScan(location);
         });
       }
@@ -561,7 +598,7 @@ export class ScanService {
           ...loc,
           backupMeta: { ...loc.backupMeta, ...detectionMeta },
         };
-        const ownerPatch = await applyBackupOwnerResolution(merged);
+        const ownerPatch = await applyBackupOwnerResolution(merged, this.deps.index);
         const locations = latest.locations.map((l) => {
           if (l.id !== locationId) return l;
           return {
@@ -590,7 +627,40 @@ export class ScanService {
     if (!handler) throw new Error('No backup handler for this location.');
     const session = await handler.unlockSession(location.path, location.id, password);
     setBackupSession(location.id, session);
+    this.wirePhoneBackupRepository(location);
     this.persistPhoneDetection(location.id);
+  }
+
+  private backupRequiresPasswordUnlock(location: ManagedLocation): boolean {
+    if (location.backupMeta?.encrypted) return true;
+    try {
+      return detectLocationKind(location.path).encrypted ?? false;
+    } catch {
+      return false;
+    }
+  }
+
+  private markBackupLocked(locationId: string): void {
+    const current = this.deps.settings.get();
+    let changed = false;
+    const locations = current.locations.map((loc) => {
+      if (loc.id !== locationId || !isBackupLocation(loc.kind)) return loc;
+      if (!this.backupRequiresPasswordUnlock(loc)) return loc;
+      if (loc.backupMeta?.locked && loc.backupMeta?.encrypted) return loc;
+      changed = true;
+      return {
+        ...loc,
+        backupMeta: {
+          ...loc.backupMeta,
+          encrypted: true,
+          locked: true,
+        },
+      };
+    });
+    if (changed) {
+      this.deps.settings.update({ locations });
+      this.deps.emit('settings:changed', null);
+    }
   }
 
   private forwardScanProgress(p: ScanProgress): void {
@@ -599,6 +669,8 @@ export class ScanService {
 
   private async runScan(location: ManagedLocation): Promise<void> {
     if (location.backupMeta?.locked) return;
+
+    await yieldEventLoop();
 
     const { index, settings, emit } = this.deps;
     this.scanCancelIds.delete(location.id);
@@ -615,10 +687,13 @@ export class ScanService {
     const handler = getHandlerForKindAndPath(kind, location.path, location.backupMeta?.handlerId);
     const scanOptions = { shouldCancel };
     if (handler) {
-      if (kind === 'android-backup' && !getBackupSession(location.id)) {
+      if (!getBackupSession(location.id)) {
+        await yieldEventLoop();
         const session = await handler.initSession(location.path, location.id);
         setBackupSession(location.id, session);
+        this.wirePhoneBackupRepository(location);
       }
+      await yieldEventLoop();
       await handler.scan(location, index, onProgress, scanOptions);
       this.persistPhoneDetection(location.id);
     } else {
@@ -658,6 +733,9 @@ export class ScanService {
       .then(() => this.runScan(location))
       .catch((err) => {
         const message = err instanceof Error ? err.message : String(err);
+        if (isBackupEncryptionError(message)) {
+          this.markBackupLocked(location.id);
+        }
         console.error(`[ScanService] Scan failed for ${location.path}:`, err);
         this.deps.emit('scan:progress', {
           locationId: location.id,

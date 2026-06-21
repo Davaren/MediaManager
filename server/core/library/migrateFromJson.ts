@@ -4,7 +4,6 @@ import { userDataFile } from '../paths';
 import { embeddingToBlob } from './embeddingCodec';
 import { getLibraryDb, markLibraryMigrationComplete, isLibraryMigrationComplete } from './libraryDb';
 import { ensurePhotoRow } from './ensurePhotoRow';
-import { rebuildPhotoSearch } from './queryIndex';
 
 interface AnalysisFile {
   entries: Record<string, PhotoAnalysis>;
@@ -27,12 +26,12 @@ interface IndexData {
   photos: Record<string, PhotoRecord>;
 }
 
-export function migrateLibraryFromJsonIfNeeded(): void {
+export function migrateLibraryFromJsonIfNeeded(options?: { skipPhotos?: boolean }): void {
   if (isLibraryMigrationComplete()) return;
 
   const db = getLibraryDb();
   db.transaction(() => {
-    migratePhotosAndMetadata();
+    if (!options?.skipPhotos) migratePhotosAndMetadata();
     migrateAnalysis();
     migrateFaces();
     migratePeople();
@@ -80,7 +79,6 @@ function migratePhotosAndMetadata(): void {
       }
     }
 
-    rebuildPhotoSearch(record.id);
   }
 }
 

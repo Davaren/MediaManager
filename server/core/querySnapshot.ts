@@ -1,5 +1,5 @@
 import { LruCache } from './lruCache';
-import type { PhotoRecord, PhotosQueryOptions, PhotoSummary, SectionBoundary } from '../../src/shared/types';
+import type { GroupBy, PhotoRecord, PhotosQueryOptions, PhotoSummary, SectionBoundary } from '../../src/shared/types';
 import { photosFilterKey } from '../../src/shared/filterKey';
 import { PhotoSearchIndex } from '../../src/shared/searchIndex';
 import { computeSectionBoundariesFromRecords } from '../../src/shared/sectionLayout';
@@ -12,7 +12,7 @@ import { toSummary } from './photosQuery';
 import type { PhotoIndex } from './store';
 import type { getMetadataStore } from './metadata';
 import { recordSortDateMs } from '../../src/shared/recordSortDate';
-import { useSqliteQueryIndex } from './library/storePlan';
+import { useSqliteCatalog, useSqliteQueryIndex } from './library/storePlan';
 import type { QueryFilterIndex, QuerySearchIndex } from './query/queryFilterIndex';
 import {
   materializeCandidates,
@@ -89,7 +89,7 @@ function sortRecords(
       record,
       metadataStore.getForSummary(record.id),
       filterIndex.getDateTakenMs(record.id),
-      !useSqliteQueryIndex(),
+      !useSqliteCatalog() && !useSqliteQueryIndex(),
     );
 
   if (sort === 'name') {

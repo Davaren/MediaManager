@@ -44,6 +44,11 @@ export function evictPhotos(client: QueryClient, ids: string[]): void {
 }
 
 export function applySyncDelta(client: QueryClient, delta: PhotosSyncResult): boolean {
+  if (delta.resetCache) {
+    client.removeQueries({ queryKey: photosRootKey });
+    client.removeQueries({ queryKey: ['photo'] });
+    return true;
+  }
   if (delta.removed.length === 0 && delta.updated.length === 0 && delta.added.length === 0) {
     return false;
   }

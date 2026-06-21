@@ -38,17 +38,12 @@ function resolvePhotoIdsFromScope(
     return [...new Set(scope.photoIds)];
   }
   if (scope.query) {
-    const snapshot = queryService.queryPhotosSnapshot({
-      ...scope.query,
-      limit: undefined,
-      offset: undefined,
-    });
-    return snapshot.sortedIds;
+    return queryService.iterateQueryPhotoIds(scope.query);
   }
   if (scope.locationIds?.length) {
     const ids: string[] = [];
     for (const locationId of scope.locationIds) {
-      ids.push(...deps.index.getIdsByLocation(locationId));
+      ids.push(...deps.repositories.catalog.getIdsByLocation(locationId));
     }
     return [...new Set(ids)];
   }

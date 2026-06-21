@@ -4,24 +4,11 @@ import type { ManagedLocation, PhotoRecord } from '../../../../src/shared/types'
 import type { AndroidAbSession } from '../../types';
 import type { BackupHandler } from '../types';
 import { computeBackupLocationLabels } from '../../backupLocationLabel';
-import { discoverBrowserHistoryDbs } from '../../phone/browserHistory/discovery';
-import { readBrowserHistoryFromDb } from '../../phone/browserHistory/readers';
 import { getBackupSession } from '../../session';
 import { ensureBackupCacheDir } from '../../session';
 import { isAndroidAbFile } from '../../detect';
-import {
-  androidAvailableCategories,
-  readAndroidCalendar,
-  readAndroidChats,
-  readAndroidContacts,
-  readAndroidMail,
-  readAndroidMessages,
-  readAndroidNotes,
-  readAndroidCallHistory,
-  readAndroidVoicemail,
-} from '../phone/android/index';
 import type { DetectedLocation, BackupSession } from '../../types';
-import { findAndroidPhoneDb, scanAndroidBackup } from '../../android/scanAndroidBackup';
+import { scanAndroidBackup } from '../../android/scanAndroidBackup';
 
 function isAndroidFolderBackup(resolved: string): boolean {
   try {
@@ -98,27 +85,6 @@ async function prepareAndroidFolderSession(
   };
 }
 
-const androidReaderMethods = {
-  readChats: readAndroidChats,
-  readMessages: readAndroidMessages,
-  readContacts: readAndroidContacts,
-  readCalendar: readAndroidCalendar,
-  readNotes: readAndroidNotes,
-  readMail: readAndroidMail,
-  readCallHistory: readAndroidCallHistory,
-  readVoicemail: readAndroidVoicemail,
-  discoverBrowserHistoryDbs(location: ManagedLocation) {
-    return discoverBrowserHistoryDbs(location);
-  },
-  readBrowserHistory(
-    dbPath: string,
-    relativePath: string,
-    search?: string,
-  ) {
-    return readBrowserHistoryFromDb(dbPath, relativePath, search);
-  },
-};
-
 export const androidFolderHandler: BackupHandler = {
   id: 'android-folder',
   kind: 'android-backup',
@@ -153,18 +119,6 @@ export const androidFolderHandler: BackupHandler = {
     if (fs.existsSync(photo.path)) return photo.path;
     throw new Error('Android folder backup media file not found');
   },
-
-  resolvePhoneDb(location, key) {
-    const session = getBackupSession(location.id) as AndroidAbSession | undefined;
-    if (!session) return Promise.resolve(null);
-    return Promise.resolve(findAndroidPhoneDb(session.extractDir, key, session.abVersion));
-  },
-
-  availablePhoneCategories(resolvedPaths, _manifestKeys?, indexHasMedia?) {
-    return androidAvailableCategories(resolvedPaths, indexHasMedia);
-  },
-
-  ...androidReaderMethods,
 };
 
 export { prepareAndroidFolderSession };

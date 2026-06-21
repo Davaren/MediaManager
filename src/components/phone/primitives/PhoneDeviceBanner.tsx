@@ -4,9 +4,10 @@ import { formatDate } from '../../../format';
 interface Props {
   capabilities: PhoneBrowserCapabilities | null;
   locked?: boolean;
+  onUnlock?: () => void;
 }
 
-export default function PhoneDeviceBanner({ capabilities, locked }: Props) {
+export default function PhoneDeviceBanner({ capabilities, locked, onUnlock }: Props) {
   const device = capabilities?.device;
   const name = device?.name ?? 'Phone backup';
   const os = device?.osVersion;
@@ -30,7 +31,16 @@ export default function PhoneDeviceBanner({ capabilities, locked }: Props) {
           {handler.replace(/-/g, ' ')}
         </span>
       ) : null}
-      {locked ? <span className="phone-device-banner-chip locked">Locked</span> : null}
+      {locked ? (
+        <>
+          <span className="phone-device-banner-chip locked">Locked</span>
+          {onUnlock ? (
+            <button type="button" className="button-secondary phone-device-banner-unlock" onClick={onUnlock}>
+              Enter password…
+            </button>
+          ) : null}
+        </>
+      ) : null}
     </div>
   );
 }

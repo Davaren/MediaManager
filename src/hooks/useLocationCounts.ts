@@ -5,6 +5,8 @@ import { useBackgroundTaskActions } from '../context/BackgroundTasks';
 import { usePhotoChangeEffect } from '../context/PhotoChangeCoordinator';
 import type { LocationCounts } from '../shared/types';
 
+import { bypassStartupLocationCounts } from '../shared/startupBypass';
+
 export const locationCountsKey = ['locations', 'counts'] as const;
 
 export function useLocationCounts(): LocationCounts | undefined {
@@ -13,6 +15,7 @@ export function useLocationCounts(): LocationCounts | undefined {
   const { data } = useQuery({
     queryKey: locationCountsKey,
     queryFn: () => api.getLocationCounts(),
+    enabled: !bypassStartupLocationCounts(),
     staleTime: 30_000,
   });
 

@@ -11,5 +11,5 @@ export const DEFAULT_AI_STORE_SHARD_PLAN: AiStoreShardPlan = {
   faces: 'sqlite',
   analysis: 'sqlite',
   people: 'sqlite',
-  catalog: 'json',
+  catalog: 'sqlite',
 };

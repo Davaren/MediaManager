@@ -4,7 +4,7 @@ import type { PhotoIndex } from '../store';
 import type { PhotoRecord } from '../../../src/shared/types';
 import { mediaKind } from '../../../src/shared/mediaKind';
 import { getMetadataStore } from '../metadata';
-import { useSqliteLibrary } from '../library/storePlan';
+import { useSqliteCatalog } from '../library/storePlan';
 import { syncScannedPhotoToLibrary } from '../library/backupCatalogSync';
 
 export interface BackupMediaUpsertInput {
@@ -21,10 +21,9 @@ export interface BackupMediaUpsertInput {
 }
 
 export function indexBackupMediaEntry(index: PhotoIndex, input: BackupMediaUpsertInput): boolean {
-  getMetadataStore().ensureDefaultDateTaken(input.id, { mtimeMs: input.mtimeMs });
-
   const existing = index.get(input.id);
   if (existing && existing.size === input.size && existing.mtimeMs === input.mtimeMs) {
+    getMetadataStore().ensureDefaultDateTaken(input.id, { mtimeMs: input.mtimeMs });
     return false;
   }
 
@@ -44,7 +43,9 @@ export function indexBackupMediaEntry(index: PhotoIndex, input: BackupMediaUpser
     ...(input.backupSource ? { backupSource: input.backupSource } : {}),
   });
 
-  if (useSqliteLibrary()) {
+  getMetadataStore().ensureDefaultDateTaken(input.id, { mtimeMs: input.mtimeMs });
+
+  if (useSqliteCatalog()) {
     const record = index.get(input.id);
     if (record) {
       void syncScannedPhotoToLibrary(record, {

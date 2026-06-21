@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { isBackupLocation } from '../backupPhotos';
+import {
+  shouldPromptBackupUnlockOnScanError,
+} from '../shared/backupUnlock';
 import { locationDisplayName } from '../format';
 import { collectChildLocationIds } from '../locations';
 import { extractDroppedPaths, hasFileDrop } from '../dropPaths';
@@ -13,8 +16,9 @@ interface UseLocationManagementOptions {
   locationFilter: string;
   setLocationFilter: (id: string) => void;
   onNavigateLibrary: () => void;
-  syncPhotos: () => Promise<boolean | void>;
+  syncPhotos: () => Promise<import('../shared/types').PhotosSyncResult | null>;
   setSettings: (settings: Settings) => void;
+  onRemoveError?: (message: string) => void;
 }
 
 export function useLocationManagement({
@@ -24,6 +28,7 @@ export function useLocationManagement({
   onNavigateLibrary,
   syncPhotos,
   setSettings,
+  onRemoveError,
 }: UseLocationManagementOptions) {
   const [unlockQueue, setUnlockQueue] = useState<ManagedLocation[]>([]);
   const unlockTarget = unlockQueue[0] ?? null;
@@ -53,7 +58,10 @@ export function useLocationManagement({
 
   const enqueueLockedBackups = useCallback((before: ManagedLocation[], after: ManagedLocation[]) => {
     const beforeIds = new Set(before.map((l) => l.id));
-    const newLocked = after.filter((l) => !beforeIds.has(l.id) && l.backupMeta?.locked);
+    const newLocked = after.filter(
+      (l) =>
+        !beforeIds.has(l.id) && l.backupMeta?.encrypted && l.backupMeta?.locked,
+    );
     if (newLocked.length === 0) return;
     setUnlockQueue((prev) => {
       const seen = new Set(prev.map((l) => l.id));
@@ -61,6 +69,24 @@ export function useLocationManagement({
       return toAdd.length > 0 ? [...prev, ...toAdd] : prev;
     });
   }, []);
+
+  useEffect(() => {
+    if (locations.length === 0) return;
+    const timer = setTimeout(() => {
+      setUnlockQueue((prev) => {
+        const seen = new Set(prev.map((l) => l.id));
+        const toAdd = locations.filter(
+          (l) =>
+            isBackupLocation(l) &&
+            l.backupMeta?.encrypted &&
+            l.backupMeta?.locked &&
+            !seen.has(l.id),
+        );
+        return toAdd.length > 0 ? [...prev, ...toAdd] : prev;
+      });
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [locations]);
 
   const advanceUnlockQueue = useCallback(() => {
     setUnlockQueue((prev) => prev.slice(1));
@@ -72,6 +98,21 @@ export function useLocationManagement({
       return [...prev, loc];
     });
   }, []);
+
+  useEffect(() => {
+    const unsub = api.onScanProgress?.((progress) => {
+      if (progress.phase !== 'error' || !progress.error) return;
+      const loc = locations.find((l) => l.id === progress.locationId);
+      if (
+        loc &&
+        isBackupLocation(loc) &&
+        shouldPromptBackupUnlockOnScanError(loc.backupMeta?.encrypted, progress.error)
+      ) {
+        openUnlockDialogInternal(loc);
+      }
+    });
+    return () => unsub?.();
+  }, [locations, openUnlockDialogInternal]);
 
   const addLocation = useCallback(
     (path?: string) => {
@@ -167,16 +208,18 @@ export function useLocationManagement({
   );
 
   const confirmRemoveLocation = useCallback(
-    async (purgeArtifacts: boolean) => {
-      if (!removeLocationTarget) return;
-      const id = removeLocationTarget.id;
-      const removedIds = new Set([id, ...collectChildLocationIds(locations, id)]);
-      const s = await api.removeLocation(id, { purgeArtifacts });
-      setSettings(s);
-      if (removedIds.has(locationFilter)) setLocationFilter('all');
-      void syncPhotos();
+    async (locationId: string, purgeArtifacts: boolean) => {
+      const removedIds = new Set([locationId, ...collectChildLocationIds(locations, locationId)]);
+      try {
+        const s = await api.removeLocation(locationId, { purgeArtifacts });
+        setSettings(s);
+        if (removedIds.has(locationFilter)) setLocationFilter('all');
+        await syncPhotos();
+      } catch (err) {
+        onRemoveError?.(err instanceof Error ? err.message : String(err));
+      }
     },
-    [removeLocationTarget, locations, locationFilter, setLocationFilter, setSettings, syncPhotos],
+    [locations, locationFilter, setLocationFilter, setSettings, syncPhotos, onRemoveError],
   );
 
   const startLocationRename = useCallback((loc: ManagedLocation) => {
@@ -221,7 +264,7 @@ export function useLocationManagement({
         locationClickTimerRef.current = null;
       }, 250);
     },
-    [renamingLocationId, onNavigateLibrary, setLocationFilter],
+    [renamingLocationId, onNavigateLibrary, setLocationFilter, openUnlockDialogInternal],
   );
 
   return {

@@ -7,12 +7,17 @@ import type { GeoBounds } from '../../../src/shared/types';
 import { collectSearchFieldsForRecord } from '../searchFields';
 import { rebuildAiSummaryForPhoto } from '../ai/aiSummaryCompute';
 import { getFacesStore } from '../ai/facesStore';
-import { getMetadataStore } from '../metadata';
-import { getLibraryDb, scheduleLibraryFlush } from './libraryDb';
+import { getCatalogMeta, getLibraryDb, scheduleLibraryFlush, setCatalogMeta } from './libraryDb';
 import { resolveEffectiveDate, type DateProvenance } from './provenance';
 import { resolveEffectiveGeo, type GeoProvenance } from '../geo/geoProvenance';
 
-type MetadataStore = ReturnType<typeof getMetadataStore>;
+import type { MetadataStoreSqlite } from './metadataStoreSqlite';
+
+type MetadataStore = MetadataStoreSqlite;
+
+function lazyMetadataStore(): MetadataStore {
+  return (require('../catalogStores') as typeof import('../catalogStores')).getMetadataStore();
+}
 
 export class SqliteFilterIndex implements QueryFilterIndex {
   revision = 0;
@@ -432,26 +437,69 @@ export function updatePhotoRating(photoId: string, rating?: number | null): void
   scheduleLibraryFlush();
 }
 
-export function backfillPhotoDenormalizedFields(): number {
-  const db = getLibraryDb();
-  const photos = db.prepare('SELECT id FROM photos').all() as Array<{ id: string }>;
-  const countStmt = db.prepare(
-    `SELECT COUNT(DISTINCT person_id) AS c FROM faces
-     WHERE photo_id = ? AND person_id IS NOT NULL`,
-  );
-  const updateStmt = db.prepare(
-    'UPDATE photos SET assigned_people_count = ?, rating = ? WHERE id = ?',
-  );
-  const metadataStore = getMetadataStore();
-  let updated = 0;
-  for (const { id } of photos) {
-    const row = countStmt.get(id) as { c: number };
-    const rating = metadataStore.getForSummary(id)?.rating ?? null;
-    updateStmt.run(Number(row?.c ?? 0), rating, id);
-    updated++;
+export function backfillPhotoSearchIndex(): number {
+  if (getCatalogMeta('search_backfill_done', 0) === 1) return 0;
+
+  const rows = getLibraryDb()
+    .prepare('SELECT id FROM photos')
+    .all() as Array<{ id: string }>;
+  for (const row of rows) {
+    rebuildPhotoSearch(String(row.id));
   }
   scheduleLibraryFlush();
-  return updated;
+  setCatalogMeta('search_backfill_done', 1);
+  return rows.length;
+}
+
+const SEARCH_BACKFILL_BATCH = 250;
+
+/** Non-blocking search index rebuild — yields between batches to avoid UI lag. */
+export function scheduleBackfillPhotoSearchIndex(): Promise<void> {
+  if (getCatalogMeta('search_backfill_done', 0) === 1) return Promise.resolve();
+
+  const rows = getLibraryDb()
+    .prepare('SELECT id FROM photos')
+    .all() as Array<{ id: string }>;
+  if (rows.length === 0) {
+    setCatalogMeta('search_backfill_done', 1);
+    return Promise.resolve();
+  }
+
+  let index = 0;
+  return new Promise<void>((resolve) => {
+    const runBatch = (): void => {
+      const end = Math.min(index + SEARCH_BACKFILL_BATCH, rows.length);
+      for (; index < end; index++) {
+        rebuildPhotoSearch(String(rows[index]!.id));
+      }
+      if (index < rows.length) {
+        setImmediate(runBatch);
+        return;
+      }
+      scheduleLibraryFlush();
+      setCatalogMeta('search_backfill_done', 1);
+      resolve();
+    };
+    setImmediate(runBatch);
+  });
+}
+
+export function backfillPhotoDenormalizedFields(): number {
+  if (getCatalogMeta('denormalized_backfill_done', 0) === 1) return 0;
+
+  const result = getLibraryDb()
+    .prepare(
+      `UPDATE photos SET
+        assigned_people_count = (
+          SELECT COUNT(DISTINCT person_id) FROM faces
+          WHERE photo_id = photos.id AND person_id IS NOT NULL
+        ),
+        rating = (SELECT rating FROM photo_metadata WHERE photo_id = photos.id)`,
+    )
+    .run();
+  scheduleLibraryFlush();
+  setCatalogMeta('denormalized_backfill_done', 1);
+  return result.changes;
 }
 
 function photoRecordFromDb(photoId: string): PhotoRecord | undefined {
@@ -489,7 +537,7 @@ export function rebuildPhotoSearch(photoId: string): void {
   const record = photoRecordFromDb(photoId);
   if (!record) return;
 
-  const fields = collectSearchFieldsForRecord(record, getMetadataStore());
+  const fields = collectSearchFieldsForRecord(record, lazyMetadataStore());
   const content = fields.filter(Boolean).join(' ').toLowerCase();
   try {
     getLibraryDb().prepare('DELETE FROM photo_search WHERE photo_id = ?').run(photoId);

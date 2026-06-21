@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { supportsLibraryAssistant } from '../platform';
+import { bypassStartupAiStatus } from '../shared/startupBypass';
 import { useSettingsQuery } from '../hooks/useSettingsQuery';
 import { usePeopleQuery } from '../hooks/useDataQueries';
 import { useXaiVoiceSession } from '../hooks/useXaiVoiceSession';
@@ -195,6 +196,7 @@ export default function LibraryAssistantPanel({
 
   const refreshStatus = useCallback(() => {
     if (!supportsLibraryAssistant()) return;
+    if (bypassStartupAiStatus()) return;
     if (typeof api.getAgentProviderStatus !== 'function') {
       setAgentStatus({
         provider: 'none',

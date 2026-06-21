@@ -273,7 +273,8 @@ export interface SectionBoundary {
 export interface PhotosSnapshotResult {
   total: number;
   sectionBoundaries: SectionBoundary[];
-  sortedIds: string[];
+  /** Omitted when server uses offset paging (SQLite catalog). */
+  sortedIds?: string[];
 }
 
 export type PhotoChangeScope =
@@ -290,6 +291,8 @@ export interface PhotosSyncResult {
   updated: PhotoSummary[];
   removed: string[];
   changeHints?: Partial<Record<string, PhotoChangeScope[]>>;
+  /** When true, clients should drop all cached photo queries instead of applying removed ids. */
+  resetCache?: boolean;
 }
 
 export interface AiSyncResult {
@@ -1788,7 +1791,73 @@ export type PhoneCategory =
   | 'voicemail'
   | 'browser-history'
   | 'music'
-  | 'camera-roll';
+  | 'camera-roll'
+  | 'apps';
+
+export type PhoneAppKind = 'generic' | 'whatsapp' | 'telegram';
+
+export type PhoneAppReaderKind = 'whatsapp' | 'telegram';
+
+export interface PhoneAppSummary {
+  id: string;
+  displayName: string;
+  kind: PhoneAppKind;
+  platform: PhonePlatformId;
+  fileCount?: number;
+  /** iOS manifest domain (AppDomain-* / AppDomainGroup-*). */
+  iosDomain?: string;
+}
+
+export interface PhoneAppFileEntry {
+  name: string;
+  relativePath: string;
+  isDirectory: boolean;
+  size?: number;
+  mtimeMs?: number;
+}
+
+export interface PhoneAppFilesResult {
+  entries: PhoneAppFileEntry[];
+  hasMore: boolean;
+}
+
+export interface PhoneAppChatSummary {
+  id: string;
+  title: string;
+  lastMessageAt?: number;
+  preview?: string;
+}
+
+export interface PhoneAppMessageAttachment {
+  attachmentId?: string;
+  fileName?: string;
+  mimeType?: string;
+  storagePath?: string;
+  relativePath?: string;
+}
+
+export interface PhoneAppMessage {
+  id: string;
+  chatId: string;
+  text?: string;
+  dateMs: number;
+  isFromMe: boolean;
+  handle?: string;
+  partyName?: string;
+  attachments?: PhoneAppMessageAttachment[];
+}
+
+export interface PhoneAppMessagesQuery {
+  chatId: string;
+  beforeId?: string;
+  limit?: number;
+  highlightMessageId?: string;
+}
+
+export interface PhoneAppMessagesResult {
+  messages: PhoneAppMessage[];
+  hasMore: boolean;
+}
 
 export type PhoneBrowserSource =
   | 'safari'
@@ -1847,6 +1916,8 @@ export interface PhoneBrowserCapabilities {
   schemas?: Partial<Record<PhoneDbKey, string>>;
   /** Categories listed in the backup manifest but not readable locally yet. */
   unavailable?: PhoneCategoryIssue[];
+  /** Installed apps with sandbox data (when apps category is available). */
+  apps?: PhoneAppSummary[];
 }
 
 export interface PhoneCategoryIssue {

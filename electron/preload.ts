@@ -34,8 +34,15 @@ const invoke = (channel: string, ...args: unknown[]) => ipcRenderer.invoke(chann
 
 const manifestMethods = createIpcApiMethods(invoke);
 
+let ipcReadyResolve: (() => void) | undefined;
+const ipcReady = new Promise<void>((resolve) => {
+  ipcReadyResolve = resolve;
+});
+
 const api: MediaManagerApi = {
   ...(manifestMethods as unknown as MediaManagerApi),
+
+  isReady: () => ipcReady,
 
   addLocation: (path?: string) => invoke('locations:add', path) as Promise<Settings>,
   addBackupLocation: (path?: string) =>
@@ -103,6 +110,9 @@ const api: MediaManagerApi = {
 
 export type Api = MediaManagerApi;
 contextBridge.exposeInMainWorld('api', api);
+ipcRenderer.once('startup:ready', () => {
+  ipcReadyResolve?.();
+});
 contextBridge.exposeInMainWorld('runtimePlatform', process.platform);
 contextBridge.exposeInMainWorld('electronFs', {
   getPathForFile: (file: File) => webUtils.getPathForFile(file),

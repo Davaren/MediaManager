@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import type { BackupSession } from './types';
 import { getUserDataDir } from '../paths';
+import { clearPhoneBackupRepository } from './repositories/store';
 
 const sessions = new Map<string, BackupSession>();
 
@@ -13,6 +14,7 @@ export function setBackupSession(locationId: string, session: BackupSession): vo
 }
 
 export function clearBackupSession(locationId: string): void {
+  clearPhoneBackupRepository(locationId);
   sessions.delete(locationId);
   const cacheDir = backupCacheDir(locationId);
   try {

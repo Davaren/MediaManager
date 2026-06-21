@@ -2,6 +2,13 @@ import type { PhotoMetadata, PhotoRecord, PhotoSummary, Settings } from '../../s
 import { DEFAULT_AI_SETTINGS } from '../../shared/types';
 import { defaultDateTakenMs, shouldPopulateDateTaken } from '../../shared/photoDate';
 import { getMobileEditUpdatedAt } from './edits';
+import {
+  backfillMobileDateTakenInMemory,
+  loadMobileCatalogFromDb,
+  migrateMobileCatalogFromPreferences,
+  persistMobileCatalog,
+} from './mobileCatalogDb';
+import { getMobileHashStore } from './hashStore';
 
 export interface MobilePhotoRecord extends PhotoRecord {
   /** Resolvable URI for the device gallery asset. */
@@ -42,21 +49,41 @@ async function writeJson(key: string, data: unknown): Promise<void> {
   await Preferences.set({ key, value: JSON.stringify(data) });
 }
 
+async function readPrefValue(key: string): Promise<string | null> {
+  const { Preferences } = await import('@capacitor/preferences');
+  const { value } = await Preferences.get({ key });
+  return value;
+}
+
+async function archivePrefKeys(keys: string[]): Promise<void> {
+  const { Preferences } = await import('@capacitor/preferences');
+  for (const key of keys) {
+    const { value } = await Preferences.get({ key });
+    if (!value) continue;
+    await Preferences.set({ key: `${key}.migrated`, value });
+    await Preferences.remove({ key });
+  }
+}
+
 export async function loadMobileStore(): Promise<MobileStoreData> {
   if (cache) return cache;
-  const [settings, index, metadata, editFlags] = await Promise.all([
+
+  await migrateMobileCatalogFromPreferences(readPrefValue, archivePrefKeys);
+
+  const [settings, catalog, editFlags] = await Promise.all([
     readJson<Settings>('mm-settings', DEFAULT_SETTINGS),
-    readJson<MobileIndexData>('mm-index', { photos: {}, revision: 0 }),
-    readJson<Record<string, PhotoMetadata>>('mm-metadata', {}),
+    loadMobileCatalogFromDb(),
     readJson<Record<string, boolean>>('mm-edit-flags', {}),
   ]);
+
   cache = {
     settings: { ...DEFAULT_SETTINGS, ...settings, ai: { ...DEFAULT_AI_SETTINGS, ...settings.ai } },
-    index: { photos: index.photos ?? {}, revision: index.revision ?? 0 },
-    metadata,
+    index: catalog.index,
+    metadata: catalog.metadata,
     editFlags,
   };
-  const hashStore = await import('./hashStore').then((m) => m.getMobileHashStore());
+
+  const hashStore = getMobileHashStore();
   await hashStore.syncAllPhotoMeta(cache.index.photos);
   return cache;
 }
@@ -75,15 +102,15 @@ export async function saveSettings(settings: Settings): Promise<void> {
 export async function saveIndex(index: MobileIndexData): Promise<void> {
   const store = await loadMobileStore();
   store.index = index;
-  await writeJson('mm-index', store.index);
-  const hashStore = await import('./hashStore').then((m) => m.getMobileHashStore());
+  await persistMobileCatalog(store.index, store.metadata);
+  const hashStore = getMobileHashStore();
   await hashStore.syncAllPhotoMeta(store.index.photos);
 }
 
 export async function saveMetadataMap(metadata: Record<string, PhotoMetadata>): Promise<void> {
   const store = await loadMobileStore();
   store.metadata = metadata;
-  await writeJson('mm-metadata', store.metadata);
+  await persistMobileCatalog(store.index, store.metadata);
 }
 
 export async function saveEditFlags(editFlags: Record<string, boolean>): Promise<void> {
@@ -116,17 +143,7 @@ export function toPhotoSummary(
 }
 
 export function backfillMobileDateTaken(store: MobileStoreData): boolean {
-  let changed = false;
-  for (const photo of Object.values(store.index.photos)) {
-    if (!shouldPopulateDateTaken(store.metadata[photo.id])) continue;
-    store.metadata[photo.id] = {
-      ...(store.metadata[photo.id] ?? {}),
-      dateTakenMs: defaultDateTakenMs(photo),
-      updatedAt: Date.now(),
-    };
-    changed = true;
-  }
-  return changed;
+  return backfillMobileDateTakenInMemory(store.index, store.metadata);
 }
 
 export function allSummaries(store: MobileStoreData): PhotoSummary[] {
@@ -138,4 +155,8 @@ export function allSummaries(store: MobileStoreData): PhotoSummary[] {
       metadata: store.metadata[photo.id],
     });
   });
+}
+
+export function clearMobileStoreCacheForTests(): void {
+  cache = null;
 }

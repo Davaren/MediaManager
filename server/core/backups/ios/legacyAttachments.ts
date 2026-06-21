@@ -56,9 +56,13 @@ export function readLegacyMessageAttachments(
 
     for (const row of pieceRows) {
       if (!isMediaMime(row.mime_type) && !isMediaFileName(row.file_name)) continue;
+      const normalizedPath = row.file_name?.replace(/\\/g, '/');
       attachments.push({
         attachmentId: row.attachment_id,
-        fileName: row.file_name ?? undefined,
+        fileName: normalizedPath ? path.basename(normalizedPath) : undefined,
+        storagePath: normalizedPath?.includes('Library/SMS/Attachments/')
+          ? normalizedPath
+          : undefined,
         mimeType: row.mime_type ?? undefined,
       });
     }
@@ -79,9 +83,11 @@ export function readLegacyMessageAttachments(
           | { attachment_id: number; filename?: string; mime_type?: string }
           | undefined;
         if (!row) continue;
+        const normalizedFilename = row.filename?.replace(/\\/g, '/');
         attachments.push({
           attachmentId: row.attachment_id,
-          fileName: row.filename ? path.basename(row.filename.replace(/\\/g, '/')) : undefined,
+          fileName: normalizedFilename ? path.basename(normalizedFilename) : undefined,
+          storagePath: normalizedFilename ?? undefined,
           mimeType: row.mime_type ?? undefined,
         });
       } catch {

@@ -5,6 +5,21 @@ export type TagReviewQueryScope = {
   locationIds: string[];
 };
 
+export type TagReviewStats = {
+  tagReviewCount: number;
+  pendingTags: number;
+};
+
+function locationClause(locationIds: string[]): { sql: string; params: string[] } {
+  const placeholders = locationIds.map(() => '?').join(', ');
+  return { sql: `p.location_id IN (${placeholders})`, params: locationIds };
+}
+
+function parsePhotoIds(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  return raw.split(',').filter(Boolean);
+}
+
 /** SQL-backed tag review groups — excludes tags already accepted as user tags. */
 export function getTagReviewGroupsFromLibrary(
   scope: TagReviewQueryScope,
@@ -13,82 +28,156 @@ export function getTagReviewGroupsFromLibrary(
   const { locationIds } = scope;
   if (locationIds.length === 0) return [];
 
-  const locationPlaceholders = locationIds.map(() => '?').join(', ');
-  const byTag = new Map<string, { photoIds: string[]; scores: number[] }>();
+  const loc = locationClause(locationIds);
+  const byTag = new Map<string, { photoIds: Set<string>; scores: number[] }>();
 
   const sceneRows = getLibraryDb()
     .prepare(
-      `SELECT sts.tag, sts.photo_id, sts.score
+      `SELECT sts.tag, GROUP_CONCAT(DISTINCT sts.photo_id) AS photo_ids,
+              AVG(sts.score) AS avg_confidence
        FROM scene_tag_scores sts
        INNER JOIN photo_analysis pa ON pa.photo_id = sts.photo_id AND pa.status = 'done'
-       INNER JOIN photos p ON p.id = sts.photo_id AND p.location_id IN (${locationPlaceholders})
+       INNER JOIN photos p ON p.id = sts.photo_id AND ${loc.sql}
        LEFT JOIN photo_tags ut ON ut.photo_id = sts.photo_id
          AND ut.tag = sts.tag COLLATE NOCASE AND ut.kind = 'user'
-       WHERE sts.score >= ? AND ut.photo_id IS NULL`,
+       WHERE sts.score >= ? AND ut.photo_id IS NULL
+       GROUP BY sts.tag`,
     )
-    .all(...locationIds, minSceneTagConfidence) as Array<{
+    .all(...loc.params, minSceneTagConfidence) as Array<{
     tag: string;
-    photo_id: string;
-    score: number;
+    photo_ids: string;
+    avg_confidence: number;
   }>;
 
   for (const row of sceneRows) {
-    addTagCandidate(byTag, String(row.tag), String(row.photo_id), Number(row.score));
+    const photoIds = parsePhotoIds(row.photo_ids);
+    byTag.set(String(row.tag), {
+      photoIds: new Set(photoIds),
+      scores: photoIds.map(() => Number(row.avg_confidence)),
+    });
   }
 
   const llmRows = getLibraryDb()
     .prepare(
-      `SELECT pt.tag, pt.photo_id
+      `SELECT pt.tag, GROUP_CONCAT(DISTINCT pt.photo_id) AS photo_ids
        FROM photo_tags pt
        INNER JOIN photo_analysis pa ON pa.photo_id = pt.photo_id AND pa.status = 'done'
-       INNER JOIN photos p ON p.id = pt.photo_id AND p.location_id IN (${locationPlaceholders})
+       INNER JOIN photos p ON p.id = pt.photo_id AND ${loc.sql}
        LEFT JOIN photo_tags ut ON ut.photo_id = pt.photo_id
          AND ut.tag = pt.tag COLLATE NOCASE AND ut.kind = 'user'
-       WHERE pt.kind = 'llm' AND ut.photo_id IS NULL`,
+       WHERE pt.kind = 'llm' AND ut.photo_id IS NULL
+       GROUP BY pt.tag`,
     )
-    .all(...locationIds) as Array<{ tag: string; photo_id: string }>;
+    .all(...loc.params) as Array<{ tag: string; photo_ids: string }>;
 
   for (const row of llmRows) {
-    const photoId = String(row.photo_id);
     const tag = String(row.tag);
-    if (byTag.get(tag)?.photoIds.includes(photoId)) continue;
-    addTagCandidate(byTag, tag, photoId);
+    const group = byTag.get(tag) ?? { photoIds: new Set<string>(), scores: [] };
+    for (const photoId of parsePhotoIds(row.photo_ids)) {
+      group.photoIds.add(photoId);
+    }
+    byTag.set(tag, group);
   }
 
-  const nsfwRows = getLibraryDb()
+  const nsfwRow = getLibraryDb()
     .prepare(
-      `SELECT pa.photo_id
+      `SELECT GROUP_CONCAT(DISTINCT pa.photo_id) AS photo_ids
        FROM photo_analysis pa
-       INNER JOIN photos p ON p.id = pa.photo_id AND p.location_id IN (${locationPlaceholders})
+       INNER JOIN photos p ON p.id = pa.photo_id AND ${loc.sql}
        LEFT JOIN photo_tags ut ON ut.photo_id = pa.photo_id
          AND ut.tag = 'nsfw' COLLATE NOCASE AND ut.kind = 'user'
        WHERE pa.status = 'done' AND pa.is_nsfw = 1 AND pa.nsfw_dismissed = 0 AND ut.photo_id IS NULL`,
     )
-    .all(...locationIds) as Array<{ photo_id: string }>;
+    .get(...loc.params) as { photo_ids?: string | null };
 
-  for (const row of nsfwRows) {
-    addTagCandidate(byTag, 'nsfw', String(row.photo_id));
+  const nsfwIds = parsePhotoIds(nsfwRow?.photo_ids ?? undefined);
+  if (nsfwIds.length > 0) {
+    byTag.set('nsfw', { photoIds: new Set(nsfwIds), scores: [] });
   }
 
   return [...byTag.entries()]
-    .map(([tag, { photoIds, scores }]) => ({
-      tag,
-      photoIds,
-      photoCount: photoIds.length,
-      avgConfidence:
-        scores.length > 0 ? scores.reduce((a, b) => a + b, 0) / scores.length : undefined,
-    }))
+    .map(([tag, { photoIds, scores }]) => {
+      const ids = [...photoIds];
+      return {
+        tag,
+        photoIds: ids,
+        photoCount: ids.length,
+        avgConfidence:
+          scores.length > 0 ? scores.reduce((a, b) => a + b, 0) / scores.length : undefined,
+      };
+    })
     .sort((a, b) => b.photoCount - a.photoCount);
 }
 
-function addTagCandidate(
-  byTag: Map<string, { photoIds: string[]; scores: number[] }>,
-  tag: string,
-  photoId: string,
-  score?: number,
-): void {
-  const group = byTag.get(tag) ?? { photoIds: [], scores: [] };
-  group.photoIds.push(photoId);
-  if (score !== undefined) group.scores.push(score);
-  byTag.set(tag, group);
+/** Aggregate tag review counts without building full group payloads. */
+export function getTagReviewStatsFromLibrary(
+  scope: TagReviewQueryScope,
+  minSceneTagConfidence: number,
+): TagReviewStats {
+  const { locationIds } = scope;
+  if (locationIds.length === 0) {
+    return { tagReviewCount: 0, pendingTags: 0 };
+  }
+
+  const loc = locationClause(locationIds);
+  const tagCounts = new Map<string, number>();
+
+  const sceneRows = getLibraryDb()
+    .prepare(
+      `SELECT sts.tag, COUNT(DISTINCT sts.photo_id) AS photo_count
+       FROM scene_tag_scores sts
+       INNER JOIN photo_analysis pa ON pa.photo_id = sts.photo_id AND pa.status = 'done'
+       INNER JOIN photos p ON p.id = sts.photo_id AND ${loc.sql}
+       LEFT JOIN photo_tags ut ON ut.photo_id = sts.photo_id
+         AND ut.tag = sts.tag COLLATE NOCASE AND ut.kind = 'user'
+       WHERE sts.score >= ? AND ut.photo_id IS NULL
+       GROUP BY sts.tag`,
+    )
+    .all(...loc.params, minSceneTagConfidence) as Array<{ tag: string; photo_count: number }>;
+
+  for (const row of sceneRows) {
+    tagCounts.set(String(row.tag), Number(row.photo_count));
+  }
+
+  const llmRows = getLibraryDb()
+    .prepare(
+      `SELECT pt.tag, COUNT(DISTINCT pt.photo_id) AS photo_count
+       FROM photo_tags pt
+       INNER JOIN photo_analysis pa ON pa.photo_id = pt.photo_id AND pa.status = 'done'
+       INNER JOIN photos p ON p.id = pt.photo_id AND ${loc.sql}
+       LEFT JOIN photo_tags ut ON ut.photo_id = pt.photo_id
+         AND ut.tag = pt.tag COLLATE NOCASE AND ut.kind = 'user'
+       WHERE pt.kind = 'llm' AND ut.photo_id IS NULL
+       GROUP BY pt.tag`,
+    )
+    .all(...loc.params) as Array<{ tag: string; photo_count: number }>;
+
+  for (const row of llmRows) {
+    const tag = String(row.tag);
+    const existing = tagCounts.get(tag) ?? 0;
+    tagCounts.set(tag, Math.max(existing, Number(row.photo_count)));
+  }
+
+  const nsfwRow = getLibraryDb()
+    .prepare(
+      `SELECT COUNT(DISTINCT pa.photo_id) AS photo_count
+       FROM photo_analysis pa
+       INNER JOIN photos p ON p.id = pa.photo_id AND ${loc.sql}
+       LEFT JOIN photo_tags ut ON ut.photo_id = pa.photo_id
+         AND ut.tag = 'nsfw' COLLATE NOCASE AND ut.kind = 'user'
+       WHERE pa.status = 'done' AND pa.is_nsfw = 1 AND pa.nsfw_dismissed = 0 AND ut.photo_id IS NULL`,
+    )
+    .get(...loc.params) as { photo_count?: number };
+
+  const nsfwCount = Number(nsfwRow?.photo_count ?? 0);
+  if (nsfwCount > 0) {
+    tagCounts.set('nsfw', nsfwCount);
+  }
+
+  let pendingTags = 0;
+  for (const count of tagCounts.values()) pendingTags += count;
+  return {
+    tagReviewCount: tagCounts.size,
+    pendingTags,
+  };
 }

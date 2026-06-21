@@ -7,7 +7,7 @@ import type { ManagedLocation, ScanProgress } from '../../../../src/shared/types
 import { photoTimestampsFromStat } from '../../../../src/shared/photoDate';
 import type { PhotoIndex } from '../../store';
 import { getMetadataStore } from '../../metadata';
-import { mediaKind, shouldReportScanProgress, formatScanFolder, finishCancelledScan } from '../../scanner';
+import { mediaKind, shouldReportScanProgress, formatScanFolder, finishCancelledScan, createScanYielder } from '../../scanner';
 import type { ScanLocationOptions } from '../../scanner';
 import type { AndroidAbSession } from '../types';
 import { ensureBackupCacheDir, getBackupSession } from '../session';
@@ -133,6 +133,7 @@ export async function scanAndroidBackup(
   const seen = new Set<string>();
   let found = 0;
   let processed = 0;
+  const maybeYield = createScanYielder();
 
   for await (const { full, rel } of walkMedia(session.extractDir, session.extractDir)) {
     if (options.shouldCancel?.()) {
@@ -145,6 +146,7 @@ export async function scanAndroidBackup(
     }
 
     found++;
+    await maybeYield();
     const id = backupPhotoId(location.id, rel);
     seen.add(id);
 
@@ -163,9 +165,19 @@ export async function scanAndroidBackup(
     const existing = index.get(id);
     const mtime = naming.mtimeMs ?? stat.mtimeMs;
     const timestamps = photoTimestampsFromStat(stat);
-    getMetadataStore().ensureDefaultDateTaken(id, { mtimeMs: mtime });
     if (existing && existing.size === stat.size && existing.mtimeMs === mtime) {
+      getMetadataStore().ensureDefaultDateTaken(id, timestamps);
       processed++;
+      if (shouldReportScanProgress(processed)) {
+        onProgress({
+          locationId: location.id,
+          phase: 'indexing',
+          found,
+          processed,
+          currentFolder: formatScanFolder(session.extractDir, path.dirname(full)),
+        });
+      }
+      await maybeYield(processed);
       continue;
     }
 
@@ -199,6 +211,7 @@ export async function scanAndroidBackup(
           : {}),
       },
     });
+    getMetadataStore().ensureDefaultDateTaken(id, timestamps);
     processed++;
 
     if (shouldReportScanProgress(processed)) {
@@ -210,13 +223,17 @@ export async function scanAndroidBackup(
         currentFolder: formatScanFolder(session.extractDir, path.dirname(full)),
       });
     }
+    await maybeYield(processed);
   }
 
   const toRemove: string[] = [];
   index.forEachByLocation(location.id, (photo) => {
     if (!seen.has(photo.id)) toRemove.push(photo.id);
   });
-  for (const id of toRemove) index.remove(id);
+  for (const id of toRemove) {
+    index.remove(id);
+    await maybeYield();
+  }
 
   await finishLocationScanWithLivePhotoLink(
     location,

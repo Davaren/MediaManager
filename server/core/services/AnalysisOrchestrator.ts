@@ -47,7 +47,10 @@ export class AnalysisOrchestrator {
       } else if (options.locationIds && options.locationIds.length > 0) {
         photos = this.scan.getCandidatesByLocation(options.locationIds);
       } else {
-        photos = index.all();
+        photos = [];
+        for (const batch of this.deps.repositories.catalog.iterPhotoRecords(500)) {
+          photos.push(...batch);
+        }
       }
 
       return (await import('../ai/analysisJob')).runAnalysisJob(

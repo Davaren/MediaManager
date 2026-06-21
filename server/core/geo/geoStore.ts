@@ -1,6 +1,8 @@
 import type { GeoBounds, GeoMapPoint, GeoPlaceSummary, PhotoGeoSummary } from '../../../src/shared/types';
 import { getLibraryDb, scheduleLibraryFlush } from '../library/libraryDb';
 import { geoCacheKey, newPlaceId } from './geoUtils';
+import { getGeoMapPointsFiltered } from './geoMapQuery';
+import type { PlannerBuildDeps } from '../query/queryPlanner';
 
 export interface GeoPlaceRow {
   id: string;
@@ -225,21 +227,25 @@ export function getPhotosNeedingGeocode(limit = 500): string[] {
 export function getGeoMapPoints(photoIds: Iterable<string>, cap = 5000): GeoMapPoint[] {
   const idSet = new Set(photoIds);
   if (idSet.size === 0) return [];
+  const placeholders = [...idSet].map(() => '?').join(',');
   const rows = getLibraryDb()
     .prepare(
       `SELECT id, gps_latitude AS latitude, gps_longitude AS longitude
        FROM photos
-       WHERE gps_latitude IS NOT NULL AND gps_longitude IS NOT NULL`,
+       WHERE id IN (${placeholders})
+         AND gps_latitude IS NOT NULL AND gps_longitude IS NOT NULL
+       LIMIT ?`,
     )
-    .all() as Array<{ id: string; latitude: number; longitude: number }>;
-  const result: GeoMapPoint[] = [];
-  for (const row of rows) {
-    if (!idSet.has(row.id)) continue;
-    result.push({ id: row.id, latitude: row.latitude, longitude: row.longitude });
-    if (result.length >= cap) break;
-  }
-  return result;
+    .all(...idSet, cap) as Array<{ id: string; latitude: number; longitude: number }>;
+  return rows.map((row) => ({
+    id: row.id,
+    latitude: row.latitude,
+    longitude: row.longitude,
+  }));
 }
+
+export { getGeoMapPointsFiltered };
+export type { PlannerBuildDeps };
 
 export function collectPlaceSearchTokens(photoId: string): string[] {
   const row = getLibraryDb()

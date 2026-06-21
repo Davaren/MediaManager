@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import type { GeoPlaceSummary } from '../shared/types';
 import { isElectron } from '../platform';
 
+import { bypassStartupGeo } from '../shared/startupBypass';
+
 interface PlaceFilterControlProps {
   placeIds: string[];
   placeSearch?: string;
@@ -23,6 +25,7 @@ export default function PlaceFilterControl({
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
+    if (bypassStartupGeo()) return;
     let cancelled = false;
     setLoading(true);
     void (async () => {

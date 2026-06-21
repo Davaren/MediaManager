@@ -119,6 +119,8 @@ import type {
 } from './types';
 
 export interface MediaManagerApi {
+  /** Resolves when the platform backend is ready to accept API calls. */
+  isReady?(): Promise<void>;
   getSettings(): Promise<Settings>;
   setTheme(theme: ThemePreference): Promise<Settings>;
   updateAiSettings(patch: Partial<AiSettings>): Promise<Settings>;
@@ -150,6 +152,23 @@ export interface MediaManagerApi {
   getPhoneBrowserHistory(locationId: string, search?: string): Promise<PhoneBrowserHistoryEntry[]>;
   getPhoneCalls(locationId: string, search?: string): Promise<PhoneCallEntry[]>;
   getPhoneVoicemail(locationId: string, search?: string): Promise<PhoneVoicemailEntry[]>;
+  getPhoneApps(locationId: string): Promise<import('./types').PhoneAppSummary[]>;
+  getPhoneAppFiles(
+    locationId: string,
+    appId: string,
+    pathPrefix?: string,
+    opts?: { limit?: number; offset?: number },
+  ): Promise<import('./types').PhoneAppFilesResult>;
+  getPhoneAppChats(
+    locationId: string,
+    app: import('./types').PhoneAppReaderKind,
+    search?: string,
+  ): Promise<import('./types').PhoneAppChatSummary[]>;
+  getPhoneAppMessages(
+    locationId: string,
+    app: import('./types').PhoneAppReaderKind,
+    query: import('./types').PhoneAppMessagesQuery,
+  ): Promise<import('./types').PhoneAppMessagesResult>;
   getPhotoMessageLink(photoId: string): Promise<PhoneMessageLink | null>;
   downloadBackupPhotos(photoIds: string[], destDir?: string): Promise<DownloadPhotosResult>;
   exportPhoneBackups(options: PhoneBackupExportOptions): Promise<PhoneBackupExportResult>;

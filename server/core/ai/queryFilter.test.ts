@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict';
-import { describe, it } from 'node:test';
+import { describe, it, before } from 'node:test';
 import type { PhotoSummary } from '../../../src/shared/types';
+import { initWritableSqliteBackend } from '../sqlite/writableDb';
 import { getAnalysisStore } from './analysisStore';
 import { applyAiFilters, photoMatchesSearch } from './queryFilter';
+
+before(async () => {
+  await initWritableSqliteBackend();
+});
 
 function makePhoto(overrides: Partial<PhotoSummary> & Pick<PhotoSummary, 'id'>): PhotoSummary {
   return {

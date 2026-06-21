@@ -14,7 +14,6 @@ import type {
   OrganizeOptions,
   OrganizePlan,
   CleanupEmptyDirsOptions,
-  PhotoMetadata,
   PhotosQueryOptions,
   PhotosQueryResult,
   PhotosSyncResult,
@@ -41,12 +40,10 @@ import {
 } from './edits';
 import { emitMobileEvent, subscribeMobileEvent } from './events';
 import { clearMobileMediaUrl, ensureMediaBlobUrl } from './mediaUrls';
-import { queryMobilePhotos, mobilePhotosSnapshot } from './photosQuery';
 import { runMobileAssistantChat, confirmMobileAssistantAction } from './assistantRun';
 import { preloadEmbeddedWorker } from '../../ai/embedded/gemmaClient';
 import { EMBEDDED_GEMMA_PROFILES } from '../../shared/embeddedLlm/profiles';
 import {
-  allSummaries,
   backfillMobileDateTaken,
   getMobileStoreSync,
   loadMobileStore,
@@ -56,6 +53,9 @@ import {
   saveSettings,
   toPhotoSummary,
 } from './store';
+import { createMobilePhotoQueryRepository } from './mobilePhotoQueryRepository';
+import { bumpMobileCatalogRevision, isMobileCatalogMigrated, updateMobileMetadataInDb } from './mobileCatalogDb';
+import { getMobileLocationCounts } from './mobileSqlQuery';
 
 const GALLERY_LOCATION_ID = 'device-gallery';
 
@@ -75,31 +75,62 @@ function galleryLocation(): ManagedLocation {
   };
 }
 
-async function ensureGalleryIndexed(): Promise<void> {
+let galleryIndexPromise: Promise<void> | null = null;
+
+async function ensureGalleryLocationReady(): Promise<void> {
   const store = await loadMobileStore();
   const hasGallery = store.settings.locations.some((l) => l.id === GALLERY_LOCATION_ID);
   if (!hasGallery) {
     store.settings.locations = [galleryLocation(), ...store.settings.locations];
     await saveSettings(store.settings);
   }
-  if (Object.keys(store.index.photos).length > 0) {
-    if (backfillMobileDateTaken(store)) {
-      await saveMetadataMap(store.metadata);
-    }
-    return;
-  }
+}
 
-  const location = store.settings.locations.find((l) => l.id === GALLERY_LOCATION_ID) ?? galleryLocation();
-  const photos = await scanGalleryLocation(location, (progress: ScanProgress) => {
-    emitMobileEvent('scan:progress', progress);
+function startGalleryIndexIfNeeded(): Promise<void> {
+  if (galleryIndexPromise) return galleryIndexPromise;
+  galleryIndexPromise = (async () => {
+    const store = await loadMobileStore();
+    if (Object.keys(store.index.photos).length > 0) {
+      if (backfillMobileDateTaken(store)) {
+        await saveMetadataMap(store.metadata);
+      }
+      return;
+    }
+
+    const location =
+      store.settings.locations.find((l) => l.id === GALLERY_LOCATION_ID) ?? galleryLocation();
+    const photos = await scanGalleryLocation(location, (progress: ScanProgress) => {
+      emitMobileEvent('scan:progress', progress);
+    });
+    store.index.photos = photos;
+    store.index.revision += 1;
+    backfillMobileDateTaken(store);
+    await saveIndex(store.index);
+    await saveMetadataMap(store.metadata);
+    await loadPersistedEdits(Object.keys(photos));
+    emitMobileEvent('photos:changed', undefined);
+  })().catch((err) => {
+    galleryIndexPromise = null;
+    throw err;
   });
-  store.index.photos = photos;
-  store.index.revision += 1;
-  backfillMobileDateTaken(store);
-  await saveIndex(store.index);
-  await saveMetadataMap(store.metadata);
-  await loadPersistedEdits(Object.keys(photos));
-  emitMobileEvent('photos:changed', undefined);
+  return galleryIndexPromise;
+}
+
+async function ensureGalleryIndexed(): Promise<void> {
+  await ensureGalleryLocationReady();
+  await startGalleryIndexIfNeeded();
+}
+
+let mobilePhotoQueryRepo: ReturnType<typeof createMobilePhotoQueryRepository> | null = null;
+
+function getMobilePhotoQueryRepo() {
+  if (!mobilePhotoQueryRepo) {
+    mobilePhotoQueryRepo = createMobilePhotoQueryRepository(
+      () => getMobileStoreSync(),
+      () => getMobileStoreSync().settings.locations.map((l) => l.id),
+    );
+  }
+  return mobilePhotoQueryRepo;
 }
 
 // Route manifest documents the full desktop/web API surface; mobile keeps explicit stubs below.
@@ -107,8 +138,11 @@ void API_ROUTE_MANIFEST;
 
 export function createMobileApi(): MediaManagerApi {
   return {
+    isReady: () => loadMobileStore().then(() => undefined),
+
     getSettings: async () => {
-      await ensureGalleryIndexed();
+      await ensureGalleryLocationReady();
+      void startGalleryIndexIfNeeded();
       return getMobileStoreSync().settings;
     },
     setTheme: async (theme: ThemePreference) => {
@@ -130,6 +164,9 @@ export function createMobileApi(): MediaManagerApi {
     getLocationStatus: async () => null,
     getLocationCounts: async () => {
       await ensureGalleryIndexed();
+      if (await isMobileCatalogMigrated()) {
+        return getMobileLocationCounts();
+      }
       const store = getMobileStoreSync();
       const byLocation: Record<string, number> = {};
       for (const photo of Object.values(store.index.photos)) {
@@ -193,6 +230,10 @@ export function createMobileApi(): MediaManagerApi {
     getPhoneBrowserHistory: () => unsupported('Phone browser'),
     getPhoneCalls: () => unsupported('Phone browser'),
     getPhoneVoicemail: () => unsupported('Phone browser'),
+    getPhoneApps: () => unsupported('Phone browser'),
+    getPhoneAppFiles: () => unsupported('Phone browser'),
+    getPhoneAppChats: () => unsupported('Phone browser'),
+    getPhoneAppMessages: () => unsupported('Phone browser'),
     getPhotoMessageLink: async () => null,
     downloadBackupPhotos: () => unsupported('Backup download'),
     exportPhoneBackups: () => unsupported('Backup export'),
@@ -200,28 +241,25 @@ export function createMobileApi(): MediaManagerApi {
 
     queryPhotos: async (options: PhotosQueryOptions): Promise<PhotosQueryResult> => {
       await ensureGalleryIndexed();
-      const all = allSummaries(getMobileStoreSync());
-      const snapshot = mobilePhotosSnapshot(all, options);
+      const repo = getMobilePhotoQueryRepo();
       const offset = options.offset ?? 0;
-      const limit = options.limit ?? snapshot.total;
-      const windowIds = snapshot.sortedIds.slice(offset, offset + limit);
-      const idSet = new Set(windowIds);
-      const grouped = queryMobilePhotos(all, options);
-      const flat = grouped.flatMap((s) => s.photos).filter((p) => idSet.has(p.id));
-      const order = new Map(windowIds.map((id, i) => [id, i]));
-      flat.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
+      const limit = options.limit ?? 400;
+      const { ids, total } = await repo.queryPageAsync(options, offset, limit);
+      const summaries = repo.enrichSummaries(ids);
+      const photos = ids
+        .map((id) => summaries.get(id))
+        .filter((p): p is NonNullable<typeof p> => p != null);
       return {
-        sections: [{ title: '', photos: flat }],
-        total: snapshot.total,
-        hasMore: offset + flat.length < snapshot.total,
+        sections: [{ title: '', photos }],
+        total,
+        hasMore: offset + photos.length < total,
         offset,
-        sectionBoundaries: snapshot.sectionBoundaries,
+        sectionBoundaries: [],
       };
     },
     queryPhotosSnapshot: async (options: PhotosQueryOptions) => {
       await ensureGalleryIndexed();
-      const all = allSummaries(getMobileStoreSync());
-      return mobilePhotosSnapshot(all, options);
+      return getMobilePhotoQueryRepo().querySnapshotAsync(options);
     },
     getPhoto: async (id) => {
       await ensureGalleryIndexed();
@@ -238,20 +276,10 @@ export function createMobileApi(): MediaManagerApi {
     updatePhotoMetadata: async (id, patch) => {
       const store = await loadMobileStore();
       const existing = store.metadata[id] ?? {};
-      const next: PhotoMetadata = {
-        ...existing,
-        updatedAt: Date.now(),
-      };
-      if (patch.caption !== undefined) next.caption = patch.caption;
-      if (patch.tags !== undefined) next.tags = patch.tags;
-      if (patch.notes !== undefined) next.notes = patch.notes;
-      if (patch.rating === null) delete next.rating;
-      else if (patch.rating !== undefined) next.rating = patch.rating;
-      if (patch.dateTakenMs === null) delete next.dateTakenMs;
-      else if (patch.dateTakenMs !== undefined) next.dateTakenMs = patch.dateTakenMs;
+      const next = await updateMobileMetadataInDb(id, patch, existing);
       store.metadata[id] = next;
       store.index.revision += 1;
-      await Promise.all([saveMetadataMap(store.metadata), saveIndex(store.index)]);
+      await bumpMobileCatalogRevision(store.index.revision);
       emitMobileEvent('photos:changed', undefined);
       return next;
     },

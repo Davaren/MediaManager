@@ -163,6 +163,7 @@ export interface LibraryViewProps {
   showResizeHandles?: boolean;
   toolbarTitle?: string;
   onOpenPhoneBrowser?: () => void;
+  onUnlockBackup?: () => void;
 }
 
 function LibraryView({
@@ -283,6 +284,7 @@ function LibraryView({
   showResizeHandles = true,
   toolbarTitle,
   onOpenPhoneBrowser,
+  onUnlockBackup,
 }: LibraryViewProps) {
   const { layout } = useViewport();
   const compact = isCompactLayout(layout);
@@ -494,6 +496,18 @@ function LibraryView({
         }
       />
 
+      {activeLocation?.backupMeta?.locked && onUnlockBackup ? (
+        <div className="library-context-banner" role="status">
+          <span>
+            {locationDisplayName(activeLocation)} is encrypted. Enter your backup password to scan
+            photos and browse phone data.
+          </span>
+          <button type="button" className="button-primary" onClick={onUnlockBackup}>
+            Unlock backup…
+          </button>
+        </div>
+      ) : null}
+
       {similarFilter ? (
         <div className="library-context-banner similar-filter-banner" role="status">
           <span>
@@ -527,7 +541,16 @@ function LibraryView({
 
       <div className="library-panel-body">
 
-      {!catalogHasContent ? (
+      {!catalogHasContent && libraryLoading ? (
+        <div className="library-loading">
+          <ViewLoading />
+          <div className="skeleton-grid" aria-hidden>
+            {Array.from({ length: 12 }, (_, i) => (
+              <div key={i} className="skeleton-cell" />
+            ))}
+          </div>
+        </div>
+      ) : !catalogHasContent ? (
         <div className="empty-state">
           <h2>No photos yet</h2>
           <p>

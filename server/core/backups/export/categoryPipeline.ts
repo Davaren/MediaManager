@@ -40,6 +40,7 @@ import { sanitizePathSegment, uniqueDirPath, uniqueFilePath } from './sanitize';
 import { copyMessageAttachments } from './attachments';
 import type { PhoneBrowseConversation, PhoneBrowseMediaItem } from './html';
 import type { PhoneBackupExportContext } from './types';
+import { exportAppReaderChats, exportAppSandboxes } from './appsExport';
 
 const MESSAGE_PAGE_SIZE = 200;
 
@@ -592,4 +593,8 @@ export async function runCategoryPipeline(ctx: PhoneBackupExportContext): Promis
 
   await exportMediaCategory(ctx, 'camera', 'camera-roll');
   await exportMediaCategory(ctx, 'music', 'music');
+
+  await exportAppSandboxes(ctx);
+  await exportAppReaderChats(ctx, 'whatsapp');
+  await exportAppReaderChats(ctx, 'telegram');
 }

@@ -57,9 +57,9 @@ import {
   photoHasActiveNsfwFlag,
 } from '../ai/analysisStore';
 import { useSqliteAnalysis } from '../library/storePlan';
-import { getTagReviewGroupsFromLibrary } from '../library/tagReviewQuery';
 import { resetAllNsfwFlagsInLibrary } from '../library/queryIndex';
-import { getFacesStore, countReviewEligibleFacesForScope, loadReviewEligibleFacesForScope, loadAssignedFaces, batchGetFacesForReview } from '../ai/facesStore';
+import { getFacesStore, batchGetFacesForReview, reviewFacesLoadOptions } from '../ai/facesStore';
+import type { ReviewFacesLoadOptions } from '../ai/reviewFacesLoad';
 import { isFaceEligibleForReview } from '../ai/faceReviewEligibility';
 import { collectAutoAssignMatches } from '../ai/autoAssignPass';
 import { getPeopleStore, countPlaceholders } from '../ai/peopleStore';
@@ -325,7 +325,10 @@ export class AiService {
         onProgress({ phase: 'done', done: 0, total: 0, label: 'Cancelled' });
         return { analyzed: 0, skipped: 0, failed: 0 };
       }
-      const photos = index.all();
+      const photos: import('../../../src/shared/types').PhotoRecord[] = [];
+      for (const batch of this.deps.repositories.catalog.iterPhotoRecords(500)) {
+        photos.push(...batch);
+      }
       return (await import('../ai/analysisJob')).runReembedJob(
         photos,
         settings.get(),
@@ -389,8 +392,8 @@ export class AiService {
   /** Fast people list for initial UI paint — no indexed-photo filtering or avatar I/O. */
   listPeopleBasic(): PersonWithStats[] {
     const peopleStore = getPeopleStore();
-    const facesStore = getFacesStore();
-    const statsByPerson = facesStore.getPersonStatsMap();
+    const locationIds = this.getActiveLocationIds();
+    const statsByPerson = this.deps.repositories.facesStats.getPersonStatsMap(locationIds);
     return peopleStore.getAll().map((person) => {
       const stats = statsByPerson.get(person.id);
       return {
@@ -404,22 +407,42 @@ export class AiService {
 
   listPeople(): PersonWithStats[] {
     const peopleStore = getPeopleStore();
-    const result = peopleStore.getAll().map((person) => this.buildPersonWithStats(person));
+    const locationIds = this.getActiveLocationIds();
+    const statsByPerson = this.deps.repositories.facesStats.getPersonStatsMap(locationIds);
+    const result = peopleStore.getAll().map((person) => {
+      const stats = statsByPerson.get(person.id);
+      const sampleFaceIds = this.deps.repositories.facesStats.getIndexedFaceSampleIds(
+        person.id,
+        locationIds,
+        person.representativeFaceId,
+      );
+      const thumbnailFaceId = sampleFaceIds[0] ?? person.representativeFaceId ?? stats?.firstFaceId;
+      return {
+        ...person,
+        photoCount: stats?.photoCount ?? 0,
+        faceCount: stats?.faceCount ?? 0,
+        thumbnailFaceId,
+        sampleFaceIds,
+      };
+    });
     setImmediate(() => this.syncPersonAvatars(result));
     return result;
   }
 
   private buildPersonWithStats(person: Person): PersonWithStats {
-    const facesStore = getFacesStore();
-    const faceIds = facesStore.getFaceIdsByPerson(person.id);
-    const sampleFaceIds = this.pickIndexedFaceIds(faceIds, person.representativeFaceId);
-    const thumbnailFaceId = sampleFaceIds[0] ?? person.representativeFaceId;
-    const photoIds = facesStore.getPhotoIdsByPerson(person.id);
-    const indexedPhotoCount = photoIds.filter((id) => this.isPhotoIndexedCached(id)).length;
+    const locationIds = this.getActiveLocationIds();
+    const statsByPerson = this.deps.repositories.facesStats.getPersonStatsMap(locationIds);
+    const stats = statsByPerson.get(person.id);
+    const sampleFaceIds = this.deps.repositories.facesStats.getIndexedFaceSampleIds(
+      person.id,
+      locationIds,
+      person.representativeFaceId,
+    );
+    const thumbnailFaceId = sampleFaceIds[0] ?? person.representativeFaceId ?? stats?.firstFaceId;
     return {
       ...person,
-      photoCount: indexedPhotoCount,
-      faceCount: faceIds.length,
+      photoCount: stats?.photoCount ?? 0,
+      faceCount: stats?.faceCount ?? 0,
       thumbnailFaceId,
       sampleFaceIds,
     };
@@ -911,7 +934,10 @@ export class AiService {
     const confirmedPeople = getPeopleStore().getAll().filter((p) => !p.isPlaceholder);
     const embeddingVersion = getExpectedEmbeddingVersion(ai);
     this.cachedPersonProfiles = buildPersonProfiles(
-      loadAssignedFaces(),
+      this.deps.repositories.facesStats.loadAssignedFaces(
+        this.getActiveLocationIds(),
+        embeddingVersion,
+      ),
       confirmedPeople,
       embeddingVersion,
     );
@@ -926,12 +952,13 @@ export class AiService {
     return this.deps.settings.get().locations.map((location) => location.id);
   }
 
-  private getIndexedPhotoIds(): Set<string> {
-    const indexedPhotoIds = new Set<string>();
-    for (const locationId of this.getActiveLocationIds()) {
-      this.deps.index.forEachByLocation(locationId, (record) => indexedPhotoIds.add(record.id));
-    }
-    return indexedPhotoIds;
+  private getReviewFacesLoadOptions(
+    normalizedAi: ReturnType<typeof normalizeAiSettings>,
+  ): ReviewFacesLoadOptions {
+    return reviewFacesLoadOptions(
+      getExpectedEmbeddingVersion(normalizedAi),
+      normalizedAi.faceTier,
+    );
   }
 
   private getTagReviewCacheKey(): string {
@@ -942,20 +969,39 @@ export class AiService {
     });
   }
 
-  private countReviewEligibleFaces(): number {
-    return countReviewEligibleFacesForScope(this.getActiveLocationIds(), this.getIndexedPhotoIds());
+  private countReviewEligibleFaces(options: ReviewFacesLoadOptions): number {
+    return this.deps.repositories.facesStats.countReviewEligible(
+      this.getActiveLocationIds(),
+      options,
+    );
   }
 
-  private loadReviewEligibleFaces(): FaceRecord[] {
-    return loadReviewEligibleFacesForScope(this.getActiveLocationIds(), this.getIndexedPhotoIds());
+  private loadReviewEligibleFaces(options: ReviewFacesLoadOptions): FaceRecord[] {
+    return this.deps.repositories.facesStats.loadReviewEligibleFaces(
+      this.getActiveLocationIds(),
+      options,
+    );
   }
 
   getReviewQueueStats(): ReviewQueueStats {
+    const normalizedAi = normalizeAiSettings(this.deps.settings.get().ai);
+    const reviewLoadOptions = this.getReviewFacesLoadOptions(normalizedAi);
     const placeholderCount = countPlaceholders();
-    const tags = this.getTagReviewGroups();
-    const tagReviewCount = tags.length;
-    const pendingTags = tags.reduce((sum, g) => sum + g.photoCount, 0);
-    const unassignedFaces = this.countReviewEligibleFaces();
+    const minConf = normalizedAi.minSceneTagConfidence;
+    const tagStats = useSqliteAnalysis()
+      ? this.deps.repositories.tagReview.getStats(
+          { locationIds: this.getActiveLocationIds() },
+          minConf,
+        )
+      : (() => {
+          const tags = this.getTagReviewGroups();
+          return {
+            tagReviewCount: tags.length,
+            pendingTags: tags.reduce((sum, g) => sum + g.photoCount, 0),
+          };
+        })();
+    const { tagReviewCount, pendingTags } = tagStats;
+    const unassignedFaces = this.countReviewEligibleFaces(reviewLoadOptions);
 
     if (this.faceReviewCache && !this.faceReviewBuildPromise) {
       const faceReviewCount = this.faceReviewCache.faces.length;
@@ -1042,7 +1088,9 @@ export class AiService {
     ) {
       if (this.faceReviewPartialCache.size > 0) {
         const tags = this.getTagReviewGroups();
-        const unassignedIndexed = this.countReviewEligibleFaces();
+        const unassignedIndexed = this.countReviewEligibleFaces(
+          this.getReviewFacesLoadOptions(normalizedAi),
+        );
         return this.buildPartialReviewQueue(
           tags,
           unassignedIndexed,
@@ -1108,9 +1156,9 @@ export class AiService {
     const peopleStore = getPeopleStore();
     const embeddingVersion = getExpectedEmbeddingVersion(ai);
     const matchOptions = getAutoAssignMatchOptionsFromSettings(ai, options);
-    const allFaces = this.loadReviewEligibleFaces();
-    const isEligible = (face: FaceRecord) =>
-      isFaceEligibleForReview(face, (id) => this.isFaceIndexedCached(id));
+    const reviewLoadOptions = this.getReviewFacesLoadOptions(ai);
+    const allFaces = this.loadReviewEligibleFaces(reviewLoadOptions);
+    const isEligible = (face: FaceRecord) => isFaceEligibleForReview(face, () => true);
     const scanned = allFaces.filter(isEligible).length;
     const { emit } = this.deps;
 
@@ -1203,9 +1251,9 @@ export class AiService {
     const peopleStore = getPeopleStore();
     const embeddingVersion = getExpectedEmbeddingVersion(ai);
     const matchOptions = getAutoAssignMatchOptionsFromSettings(ai, options);
-    const allFaces = this.loadReviewEligibleFaces();
-    const isEligible = (face: FaceRecord) =>
-      isFaceEligibleForReview(face, (id) => this.isFaceIndexedCached(id));
+    const reviewLoadOptions = this.getReviewFacesLoadOptions(ai);
+    const allFaces = this.loadReviewEligibleFaces(reviewLoadOptions);
+    const isEligible = (face: FaceRecord) => isFaceEligibleForReview(face, () => true);
     const scanned = allFaces.filter(isEligible).length;
 
     const assignments = collectAutoAssignMatches(
@@ -1234,12 +1282,15 @@ export class AiService {
     const generation = this.reviewBuildGeneration;
     const peopleStore = getPeopleStore();
     const confirmedPeople = peopleStore.getAll().filter((p) => !p.isPlaceholder);
-    const reviewEligibleFaces = this.loadReviewEligibleFaces();
-    const indexedFaces = reviewEligibleFaces.filter((f) => this.isFaceIndexedCached(f.id));
-    const indexedFaceIds = indexedFaces.map((f) => f.id);
+    const reviewLoadOptions = this.getReviewFacesLoadOptions(normalizedAi);
+    const locationIds = this.getActiveLocationIds();
+    const reviewEligibleFaces = this.loadReviewEligibleFaces(reviewLoadOptions);
+    const indexedFaceIds = reviewEligibleFaces.map((f) => f.id);
 
     const tags = this.getTagReviewGroups();
-    const unassignedFaces = indexedFaces.filter((f) => isFaceEligibleForReview(f, () => true)).length;
+    const unassignedFaces = reviewEligibleFaces.filter((f) =>
+      isFaceEligibleForReview(f, () => true),
+    ).length;
     const placeholderCount = countPlaceholders();
 
     if (!isPreview) {
@@ -1253,7 +1304,11 @@ export class AiService {
       this.cachedPersonProfiles =
         normalizedAi.faceTier === 'cloud'
           ? []
-          : buildPersonProfiles(loadAssignedFaces(), confirmedPeople, embeddingVersion);
+          : buildPersonProfiles(
+              this.deps.repositories.facesStats.loadAssignedFaces(locationIds, embeddingVersion),
+              confirmedPeople,
+              embeddingVersion,
+            );
     }
 
     const onBatch = !isPreview
@@ -1282,8 +1337,11 @@ export class AiService {
     const faces = this.sanitizeFaceReviewItems(
       await runReviewQueueFacesBuild(
         {
-          allFaces: indexedFaces,
-          assignedFaces: loadAssignedFaces(),
+          allFaces: reviewEligibleFaces,
+          assignedFaces: this.deps.repositories.facesStats.loadAssignedFaces(
+            locationIds,
+            embeddingVersion,
+          ),
           confirmedPeople,
           embeddingVersion,
           faceTier: normalizedAi.faceTier,
@@ -1355,7 +1413,7 @@ export class AiService {
     let groups: TagReviewGroup[];
     if (useSqliteAnalysis()) {
       const minConf = normalizeAiSettings(this.deps.settings.get().ai).minSceneTagConfidence;
-      groups = getTagReviewGroupsFromLibrary(
+      groups = this.deps.repositories.tagReview.getGroups(
         { locationIds: this.getActiveLocationIds() },
         minConf,
       );
@@ -1810,7 +1868,10 @@ export class AiService {
     const tags = this.getTagReviewGroups();
     const placeholderCount = countPlaceholders();
     const prevUnassigned =
-      this.faceReviewCache?.stats.unassignedFaces ?? this.countReviewEligibleFaces();
+      this.faceReviewCache?.stats.unassignedFaces ??
+      this.countReviewEligibleFaces(
+        this.getReviewFacesLoadOptions(normalizeAiSettings(this.deps.settings.get().ai)),
+      );
     const stats = recomputeReviewStats(
       Math.max(0, prevUnassigned - removedFaceIds.length),
       patch.items,

@@ -1,15 +1,17 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect } from 'react';
 import { api } from '../api';
+import { bypassStartupSettings } from '../shared/startupBypass';
 import type { Settings } from '../shared/types';
 
 export function useSettingsQuery(enabled = true) {
   const queryClient = useQueryClient();
+  const queryEnabled = enabled && !bypassStartupSettings();
 
   const query = useQuery({
     queryKey: ['settings'],
     queryFn: () => api.getSettings(),
-    enabled,
+    enabled: queryEnabled,
   });
 
   const updateSettings = useCallback(

@@ -1,37 +1,36 @@
 import * as fs from 'fs';
-import { readJson } from '../../../src/shared/jsonStore';
-import { userDataFile } from '../paths';
-import type { PhotoRecord } from '../../../src/shared/types';
-import { getCatalogMeta, setCatalogMeta } from './libraryDb';
-import { getMetadataStore } from '../metadata';
+import { getCatalogMeta, getLibraryDb, setCatalogMeta } from './libraryDb';
 import { syncScannedPhotoToLibrary } from './backupCatalogSync';
-import { useSqliteLibrary } from './storePlan';
+import { runDeferredBatches } from './deferredBatch';
+import { useSqliteCatalog } from './storePlan';
+import { PHOTO_SELECT_SQL, photoRecordFromRow } from './photoRowCodec';
 
-interface IndexData {
-  photos: Record<string, PhotoRecord>;
-}
+const GPS_BACKFILL_BATCH = 40;
 
-/** One-time GPS backfill for photos already in index.json. */
+/** One-time GPS backfill for photos in library.db. */
 export async function backfillGpsMetadataIfNeeded(): Promise<void> {
-  if (!useSqliteLibrary()) return;
+  if (!useSqliteCatalog()) return;
   if (getCatalogMeta('gps_backfill_done', 0) === 1) return;
   await rerunGpsBackfill();
   setCatalogMeta('gps_backfill_done', 1);
 }
 
 export async function rerunGpsBackfill(): Promise<number> {
-  if (!useSqliteLibrary()) return 0;
-  const index = readJson<IndexData>(userDataFile('index.json'), { photos: {} });
+  if (!useSqliteCatalog()) return 0;
+  const rows = getLibraryDb().prepare(PHOTO_SELECT_SQL).all() as Array<Record<string, unknown>>;
   let processed = 0;
-  for (const record of Object.values(index.photos)) {
-    if (!record.path) continue;
-    try {
-      await fs.promises.stat(record.path);
-      await syncScannedPhotoToLibrary(record, { seedEmbedded: true });
-      processed++;
-    } catch {
-      /* skip */
+  await runDeferredBatches(rows, GPS_BACKFILL_BATCH, async (batch) => {
+    for (const row of batch) {
+      const record = photoRecordFromRow(row as Parameters<typeof photoRecordFromRow>[0]);
+      if (!record.path) continue;
+      try {
+        await fs.promises.stat(record.path);
+        await syncScannedPhotoToLibrary(record, { seedEmbedded: true });
+        processed++;
+      } catch {
+        /* skip */
+      }
     }
-  }
+  });
   return processed;
 }

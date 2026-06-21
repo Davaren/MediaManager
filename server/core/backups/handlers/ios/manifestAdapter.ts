@@ -9,6 +9,14 @@ import {
   queryManifestMedia,
 } from '../../ios/mediaQuery';
 import {
+  listMbdbAppSandboxes,
+  listMbdbFilesInDomain,
+  queryManifestAppSandboxes,
+  queryManifestFilesInDomain,
+  listMdinfoAppSandboxes,
+  listMdinfoFilesInDomain,
+} from '../../ios/appManifest';
+import {
   findMbdbFile,
   findMbdbFileLike,
   findMbdbMailFile,
@@ -49,6 +57,12 @@ export function createManifestDbAdapter(session: IosKeybagSession): ManifestAdap
     },
     resolveBlobPath(fileID: string): string | null {
       return resolveIosBlobPath(session.backupRoot, fileID);
+    },
+    listAppSandboxes() {
+      return queryManifestAppSandboxes(manifestDb);
+    },
+    listFilesInDomain(domain, pathPrefix, opts) {
+      return queryManifestFilesInDomain(manifestDb, domain, pathPrefix, opts);
     },
     close(): void {
       manifestDb.close();
@@ -105,6 +119,12 @@ export function createManifestMbdbAdapter(session: IosKeybagSession): ManifestAd
     resolveBlobPath(fileID: string): string | null {
       return resolveIosBlobPath(session.backupRoot, fileID);
     },
+    listAppSandboxes() {
+      return listMbdbAppSandboxes(mbdbPath);
+    },
+    listFilesInDomain(domain, pathPrefix, opts) {
+      return listMbdbFilesInDomain(mbdbPath, domain, pathPrefix, opts);
+    },
     close(): void {},
   };
 }
@@ -151,6 +171,12 @@ export function createManifestMdinfoAdapter(session: IosKeybagSession): Manifest
     },
     resolveBlobPath(fileID: string): string | null {
       return resolveMdinfoBlobPath(backupRoot, fileID) ?? resolveIosBlobPath(session.backupRoot, fileID);
+    },
+    listAppSandboxes() {
+      return listMdinfoAppSandboxes(backupRoot);
+    },
+    listFilesInDomain(domain, pathPrefix, opts) {
+      return listMdinfoFilesInDomain(backupRoot, domain, pathPrefix, opts);
     },
     close(): void {},
   };

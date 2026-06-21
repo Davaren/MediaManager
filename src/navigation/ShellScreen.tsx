@@ -93,30 +93,32 @@ export default function ShellScreen() {
   return (
     <DesktopNavContext.Provider value={desktopNavValue}>
       <div className="shell-screen">
-        <aside className="nav-sidebar" style={{ width: sidebarResize.size }}>
-          <NavMenuList
-            nodes={nodes}
-            path={menuPath}
-            locations={locations}
-            onBranch={handleBranch}
-            onLeaf={handleLeaf}
-            onBack={menuPath.length > 0 ? handleBack : undefined}
-            activeLeafId={activeNavLeafId}
-            locationsPanel={
-              menuPath[0] === 'browse' && menuPath.length === 1 ? (
-                <BrowseLocationsSection />
-              ) : undefined
-            }
-          />
-        </aside>
-        {showResizeHandle && (
-          <ResizeHandle
-            axis="horizontal"
-            edge="end"
-            label="Resize navigation panel"
-            onPointerDown={sidebarResize.onPointerDown}
-          />
-        )}
+        <div className="nav-sidebar-wrap" style={{ width: sidebarResize.size }}>
+          <aside className="nav-sidebar">
+            <NavMenuList
+              nodes={nodes}
+              path={menuPath}
+              locations={locations}
+              onBranch={handleBranch}
+              onLeaf={handleLeaf}
+              onBack={menuPath.length > 0 ? handleBack : undefined}
+              activeLeafId={activeNavLeafId}
+              locationsPanel={
+                menuPath[0] === 'browse' && menuPath.length === 1 ? (
+                  <BrowseLocationsSection />
+                ) : undefined
+              }
+            />
+          </aside>
+          {showResizeHandle && (
+            <ResizeHandle
+              axis="horizontal"
+              edge="end"
+              label="Resize navigation panel"
+              onPointerDown={sidebarResize.onPointerDown}
+            />
+          )}
+        </div>
         <main className="shell-content">
           <NavigationIndependentTree>
             <NavigationContainer ref={contentNavigationRef}>

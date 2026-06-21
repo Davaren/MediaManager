@@ -420,6 +420,15 @@
   overflow: hidden;
 }
 
+.person-detail-layout--preview-open {
+  align-items: stretch;
+  min-height: 0;
+}
+
+.person-detail-layout--preview-open .preview-pane-wrap {
+  min-height: 0;
+}
+
 .person-photos-panel {
   flex: 1;
   min-height: 0;

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
+import { bypassStartupAiStatus } from '../shared/startupBypass';
 import { toastError } from '../lib/globalFeedback';
 import type {
   AiCapabilityStatus,
@@ -53,6 +54,7 @@ export default function GeneratePanel({ settings, selectedPhotoIds }: Props) {
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   useEffect(() => {
+    if (bypassStartupAiStatus()) return;
     void api.getAiCapabilityStatus().then(setCapabilityStatus).catch(() => {});
   }, []);
 

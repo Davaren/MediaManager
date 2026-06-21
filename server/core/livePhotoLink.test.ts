@@ -1,4 +1,4 @@
-import { describe, it } from 'node:test';
+import { describe, it, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseVideoContentIdentifier } from './livePhotoMetadata';
 import {
@@ -7,11 +7,29 @@ import {
   normalizeBackupMediaPath,
 } from './livePhotoLink';
 import { HashStore } from './hashStore';
-import { PhotoIndex } from './store';
+import { createPhotoIndex } from './catalogStores';
+import { resetLibraryDbForTests } from './library/libraryDb';
+import { resetLibraryInitForTests } from './library/init';
+import { resetCatalogStoresForTests } from './catalogStores';
+import type { PhotoIndex } from './store';
 import type { PhotoRecord } from '../../src/shared/types';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { configurePaths } from './paths';
+import { initWritableSqliteBackend } from './sqlite/writableDb';
+
+before(async () => {
+  await initWritableSqliteBackend();
+});
 
 function makeIndex(): PhotoIndex {
-  return new PhotoIndex(new HashStore());
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mm-livephoto-'));
+  configurePaths({ userDataDir: tmpDir });
+  resetLibraryDbForTests();
+  resetLibraryInitForTests();
+  resetCatalogStoresForTests();
+  return createPhotoIndex(new HashStore());
 }
 
 function upsert(

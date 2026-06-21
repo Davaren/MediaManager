@@ -10,14 +10,24 @@ import {
 } from './backupLocationLabel';
 
 describe('backupLocationLabel', () => {
-  it('formatBackupLocationLabel builds owner-date-platform label', () => {
+  it('formatBackupLocationLabel builds owner-date label without phone type', () => {
     const label = formatBackupLocationLabel({
       ownerName: 'Sarah Chen',
       lastBackupDate: '2024-06-15T12:00:00.000Z',
       productVersion: '17.5.1',
       kind: 'ios-backup',
     });
-    assert.match(label ?? '', /^Sarah Chen - Jun 15, 2024 iOS 17\.5\.1$/);
+    assert.equal(label, 'Sarah Chen - Jun 15, 2024');
+  });
+
+  it('formatBackupLocationLabel uses owner name only when backup date is missing', () => {
+    assert.equal(
+      formatBackupLocationLabel({
+        ownerName: 'Sarah Chen',
+        kind: 'ios-backup',
+      }),
+      'Sarah Chen',
+    );
   });
 
   it('formatBackupLocationLabel returns undefined without ownerName', () => {
@@ -63,7 +73,7 @@ describe('backupLocationLabel', () => {
       kind: 'android-backup',
       path: '/backups/phone.ab',
     });
-    assert.match(result.label, /^Mike Johnson - Dec 3, 2023 Android$/);
+    assert.equal(result.label, 'Mike Johnson - Dec 3, 2023');
     assert.equal(result.autoLabel, result.label);
   });
 

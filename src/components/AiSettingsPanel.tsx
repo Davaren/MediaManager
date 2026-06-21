@@ -10,6 +10,7 @@ import type {
   ModelInstallStatus,
 } from '../shared/types';
 import { DEFAULT_AI_SETTINGS } from '../shared/types';
+import { bypassStartupAiStatus } from '../shared/startupBypass';
 import { AI_SETTINGS_SECTIONS, type AiSettingsSectionId } from '../shared/aiCapabilities';
 import { pendingAiDraftPatch } from './ai/aiSettingsHelpers';
 import AiSettingsSectionNav from './ai/AiSettingsSectionNav';
@@ -85,7 +86,7 @@ export default function AiSettingsPanel({ settings, onUpdated }: Props) {
   const refreshStatus = useCallback(() => {
     void api.getHardwareProfile().then(setHardware);
     void api.getModelInstallStatus().then(setInstallStatus);
-    if (typeof api.getAiCapabilityStatus === 'function') {
+    if (!bypassStartupAiStatus() && typeof api.getAiCapabilityStatus === 'function') {
       void api.getAiCapabilityStatus().then(setCapabilityStatus);
     }
     if (draft.faceTier === 'cloud') {

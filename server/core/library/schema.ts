@@ -155,6 +155,7 @@ CREATE INDEX IF NOT EXISTS idx_geo_places_country ON geo_places(country COLLATE 
 CREATE INDEX IF NOT EXISTS idx_geo_places_locality ON geo_places(locality COLLATE NOCASE)
   WHERE locality IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_changelog_since ON sync_changelog(revision);
+CREATE INDEX IF NOT EXISTS idx_photo_metadata_updated ON photo_metadata(updated_at);
 CREATE INDEX IF NOT EXISTS idx_photo_tags_tag ON photo_tags(tag);
 CREATE INDEX IF NOT EXISTS idx_photo_tags_kind ON photo_tags(kind);
 CREATE INDEX IF NOT EXISTS idx_photo_tags_tag_photo ON photo_tags(tag, photo_id);
@@ -165,6 +166,8 @@ CREATE INDEX IF NOT EXISTS idx_faces_photo ON faces(photo_id);
 CREATE INDEX IF NOT EXISTS idx_faces_person ON faces(person_id) WHERE person_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_faces_photo_person ON faces(photo_id, person_id) WHERE person_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_faces_unassigned ON faces(review_skipped, person_id)
+  WHERE person_id IS NULL AND review_skipped = 0;
+CREATE INDEX IF NOT EXISTS idx_faces_unassigned_version ON faces(review_skipped, person_id, embedding_version)
   WHERE person_id IS NULL AND review_skipped = 0;
 CREATE INDEX IF NOT EXISTS idx_hashes_sha256 ON photo_hashes(sha256) WHERE sha256 IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_hashes_dhash_bucket ON photo_hashes((dhash >> 52)) WHERE dhash IS NOT NULL;

@@ -37,7 +37,7 @@ export function parseAppPath(
   const queryString = pathname.includes('?') ? (pathname.split('?')[1]?.split('#')[0] ?? '') : '';
   const normalized = normalizePathname(pathname);
   if (normalized === '/') {
-    return { menuPath: [], content: { screen: 'People' } };
+    return { menuPath: [], content: { screen: 'Library', locationId: 'all', title: 'All' } };
   }
 
   const segments = normalized.replace(/^\//, '').split('/').filter(Boolean);
@@ -177,7 +177,7 @@ export function buildAppPath(parsed: ParsedAppPath): string {
     }
   }
 
-  if (menuPath.length === 0) return '/people';
+  if (menuPath.length === 0) return '/browse';
   if (menuPath.length === 1) return `/${menuPath[0]}`;
 
   if (menuPath[0] === 'browse') {
@@ -210,6 +210,6 @@ export function contentRouteToNavAction(
     case 'Tasks':
       return { type: 'tasks' };
     default:
-      return { type: 'people', tab: 'people' };
+      return { type: 'library', locationId: 'all', title: 'All' };
   }
 }

@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, it } from 'node:test';
 import { configurePaths } from '../paths';
 import { initWritableSqliteBackend } from '../sqlite/writableDb';
 import { openWritableDatabase } from '../sqlite/writableDb';
-import { getLibraryDb, libraryDbPath, resetLibraryDbForTests } from './libraryDb';
+import { getLibraryDb, libraryDbPath, resetLibraryDbForTests, scheduleLibraryFlush } from './libraryDb';
 
 /** Pre-geo photos table shape — matches databases created before gps columns existed. */
 const LEGACY_PHOTOS_TABLE_SQL = `
@@ -84,5 +84,25 @@ describe('getLibraryDb migration', () => {
     };
     assert.equal(row.gps_latitude, 37.77);
     assert.equal(row.gps_longitude, -122.42);
+  });
+
+  it('defers WAL checkpoint while a transaction is open', async () => {
+    const db = getLibraryDb();
+    db.prepare(
+      `INSERT INTO photos (id, location_id, effective_date_taken_ms, date_provenance)
+       VALUES ('seed', 'loc1', 0, 'mtime')`,
+    ).run();
+
+    await new Promise<void>((resolve, reject) => {
+      try {
+        db.transaction(() => {
+          for (let i = 0; i < 30; i++) scheduleLibraryFlush();
+        });
+      } catch (err) {
+        reject(err);
+        return;
+      }
+      setImmediate(resolve);
+    });
   });
 });

@@ -15,9 +15,15 @@ import type {
   PhoneBrowserHistoryEntry,
   PhoneCallEntry,
   PhoneVoicemailEntry,
-  PhoneBackupExportResult,
+  PhoneAppChatSummary,
+  PhoneAppFilesResult,
+  PhoneAppMessagesQuery,
+  PhoneAppMessagesResult,
+  PhoneAppReaderKind,
+  PhoneAppSummary,
   PhoneBackupExportOptions,
   PhoneBackupExportProgress,
+  PhoneBackupExportResult,
   PhotoRecord,
 } from '../../../src/shared/types';
 import { isBackupLocation } from '../backups/detect';
@@ -149,6 +155,48 @@ export class BackupService {
   async getPhoneVoicemail(locationId: string, search?: string): Promise<PhoneVoicemailEntry[]> {
     const location = await this.ensurePhoneBrowserReady(locationId);
     return this.deps.phoneBrowser.listVoicemail(location, search);
+  }
+
+  async getPhoneApps(locationId: string): Promise<PhoneAppSummary[]> {
+    const location = await this.ensurePhoneBrowserReady(locationId);
+    return this.deps.phoneBrowser.getAppDataService().listApps(location);
+  }
+
+  async getPhoneAppFiles(
+    locationId: string,
+    appId: string,
+    pathPrefix?: string,
+    opts?: { limit?: number; offset?: number },
+  ): Promise<PhoneAppFilesResult> {
+    const location = await this.ensurePhoneBrowserReady(locationId);
+    return this.deps.phoneBrowser.getAppDataService().listAppFiles(location, appId, pathPrefix ?? '', opts);
+  }
+
+  async resolvePhoneAppFile(
+    locationId: string,
+    appId: string,
+    relativePath: string,
+  ): Promise<string> {
+    const location = await this.ensurePhoneBrowserReady(locationId);
+    return this.deps.phoneBrowser.getAppDataService().resolveAppFile(location, appId, relativePath);
+  }
+
+  async getPhoneAppChats(
+    locationId: string,
+    app: PhoneAppReaderKind,
+    search?: string,
+  ): Promise<PhoneAppChatSummary[]> {
+    const location = await this.ensurePhoneBrowserReady(locationId);
+    return this.deps.phoneBrowser.getAppDataService().listAppChats(location, app, search);
+  }
+
+  async getPhoneAppMessages(
+    locationId: string,
+    app: PhoneAppReaderKind,
+    query: PhoneAppMessagesQuery,
+  ): Promise<PhoneAppMessagesResult> {
+    const location = await this.ensurePhoneBrowserReady(locationId);
+    return this.deps.phoneBrowser.getAppDataService().getAppMessages(location, app, query);
   }
 
   async resolveVoicemailAudio(

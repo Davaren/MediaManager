@@ -26,6 +26,7 @@ const PHONE_CATEGORY_LABELS: Record<PhoneCategory, string> = {
   'browser-history': 'Web History',
   music: 'Music',
   'camera-roll': 'Camera roll',
+  apps: 'Apps',
 };
 
 const PHONE_CATEGORY_ORDER: PhoneCategory[] = [
@@ -37,6 +38,7 @@ const PHONE_CATEGORY_ORDER: PhoneCategory[] = [
   'calls',
   'voicemail',
   'browser-history',
+  'apps',
   'music',
   'camera-roll',
 ];
@@ -59,6 +61,8 @@ function categoryIcon(category: PhoneCategory): string {
       return '🎵';
     case 'camera-roll':
       return '📷';
+    case 'apps':
+      return '📱';
     default:
       return '•';
   }
@@ -70,6 +74,8 @@ function categoryBrowsePath(category: PhoneCategory): string {
       return 'messages/index.html';
     case 'notes':
       return 'notes/index.html';
+    case 'apps':
+      return 'apps/index.html';
     default:
       return `${category}.html`;
   }
@@ -696,6 +702,8 @@ function categoryCount(data: PhoneBrowseExportData, category: PhoneCategory): nu
       return data.cameraRoll.length;
     case 'music':
       return data.music.length;
+    case 'apps':
+      return 0;
     default:
       return 0;
   }

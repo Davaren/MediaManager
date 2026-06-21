@@ -138,6 +138,11 @@ export default function PersonDetailPane({
     refresh: refreshPersonPhotos,
   } = usePhotoWindow(queryOptions, tab === 'photos');
 
+  const scopePhotoIds = useMemo(
+    () => (sortedIds.length > 0 ? sortedIds : (detail?.photoIds ?? [])),
+    [sortedIds, detail?.photoIds],
+  );
+
   const handleDeleteSelected = useCallback(
     (ids: string[]) => {
       photoGridHostActions?.onDeleteSelected?.(ids);
@@ -156,10 +161,14 @@ export default function PersonDetailPane({
       const next = new Set([...prev].filter((id) => valid.has(id)));
       return next.size === prev.size ? prev : next;
     });
-    if (previewPhotoId && !sortedIds.includes(previewPhotoId)) {
+    if (
+      previewPhotoId &&
+      scopePhotoIds.length > 0 &&
+      !scopePhotoIds.includes(previewPhotoId)
+    ) {
       setPreviewPhotoId(null);
     }
-  }, [sortedIds, previewPhotoId]);
+  }, [sortedIds, previewPhotoId, scopePhotoIds]);
 
   useEffect(() => {
     setNameInput(person.name);
@@ -206,13 +215,24 @@ export default function PersonDetailPane({
     : 1;
 
   const previewLookupIds = previewPhotoId ? [previewPhotoId] : [];
-  const { photosById: previewPhotosById } = usePhotoLookup(previewLookupIds);
-  const previewPhoto = previewPhotoId ? previewPhotosById.get(previewPhotoId) : undefined;
-  const previewNavIndex = previewPhotoId ? sortedIds.indexOf(previewPhotoId) : -1;
-  const previewNavIds =
-    previewNavIndex >= 0 ? sortedIds : previewPhotoId ? [previewPhotoId] : [];
+  const { photosById: previewPhotosById, loading: previewLookupLoading } =
+    usePhotoLookup(previewLookupIds);
 
-  const scopePhotoIds = sortedIds.length > 0 ? sortedIds : (detail?.photoIds ?? []);
+  const resolvePreviewPhoto = useCallback(
+    (id: string): PhotoSummary | undefined => {
+      const fromLookup = previewPhotosById.get(id);
+      if (fromLookup) return fromLookup;
+      const idx = sortedIds.indexOf(id);
+      if (idx >= 0) return getPhotoAt(idx);
+      return undefined;
+    },
+    [previewPhotosById, sortedIds, getPhotoAt],
+  );
+
+  const previewPhoto = previewPhotoId ? resolvePreviewPhoto(previewPhotoId) : undefined;
+  const previewNavIds =
+    scopePhotoIds.length > 0 ? scopePhotoIds : previewPhotoId ? [previewPhotoId] : [];
+  const previewNavIndex = previewPhotoId ? previewNavIds.indexOf(previewPhotoId) : -1;
 
   const openPhotoForPerson = useCallback(
     (photoId: string, highlightFaceId?: string) => {
@@ -781,6 +801,16 @@ export default function PersonDetailPane({
               handlers={previewHandlers}
               personViewerContext={personViewerContext}
             />
+          ) : previewPhotoId && previewLookupLoading && !previewPhoto ? (
+            <aside className="preview-pane preview-pane-empty">
+              <div className="preview-header">
+                <span className="preview-filename">Preview</span>
+                <button className="icon-button" title="Close preview" onClick={closePreview}>
+                  ✕
+                </button>
+              </div>
+              <p className="preview-empty-message">Loading…</p>
+            </aside>
           ) : (
             <aside className="preview-pane preview-pane-empty">
               <div className="preview-header">

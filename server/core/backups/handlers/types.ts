@@ -1,19 +1,6 @@
 import type {
   ManagedLocation,
-  PhoneBrowserHistoryEntry,
   PhoneBrowserSource,
-  PhoneCalendarEvent,
-  PhoneCalendarQuery,
-  PhoneCategory,
-  PhoneChatSummary,
-  PhoneCallEntry,
-  PhoneContact,
-  PhoneEmail,
-  PhoneMessage,
-  PhoneMessagesQuery,
-  PhoneMessagesResult,
-  PhoneNote,
-  PhoneVoicemailEntry,
   PhotoRecord,
   ScanProgress,
 } from '../../../../src/shared/types';
@@ -58,31 +45,6 @@ export interface BackupHandler {
     location: ManagedLocation,
     session: BackupSession,
   ): Promise<string>;
-
-  resolvePhoneDb(location: ManagedLocation, key: PhoneDbKey): Promise<string | null>;
-  availablePhoneCategories(
-    resolvedPaths: PhoneDbPaths,
-    manifestKeys?: Partial<Record<PhoneDbKey, boolean>>,
-    indexHasMedia?: { mail?: boolean; music?: boolean; camera?: boolean },
-  ): PhoneCategory[];
-  readChats(dbPath: string, search?: string): PhoneChatSummary[];
-  readMessages(dbPath: string, query: PhoneMessagesQuery): PhoneMessagesResult;
-  readContacts(dbPath: string, search?: string): PhoneContact[];
-  readCalendar(dbPath: string, query: PhoneCalendarQuery): PhoneCalendarEvent[];
-  readNotes(dbPath: string, search?: string): PhoneNote[];
-  readMail(dbPath: string, search?: string): PhoneEmail[];
-  readCallHistory(dbPath: string, search?: string): PhoneCallEntry[];
-  readVoicemail(dbPath: string, search?: string): PhoneVoicemailEntry[];
-  readBrowserHistory(
-    dbPath: string,
-    relativePath: string,
-    search?: string,
-  ): PhoneBrowserHistoryEntry[];
-  discoverBrowserHistoryDbs(location: ManagedLocation): Promise<BrowserHistoryDbRef[]>;
-  resolveVoicemailAudio?(
-    location: ManagedLocation,
-    entry: PhoneVoicemailEntry,
-  ): Promise<string | null>;
 }
 
 export interface BrowserHistoryDbRef {
@@ -113,11 +75,34 @@ export interface ManifestFileRef {
   wrappedKeyB64?: string;
 }
 
+export interface AppSandboxListing {
+  domain: string;
+  bundleId: string;
+  fileCount: number;
+}
+
+export interface AppDirectoryListing {
+  entries: {
+    name: string;
+    relativePath: string;
+    isDirectory: boolean;
+    size?: number;
+    mtimeMs?: number;
+  }[];
+  hasMore: boolean;
+}
+
 export interface ManifestAdapter {
   queryMedia(): MediaEntry[];
   findFile(relativePath: string, domain?: string): ManifestFileRef | null;
   findFileLike(pathPattern: string, domain?: string): ManifestFileRef | null;
   findMailDb(): ManifestFileRef | null;
   resolveBlobPath(fileID: string): string | null;
+  listAppSandboxes(): AppSandboxListing[];
+  listFilesInDomain(
+    domain: string,
+    pathPrefix: string,
+    opts?: { limit?: number; offset?: number },
+  ): AppDirectoryListing;
   close(): void;
 }

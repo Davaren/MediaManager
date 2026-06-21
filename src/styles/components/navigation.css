@@ -1,3 +1,16 @@
+.route-screen-fallback {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 12rem;
+}
+
+.route-screen-fallback-spinner {
+  width: 2rem;
+  height: 2rem;
+}
+
 .nav-screen-body {
   flex: 1;
   min-height: 0;

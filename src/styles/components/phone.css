@@ -47,6 +47,19 @@
   border-color: color-mix(in srgb, var(--danger) 35%, var(--border));
 }
 
+.phone-device-banner-unlock {
+  margin-left: auto;
+}
+
+.phone-locked-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 24px;
+  color: var(--text-muted);
+}
+
 .phone-category-rail {
   display: flex;
   flex-direction: column;

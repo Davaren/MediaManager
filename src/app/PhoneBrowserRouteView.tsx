@@ -13,7 +13,10 @@ const PHONE_CATEGORIES = new Set<PhoneCategory>([
   'calendar',
   'notes',
   'mail',
+  'calls',
+  'voicemail',
   'browser-history',
+  'apps',
   'music',
   'camera-roll',
 ]);
@@ -57,6 +60,36 @@ function routeStateFromParams(
   };
 }
 
+function locationSnapshotEqual(a: ManagedLocation, b: ManagedLocation): boolean {
+  return (
+    a.id === b.id &&
+    a.path === b.path &&
+    a.label === b.label &&
+    a.kind === b.kind &&
+    a.backupMeta?.locked === b.backupMeta?.locked &&
+    a.backupMeta?.deviceName === b.backupMeta?.deviceName &&
+    a.backupMeta?.ownerName === b.backupMeta?.ownerName &&
+    a.backupMeta?.lastBackupDate === b.backupMeta?.lastBackupDate
+  );
+}
+
+function routeSliceEqual(
+  prev: PhoneBrowserState,
+  location: ManagedLocation,
+  category: PhoneCategory | undefined,
+  chatId: number | undefined,
+  itemId: string | undefined,
+  highlightMessageId: number | undefined,
+): boolean {
+  return (
+    locationSnapshotEqual(prev.location, location) &&
+    prev.category === category &&
+    prev.chatId === chatId &&
+    prev.itemId === itemId &&
+    prev.highlightMessageId === highlightMessageId
+  );
+}
+
 interface Props {
   params: Record<string, unknown>;
   locations: ManagedLocation[];
@@ -67,6 +100,7 @@ interface Props {
   leadingSlot?: React.ReactNode;
   onExportBackup?: (location: ManagedLocation) => void;
   onBrowseMedia?: () => void;
+  onUnlock?: () => void;
   onOpenPhoto?: (photoId: string) => void;
   onPhoneDrillIn?: (patch: {
     category?: PhoneCategory;
@@ -88,6 +122,7 @@ export default function PhoneBrowserRouteView({
   leadingSlot,
   onExportBackup,
   onBrowseMedia,
+  onUnlock,
   onOpenPhoto,
   onPhoneDrillIn,
   onPhoneCategoryChange,
@@ -98,20 +133,62 @@ export default function PhoneBrowserRouteView({
     [params, locations],
   );
 
+  const locationId = typeof params.locationId === 'string' ? params.locationId : undefined;
+  const routeCategory = parsePhoneCategory(params.category);
+  const routeChatId = parseOptionalNumber(params.chatId);
+  const routeItemId = typeof params.itemId === 'string' ? params.itemId : undefined;
+  const routeHighlightMessageId = parseOptionalNumber(params.highlightMessageId);
+  const routeDrillTitle =
+    routeChatId != null || routeItemId != null
+      ? typeof params.title === 'string'
+        ? params.title
+        : undefined
+      : undefined;
+
   useEffect(() => {
-    if (!routeState) return;
+    if (!locationId) return;
+    const location = locations.find((l) => l.id === locationId);
+    if (!location) return;
+
     setPhoneBrowser((prev) => {
-      if (!prev || prev.location.id !== routeState.location.id) {
-        return routeState;
+      if (
+        prev &&
+        routeSliceEqual(prev, location, routeCategory, routeChatId, routeItemId, routeHighlightMessageId)
+      ) {
+        return prev;
       }
+
+      if (!prev || prev.location.id !== locationId) {
+        return {
+          location,
+          category: routeCategory,
+          chatId: routeChatId,
+          itemId: routeItemId,
+          highlightMessageId: routeHighlightMessageId,
+          drillTitle: routeDrillTitle,
+        };
+      }
+
       return {
         ...prev,
-        ...routeState,
-        location: routeState.location,
-        drillTitle: prev.drillTitle ?? routeState.drillTitle,
+        location,
+        category: routeCategory,
+        chatId: routeChatId,
+        itemId: routeItemId,
+        highlightMessageId: routeHighlightMessageId,
+        drillTitle: prev.drillTitle ?? routeDrillTitle,
       };
     });
-  }, [routeState, setPhoneBrowser]);
+  }, [
+    locationId,
+    locations,
+    routeCategory,
+    routeChatId,
+    routeItemId,
+    routeHighlightMessageId,
+    routeDrillTitle,
+    setPhoneBrowser,
+  ]);
 
   const viewState = useMemo(() => {
     if (!routeState) return null;
@@ -140,6 +217,7 @@ export default function PhoneBrowserRouteView({
           onPhoneDrillIn={onPhoneDrillIn}
           onPhoneCategoryChange={onPhoneCategoryChange}
           onBrowseMedia={onBrowseMedia}
+          onUnlock={onUnlock}
           onOpenPhoto={onOpenPhoto}
           cameraRollActions={cameraRollActions}
         />

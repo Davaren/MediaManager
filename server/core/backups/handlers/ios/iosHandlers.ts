@@ -3,17 +3,6 @@ import type { ManagedLocation } from '../../../../src/shared/types';
 import type { IosKeybagSession } from '../../types';
 import { decryptIosFileToCache } from '../../ios/decrypt';
 import type { BackupHandler } from '../types';
-import {
-  readIosCalendar,
-  readIosChats,
-  readIosContacts,
-  readIosMail,
-  readIosMessages,
-  readIosNotes,
-  readIosCallHistory,
-  readIosVoicemail,
-  iosAvailableCategories,
-} from '../phone/ios/index';
 import { resolveIosPhoneDbPath } from './resolvePhoneDb';
 import { scanIosBackupWithAdapter } from './scanIos';
 import type { DetectedLocation, BackupSession } from '../../types';
@@ -24,9 +13,6 @@ import {
   initIosSession as initIosSessionBase,
   tryUnlockIosBackup as tryUnlockIosBackupBase,
 } from '../../ios/manifest';
-import { discoverBrowserHistoryDbs } from '../../phone/browserHistory/discovery';
-import { readBrowserHistoryFromDb } from '../../phone/browserHistory/readers';
-import { resolveIosVoicemailAudioPath } from '../../phone/voicemail/resolveAudio';
 import { iosHandlerIdFromFormat } from '../../ios/handlerId';
 
 function withHandlerId(session: IosKeybagSession): IosKeybagSession {
@@ -85,38 +71,11 @@ function createIosHandler(manifestFormat: 'db' | 'mbdb' | 'mdinfo'): BackupHandl
       }
       return decryptIosFileToCache(iosSession, location.id, photo);
     },
-
-    resolvePhoneDb(location, key) {
-      return resolveIosPhoneDbPath(location, key);
-    },
-
-    availablePhoneCategories(resolvedPaths, manifestKeys, indexHasMedia) {
-      return iosAvailableCategories(resolvedPaths, manifestKeys, indexHasMedia);
-    },
-
-    readChats: readIosChats,
-    readMessages: readIosMessages,
-    readContacts: readIosContacts,
-    readCalendar: readIosCalendar,
-    readNotes: readIosNotes,
-    readMail: readIosMail,
-    readCallHistory: readIosCallHistory,
-    readVoicemail: readIosVoicemail,
-
-    discoverBrowserHistoryDbs(location) {
-      return discoverBrowserHistoryDbs(location);
-    },
-
-    readBrowserHistory(dbPath, relativePath, search) {
-      return readBrowserHistoryFromDb(dbPath, relativePath, search);
-    },
-
-    resolveVoicemailAudio(location, entry) {
-      return resolveIosVoicemailAudioPath(location, entry);
-    },
   };
 }
 
 export const iosManifestDbHandler = createIosHandler('db');
 export const iosManifestMbdbHandler = createIosHandler('mbdb');
 export const iosManifestMdinfoHandler = createIosHandler('mdinfo');
+
+export { resolveIosPhoneDbPath };

@@ -1,6 +1,15 @@
 import * as crypto from 'crypto';
 import type { FaceRecord } from '../../../src/shared/types';
-import { CURRENT_EMBEDDING_VERSION } from '../../../src/shared/types';
+import {
+  AURAFACE_EMBEDDING_VERSION,
+  CLOUD_FACE_EMBEDDING_VERSION,
+} from '../../../src/shared/types';
+import type { ReviewFacesLoadOptions } from '../ai/reviewFacesLoad';
+import {
+  REVIEW_ESTIMATED_DECODE_MAX_PX,
+  REVIEW_MIN_FACE_PX,
+  REVIEW_MIN_REFERENCE_CONFIDENCE,
+} from '../ai/reviewFacesLoad';
 import { rebuildAiSummaryForPhoto } from '../ai/aiSummaryCompute';
 import { deleteFaceCrop } from '../ai/faceCrop';
 import { isValidFaceBox } from '../ai/faceBox';
@@ -11,6 +20,30 @@ import { getLibraryDb, scheduleLibraryFlush, flushLibraryDb } from './libraryDb'
 import { rebuildPhotoSearch } from './queryIndex';
 
 const STABLE_FACE_IOU = 0.5;
+
+const REVIEW_FACE_SELECT_WITH_EMBEDDING = `f.id, f.photo_id, f.person_id, f.box_x, f.box_y, f.box_w, f.box_h,
+  f.embedding, f.confidence, f.embedding_version, f.review_skipped,
+  f.external_face_id, f.external_provider`;
+
+const REVIEW_FACE_SELECT_NO_EMBEDDING = `f.id, f.photo_id, f.person_id, f.box_x, f.box_y, f.box_w, f.box_h,
+  f.confidence, f.embedding_version, f.review_skipped,
+  f.external_face_id, f.external_provider`;
+
+function reviewBaseWhere(locationPlaceholders: string): string {
+  return `f.person_id IS NULL AND f.review_skipped = 0 AND p.location_id IN (${locationPlaceholders})`;
+}
+
+function reviewClusterCandidateWhere(): string {
+  return `COALESCE(f.embedding_version, ${AURAFACE_EMBEDDING_VERSION}) = ?
+    AND COALESCE(f.embedding_version, ${AURAFACE_EMBEDDING_VERSION}) != ${CLOUD_FACE_EMBEDDING_VERSION}
+    AND f.confidence >= ?
+    AND MIN(f.box_w, f.box_h) * ${REVIEW_ESTIMATED_DECODE_MAX_PX} >= ${REVIEW_MIN_FACE_PX}
+    AND f.embedding IS NOT NULL AND length(f.embedding) > 0`;
+}
+
+function reviewClusterCandidateParams(options: ReviewFacesLoadOptions): [number, number] {
+  return [options.embeddingVersion, REVIEW_MIN_REFERENCE_CONFIDENCE];
+}
 
 function rowToFace(row: Record<string, unknown>): FaceRecord {
   const face: FaceRecord = {
@@ -142,16 +175,91 @@ export class FacesStoreSqlite {
         `SELECT COUNT(*) AS c
          FROM faces f
          INNER JOIN photos p ON p.id = f.photo_id
-         WHERE f.person_id IS NULL AND f.review_skipped = 0
-           AND p.location_id IN (${placeholders})`,
+         WHERE ${reviewBaseWhere(placeholders)}`,
       )
       .get(...locationIds) as { c: number };
     return Number(row.c);
   }
 
-  getReviewEligibleFaces(locationIds: string[]): FaceRecord[] {
+  /** Unassigned review faces with embeddings — eligible for cosine clustering. */
+  getReviewClusterCandidates(
+    locationIds: string[],
+    options: ReviewFacesLoadOptions,
+  ): FaceRecord[] {
+    if (locationIds.length === 0 || options.skipClusterCandidates) return [];
+    const placeholders = locationIds.map(() => '?').join(', ');
+    const [embeddingVersion, minConfidence] = reviewClusterCandidateParams(options);
+    const rows = getLibraryDb()
+      .prepare(
+        `SELECT ${REVIEW_FACE_SELECT_WITH_EMBEDDING}
+         FROM faces f
+         INNER JOIN photos p ON p.id = f.photo_id
+         WHERE ${reviewBaseWhere(placeholders)}
+           AND ${reviewClusterCandidateWhere()}`,
+      )
+      .all(...locationIds, embeddingVersion, minConfidence) as Array<Record<string, unknown>>;
+    return rows.map(rowToFace);
+  }
+
+  /** Unassigned review faces excluded from clustering — metadata only, no embedding blob. */
+  getReviewSingletonFaces(
+    locationIds: string[],
+    options: ReviewFacesLoadOptions,
+  ): FaceRecord[] {
     if (locationIds.length === 0) return [];
     const placeholders = locationIds.map(() => '?').join(', ');
+    if (options.skipClusterCandidates) {
+      const rows = getLibraryDb()
+        .prepare(
+          `SELECT ${REVIEW_FACE_SELECT_NO_EMBEDDING}
+           FROM faces f
+           INNER JOIN photos p ON p.id = f.photo_id
+           WHERE ${reviewBaseWhere(placeholders)}`,
+        )
+        .all(...locationIds) as Array<Record<string, unknown>>;
+      return rows.map(rowToFace);
+    }
+    const [embeddingVersion, minConfidence] = reviewClusterCandidateParams(options);
+    const rows = getLibraryDb()
+      .prepare(
+        `SELECT ${REVIEW_FACE_SELECT_NO_EMBEDDING}
+         FROM faces f
+         INNER JOIN photos p ON p.id = f.photo_id
+         WHERE ${reviewBaseWhere(placeholders)}
+           AND NOT (${reviewClusterCandidateWhere()})`,
+      )
+      .all(...locationIds, embeddingVersion, minConfidence) as Array<Record<string, unknown>>;
+    return rows.map(rowToFace);
+  }
+
+  getReviewEligibleFaces(locationIds: string[], options: ReviewFacesLoadOptions): FaceRecord[] {
+    const candidates = this.getReviewClusterCandidates(locationIds, options);
+    const singletons = this.getReviewSingletonFaces(locationIds, options);
+    return [...candidates, ...singletons];
+  }
+
+  getAssignedFaces(): FaceRecord[] {
+    const rows = getLibraryDb()
+      .prepare('SELECT * FROM faces WHERE person_id IS NOT NULL')
+      .all() as Array<Record<string, unknown>>;
+    return rows.map(rowToFace);
+  }
+
+  getAssignedFacesForLocations(
+    locationIds: string[],
+    embeddingVersion?: number,
+  ): FaceRecord[] {
+    if (locationIds.length === 0) return [];
+    const placeholders = locationIds.map(() => '?').join(', ');
+    const versionFilter =
+      embeddingVersion !== undefined
+        ? ` AND COALESCE(f.embedding_version, ${AURAFACE_EMBEDDING_VERSION}) = ?
+            AND COALESCE(f.embedding_version, ${AURAFACE_EMBEDDING_VERSION}) != ${CLOUD_FACE_EMBEDDING_VERSION}`
+        : '';
+    const params =
+      embeddingVersion !== undefined
+        ? [...locationIds, embeddingVersion]
+        : locationIds;
     const rows = getLibraryDb()
       .prepare(
         `SELECT f.id, f.photo_id, f.person_id, f.box_x, f.box_y, f.box_w, f.box_h,
@@ -159,17 +267,9 @@ export class FacesStoreSqlite {
                 f.external_face_id, f.external_provider
          FROM faces f
          INNER JOIN photos p ON p.id = f.photo_id
-         WHERE f.person_id IS NULL AND f.review_skipped = 0
-           AND p.location_id IN (${placeholders})`,
+         WHERE f.person_id IS NOT NULL AND p.location_id IN (${placeholders})${versionFilter}`,
       )
-      .all(...locationIds) as Array<Record<string, unknown>>;
-    return rows.map(rowToFace);
-  }
-
-  getAssignedFaces(): FaceRecord[] {
-    const rows = getLibraryDb()
-      .prepare('SELECT * FROM faces WHERE person_id IS NOT NULL')
-      .all() as Array<Record<string, unknown>>;
+      .all(...params) as Array<Record<string, unknown>>;
     return rows.map(rowToFace);
   }
 
@@ -227,17 +327,31 @@ export class FacesStoreSqlite {
 
   /** Aggregated face counts per person — avoids loading embeddings for list views. */
   getPersonStatsMap(): Map<string, { faceCount: number; photoCount: number; firstFaceId?: string }> {
+    return this.getPersonStatsMapForLocations(null);
+  }
+
+  /** Scoped person stats — only faces on photos in the given locations. */
+  getPersonStatsMapForLocations(
+    locationIds: string[] | null,
+  ): Map<string, { faceCount: number; photoCount: number; firstFaceId?: string }> {
+    if (locationIds && locationIds.length === 0) return new Map();
+    const locationClause =
+      locationIds && locationIds.length > 0
+        ? `AND p.location_id IN (${locationIds.map(() => '?').join(', ')})`
+        : '';
+    const params = locationIds && locationIds.length > 0 ? [...locationIds] : [];
     const rows = getLibraryDb()
       .prepare(
-        `SELECT person_id,
+        `SELECT f.person_id,
                 COUNT(*) AS face_count,
-                COUNT(DISTINCT photo_id) AS photo_count,
-                MIN(id) AS first_face_id
-         FROM faces
-         WHERE person_id IS NOT NULL
-         GROUP BY person_id`,
+                COUNT(DISTINCT f.photo_id) AS photo_count,
+                MIN(f.id) AS first_face_id
+         FROM faces f
+         INNER JOIN photos p ON p.id = f.photo_id
+         WHERE f.person_id IS NOT NULL ${locationClause}
+         GROUP BY f.person_id`,
       )
-      .all() as Array<Record<string, unknown>>;
+      .all(...params) as Array<Record<string, unknown>>;
     const map = new Map<string, { faceCount: number; photoCount: number; firstFaceId?: string }>();
     for (const row of rows) {
       map.set(String(row.person_id), {
@@ -247,6 +361,51 @@ export class FacesStoreSqlite {
       });
     }
     return map;
+  }
+
+  /** Sample face IDs for a person in active locations (for thumbnails). */
+  getIndexedFaceSampleIds(
+    personId: string,
+    locationIds: string[],
+    preferredId?: string,
+    limit = 6,
+  ): string[] {
+    if (locationIds.length === 0) return [];
+    const placeholders = locationIds.map(() => '?').join(', ');
+    const rows = getLibraryDb()
+      .prepare(
+        `SELECT f.id
+         FROM faces f
+         INNER JOIN photos p ON p.id = f.photo_id
+         WHERE f.person_id = ? AND p.location_id IN (${placeholders})
+         ORDER BY CASE WHEN f.id = ? THEN 0 ELSE 1 END, f.id
+         LIMIT ?`,
+      )
+      .all(personId, ...locationIds, preferredId ?? '', limit) as Array<{ id: string }>;
+    const picked: string[] = [];
+    const seen = new Set<string>();
+    for (const row of rows) {
+      const id = String(row.id);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      picked.push(id);
+    }
+    return picked;
+  }
+
+  /** Face count for one person in active locations. */
+  getFaceCountForPerson(personId: string, locationIds: string[]): number {
+    if (locationIds.length === 0) return 0;
+    const placeholders = locationIds.map(() => '?').join(', ');
+    const row = getLibraryDb()
+      .prepare(
+        `SELECT COUNT(*) AS c
+         FROM faces f
+         INNER JOIN photos p ON p.id = f.photo_id
+         WHERE f.person_id = ? AND p.location_id IN (${placeholders})`,
+      )
+      .get(personId, ...locationIds) as { c: number };
+    return Number(row.c);
   }
 
   private touchPhoto(photoId: string): void {
@@ -330,7 +489,7 @@ export class FacesStoreSqlite {
         box: face.box,
         embedding: face.embedding,
         confidence: face.confidence,
-        embeddingVersion: face.embeddingVersion ?? CURRENT_EMBEDDING_VERSION,
+        embeddingVersion: face.embeddingVersion ?? AURAFACE_EMBEDDING_VERSION,
         ...(personId ? { personId } : {}),
         ...(matched?.reviewSkipped ? { reviewSkipped: true } : {}),
       };

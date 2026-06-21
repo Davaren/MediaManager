@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
+import { bypassStartupLibraryPhotos } from '../shared/startupBypass';
 import { photosFilterKey } from '../shared/filterKey';
 import { LIBRARY_PAGE_SIZE } from '../shared/photoPagination';
 import type { PhotoSection, PhotosQueryOptions, PhotoSummary, SectionBoundary } from '../shared/types';
@@ -118,6 +119,7 @@ export function usePhotoWindow(
   enabled = true,
 ): UsePhotoWindowResult {
   const queryClient = useQueryClient();
+  const queryEnabled = enabled && !bypassStartupLibraryPhotos();
   const baseOptions = useMemo(() => stripPaging(options), [photosFilterKey(options)]);
   const filterKey = photosFilterKey(baseOptions);
   const groupBy = baseOptions.groupBy ?? 'none';
@@ -147,12 +149,13 @@ export function usePhotoWindow(
     try {
       const snapshot = await api.queryPhotosSnapshot(baseOptions);
       if (gen !== fetchGenRef.current) return;
-      setSortedIds(snapshot.sortedIds);
+      setSortedIds(snapshot.sortedIds ?? []);
       setTotal(snapshot.total);
       setSectionBoundaries(snapshot.sectionBoundaries);
       if (options?.preserveScroll) {
         setSparse((prev) => {
-          const idToIndex = new Map(snapshot.sortedIds.map((id, index) => [id, index]));
+          const ids = snapshot.sortedIds ?? [];
+          const idToIndex = new Map(ids.map((id, index) => [id, index]));
           const next = new Map<number, PhotoSummary>();
           for (const [idx, photo] of prev) {
             const newIdx = idToIndex.get(photo.id);
@@ -174,13 +177,15 @@ export function usePhotoWindow(
   }, [baseOptions, filterKey]);
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!queryEnabled) return;
     void loadSnapshot();
-  }, [enabled, filterKey, loadSnapshot]);
+  }, [queryEnabled, filterKey, loadSnapshot]);
+
+  const listLength = sortedIds.length > 0 ? sortedIds.length : total;
 
   const fetchWindow = useCallback(
     async (start: number, end: number) => {
-      const cap = sortedIdsRef.current.length;
+      const cap = listLength;
       const clampedStart = Math.max(0, Math.min(start, cap));
       const clampedEnd = Math.max(clampedStart, Math.min(end, cap));
       if (clampedEnd <= clampedStart) return;
@@ -222,12 +227,12 @@ export function usePhotoWindow(
         setLoadingWindow(false);
       }
     },
-    [baseOptions, queryClient],
+    [baseOptions, queryClient, listLength],
   );
 
   const ensureRange = useCallback(
     async (start: number, end: number) => {
-      const cap = sortedIdsRef.current.length;
+      const cap = sortedIdsRef.current.length > 0 ? sortedIdsRef.current.length : total;
       const clampedStart = Math.max(0, Math.min(start, cap));
       const clampedEnd = Math.max(clampedStart, Math.min(end, cap));
       if (rangeCovers(loadedRangesRef.current, clampedStart, clampedEnd)) return;
@@ -251,10 +256,10 @@ export function usePhotoWindow(
       const buffer = LIBRARY_PAGE_SIZE;
       await ensureRange(
         Math.max(0, flatIndex - buffer),
-        Math.min(sortedIdsRef.current.length, flatIndex + buffer + 1),
+        Math.min((sortedIdsRef.current.length > 0 ? sortedIdsRef.current.length : total), flatIndex + buffer + 1),
       );
     },
-    [ensureRange],
+    [ensureRange, total],
   );
 
   const evictOutside = useCallback((anchor: number) => {

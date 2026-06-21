@@ -1,3 +1,4 @@
+import { Suspense, type ComponentType } from 'react';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { StyleSheet } from 'react-native';
 import type { MobileStackParamList } from '../app/nav/types';
@@ -9,9 +10,20 @@ import {
   SettingsScreen,
   TasksScreen,
   ToolScreen,
-} from './screens/ContentScreens';
+} from './screens/LazyContentScreens';
+import RouteScreenFallback from './RouteScreenFallback';
 
 const Stack = createNativeStackNavigator<MobileStackParamList>();
+
+function withRouteSuspense<P extends object>(Screen: ComponentType<P>): ComponentType<P> {
+  return function RouteSuspenseScreen(props: P) {
+    return (
+      <Suspense fallback={<RouteScreenFallback />}>
+        <Screen {...props} />
+      </Suspense>
+    );
+  };
+}
 
 export default function MobileStackNavigator() {
   return (
@@ -21,15 +33,15 @@ export default function MobileStackNavigator() {
         animation: 'slide_from_right',
         contentStyle: styles.screen,
       }}
-      initialRouteName="People"
+      initialRouteName="Library"
     >
       <Stack.Screen name="NavMenu" component={NavMenuScreen} initialParams={{ path: [] }} />
-      <Stack.Screen name="Library" component={LibraryScreen} />
-      <Stack.Screen name="People" component={PeopleScreen} />
-      <Stack.Screen name="Tool" component={ToolScreen} />
-      <Stack.Screen name="Settings" component={SettingsScreen} />
-      <Stack.Screen name="Tasks" component={TasksScreen} />
-      <Stack.Screen name="PhoneBrowser" component={PhoneBrowserScreen} />
+      <Stack.Screen name="Library" component={withRouteSuspense(LibraryScreen)} />
+      <Stack.Screen name="People" component={withRouteSuspense(PeopleScreen)} />
+      <Stack.Screen name="Tool" component={withRouteSuspense(ToolScreen)} />
+      <Stack.Screen name="Settings" component={withRouteSuspense(SettingsScreen)} />
+      <Stack.Screen name="Tasks" component={withRouteSuspense(TasksScreen)} />
+      <Stack.Screen name="PhoneBrowser" component={withRouteSuspense(PhoneBrowserScreen)} />
     </Stack.Navigator>
   );
 }

@@ -46,6 +46,7 @@ import type {
   PhotoAnalysisDetail,
   PhotoMetadata,
   PhotoMetadataUpdate,
+  PhotoRecord,
   MetadataEmbedPlan,
   MetadataEmbedResult,
   MetadataEmbedScope,
@@ -85,7 +86,14 @@ import { hasEdits } from './edits';
 import { rotatePhoto as rotatePhotoCore } from './rotatePhoto';
 import { getMetadataStore } from './metadata';
 import { HashStore } from './hashStore';
-import { PhotoIndex, SettingsStore } from './store';
+import { createPhotoIndex } from './catalogStores';
+import { initRepositories } from './repositories';
+import { SettingsStore } from './store';
+import {
+  bypassStartupLocations,
+  bypassStartupMetadata,
+  bypassStartupPeople,
+} from '../../src/shared/startupBypass';
 import { PhoneBrowserService } from './backups/phone/service';
 import { BackupPasswordStore } from './backupPasswordStore';
 import type { SecretCrypto } from './secretCrypto';
@@ -133,7 +141,7 @@ export class MediaManagerContext {
     const passwordStore = new BackupPasswordStore(options.secretCrypto);
     const hashStore = new HashStore();
     const metadataStore = getMetadataStore();
-    const index = new PhotoIndex(
+    const index = createPhotoIndex(
       hashStore,
       (id) => hasEdits(id),
       (id) => metadataStore.getForSummary(id),
@@ -145,6 +153,7 @@ export class MediaManagerContext {
       hashStore,
       index,
       metadataStore,
+      repositories: null as unknown as import('./repositories').Repositories,
       trashItem,
       passwordStore,
       phoneBrowser,
@@ -153,6 +162,11 @@ export class MediaManagerContext {
 
     this.scanService = new ScanService(this.deps);
     this.queryService = new QueryService(this.deps);
+    this.deps.repositories = initRepositories({
+      index,
+      metadataStore,
+      getPlannerDeps: () => this.queryService.getPlannerDeps(),
+    });
     this.organizeService = new OrganizeService(this.deps, this.scanService);
     this.metadataEmbedService = new MetadataEmbedService(
       this.deps,
@@ -182,21 +196,46 @@ export class MediaManagerContext {
 
     this.scanService.setStartAnalysis((opts) => this.aiService.startAnalysis(opts));
 
-    const backfilledDates = metadataStore.backfillMissingDateTaken(index.all());
-    const locationPathById = new Map(
-      this.deps.settings.get().locations.map((location) => [location.id, location.path]),
-    );
-    const correctedDates = metadataStore.backfillIncorrectDateTaken(index.all(), locationPathById);
+    setImmediate(() => this.runStartupMaintenance());
+  }
+
+  private runStartupMaintenance(): void {
+    const { repositories } = this.deps;
+
+    if (!bypassStartupMetadata()) {
+      const locationPathById = new Map(
+        this.deps.settings.get().locations.map((location) => [location.id, location.path]),
+      );
+      void this.runDeferredDateBackfill(locationPathById, repositories.metadata);
+    }
+
+    if (!bypassStartupLocations()) {
+      this.scanService.purgeOrphanedPhotos();
+      this.scanService.reconcileBackupSessionsOnStartup();
+      this.scanService.rescanEmptyLocationsOnStartup();
+    }
+
+    if (!bypassStartupPeople()) {
+      this.aiService.reconcileFacePersonAssignmentsOnStartup();
+    }
+  }
+
+  private async runDeferredDateBackfill(
+    locationPathById: Map<string, string>,
+    metadataStore: import('./repositories').MetadataRepository,
+  ): Promise<void> {
+    const DATE_BACKFILL_BATCH = 500;
+    let backfilledDates = 0;
+    let correctedDates = 0;
+    for (const batch of metadataStore.iterBackfillCandidates('all', DATE_BACKFILL_BATCH)) {
+      const photos = batch.map((row) => row.photo);
+      backfilledDates += metadataStore.backfillMissingDateTaken(photos);
+      correctedDates += metadataStore.backfillIncorrectDateTaken(photos, locationPathById);
+    }
     if (backfilledDates > 0 || correctedDates > 0) {
       this.queryService.invalidateCaches();
       this.emit('photos:changed', null);
     }
-
-    this.scanService.purgeOrphanedPhotos();
-    this.scanService.reconcileBackupSessionsOnStartup();
-    this.scanService.rescanEmptyLocationsOnStartup();
-    this.aiService.reconcileFacePersonAssignmentsOnStartup();
-    this.aiService.warmReviewQueueOnStartup();
   }
 
   on(channel: EventChannel, listener: (payload: unknown) => void): () => void {
@@ -755,18 +794,14 @@ export class MediaManagerContext {
     destDir: string,
     title?: string,
   ): Promise<PhotosExportResult> {
-    const snapshot = this.queryService.queryPhotosSnapshot({
-      ...query,
-      limit: undefined,
-      offset: undefined,
-    });
-    if (snapshot.sortedIds.length === 0) {
+    const photoIds = this.queryService.iterateQueryPhotoIds(query);
+    if (photoIds.length === 0) {
       throw new Error('No photos match this query.');
     }
     return this.aiService.exportPhotos(
-      snapshot.sortedIds,
+      photoIds,
       destDir,
-      title ?? `${snapshot.sortedIds.length} photos`,
+      title ?? `${photoIds.length} photos`,
     );
   }
 
@@ -951,6 +986,39 @@ export class MediaManagerContext {
 
   async getPhoneVoicemail(locationId: string, search?: string) {
     return this.backupService.getPhoneVoicemail(locationId, search);
+  }
+
+  async getPhoneApps(locationId: string) {
+    return this.backupService.getPhoneApps(locationId);
+  }
+
+  async getPhoneAppFiles(
+    locationId: string,
+    appId: string,
+    pathPrefix?: string,
+    opts?: { limit?: number; offset?: number },
+  ) {
+    return this.backupService.getPhoneAppFiles(locationId, appId, pathPrefix, opts);
+  }
+
+  async resolvePhoneAppFile(locationId: string, appId: string, relativePath: string) {
+    return this.backupService.resolvePhoneAppFile(locationId, appId, relativePath);
+  }
+
+  async getPhoneAppChats(
+    locationId: string,
+    app: import('../../src/shared/types').PhoneAppReaderKind,
+    search?: string,
+  ) {
+    return this.backupService.getPhoneAppChats(locationId, app, search);
+  }
+
+  async getPhoneAppMessages(
+    locationId: string,
+    app: import('../../src/shared/types').PhoneAppReaderKind,
+    query: import('../../src/shared/types').PhoneAppMessagesQuery,
+  ) {
+    return this.backupService.getPhoneAppMessages(locationId, app, query);
   }
 
   async resolveVoicemailAudio(locationId: string, entryId: string) {

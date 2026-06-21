@@ -1,27 +1,11 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import type { ManagedLocation, PhotoRecord } from '../../../../src/shared/types';
-import type { PhotoIndex } from '../../../store';
-import type { ScanProgress } from '../../../../src/shared/types';
-import type { ScanLocationOptions } from '../../../scanner';
 import type { BackupSession, DetectedLocation, AndroidAbSession } from '../../types';
 import { computeBackupLocationLabels } from '../../backupLocationLabel';
 import { getBackupSession, ensureBackupCacheDir } from '../../session';
 import type { BackupHandler } from '../types';
 import { findAndroidPhoneDb, scanAndroidBackup } from '../../android/scanAndroidBackup';
-import {
-  androidAvailableCategories,
-  readAndroidCalendar,
-  readAndroidChats,
-  readAndroidContacts,
-  readAndroidMail,
-  readAndroidMessages,
-  readAndroidNotes,
-  readAndroidCallHistory,
-  readAndroidVoicemail,
-} from '../phone/android/index';
-import { discoverBrowserHistoryDbs } from '../../phone/browserHistory/discovery';
-import { readBrowserHistoryFromDb } from '../../phone/browserHistory/readers';
 
 /** Samsung Smart Switch export — locates Android SQLite DBs in user export folders. */
 
@@ -105,30 +89,5 @@ export const samsungSmartSwitchHandler: BackupHandler = {
   async resolvePhotoPath(photo, _location, _session) {
     if (fs.existsSync(photo.path)) return photo.path;
     throw new Error('Smart Switch media file not found');
-  },
-
-  resolvePhoneDb(location, key) {
-    const session = getBackupSession(location.id) as AndroidAbSession | undefined;
-    if (!session) return Promise.resolve(null);
-    return Promise.resolve(findAndroidPhoneDb(session.extractDir, key, session.abVersion));
-  },
-
-  availablePhoneCategories(resolvedPaths, _manifestKeys?, indexHasMedia?) {
-    return androidAvailableCategories(resolvedPaths, indexHasMedia);
-  },
-
-  readChats: readAndroidChats,
-  readMessages: readAndroidMessages,
-  readContacts: readAndroidContacts,
-  readCalendar: readAndroidCalendar,
-  readNotes: readAndroidNotes,
-  readMail: readAndroidMail,
-  readCallHistory: readAndroidCallHistory,
-  readVoicemail: readAndroidVoicemail,
-  discoverBrowserHistoryDbs(location) {
-    return discoverBrowserHistoryDbs(location);
-  },
-  readBrowserHistory(dbPath, relativePath, search) {
-    return readBrowserHistoryFromDb(dbPath, relativePath, search);
   },
 };

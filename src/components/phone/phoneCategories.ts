@@ -1,4 +1,4 @@
-import type { PhoneCategory, PhoneCategoryIssue } from '../../../shared/types';
+import type { PhoneCategory, PhoneCategoryIssue } from '../../shared/types';
 
 export const PHONE_CATEGORY_LABELS: Record<PhoneCategory, string> = {
   messages: 'Messages',
@@ -11,6 +11,7 @@ export const PHONE_CATEGORY_LABELS: Record<PhoneCategory, string> = {
   'browser-history': 'Web History',
   music: 'Music',
   'camera-roll': 'Camera roll',
+  apps: 'Apps',
 };
 
 export const PHONE_CATEGORY_ORDER: PhoneCategory[] = [
@@ -22,6 +23,7 @@ export const PHONE_CATEGORY_ORDER: PhoneCategory[] = [
   'calls',
   'voicemail',
   'browser-history',
+  'apps',
   'music',
   'camera-roll',
 ];
@@ -48,6 +50,8 @@ export function categoryIcon(category: PhoneCategory): string {
       return '🎵';
     case 'camera-roll':
       return '📷';
+    case 'apps':
+      return '📱';
     default:
       return '•';
   }

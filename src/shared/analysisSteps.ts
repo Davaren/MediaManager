@@ -29,17 +29,15 @@ export function resolveAnalysisSteps(
     };
   }
 
-  if (options?.facesOnly === true) {
-    steps = { ...steps, sceneTags: false, captions: false };
-  }
-
   if (options?.steps) {
     steps = { ...steps, ...options.steps };
+  } else if (options?.facesOnly === true) {
+    steps = { ...steps, sceneTags: false, captions: false };
   }
 
   if (settings.captionProvider === 'none') {
     steps.captions = false;
-  } else if (options?.useCaptions === false || options?.useOllama === false) {
+  } else if (options?.useCaptions === false) {
     steps.captions = false;
   }
 

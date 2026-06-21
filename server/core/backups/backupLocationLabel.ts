@@ -12,15 +12,6 @@ export function formatBackupDateLabel(iso: string | undefined): string | undefin
   });
 }
 
-function formatPhoneType(kind: LocationKind, productVersion?: string): string {
-  if (kind === 'android-backup') return 'Android';
-  if (kind === 'takeout-backup') return 'Google Takeout';
-  if (kind === 'smart-switch-backup') return 'Samsung Smart Switch';
-  if (kind === 'icloud-backup') return 'iCloud backup';
-  if (productVersion?.trim()) return `iOS ${productVersion.trim()}`;
-  return 'iPhone';
-}
-
 export function formatBackupLocationLabel(input: {
   ownerName?: string;
   lastBackupDate?: string;
@@ -30,9 +21,8 @@ export function formatBackupLocationLabel(input: {
   const ownerName = input.ownerName?.trim();
   if (!ownerName) return undefined;
   const datePart = formatBackupDateLabel(input.lastBackupDate);
-  const phoneType = formatPhoneType(input.kind, input.productVersion);
-  if (datePart) return `${ownerName} - ${datePart} ${phoneType}`;
-  return `${ownerName} - ${phoneType}`;
+  if (datePart) return `${ownerName} - ${datePart}`;
+  return ownerName;
 }
 
 export function fallbackBackupLocationLabel(input: {

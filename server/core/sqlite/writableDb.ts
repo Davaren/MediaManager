@@ -77,12 +77,14 @@ class BetterSqliteWritableStatement implements WritableStatement {
 
 class BetterSqliteWritableDb implements WritableDb {
   private readonly db: Database.Database;
+  private transactionDepth = 0;
 
   constructor(filePath: string) {
     const BetterSqlite = tryBetterSqlite();
     if (!BetterSqlite) throw new Error('better-sqlite3 unavailable');
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
     this.db = new BetterSqlite(filePath);
+    this.db.pragma('busy_timeout = 5000');
     this.db.pragma('journal_mode = WAL');
     this.db.pragma('synchronous = NORMAL');
   }
@@ -96,11 +98,18 @@ class BetterSqliteWritableDb implements WritableDb {
   }
 
   transaction<T>(fn: () => T): T {
-    return this.db.transaction(fn)();
+    this.transactionDepth++;
+    try {
+      return this.db.transaction(fn)();
+    } finally {
+      this.transactionDepth--;
+    }
   }
 
   checkpoint(): void {
-    this.db.pragma('wal_checkpoint(TRUNCATE)');
+    if (this.transactionDepth > 0) return;
+    // RESTART is safer under concurrent writers than TRUNCATE (avoids index/WAL edge cases).
+    this.db.pragma('wal_checkpoint(RESTART)');
   }
 
   close(): void {
@@ -140,6 +149,7 @@ class SqlJsWritableStatement implements WritableStatement {
 class SqlJsWritableDb implements WritableDb {
   private readonly db: SqlJsDatabase;
   private readonly filePath: string;
+  private transactionDepth = 0;
 
   constructor(filePath: string) {
     if (!sqlJsModule) throw new Error('sql.js backend not initialized');
@@ -151,6 +161,7 @@ class SqlJsWritableDb implements WritableDb {
     } else {
       this.db = new sqlJsModule.Database();
     }
+    this.db.run('PRAGMA busy_timeout = 5000');
     this.db.run('PRAGMA journal_mode = WAL');
     this.db.run('PRAGMA synchronous = NORMAL');
   }
@@ -164,6 +175,7 @@ class SqlJsWritableDb implements WritableDb {
   }
 
   transaction<T>(fn: () => T): T {
+    this.transactionDepth++;
     this.db.run('BEGIN');
     try {
       const result = fn();
@@ -172,10 +184,13 @@ class SqlJsWritableDb implements WritableDb {
     } catch (err) {
       this.db.run('ROLLBACK');
       throw err;
+    } finally {
+      this.transactionDepth--;
     }
   }
 
   checkpoint(): void {
+    if (this.transactionDepth > 0) return;
     const data = this.db.export();
     const tmp = `${this.filePath}.tmp`;
     fs.writeFileSync(tmp, Buffer.from(data));

@@ -4,10 +4,11 @@ import type {
   GeoSettings,
   PhotosQueryOptions,
 } from '../../../src/shared/types';
-import { listGeoPlaces, getGeoMapPoints, searchGeoPlaces } from '../geo/geoStore';
+import { listGeoPlaces, getGeoMapPoints, getGeoMapPointsFiltered, searchGeoPlaces } from '../geo/geoStore';
 import { runGeocodeJob, cancelGeocodeJob, isGeocodeJobRunning } from '../geo/geocodeJob';
 import { rerunGpsBackfill } from '../library/gpsBackfill';
 import { resolveCandidateIds, materializeCandidates } from '../query/queryPlanner';
+import { tryBuildFilterWhere } from '../query/sqlFilterWhere';
 import type { MediaManagerDeps } from './deps';
 import { QueryService } from './QueryService';
 
@@ -27,6 +28,10 @@ export class GeoService {
 
   getMapPoints(options: PhotosQueryOptions, cap = 5000): GeoMapPoint[] {
     const deps = this.queryService.getPlannerDeps();
+    const where = tryBuildFilterWhere(options, deps);
+    if (!where.fallback) {
+      return getGeoMapPointsFiltered(options, deps, cap);
+    }
     const candidateIds = resolveCandidateIds(options, deps);
     const records = materializeCandidates(candidateIds, options, deps);
     return getGeoMapPoints(records.map((r) => r.id), cap);

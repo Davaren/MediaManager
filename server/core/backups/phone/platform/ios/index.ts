@@ -1,4 +1,5 @@
 import { openReadonlyDatabase } from '../../../../sqlite/readonlyDb';
+import { tableExists } from '../../../handlers/phone/dbUtils';
 import type {
   PhoneCalendarEvent,
   PhoneCalendarQuery,

@@ -4,15 +4,17 @@ import type { ManagedLocation, PhotoRecord, ScanProgress } from '../../../../src
 import { photoTimestampsFromStat } from '../../../../../src/shared/photoDate';
 import type { PhotoIndex } from '../../../store';
 import { getMetadataStore } from '../../../metadata';
-import { mediaKind, shouldReportScanProgress, formatBackupScanFolder, finishCancelledScan } from '../../../scanner';
+import { mediaKind, shouldReportScanProgress, formatBackupScanFolder, finishCancelledScan, createScanYielder } from '../../../scanner';
 import type { ScanLocationOptions } from '../../../scanner';
 import type { IosKeybagSession } from '../../types';
 import { getBackupSession } from '../../session';
 import { decryptIosFileToCache } from '../../ios/decrypt';
 import { enrichMessageName, loadSmsAttachmentMeta } from '../../ios/smsDb';
 import { backupPhotoId } from '../shared/backupPhotoId';
-import type { ManifestAdapter } from '../types';
+import type { ManifestAdapter, MediaEntry } from '../types';
 import { createIosManifestAdapter } from '../../ios/createManifestAdapter';
+import { queryMbdbMediaAsync } from '../../ios/mbdb';
+import { yieldEventLoop } from '../../../asyncUtils';
 import { openReadonlyDatabase } from '../../../sqlite/readonlyDb';
 import { queryIosAssetDateMap, queryIosAssetGpsMap, queryIosLivePhotoPairs, matchIndexedPhotoByDcimPath } from '../../ios/photosDb';
 import {
@@ -20,11 +22,19 @@ import {
   buildBackupPathIndex,
   finishLocationScanWithLivePhotoLink,
 } from '../../../livePhotoLink';
-import { useSqliteLibrary } from '../../../library/storePlan';
+import { useSqliteCatalog } from '../../../library/storePlan';
 import { syncPhotoCatalogWithIosDate, syncPhotoCatalogWithIosGps, syncScannedPhotoToLibrary } from '../../../library/backupCatalogSync';
 
 function createAdapter(session: IosKeybagSession): ManifestAdapter {
   return createIosManifestAdapter(session);
+}
+
+async function loadIosMediaEntries(session: IosKeybagSession, adapter: ManifestAdapter): Promise<MediaEntry[]> {
+  await yieldEventLoop();
+  if (session.handlerId === 'ios-manifest-mbdb' && session.manifestMbdbPath) {
+    return queryMbdbMediaAsync(session.manifestMbdbPath);
+  }
+  return adapter.queryMedia();
 }
 
 export async function scanIosBackupWithAdapter(
@@ -40,8 +50,9 @@ export async function scanIosBackupWithAdapter(
   }
 
   const adapter = createAdapter(session);
+  const maybeYield = createScanYielder();
   try {
-    const entries = adapter.queryMedia();
+    const entries = await loadIosMediaEntries(session, adapter);
 
     let smsMeta = new Map<string, import('../../ios/smsDb').SmsAttachmentMeta>();
     const smsFile = adapter.findFile('Library/SMS/sms.db', 'HomeDomain');
@@ -83,6 +94,7 @@ export async function scanIosBackupWithAdapter(
       }
 
       found++;
+      await maybeYield();
       const id = backupPhotoId(session.handlerId, location.id, entry.fileID);
       seen.add(id);
 
@@ -91,7 +103,7 @@ export async function scanIosBackupWithAdapter(
 
       let stat: fs.Stats;
       try {
-        stat = fs.statSync(blobPath);
+        stat = await fs.promises.stat(blobPath);
       } catch {
         continue;
       }
@@ -103,11 +115,21 @@ export async function scanIosBackupWithAdapter(
       const fileMtime = entry.mbdbMeta?.mtimeMs ?? stat.mtimeMs;
       const timestamps = photoTimestampsFromStat(stat);
       const mtimeMs = naming.mtimeMs ?? fileMtime;
-      getMetadataStore().ensureDefaultDateTaken(id, { mtimeMs });
 
       const existing = index.get(id);
       if (existing && existing.size === fileSize && existing.mtimeMs === mtimeMs) {
+        getMetadataStore().ensureDefaultDateTaken(id, timestamps);
         processed++;
+        if (shouldReportScanProgress(processed)) {
+          onProgress({
+            locationId: location.id,
+            phase: 'indexing',
+            found,
+            processed,
+            currentFolder: formatBackupScanFolder(entry.relativePath),
+          });
+        }
+        await maybeYield(processed);
         continue;
       }
 
@@ -148,9 +170,10 @@ export async function scanIosBackupWithAdapter(
             : {}),
         },
       });
+      getMetadataStore().ensureDefaultDateTaken(id, timestamps);
       processed++;
 
-      if (useSqliteLibrary()) {
+      if (useSqliteCatalog()) {
         const record = index.get(id);
         if (record) {
           await syncScannedPhotoToLibrary(record, {
@@ -169,13 +192,17 @@ export async function scanIosBackupWithAdapter(
           currentFolder: formatBackupScanFolder(entry.relativePath),
         });
       }
+      await maybeYield(processed);
     }
 
     const toRemove: string[] = [];
     index.forEachByLocation(location.id, (photo) => {
       if (!seen.has(photo.id)) toRemove.push(photo.id);
     });
-    for (const id of toRemove) index.remove(id);
+    for (const id of toRemove) {
+      index.remove(id);
+      await maybeYield();
+    }
 
     try {
       const photosRef =
@@ -204,22 +231,28 @@ export async function scanIosBackupWithAdapter(
           index.forEachByLocation(location.id, (photo) => locationRecords.push(photo));
           const pathIndex = buildBackupPathIndex(locationRecords);
           const metadataStore = getMetadataStore();
+          let enrichmentCount = 0;
           for (const [relPath, dateMs] of queryIosAssetDateMap(db)) {
             const photoId = matchIndexedPhotoByDcimPath(pathIndex, relPath);
             if (photoId) {
               metadataStore.applyScanDateTaken(photoId, dateMs, { authoritative: true });
-              if (useSqliteLibrary()) {
+              if (useSqliteCatalog()) {
                 const record = index.get(photoId);
                 if (record) syncPhotoCatalogWithIosDate(record, dateMs);
               }
             }
+            enrichmentCount++;
+            if (enrichmentCount % 500 === 0) await maybeYield();
           }
+          enrichmentCount = 0;
           for (const [relPath, gps] of queryIosAssetGpsMap(db)) {
             const photoId = matchIndexedPhotoByDcimPath(pathIndex, relPath);
-            if (photoId && useSqliteLibrary()) {
+            if (photoId && useSqliteCatalog()) {
               const record = index.get(photoId);
               if (record) syncPhotoCatalogWithIosGps(record, gps.latitude, gps.longitude);
             }
+            enrichmentCount++;
+            if (enrichmentCount % 500 === 0) await maybeYield();
           }
         } finally {
           db.close();

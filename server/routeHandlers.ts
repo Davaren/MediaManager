@@ -38,7 +38,7 @@ import { MediaManagerContext } from './core/context';
 import { sanitizeSettingsForClient } from './settingsSanitize';
 import * as fs from 'fs';
 import * as path from 'path';
-import { streamFileToHttpResponse } from './core/mediaServe';
+import { streamFileToHttpResponse, guessMediaContentType } from './core/mediaServe';
 import { pickFolder, pickBackup } from './dialog';
 
 export interface HttpHandlerContext {
@@ -199,6 +199,43 @@ export function createManifestHttpHandlers(): Record<string, HttpRouteHandler> {
     getPhoneVoicemail: async ({ ctx, params, url, sendJson }) => {
       const search = url.searchParams.get('search') ?? undefined;
       sendJson(200, await ctx.getPhoneVoicemail(params.locationId, search));
+    },
+
+    getPhoneApps: async ({ ctx, params, sendJson }) => {
+      sendJson(200, await ctx.getPhoneApps(params.locationId));
+    },
+
+    getPhoneAppFiles: async ({ ctx, params, url, sendJson }) => {
+      const pathPrefix = url.searchParams.get('path') ?? '';
+      const limit = url.searchParams.get('limit');
+      const offset = url.searchParams.get('offset');
+      sendJson(
+        200,
+        await ctx.getPhoneAppFiles(params.locationId, params.appId, pathPrefix, {
+          limit: limit ? Number(limit) : undefined,
+          offset: offset ? Number(offset) : undefined,
+        }),
+      );
+    },
+
+    getPhoneAppChats: async ({ ctx, params, url, sendJson }) => {
+      const search = url.searchParams.get('search') ?? undefined;
+      const app = params.app as import('../../src/shared/types').PhoneAppReaderKind;
+      sendJson(200, await ctx.getPhoneAppChats(params.locationId, app, search));
+    },
+
+    getPhoneAppMessages: async ({ ctx, params, url, sendJson }) => {
+      const beforeId = url.searchParams.get('beforeId');
+      const limit = url.searchParams.get('limit');
+      const app = params.app as import('../../src/shared/types').PhoneAppReaderKind;
+      sendJson(
+        200,
+        await ctx.getPhoneAppMessages(params.locationId, app, {
+          chatId: params.chatId,
+          beforeId: beforeId ?? undefined,
+          limit: limit ? Number(limit) : undefined,
+        }),
+      );
     },
 
     exportPhoneBackups: async ({ ctx, readJsonBody, sendJson }) => {
@@ -944,6 +981,24 @@ export async function handleMediaRoute(
       const download = url.searchParams.get('download') === '1';
       const fileName = download ? `voicemail-${params.entryId}${path.extname(result.path) || '.amr'}` : undefined;
       await streamFileToHttpResponse(req, res, result.path, result.contentType, fileName);
+      return true;
+    }
+
+    case 'mediaAppFile': {
+      const relativePath = url.searchParams.get('path');
+      if (!relativePath) {
+        sendJson(400, { error: 'Missing path query parameter' });
+        return true;
+      }
+      try {
+        const filePath = await ctx.resolvePhoneAppFile(params.locationId, params.appId, relativePath);
+        const download = url.searchParams.get('download') === '1';
+        const fileName = download ? path.basename(relativePath) : undefined;
+        const contentType = guessMediaContentType(filePath) ?? 'application/octet-stream';
+        await streamFileToHttpResponse(req, res, filePath, contentType, fileName);
+      } catch (err) {
+        sendJson(404, { error: err instanceof Error ? err.message : 'Not found' });
+      }
       return true;
     }
 
