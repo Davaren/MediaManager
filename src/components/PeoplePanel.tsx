@@ -1,6 +1,5 @@
-import { useCallback, useState } from 'react';
-import { usePhotoChangeEffect } from '../context/PhotoChangeCoordinator';
-import { bypassRefresh } from '../shared/refreshBypass';
+import { useCallback, useEffect, useState } from 'react';
+import { useOrchestrationPublish } from '../orchestration/OrchestrationProvider';
 import { useInvalidatePeopleQuery, usePeopleQuery, useReviewStatsQuery } from '../hooks/useDataQueries';
 import { confirmAsync, toastError, toastInfo, toastSuccess } from '../lib/globalFeedback';
 import PeopleListPane from './PeopleListPane';
@@ -60,10 +59,7 @@ export default function PeoplePanel({
   } = usePeopleQuery({ fullStats: true });
   const { data: reviewStats } = useReviewStatsQuery();
   const invalidatePeople = useInvalidatePeopleQuery();
-  const invalidatePeopleOnPhotoChange = useCallback(() => {
-    if (bypassRefresh('people')) return;
-    invalidatePeople();
-  }, [invalidatePeople]);
+  const { registerHandlers, publish } = useOrchestrationPublish();
   const [contextMenu, setContextMenu] = useState<PersonContextMenuState | null>(null);
   const [mergingPerson, setMergingPerson] = useState<PersonWithStats | null>(null);
   const [exporting, setExporting] = useState(false);
@@ -72,10 +68,13 @@ export default function PeoplePanel({
 
   const effectiveSelectedId = selectedPersonId ?? null;
 
-  usePhotoChangeEffect(invalidatePeopleOnPhotoChange, 500);
+  useEffect(() => {
+    return registerHandlers({ invalidatePeopleQuery: invalidatePeople });
+  }, [registerHandlers, invalidatePeople]);
 
   const handleChanged = async () => {
     invalidatePeople();
+    publish('catalog.peopleMutated', { reason: 'people-panel-changed' }, 'client.peopleMutated');
     onPhotosChanged?.();
   };
 

@@ -1,5 +1,6 @@
 import { BackgroundTasksProvider } from './context/BackgroundTasks';
-import { PhotoChangeCoordinatorProvider } from './context/PhotoChangeCoordinator';
+import { OrchestrationProvider } from './orchestration/OrchestrationProvider';
+import { OrchestrationFindTaskBridge } from './orchestration/OrchestrationFindTaskBridge';
 import AppErrorBoundary from './components/AppErrorBoundary';
 import AppContent from './app/AppContent';
 
@@ -7,9 +8,10 @@ export default function App() {
   return (
     <AppErrorBoundary label="App">
       <BackgroundTasksProvider>
-        <PhotoChangeCoordinatorProvider>
+        <OrchestrationProvider>
+          <OrchestrationFindTaskBridge />
           <AppContent />
-        </PhotoChangeCoordinatorProvider>
+        </OrchestrationProvider>
       </BackgroundTasksProvider>
     </AppErrorBoundary>
   );

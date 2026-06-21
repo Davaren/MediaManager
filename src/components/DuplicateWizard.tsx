@@ -1,3 +1,4 @@
+import { useCatalogRequestSync } from '../orchestration/useCatalogRequestSync';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import {
@@ -33,7 +34,7 @@ type Step = 'configure' | 'scanning' | 'review' | 'trashing' | 'done';
 
 interface Props {
   locations: ManagedLocation[];
-  onPhotosChanged: () => void;
+  onPhotosChanged?: () => void;
   resumeTaskId?: string | null;
   onResumeConsumed?: () => void;
   onEdit?: (photo: PhotoSummary) => void;
@@ -60,6 +61,7 @@ export default function DuplicateWizard({
   onViewInMessages,
   onOpenLightbox,
 }: Props) {
+  const requestCatalogSync = useCatalogRequestSync();
   const { tasks } = useBackgroundTaskState();
   const { startDupeScan, startDupeTrash, getTask, findTask, cancelTask } = useBackgroundTaskActions();
   const scannableLocations = useMemo(
@@ -119,7 +121,8 @@ export default function DuplicateWizard({
     setGroups(found);
     setReviewKey((key) => key + 1);
     setStep('review');
-    onPhotosChanged();
+    requestCatalogSync('dupe-scan-complete', 'duplicates');
+    onPhotosChanged?.();
   };
 
   useResumeBackgroundTask(
@@ -159,11 +162,13 @@ export default function DuplicateWizard({
 
       if (options?.background) {
         options.onComplete?.(trashResult);
-        onPhotosChanged();
+        requestCatalogSync('dupe-scan-complete', 'duplicates');
+    onPhotosChanged?.();
       } else {
         setResult(trashResult);
         setStep('done');
-        onPhotosChanged();
+        requestCatalogSync('dupe-scan-complete', 'duplicates');
+    onPhotosChanged?.();
       }
     } else if (trashTask.status === 'failed') {
       pendingTrashOptionsRef.current = null;
@@ -371,7 +376,10 @@ export default function DuplicateWizard({
         onRestart={restart}
         onConfirmTrash={handleConfirmTrash}
         onGroupsChange={setGroups}
-        onMetadataSaved={onPhotosChanged}
+        onMetadataSaved={() => {
+          requestCatalogSync('dupe-metadata-saved', 'duplicates');
+          onPhotosChanged?.();
+        }}
         onOpenLightbox={onOpenLightbox}
       />
     );

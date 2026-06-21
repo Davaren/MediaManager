@@ -1,18 +1,16 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback } from 'react';
+import { useCallback, useEffect } from 'react';
 import { api } from '../api';
-import { useBackgroundTaskActions } from '../context/BackgroundTasks';
-import { usePhotoChangeEffect } from '../context/PhotoChangeCoordinator';
+import { useOrchestrationPublish } from '../orchestration/OrchestrationProvider';
 import type { LocationCounts } from '../shared/types';
 
 import { useStartupBypassEnabled } from '../hooks/useBypassToggles';
-import { bypassRefresh } from '../shared/refreshBypass';
 
 export const locationCountsKey = ['locations', 'counts'] as const;
 
 export function useLocationCounts(): LocationCounts | undefined {
   const queryClient = useQueryClient();
-  const { findTask } = useBackgroundTaskActions();
+  const { registerHandlers } = useOrchestrationPublish();
   const locationCountsLoadEnabled = useStartupBypassEnabled('locationCounts');
   const { data } = useQuery({
     queryKey: locationCountsKey,
@@ -22,12 +20,12 @@ export function useLocationCounts(): LocationCounts | undefined {
   });
 
   const invalidateCounts = useCallback(() => {
-    if (bypassRefresh('locationCounts')) return;
-    if (findTask('source-scan', 'running')) return;
     void queryClient.invalidateQueries({ queryKey: locationCountsKey });
-  }, [queryClient, findTask]);
+  }, [queryClient]);
 
-  usePhotoChangeEffect(invalidateCounts, 1500);
+  useEffect(() => {
+    return registerHandlers({ invalidateLocationCounts: invalidateCounts });
+  }, [registerHandlers, invalidateCounts]);
 
   return data;
 }

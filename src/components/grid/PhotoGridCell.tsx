@@ -122,6 +122,10 @@ function PhotoGridCellInner({
     }
   };
 
+  const preventFocusScroll = (e: React.MouseEvent) => {
+    if (e.button === 0) e.preventDefault();
+  };
+
   if (variant === 'tile') {
     return (
       <div
@@ -130,6 +134,7 @@ function PhotoGridCellInner({
         tabIndex={0}
         aria-label={photo.name}
         style={style}
+        onMouseDown={preventFocusScroll}
         onClick={(e) => onCellClick(photo, flatIndex, e)}
         onDoubleClick={() => onCellDoubleClick(photo.id)}
         onKeyDown={keyHandlers}
@@ -166,6 +171,7 @@ function PhotoGridCellInner({
       tabIndex={0}
       aria-label={photo.name}
       style={style}
+      onMouseDown={preventFocusScroll}
       onClick={(e) => onCellClick(photo, flatIndex, e)}
       onDoubleClick={() => onCellDoubleClick(photo.id)}
       onKeyDown={keyHandlers}

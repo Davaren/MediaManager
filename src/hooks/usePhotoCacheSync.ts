@@ -2,8 +2,7 @@ import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { startTransition, useCallback, useEffect, useRef } from 'react';
 import { api } from '../api';
 import { useBackgroundTaskActions } from '../context/BackgroundTasks';
-import { usePhotoChangeEffect } from '../context/PhotoChangeCoordinator';
-import { bypassRefresh } from '../shared/refreshBypass';
+import { useOrchestrationPublish } from '../orchestration/OrchestrationProvider';
 import type { PhotosSyncResult } from '../shared/types';
 import {
   applyAiPatchesToCache,
@@ -78,6 +77,7 @@ function applySyncDeltaDeferred(
 export function usePhotoCacheSync(onDelta?: (delta: PhotosSyncResult) => void) {
   const queryClient = useQueryClient();
   const { findTask } = useBackgroundTaskActions();
+  const { registerHandlers } = useOrchestrationPublish();
   const revisionRef = useRef(0);
   const aiRevisionRef = useRef(0);
   const syncRequestRef = useRef(0);
@@ -94,7 +94,6 @@ export function usePhotoCacheSync(onDelta?: (delta: PhotosSyncResult) => void) {
   );
 
   const syncPhotos = useCallback(async (): Promise<PhotosSyncResult | null> => {
-    if (bypassRefresh('photoCatalogSync')) return null;
     const requestId = ++syncRequestRef.current;
     const delta = await api.syncPhotos(revisionRef.current);
     if (requestId !== syncRequestRef.current) return null;
@@ -117,7 +116,6 @@ export function usePhotoCacheSync(onDelta?: (delta: PhotosSyncResult) => void) {
 
   const syncAiData = useCallback(
     async (options?: { patchListPages?: boolean }): Promise<boolean> => {
-      if (bypassRefresh('aiDataSync')) return false;
       const delta = await api.syncAiData(aiRevisionRef.current);
       if (delta.updated.length === 0) return false;
       aiRevisionRef.current = delta.revision;
@@ -155,26 +153,20 @@ export function usePhotoCacheSync(onDelta?: (delta: PhotosSyncResult) => void) {
     })();
   }, [syncAiData, queryClient]);
 
-  const scheduleSync = useCallback(() => {
-    if (bypassRefresh('photoCatalogSync')) return;
-    if (findTask('source-scan', 'running')) return;
-    void syncPhotos();
-  }, [findTask, syncPhotos]);
-
-  usePhotoChangeEffect(scheduleSync, 150);
-
   useEffect(() => {
-    const unsubAi = api.onAiProgress((p) => {
-      if (bypassRefresh('aiProgressPub')) return;
-      if (p.phase === 'photo-done') scheduleSyncAiData();
-      else if (p.phase === 'done') flushSyncAiData();
+    return registerHandlers({
+      syncPhotos,
+      scheduleSyncAiData,
+      flushSyncAiData,
     });
+  }, [registerHandlers, syncPhotos, scheduleSyncAiData, flushSyncAiData]);
 
-    return () => {
-      unsubAi();
+  useEffect(
+    () => () => {
       if (syncAiDataTimerRef.current) clearTimeout(syncAiDataTimerRef.current);
-    };
-  }, [scheduleSyncAiData, flushSyncAiData]);
+    },
+    [],
+  );
 
   return { syncPhotos, syncAiData, scheduleSyncAiData, flushSyncAiData };
 }

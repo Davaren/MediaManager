@@ -8,7 +8,9 @@ import ToolShell from '../components/ToolShell';
 import BackgroundTasksPanel from '../components/BackgroundTasksPanel';
 import AppErrorBoundary from '../components/AppErrorBoundary';
 import { useBackgroundTaskActions, useBackgroundTaskState } from '../context/BackgroundTasks';
-import { usePhotoChangeEffect } from '../context/PhotoChangeCoordinator';
+import { useOrchestrationPublish } from '../orchestration/OrchestrationProvider';
+import { LIBRARY_SESSION_KEY } from '../orchestration/sessionKeys';
+import { isSubscriberSkipped } from '../orchestration/bypass';
 import { useToast } from '../context/Toast';
 import { useDeletePhotos } from '../hooks/useDeletePhotos';
 import { useLibraryGrid, libraryGridLoadedScopeIds } from '../libraryGrid/useLibraryGrid';
@@ -33,8 +35,7 @@ import AppShell from './AppShell';
 import { useAppBootstrap } from './AppBootstrapContext';
 import { DEFAULT_SHELL_SETTINGS } from './shellSettings';
 import { markLibraryDataReady } from './bootMetrics';
-import { useRefreshBypassed, useStartupBypassEnabled } from '../hooks/useBypassToggles';
-import { bypassRefresh } from '../shared/refreshBypass';
+import { useOrchestrationSubscriberBypassed, useStartupBypassEnabled } from '../hooks/useBypassToggles';
 import { loadEditorFeatureStyles } from '../styles/loadStyles';
 import { isBackupLocation, isBackupPhoto } from '../backupPhotos';
 import { locationDisplayName } from '../format';
@@ -143,6 +144,8 @@ function AppContentInner() {
     syncScanLocations,
     findTask,
   } = useBackgroundTaskActions();
+  const { publish, registerHandlers, registerGridController, setSourceScanRunning } =
+    useOrchestrationPublish();
   const invalidateReviewStats = useInvalidateReviewStatsQuery();
 
   const libraryRouteFocused = useRouteFocused('Library');
@@ -151,7 +154,7 @@ function AppContentInner() {
   const peopleLoadEnabled = useStartupBypassEnabled('people');
   const libraryPhotosLoadEnabled = useStartupBypassEnabled('libraryPhotos');
   const locationsLoadEnabled = useStartupBypassEnabled('locations');
-  const gridSelectionBypassed = useRefreshBypassed('gridSelection');
+  const gridSelectionBypassed = useOrchestrationSubscriberBypassed('selectionLookup');
 
   const { data: reviewStats } = useReviewStatsQuery(
     supportsAiAnalysis() && settingsEnabled && peopleLoadEnabled,
@@ -252,7 +255,7 @@ function AppContentInner() {
   }, []);
 
   const queueLibrarySyncDelta = useCallback((delta: import('../shared/types').PhotosSyncResult) => {
-    if (bypassRefresh('libraryGridRefresh')) return;
+    if (isSubscriberSkipped('libraryGridRefresh')) return;
     pendingLibraryDeltaRef.current = delta;
     if (libraryDeltaTimerRef.current) clearTimeout(libraryDeltaTimerRef.current);
     libraryDeltaTimerRef.current = setTimeout(() => {
@@ -665,7 +668,7 @@ function AppContentInner() {
   }, [settings.locations, syncScanLocations, locationsLoadEnabled]);
 
   const scheduleReviewStatsInvalidation = useCallback(() => {
-    if (bypassRefresh('reviewStats')) return;
+    if (isSubscriberSkipped('reviewStats')) return;
     if (reviewStatsTimerRef.current) clearTimeout(reviewStatsTimerRef.current);
     reviewStatsTimerRef.current = setTimeout(() => {
       reviewStatsTimerRef.current = null;
@@ -673,42 +676,15 @@ function AppContentInner() {
     }, 500);
   }, [invalidateReviewStats]);
 
-  usePhotoChangeEffect(scheduleReviewStatsInvalidation, 500);
-
-  useEffect(() => {
-    const unsubReviewReady = api.onReviewQueueReady(() => {
-      if (bypassRefresh('reviewEventsPub')) return;
-      scheduleReviewStatsInvalidation();
-    });
-    const unsubReviewDelta = api.onReviewDelta(() => {
-      if (bypassRefresh('reviewEventsPub')) return;
-      scheduleReviewStatsInvalidation();
-    });
-    const unsubClusterProgress = api.onClusterProgress(() => {
-      if (bypassRefresh('reviewEventsPub')) return;
-      scheduleReviewStatsInvalidation();
-    });
-    return () => {
-      unsubReviewReady();
-      unsubReviewDelta();
-      unsubClusterProgress();
-      if (reviewStatsTimerRef.current) clearTimeout(reviewStatsTimerRef.current);
-      if (libraryDeltaTimerRef.current) clearTimeout(libraryDeltaTimerRef.current);
-    };
-  }, [scheduleReviewStatsInvalidation]);
-
   const sourceScanRunning = !!findTask('source-scan', 'running');
   const prevSourceScanRunningRef = useRef(sourceScanRunning);
   useEffect(() => {
+    setSourceScanRunning(sourceScanRunning);
     if (prevSourceScanRunningRef.current && !sourceScanRunning) {
-      if (!bypassRefresh('sourceScanBootstrap')) {
-        startTransition(() => {
-          void libraryGrid.bootstrap();
-        });
-      }
+      publish('ui.sourceScanCompleted', {}, 'client.sourceScanCompleted');
     }
     prevSourceScanRunningRef.current = sourceScanRunning;
-  }, [sourceScanRunning, libraryGrid.bootstrap]);
+  }, [sourceScanRunning, setSourceScanRunning, publish]);
 
   const visiblePhotoIds = librarySortedIds;
 
@@ -790,7 +766,7 @@ function AppContentInner() {
 
   const ensurePreviewPhotoAtIndex = useCallback(
     (photoId: string, flatIndex: number) => {
-      if (bypassRefresh('previewPanel')) return;
+      if (isSubscriberSkipped('previewPanelLoads')) return;
       if (similarFilter || flatIndex < 0) return;
       const loaded = libraryGrid.getPhotoAt(flatIndex);
       if (loaded?.id === photoId) return;
@@ -963,7 +939,7 @@ function AppContentInner() {
 
   const syncPreviewToSelection = useCallback(
     (photoId: string, flatIndex?: number) => {
-      if (bypassRefresh('gridSelection')) return;
+      if (isSubscriberSkipped('selectionPreviewSync')) return;
       if (!previewPanelOpen) return;
       setNavScopeIds(null);
       setStartSlideshow(false);
@@ -971,6 +947,53 @@ function AppContentInner() {
       if (flatIndex != null && flatIndex >= 0) setPreviewFlatIndex(flatIndex);
     },
     [previewPanelOpen],
+  );
+
+  useEffect(() => {
+    return registerGridController(LIBRARY_SESSION_KEY, libraryGrid);
+  }, [registerGridController, libraryGrid]);
+
+  useEffect(() => {
+    return registerHandlers({
+      queueLibrarySyncDelta,
+      invalidateReviewStats: scheduleReviewStatsInvalidation,
+      bootstrapLibraryGrid: () => {
+        startTransition(() => {
+          void libraryGrid.bootstrap();
+        });
+      },
+      ensureGridPage: (sessionKey, page) => {
+        if (sessionKey !== LIBRARY_SESSION_KEY) return;
+        void libraryGrid.ensurePage(page);
+      },
+      evictGridOutside: (sessionKey, anchorIndex) => {
+        if (sessionKey !== LIBRARY_SESSION_KEY) return;
+        libraryGrid.evictOutside(anchorIndex);
+      },
+      syncPreviewToSelection: (sessionKey, photoId, flatIndex) => {
+        if (sessionKey !== LIBRARY_SESSION_KEY) return;
+        syncPreviewToSelection(photoId, flatIndex);
+      },
+      ensurePreviewPhotoAtIndex: (sessionKey, photoId, flatIndex) => {
+        if (sessionKey !== LIBRARY_SESSION_KEY) return;
+        ensurePreviewPhotoAtIndex(photoId, flatIndex);
+      },
+    });
+  }, [
+    registerHandlers,
+    queueLibrarySyncDelta,
+    scheduleReviewStatsInvalidation,
+    libraryGrid,
+    syncPreviewToSelection,
+    ensurePreviewPhotoAtIndex,
+  ]);
+
+  useEffect(
+    () => () => {
+      if (libraryDeltaTimerRef.current) clearTimeout(libraryDeltaTimerRef.current);
+      if (reviewStatsTimerRef.current) clearTimeout(reviewStatsTimerRef.current);
+    },
+    [],
   );
 
   const activeLocation = locationFilter === 'all' ? null : locations.find((l) => l.id === locationFilter);
@@ -1245,6 +1268,23 @@ function AppContentInner() {
     [locationFilter, phoneBrowser?.location.id],
   );
 
+  const publishSelection = useCallback(
+    (photoIds: string[], anchorId: string, anchorFlatIndex?: number) => {
+      publish(
+        'ui.selectionChanged',
+        {
+          sessionKey: LIBRARY_SESSION_KEY,
+          photoIds,
+          anchorId,
+          anchorFlatIndex,
+          previewSync: previewPanelOpen,
+        },
+        'client.selectionChanged',
+      );
+    },
+    [publish, previewPanelOpen],
+  );
+
   const handlePhotoSelect = useCallback(
     (
       photo: PhotoSummary,
@@ -1254,7 +1294,7 @@ function AppContentInner() {
       if (modifiers.replace) {
         setSelectedIds(new Set([photo.id]));
         setSelectionAnchorId(photo.id);
-        syncPreviewToSelection(photo.id, flatIndex);
+        publishSelection([photo.id], photo.id, flatIndex);
         return;
       }
 
@@ -1263,12 +1303,15 @@ function AppContentInner() {
         if (anchorIdx >= 0) {
           const start = Math.min(anchorIdx, flatIndex);
           const end = Math.max(anchorIdx, flatIndex);
-          setSelectedIds(new Set(visiblePhotoIds.slice(start, end + 1)));
+          const nextIds = visiblePhotoIds.slice(start, end + 1);
+          setSelectedIds(new Set(nextIds));
+          setSelectionAnchorId(photo.id);
+          publishSelection(nextIds, photo.id, flatIndex);
         } else {
           setSelectedIds(new Set([photo.id]));
+          setSelectionAnchorId(photo.id);
+          publishSelection([photo.id], photo.id, flatIndex);
         }
-        setSelectionAnchorId(photo.id);
-        syncPreviewToSelection(photo.id, flatIndex);
         return;
       }
 
@@ -1277,18 +1320,18 @@ function AppContentInner() {
           const next = new Set(prev);
           if (next.has(photo.id)) next.delete(photo.id);
           else next.add(photo.id);
+          publishSelection([...next], photo.id, flatIndex);
           return next;
         });
         setSelectionAnchorId(photo.id);
-        syncPreviewToSelection(photo.id, flatIndex);
         return;
       }
 
       setSelectedIds(new Set([photo.id]));
       setSelectionAnchorId(photo.id);
-      syncPreviewToSelection(photo.id, flatIndex);
+      publishSelection([photo.id], photo.id, flatIndex);
     },
-    [selectionAnchorId, visiblePhotoIds, syncPreviewToSelection],
+    [selectionAnchorId, visiblePhotoIds, publishSelection],
   );
 
   const clearSelection = useCallback(() => {
@@ -1461,9 +1504,9 @@ function AppContentInner() {
   };
 
   const handleAiPhotosChanged = useCallback(() => {
-    if (!bypassRefresh('photoCatalogSync')) void syncPhotos();
-    if (!bypassRefresh('reviewStats')) invalidateReviewStats();
-  }, [syncPhotos, invalidateReviewStats]);
+    publish('catalog.requestSync', { reason: 'wizard-complete' }, 'client.requestSync');
+    scheduleReviewStatsInvalidation();
+  }, [publish, scheduleReviewStatsInvalidation]);
 
   const personFilterLabels = useMemo(
     () =>

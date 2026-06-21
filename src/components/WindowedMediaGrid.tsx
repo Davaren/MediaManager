@@ -3,7 +3,7 @@ import { useEffect, useRef } from 'react';
 import PhotoGrid from './PhotoGrid';
 import ViewLoading from './ViewLoading';
 import { useLibraryGrid, type LibraryGridController, type UseLibraryGridResult } from '../libraryGrid/useLibraryGrid';
-import type { PhotosQueryOptions, PhotoSummary } from '../shared/types';
+import type { PhotosQueryOptions, PhotoSection, PhotoSummary } from '../shared/types';
 import type { LibraryViewMode } from '../shared/viewMode';
 
 export type WindowedMediaGridStore = LibraryGridController & {
@@ -75,6 +75,8 @@ function DefaultEmpty() {
   );
 }
 
+const EMPTY_GRID_SECTIONS: PhotoSection[] = [];
+
 export default function WindowedMediaGrid({
   queryOptions,
   enabled = true,
@@ -124,7 +126,7 @@ export default function WindowedMediaGrid({
   return (
     <div className={className ?? 'library-body'}>
       <PhotoGrid
-        sections={[]}
+        sections={EMPTY_GRID_SECTIONS}
         sectionBoundaries={sectionBoundaries}
         getPhotoAt={store.getPhotoAt}
         viewMode={viewMode}

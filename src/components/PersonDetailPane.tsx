@@ -17,9 +17,9 @@ import ViewLoading from './ViewLoading';
 import { MenuItem } from './ui/Menu';
 import { Toolbar, ToolbarGroups, ToolbarStart } from './ui/Toolbar';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
-import { usePhotoChangeEffect } from '../context/PhotoChangeCoordinator';
-import { bypassRefresh } from '../shared/refreshBypass';
-import { useRefreshBypassed } from '../hooks/useBypassToggles';
+import { useOrchestrationPublish } from '../orchestration/OrchestrationProvider';
+import { PERSON_DETAIL_SESSION_KEY } from '../orchestration/sessionKeys';
+import { useOrchestrationSubscriberBypassed } from '../hooks/useBypassToggles';
 import { usePhotoLookup } from '../hooks/usePhotoLookup';
 import { usePhotoCellTap } from '../hooks/usePhotoCellTap';
 import { useLibraryGrid, libraryGridLoadedScopeIds } from '../libraryGrid/useLibraryGrid';
@@ -111,8 +111,10 @@ export default function PersonDetailPane({
   const [groupBy, setGroupBy] = useState<GroupBy>('none');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [selectionAnchorId, setSelectionAnchorId] = useState<string | null>(null);
-  const gridSelectionBypassed = useRefreshBypassed('gridSelection');
-  const previewPanelBypassed = useRefreshBypassed('previewPanel');
+  const gridSelectionBypassed = useOrchestrationSubscriberBypassed('selectionLookup');
+  const selectionPreviewBypassed = useOrchestrationSubscriberBypassed('selectionPreviewSync');
+  const previewPanelBypassed = useOrchestrationSubscriberBypassed('previewPanelLoads');
+  const { registerHandlers, registerGridController, publish } = useOrchestrationPublish();
 
   const FACES_PER_PAGE = 48;
 
@@ -143,10 +145,17 @@ export default function PersonDetailPane({
     [photoGridHostActions],
   );
 
-  usePhotoChangeEffect(() => {
-    if (bypassRefresh('personDetailPhotos')) return;
-    void libraryGrid.bootstrap();
-  }, 150);
+  useEffect(() => {
+    return registerGridController(PERSON_DETAIL_SESSION_KEY, libraryGrid);
+  }, [registerGridController, libraryGrid]);
+
+  useEffect(() => {
+    return registerHandlers({
+      bootstrapPersonDetailGrid: () => {
+        void libraryGrid.bootstrap();
+      },
+    });
+  }, [registerHandlers, libraryGrid]);
 
   useEffect(() => {
     setSelectedIds((prev) => {
@@ -243,14 +252,14 @@ export default function PersonDetailPane({
 
   const syncPreviewToSelection = useCallback(
     (photoId: string) => {
-      if (gridSelectionBypassed) return;
+      if (selectionPreviewBypassed) return;
       if (!previewPanelOpen) return;
       const facesOnPhoto =
         detail?.faces.filter((f) => f.photoId === photoId).map((f) => f.faceId) ?? [];
       setPreviewPhotoId(photoId);
       setPreviewHighlightFaceIds(facesOnPhoto);
     },
-    [detail?.faces, previewPanelOpen, gridSelectionBypassed],
+    [detail?.faces, previewPanelOpen, selectionPreviewBypassed],
   );
 
   const openPreviewForPerson = useCallback(

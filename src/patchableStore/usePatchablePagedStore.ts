@@ -18,7 +18,7 @@ import {
   mergePageIntoState,
   resetSessionState,
 } from './patchablePagedStore';
-import { bypassRefresh } from '../shared/refreshBypass';
+import { isSubscriberSkipped } from '../orchestration/bypass';
 import type {
   PatchablePagedStoreConfig,
   PatchablePagedStoreController,
@@ -97,7 +97,7 @@ export function usePatchablePagedStore<TItem, TQuery, TSessionMeta>(
 
   const runBootstrap = useCallback(
     async (mode: 'hard' | 'refresh') => {
-      if (bypassRefresh('gridBootstrap') && initialWindowFetchDoneRef.current) return;
+      if (isSubscriberSkipped('gridBootstrap') && initialWindowFetchDoneRef.current) return;
       const gen = ++fetchGenRef.current;
       const pagesToReload =
         mode === 'refresh' ? [...stateRef.current.loadedPages].sort((a, b) => a - b) : [];
@@ -166,7 +166,7 @@ export function usePatchablePagedStore<TItem, TQuery, TSessionMeta>(
 
   useEffect(() => {
     if (!enabled) return;
-    if (bypassRefresh('gridBootstrap') && initialWindowFetchDoneRef.current) return;
+    if (isSubscriberSkipped('gridBootstrap') && initialWindowFetchDoneRef.current) return;
     if (!needsInitialBootstrap(stateRef.current, sessionKey)) return;
     void bootstrap();
   }, [enabled, sessionKey, bootstrap, state.status, state.total, state.cells.size, state.sessionKey]);
@@ -174,7 +174,7 @@ export function usePatchablePagedStore<TItem, TQuery, TSessionMeta>(
   const ensurePage = useCallback(
     async (pageNum: number) => {
       if (pageNum < 0) return;
-      if (bypassRefresh('gridWindowFetch') && initialWindowFetchDoneRef.current && pageNum > 0) {
+      if (isSubscriberSkipped('gridWindowFetch') && initialWindowFetchDoneRef.current && pageNum > 0) {
         return;
       }
       const s = stateRef.current;
@@ -237,7 +237,7 @@ export function usePatchablePagedStore<TItem, TQuery, TSessionMeta>(
 
   const evictOutside = useCallback(
     (anchorIndex: number) => {
-      if (bypassRefresh('gridEviction')) return;
+      if (isSubscriberSkipped('gridEviction')) return;
       const cfg = configRef.current;
       setState((prev) => {
         const { state: next, evictedIds } = evictOutsideState(

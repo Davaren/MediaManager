@@ -1,3 +1,4 @@
+import { useCatalogRequestSync } from '../orchestration/useCatalogRequestSync';
 import { useCallback, useMemo } from 'react';
 
 import { useBackgroundTaskActions } from '../context/BackgroundTasks';
@@ -12,7 +13,7 @@ import type { ImageRepairProgress, ImageRepairResult, ManagedLocation } from '..
 
 interface Props {
   locations: ManagedLocation[];
-  onPhotosChanged: () => void;
+  onPhotosChanged?: () => void;
   resumeTaskId?: string | null;
   onResumeConsumed?: () => void;
 }
@@ -23,6 +24,7 @@ export default function ImageRepairWizard({
   resumeTaskId,
   onResumeConsumed,
 }: Props) {
+  const requestCatalogSync = useCatalogRequestSync();
   const { startImageRepair } = useBackgroundTaskActions();
   const scannableLocations = useMemo(
     () => locations.filter((l) => !isBackupLocationKind(l.kind)),
@@ -33,9 +35,12 @@ export default function ImageRepairWizard({
 
   const onCompleted = useCallback(
     (repairResult: ImageRepairResult) => {
-      if (repairResult.repaired > 0) onPhotosChanged();
+      if (repairResult.repaired > 0) {
+        requestCatalogSync('image-repair-complete', 'image-repair');
+        onPhotosChanged?.();
+      }
     },
-    [onPhotosChanged],
+    [onPhotosChanged, requestCatalogSync],
   );
 
   const {

@@ -11,12 +11,7 @@ import ContentStackNavigator from './ContentStackNavigator';
 import { contentNavigationRef, desktopMenuPathRef, desktopSetMenuPathRef } from './navigationRef';
 import { DesktopNavContext } from './DesktopNavContext';
 import { useResize } from '../hooks/useResize';
-import {
-  DEBUG_PANEL_MAX_WIDTH,
-  DEBUG_PANEL_MIN_WIDTH,
-  loadLayoutPrefs,
-  updateLayoutPrefs,
-} from '../shared/layoutPrefs';
+import { loadLayoutPrefs, updateLayoutPrefs } from '../shared/layoutPrefs';
 import ResizeHandle from '../components/ResizeHandle';
 import DebugSidebar from '../components/DebugSidebar';
 import { useViewport } from '../hooks/useViewport';
@@ -58,14 +53,6 @@ export default function ShellScreen() {
     onCommit: (sidebarWidth) => updateLayoutPrefs({ sidebarWidth }),
   });
 
-  const debugResize = useResize({
-    initial: loadLayoutPrefs().debugPanelWidth,
-    min: DEBUG_PANEL_MIN_WIDTH,
-    max: DEBUG_PANEL_MAX_WIDTH,
-    axis: 'horizontal',
-    onCommit: (debugPanelWidth) => updateLayoutPrefs({ debugPanelWidth }),
-  });
-
   const setDebugPanelOpen = useCallback((open: boolean) => {
     setDebugOpen(open);
     updateLayoutPrefs({ debugPanelOpen: open });
@@ -87,8 +74,15 @@ export default function ShellScreen() {
       isOpen: () => debugOpenRef.current,
     });
     const onKeyDown = (e: KeyboardEvent) => {
+      const debugShortcut =
+        (e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'd';
+      if (debugOpenRef.current && (e.key === 'Escape' || debugShortcut)) {
+        e.preventDefault();
+        closeDebugPanel();
+        return;
+      }
       if (shouldIgnoreAppShortcuts(e)) return;
-      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'd') {
+      if (debugShortcut) {
         e.preventDefault();
         toggleDebugPanel();
       }
@@ -174,20 +168,7 @@ export default function ShellScreen() {
             />
           )}
         </div>
-        <main className={`shell-content${debugOpen ? ' shell-content--debug-open' : ''}`}>
-          {import.meta.env.DEV && debugOpen && (
-            <div className="debug-sidebar-wrap" style={{ width: debugResize.size }}>
-              <DebugSidebar onClose={closeDebugPanel} />
-              {showResizeHandle && (
-                <ResizeHandle
-                  axis="horizontal"
-                  edge="end"
-                  label="Resize debug panel"
-                  onPointerDown={debugResize.onPointerDown}
-                />
-              )}
-            </div>
-          )}
+        <main className="shell-content">
           <div className="shell-content-stack">
             <NavigationIndependentTree>
               <NavigationContainer ref={contentNavigationRef}>
@@ -196,6 +177,7 @@ export default function ShellScreen() {
             </NavigationIndependentTree>
           </div>
         </main>
+        {import.meta.env.DEV && debugOpen && <DebugSidebar onClose={closeDebugPanel} />}
       </div>
     </DesktopNavContext.Provider>
   );

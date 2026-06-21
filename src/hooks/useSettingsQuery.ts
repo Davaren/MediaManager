@@ -1,12 +1,13 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect } from 'react';
 import { api } from '../api';
+import { useOrchestrationPublish } from '../orchestration/OrchestrationProvider';
 import { useStartupBypassEnabled } from './useBypassToggles';
-import { bypassRefresh } from '../shared/refreshBypass';
 import type { Settings } from '../shared/types';
 
 export function useSettingsQuery(enabled = true) {
   const queryClient = useQueryClient();
+  const { registerHandlers } = useOrchestrationPublish();
   const settingsLoadEnabled = useStartupBypassEnabled('settings');
   const queryEnabled = enabled && settingsLoadEnabled;
 
@@ -31,12 +32,8 @@ export function useSettingsQuery(enabled = true) {
   }, [queryClient]);
 
   useEffect(() => {
-    const unsub = api.onSettingsChanged?.(() => {
-      if (bypassRefresh('settingsChangedPub') || bypassRefresh('settings')) return;
-      void queryClient.invalidateQueries({ queryKey: ['settings'] });
-    });
-    return () => unsub?.();
-  }, [queryClient]);
+    return registerHandlers({ invalidateSettings: invalidate });
+  }, [registerHandlers, invalidate]);
 
   return { ...query, updateSettings, invalidate };
 }

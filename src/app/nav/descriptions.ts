@@ -27,7 +27,7 @@ const SETTINGS_ITEMS_BASE = [
 export const SETTINGS_ITEMS = [
   ...SETTINGS_ITEMS_BASE,
   ...(import.meta.env.DEV
-    ? [{ id: 'debug' as const, label: 'Debug', description: 'Startup and refresh bypass toggles (Ctrl+Shift+D sidebar)' }]
+    ? [{ id: 'debug' as const, label: 'Debug', description: 'Startup and refresh bypass toggles (Ctrl+Shift+D)' }]
     : []),
 ];
 

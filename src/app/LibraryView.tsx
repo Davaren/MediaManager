@@ -515,25 +515,26 @@ function LibraryView({
         </div>
       ) : null}
 
-      {selectedIds.size > 0 ? (
-        <SelectionActionBar
-          count={selectedIds.size}
-          copyOnly={selectedAllBackup}
-          onSendToFolder={() => onSendToFolder([...selectedIds])}
-          onDownload={selectedReadOnly ? () => onDownloadBackup([...selectedIds]) : undefined}
-          onExport={onExportSelected}
-          onEmbedMetadata={!selectedAllBackup ? onEmbedMetadata : undefined}
-          onStraighten={
-            singleStraightenSelection
-              ? () => onStraightenPhotos([singleStraightenSelection])
-              : undefined
-          }
-          onDelete={selectedHasDeletable ? () => onDeleteSelected([...selectedIds]) : undefined}
-          onClear={onClearSelection}
-        />
-      ) : null}
-
       <div className="library-panel-body">
+      <div className="library-selection-bar-slot">
+        {selectedIds.size > 0 ? (
+          <SelectionActionBar
+            count={selectedIds.size}
+            copyOnly={selectedAllBackup}
+            onSendToFolder={() => onSendToFolder([...selectedIds])}
+            onDownload={selectedReadOnly ? () => onDownloadBackup([...selectedIds]) : undefined}
+            onExport={onExportSelected}
+            onEmbedMetadata={!selectedAllBackup ? onEmbedMetadata : undefined}
+            onStraighten={
+              singleStraightenSelection
+                ? () => onStraightenPhotos([singleStraightenSelection])
+                : undefined
+            }
+            onDelete={selectedHasDeletable ? () => onDeleteSelected([...selectedIds]) : undefined}
+            onClear={onClearSelection}
+          />
+        ) : null}
+      </div>
 
       {!catalogHasContent && libraryGrid.loading ? (
         <div className="library-loading">

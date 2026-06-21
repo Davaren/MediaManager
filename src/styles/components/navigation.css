@@ -76,10 +76,6 @@
   overflow: hidden;
 }
 
-.shell-content--debug-open {
-  flex-direction: row;
-}
-
 .shell-content-stack {
   flex: 1;
   min-width: 0;
@@ -96,28 +92,17 @@
   flex-direction: column;
 }
 
-.debug-sidebar-wrap {
-  position: relative;
-  flex-shrink: 0;
-  height: 100%;
-  min-height: 0;
-  min-width: 0;
+.debug-panel-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 350;
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border-right: 1px solid var(--border);
   background: var(--surface);
 }
 
-.debug-sidebar {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-.debug-sidebar-header {
+.debug-panel-header {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -127,30 +112,30 @@
   flex-shrink: 0;
 }
 
-.debug-sidebar-header-text {
+.debug-panel-header-text {
   min-width: 0;
 }
 
-.debug-sidebar-title {
+.debug-panel-title {
   margin: 0;
   font-size: var(--font-md);
   font-weight: var(--font-weight-semibold);
 }
 
-.debug-sidebar-hint {
+.debug-panel-hint {
   margin: var(--space-1) 0 0;
   font-size: var(--font-xs);
   color: var(--text-muted);
 }
 
-.debug-sidebar-body {
+.debug-panel-body {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: var(--space-3);
+  padding: var(--space-4);
 }
 
-.debug-sidebar-body .settings-section {
+.debug-panel-body .settings-section {
   gap: var(--space-3);
 }
 

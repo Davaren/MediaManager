@@ -18,7 +18,7 @@ import {
   type PreviewContextMenuScope,
 } from '../shared/contextMenuScope';
 import type { PhoneMessageLink, PhotoSummary } from '../shared/types';
-import { useRefreshBypassed } from '../hooks/useBypassToggles';
+import { useOrchestrationSubscriberBypassed } from '../hooks/useBypassToggles';
 import PhotoContextMenu, { type PhotoContextMenuState } from './PhotoContextMenu';
 import PhotoSummaryStrip from './viewer/PhotoSummaryStrip';
 import {
@@ -114,7 +114,7 @@ export default function PreviewPane({
     onExport,
   } = handlers;
 
-  const previewPanelBypassed = useRefreshBypassed('previewPanel');
+  const previewPanelBypassed = useOrchestrationSubscriberBypassed('previewPanelLoads');
 
   const [detailsExpanded, setDetailsExpanded] = useState(
     () => defaultDetailsExpanded ?? loadLayoutPrefs().previewDetailsExpanded,

@@ -1,9 +1,6 @@
-import {
-  REFRESH_PUB_ROWS,
-  REFRESH_SUB_ROWS,
-  STARTUP_BYPASS_ROWS,
-} from '../shared/bypassLabels';
-import { useRefreshBypassToggles, useStartupBypassToggles } from '../hooks/useBypassToggles';
+import { STARTUP_BYPASS_ROWS } from '../shared/bypassLabels';
+import { useStartupBypassToggles } from '../hooks/useBypassToggles';
+import OrchestrationDebugPanel from './OrchestrationDebugPanel';
 
 function BypassGroup({
   title,
@@ -59,7 +56,6 @@ function BypassGroup({
 
 export default function DebugBypassPanel() {
   const startup = useStartupBypassToggles();
-  const refresh = useRefreshBypassToggles();
 
   return (
     <section className="settings-section" aria-label="Debug bypasses">
@@ -68,7 +64,7 @@ export default function DebugBypassPanel() {
           <h3>Load &amp; refresh bypasses</h3>
           <p className="settings-section-desc">
             Development-only toggles to isolate startup loads and reactive refresh paths. Checked =
-            skip that path. Startup location/scan bypasses may require an app restart; refresh
+            skip that path. Startup location/scan bypasses may require an app restart; orchestration
             toggles apply immediately.
           </p>
         </div>
@@ -83,27 +79,7 @@ export default function DebugBypassPanel() {
         onSetAll={startup.setAll}
       />
 
-      <BypassGroup
-        title="Refresh publishers (pub)"
-        description="Checked = block event delivery before subscribers run."
-        rows={REFRESH_PUB_ROWS}
-        snapshot={refresh.snapshot}
-        onToggle={(key, skip) => refresh.set(key as keyof typeof refresh.snapshot, skip)}
-        onSetAll={(skip) => {
-          for (const row of REFRESH_PUB_ROWS) refresh.set(row.key, skip);
-        }}
-      />
-
-      <BypassGroup
-        title="Refresh subscribers (sub)"
-        description="Checked = skip that handler when a refresh event fires."
-        rows={REFRESH_SUB_ROWS}
-        snapshot={refresh.snapshot}
-        onToggle={(key, skip) => refresh.set(key as keyof typeof refresh.snapshot, skip)}
-        onSetAll={(skip) => {
-          for (const row of REFRESH_SUB_ROWS) refresh.set(row.key, skip);
-        }}
-      />
+      <OrchestrationDebugPanel />
     </section>
   );
 }

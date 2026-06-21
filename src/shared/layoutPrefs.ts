@@ -1,3 +1,5 @@
+import { getGlobalOrchestrationPublish } from '../orchestration/globalPublish';
+
 export type EditorPanelId = 'colors' | 'layers' | 'history';
 
 export type PreviewDetailsTab = 'summary' | 'edit';
@@ -190,6 +192,11 @@ export function updateLayoutPrefs(patch: Partial<LayoutPrefs>): LayoutPrefs {
 
 export function requestPreviewDetails(tab: PreviewDetailsTab = 'summary'): void {
   updateLayoutPrefs({ previewDetailsExpanded: true, previewDetailsTab: tab });
+  const publish = getGlobalOrchestrationPublish();
+  if (publish) {
+    publish('ui.previewDetailsRequested', { tab, expanded: true }, 'client.previewDetailsRequested');
+    return;
+  }
   window.dispatchEvent(
     new CustomEvent(PREVIEW_DETAILS_EVENT, { detail: { expanded: true, tab } }),
   );

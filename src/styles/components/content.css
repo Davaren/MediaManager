@@ -204,6 +204,29 @@
   flex-shrink: 0;
 }
 
+/* Overlay selection actions so the grid viewport height does not change on select. */
+.library-panel-body {
+  position: relative;
+}
+
+.library-panel-body .library-selection-bar-slot {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 25;
+  pointer-events: none;
+}
+
+.library-panel-body .library-selection-bar-slot:has(.selection-action-bar) {
+  pointer-events: auto;
+}
+
+.library-panel-body .library-selection-bar-slot .selection-action-bar {
+  position: relative;
+  top: auto;
+}
+
 .library-panel-body .library-body {
   flex: 1;
   min-height: 0;

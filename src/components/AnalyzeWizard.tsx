@@ -20,6 +20,7 @@ import type {
 } from '../shared/types';
 import { DEFAULT_AI_SETTINGS } from '../shared/types';
 import { analysisStepsSummary, resolveAnalysisSteps } from '../shared/analysisSteps';
+import { useCatalogRequestSync } from '../orchestration/useCatalogRequestSync';
 import { api } from '../api';
 import WizardSteps from './ui/WizardSteps';
 import ProgressTrack from './ui/ProgressTrack';
@@ -33,7 +34,7 @@ interface Props {
   selectedPhotoIds?: string[];
   forceReanalyze: boolean;
   onForceReanalyzeChange: (value: boolean) => void;
-  onPhotosChanged: () => void;
+  onPhotosChanged?: () => void;
   onReviewFaces?: () => void;
   resumeTaskId?: string | null;
   onResumeConsumed?: () => void;
@@ -49,6 +50,7 @@ export default function AnalyzeWizard({
   resumeTaskId,
   onResumeConsumed,
 }: Props) {
+  const requestCatalogSync = useCatalogRequestSync();
   const { tasks } = useBackgroundTaskState();
   const { startAiAnalysis, getTask, cancelTask, findTask } = useBackgroundTaskActions();
   const [step, setStep] = useState<Step>('configure');
@@ -118,7 +120,8 @@ export default function AnalyzeWizard({
       setResult(scanTask.result as AnalyzeResult);
       setLastError(null);
       setStep('done');
-      onPhotosChanged();
+      requestCatalogSync('analyze-complete', 'analyze');
+      onPhotosChanged?.();
       void api.getReviewQueueStats().then((stats) => {
         setReviewPending(stats.badgeCount > 0);
       });
@@ -130,7 +133,7 @@ export default function AnalyzeWizard({
       setScanTaskId(null);
       setStep('configure');
     }
-  }, [scanTask?.status, scanTask?.result, scanTask?.error, onPhotosChanged, step]);
+  }, [scanTask?.status, scanTask?.result, scanTask?.error, onPhotosChanged, step, requestCatalogSync]);
 
   const returnToConfigure = () => {
     setScanTaskId(null);
