@@ -14,6 +14,8 @@ import { backupPhotoId } from '../shared/backupPhotoId';
 import type { ManifestAdapter, MediaEntry } from '../types';
 import { createIosManifestAdapter } from '../../ios/createManifestAdapter';
 import { queryMbdbMediaAsync } from '../../ios/mbdb';
+import { queryMdbackupMediaAsync } from '../../ios/mdbackup';
+import { queryMdinfoMediaAsync } from '../../ios/mdinfo';
 import { yieldEventLoop } from '../../../asyncUtils';
 import { openReadonlyDatabase } from '../../../sqlite/readonlyDb';
 import { queryIosAssetDateMap, queryIosAssetGpsMap, queryIosLivePhotoPairs, matchIndexedPhotoByDcimPath } from '../../ios/photosDb';
@@ -34,6 +36,14 @@ async function loadIosMediaEntries(session: IosKeybagSession, adapter: ManifestA
   if (session.handlerId === 'ios-manifest-mbdb' && session.manifestMbdbPath) {
     return queryMbdbMediaAsync(session.manifestMbdbPath);
   }
+  if (session.handlerId === 'ios-manifest-mdbackup') {
+    const backupRoot = session.manifestMdbackupRoot ?? session.backupRoot;
+    return queryMdbackupMediaAsync(backupRoot);
+  }
+  if (session.handlerId === 'ios-manifest-mdinfo') {
+    const backupRoot = session.manifestMdinfoRoot ?? session.backupRoot;
+    return queryMdinfoMediaAsync(backupRoot);
+  }
   return adapter.queryMedia();
 }
 
@@ -45,7 +55,7 @@ export async function scanIosBackupWithAdapter(
 ): Promise<void> {
   const session = getBackupSession(location.id) as IosKeybagSession | undefined;
   if (!session) throw new Error('iOS backup session not initialized');
-  if (session.encrypted && !session.keybag) {
+  if (session.encrypted && !session.keybag && session.manifestFormat !== 'mdbackup') {
     throw new Error('Encrypted backup is locked.');
   }
 

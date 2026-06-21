@@ -71,7 +71,7 @@ function toDetectedIosLocation(iosRoot: import('./ios/resolveRoot').IosBackupRoo
     kind: 'ios-backup',
     handlerId: iosHandlerIdFromFormat(iosRoot.manifestFormat),
     path: iosRoot.path,
-    encrypted: meta.encrypted ?? false,
+    encrypted: iosRoot.manifestFormat === 'mdbackup' ? false : (meta.encrypted ?? false),
     deviceName: meta.deviceName,
     ownerName: meta.ownerName,
     ownerPhone: meta.ownerPhone,
@@ -236,8 +236,8 @@ export function canAddAsFolder(inputPath: string): DetectedLocation | null {
     if (iosHint) throw new Error(iosHint);
     if (hasIosBackupMarkers(resolved)) {
       throw new Error(
-        'This folder looks like an iOS backup but Manifest.db was not found. ' +
-          'Select the device UUID folder under MobileSync\\Backup that contains Manifest.db.',
+        'This folder looks like an iOS backup but no supported manifest was found. ' +
+          'Select the device UUID folder under MobileSync\\Backup that contains Manifest.db, Manifest.mbdb, or legacy .mdbackup files.',
       );
     }
     return { kind: 'folder', path: resolved };
@@ -260,8 +260,14 @@ export function readIosBackupMeta(backupRoot: string): Partial<DetectedLocation>
       if (typeof plist.DeviceName === 'string' && !meta.deviceName) {
         meta.deviceName = plist.DeviceName;
       }
+      if (typeof plist['Device Name'] === 'string' && !meta.deviceName) {
+        meta.deviceName = plist['Device Name'];
+      }
       if (typeof plist.ProductVersion === 'string' && !meta.productVersion) {
         meta.productVersion = plist.ProductVersion;
+      }
+      if (typeof plist['Product Version'] === 'string' && !meta.productVersion) {
+        meta.productVersion = plist['Product Version'];
       }
       if (plist['Last Backup Date'] instanceof Date) {
         meta.lastBackupDate = (plist['Last Backup Date'] as Date).toISOString();
@@ -291,6 +297,9 @@ export function readIosBackupMeta(backupRoot: string): Partial<DetectedLocation>
   });
   meta.label = label;
   meta.autoLabel = autoLabel;
+  if (findManifestInDir(backupRoot)?.manifestFormat === 'mdbackup') {
+    meta.encrypted = false;
+  }
   return meta;
 }
 
@@ -320,7 +329,7 @@ export function detectLocationKind(inputPath: string): DetectedLocation {
       kind: 'ios-backup',
       handlerId: iosHandlerIdFromFormat(iosRoot.manifestFormat),
       path: iosRoot.path,
-      encrypted: meta.encrypted ?? false,
+      encrypted: iosRoot.manifestFormat === 'mdbackup' ? false : (meta.encrypted ?? false),
       deviceName: meta.deviceName,
       ownerName: meta.ownerName,
       ownerPhone: meta.ownerPhone,
@@ -346,8 +355,8 @@ export function detectLocationKind(inputPath: string): DetectedLocation {
     }
     if (hasIosBackupMarkers(resolved)) {
       throw new Error(
-        'This folder looks like an iOS backup but Manifest.db was not found. ' +
-          'Select the device UUID folder under MobileSync\\Backup that contains Manifest.db.',
+        'This folder looks like an iOS backup but no supported manifest was found. ' +
+          'Select the device UUID folder under MobileSync\\Backup that contains Manifest.db, Manifest.mbdb, or legacy .mdbackup files.',
       );
     }
     return { kind: 'folder', path: resolved };

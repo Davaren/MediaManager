@@ -10,6 +10,7 @@ import {
 } from '../../ios/mediaQuery';
 import { queryMbdbBrowserHistoryRefs } from '../../ios/mbdb';
 import { queryMdinfoBrowserHistoryRefs } from '../../ios/mdinfo';
+import { queryMdbackupBrowserHistoryRefs, resolveMdbackupBlobPath } from '../../ios/mdbackup';
 import { backupPhotoId } from '../../handlers/shared/backupPhotoId';
 import type { IosKeybagSession, AndroidAbSession } from '../../types';
 import type { BrowserHistoryDbRef } from '../../handlers/types';
@@ -31,7 +32,10 @@ async function decryptIosBrowserHistoryRef(
   const cachedPath = path.join(cacheDir, cachedName);
   if (fs.existsSync(cachedPath)) return cachedPath;
 
-  const blobPath = resolveIosBlobPath(session.backupRoot, ref.fileID);
+  const blobPath =
+    session.manifestFormat === 'mdbackup'
+      ? resolveMdbackupBlobPath(session.backupRoot, ref.fileID)
+      : resolveIosBlobPath(session.backupRoot, ref.fileID);
   if (!blobPath || !fs.existsSync(blobPath)) return null;
 
   const ext =
@@ -61,7 +65,7 @@ async function discoverIosBrowserHistoryDbs(
 ): Promise<BrowserHistoryDbRef[]> {
   const session = getBackupSession(location.id) as IosKeybagSession | undefined;
   if (!session || session.type !== 'ios') return [];
-  if (session.encrypted && !session.keybag) return [];
+  if (session.encrypted && !session.keybag && session.manifestFormat !== 'mdbackup') return [];
 
   const refs: { fileID: string; domain: string; relativePath: string; fileBlob: Buffer | null; protectionClass?: number; wrappedKeyB64?: string }[] = [];
 
@@ -78,6 +82,15 @@ async function discoverIosBrowserHistoryDbs(
     }
   } else if (session.handlerId === 'ios-manifest-mdinfo' && session.manifestMdinfoRoot) {
     for (const rec of queryMdinfoBrowserHistoryRefs(session.manifestMdinfoRoot)) {
+      refs.push({
+        fileID: rec.fileID,
+        domain: rec.domain,
+        relativePath: rec.relativePath,
+        fileBlob: null,
+      });
+    }
+  } else if (session.handlerId === 'ios-manifest-mdbackup' && session.manifestMdbackupRoot) {
+    for (const rec of queryMdbackupBrowserHistoryRefs(session.manifestMdbackupRoot)) {
       refs.push({
         fileID: rec.fileID,
         domain: rec.domain,
@@ -164,6 +177,9 @@ export function iosManifestHasBrowserHistory(session: IosKeybagSession): boolean
   }
   if (session.handlerId === 'ios-manifest-mdinfo' && session.manifestMdinfoRoot) {
     return queryMdinfoBrowserHistoryRefs(session.manifestMdinfoRoot).length > 0;
+  }
+  if (session.handlerId === 'ios-manifest-mdbackup' && session.manifestMdbackupRoot) {
+    return queryMdbackupBrowserHistoryRefs(session.manifestMdbackupRoot).length > 0;
   }
   if (session.handlerId !== 'ios-manifest-db') return false;
   const info = loadIosManifest(session.backupRoot, session.keybag);

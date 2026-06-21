@@ -80,7 +80,10 @@ export function createManifestHttpHandlers(): Record<string, HttpRouteHandler> {
     },
 
     updateGeneralSettings: async ({ ctx, readJsonBody, sendJson }) => {
-      const body = await readJsonBody<Pick<Settings, 'embedMetadataOnSave' | 'hideLivePhotoCompanions'>>();
+      const body =
+        await readJsonBody<
+          Pick<Settings, 'embedMetadataOnSave' | 'hideLivePhotoCompanions' | 'scanOnLoad'>
+        >();
       sendClientSettings(sendJson, ctx.updateGeneralSettings(body));
     },
 
@@ -265,6 +268,16 @@ export function createManifestHttpHandlers(): Record<string, HttpRouteHandler> {
     queryPhotosSnapshot: async ({ ctx, readJsonBody, sendJson }) => {
       const body = await readJsonBody<PhotosQueryOptions>();
       sendJson(200, ctx.queryPhotosSnapshot(body));
+    },
+
+    queryPhotosBootstrap: async ({ ctx, readJsonBody, sendJson }) => {
+      const body = await readJsonBody<PhotosQueryOptions>();
+      sendJson(200, ctx.queryPhotosBootstrap(body));
+    },
+
+    queryPhotoIndices: async ({ ctx, readJsonBody, sendJson }) => {
+      const body = await readJsonBody<{ options: PhotosQueryOptions; photoIds: string[] }>();
+      sendJson(200, ctx.queryPhotoIndices(body.options, body.photoIds));
     },
 
     listGeoPlaces: ({ ctx, url, sendJson }) => {

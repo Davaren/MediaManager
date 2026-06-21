@@ -66,6 +66,34 @@ describe('call history readers', () => {
     );
   });
 
+  it('maps legacy iOS call table rows to call entries', async () => {
+    await withTempDb(
+      'call_history.db',
+      [
+        `CREATE TABLE call (
+          ROWID INTEGER PRIMARY KEY,
+          address TEXT,
+          date REAL,
+          duration INTEGER,
+          flags INTEGER
+        );`,
+        `INSERT INTO call (ROWID, address, date, duration, flags)
+         VALUES (1, '+15551234567', 1200000000, 60, 4);`,
+        `INSERT INTO call (ROWID, address, date, duration, flags)
+         VALUES (2, '+15559876543', 1200000100, 0, 5);`,
+        `INSERT INTO call (ROWID, address, date, duration, flags)
+         VALUES (3, '+15551112222', 1200000200, 30, 1);`,
+      ],
+      (dbPath) => {
+        const calls = readIosCallHistory(dbPath);
+        assert.equal(calls.length, 3);
+        assert.equal(calls.find((c) => c.number === '+15551234567')?.direction, 'outgoing');
+        assert.equal(calls.find((c) => c.number === '+15559876543')?.direction, 'missed');
+        assert.equal(calls.find((c) => c.number === '+15551112222')?.direction, 'incoming');
+      },
+    );
+  });
+
   it('maps Android calls table types to directions', async () => {
     await withTempDb(
       'calllog.db',

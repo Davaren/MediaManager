@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import type { ManifestMediaEntry } from './mediaQuery';
+import { yieldEventLoop } from '../../asyncUtils';
 import { readPlistFile, tryParsePlistBytes } from './plistUtil';
 import {
   classifyBackupMediaSource,
@@ -41,6 +42,7 @@ function parseMdinfoMetadata(mdinfoPath: string): Pick<MdinfoRecord, 'domain' | 
 }
 
 const mdinfoRecordCache = new Map<string, MdinfoRecord[]>();
+const MDINFO_PARSE_YIELD_EVERY = 500;
 
 export function getMdinfoRecords(backupRoot: string): MdinfoRecord[] {
   const key = path.resolve(backupRoot).toLowerCase();
@@ -79,6 +81,56 @@ export function getMdinfoRecords(backupRoot: string): MdinfoRecord[] {
       size,
       mtimeMs,
     });
+  }
+
+  mdinfoRecordCache.set(key, records);
+  return records;
+}
+
+export async function getMdinfoRecordsAsync(backupRoot: string): Promise<MdinfoRecord[]> {
+  const key = path.resolve(backupRoot).toLowerCase();
+  const cached = mdinfoRecordCache.get(key);
+  if (cached) return cached;
+
+  await yieldEventLoop();
+  const records: MdinfoRecord[] = [];
+  let entries: string[];
+  try {
+    entries = await fs.promises.readdir(backupRoot);
+  } catch {
+    return [];
+  }
+
+  let parsed = 0;
+  for (const name of entries) {
+    if (!name.toLowerCase().endsWith('.mdinfo')) continue;
+    const fileID = name.slice(0, -'.mdinfo'.length);
+    const meta = parseMdinfoMetadata(path.join(backupRoot, name));
+    if (!meta) continue;
+
+    const mddataPath = path.join(backupRoot, `${fileID}.mddata`);
+    let size = 0;
+    let mtimeMs = Date.now();
+    try {
+      const stat = await fs.promises.stat(mddataPath);
+      size = stat.size;
+      mtimeMs = stat.mtimeMs;
+    } catch {
+      continue;
+    }
+
+    records.push({
+      fileID,
+      domain: meta.domain,
+      relativePath: meta.relativePath,
+      size,
+      mtimeMs,
+    });
+
+    parsed++;
+    if (parsed % MDINFO_PARSE_YIELD_EVERY === 0) {
+      await yieldEventLoop();
+    }
   }
 
   mdinfoRecordCache.set(key, records);
@@ -128,8 +180,8 @@ export function findMdinfoMailFile(backupRoot: string): MdinfoRecord | null {
   );
 }
 
-export function queryMdinfoMedia(backupRoot: string): ManifestMediaEntry[] {
-  return getMdinfoRecords(backupRoot)
+function mapMdinfoMediaRecords(records: MdinfoRecord[]): ManifestMediaEntry[] {
+  return records
     .filter((r) => {
       if (!isBackupMediaPath(r.relativePath)) return false;
       if (isBackupMusicDomainPath(r.relativePath)) return true;
@@ -146,6 +198,15 @@ export function queryMdinfoMedia(backupRoot: string): ManifestMediaEntry[] {
         mtimeMs: r.mtimeMs,
       },
     }));
+}
+
+export function queryMdinfoMedia(backupRoot: string): ManifestMediaEntry[] {
+  return mapMdinfoMediaRecords(getMdinfoRecords(backupRoot));
+}
+
+export async function queryMdinfoMediaAsync(backupRoot: string): Promise<ManifestMediaEntry[]> {
+  const records = await getMdinfoRecordsAsync(backupRoot);
+  return mapMdinfoMediaRecords(records);
 }
 
 export function queryMdinfoBrowserHistoryRefs(backupRoot: string): MdinfoRecord[] {

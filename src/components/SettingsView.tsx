@@ -20,6 +20,8 @@ interface Props {
   onThemeChange: (theme: ThemePreference) => void;
   embedMetadataOnSave: boolean;
   onEmbedMetadataOnSaveChange: (value: boolean) => void;
+  scanOnLoad: boolean;
+  onScanOnLoadChange: (value: boolean) => void;
   geo?: GeoSettings;
   onGeoSettingsChange?: (patch: Partial<GeoSettings>) => void;
   onRerunGpsBackfill?: () => void;
@@ -35,6 +37,8 @@ export default function SettingsView({
   onThemeChange,
   embedMetadataOnSave,
   onEmbedMetadataOnSaveChange,
+  scanOnLoad,
+  onScanOnLoadChange,
   geo,
   onGeoSettingsChange,
   onRerunGpsBackfill,
@@ -81,6 +85,27 @@ export default function SettingsView({
                 When enabled, metadata changes are embedded into the original file after each save.
                 Image files may be re-encoded. You can also use Write to file on individual photos
                 or the Embed metadata tool for bulk updates.
+              </p>
+            </div>
+            <div className="settings-card">
+              <div className="settings-card-header">
+                <h3>Library</h3>
+                <p className="settings-section-desc">
+                  Control whether managed locations are scanned automatically when Media Manager
+                  starts.
+                </p>
+              </div>
+              <label className="check-row">
+                <input
+                  type="checkbox"
+                  checked={scanOnLoad}
+                  onChange={(e) => onScanOnLoadChange(e.target.checked)}
+                />
+                <span>Scan empty locations on load</span>
+              </label>
+              <p className="settings-section-desc">
+                When enabled, locations with no indexed photos are scanned at startup. When disabled,
+                scan manually from a location&apos;s menu.
               </p>
             </div>
             <div className="settings-card">

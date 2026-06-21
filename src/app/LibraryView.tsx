@@ -1,5 +1,7 @@
 import { useCallback, useMemo, memo } from 'react';
 import PhotoGrid from '../components/PhotoGrid';
+import WindowedMediaGrid from '../components/WindowedMediaGrid';
+import type { UseLibraryGridResult } from '../libraryGrid/useLibraryGrid';
 import PreviewPane from '../components/PreviewPane';
 import PreviewSheet from '../components/PreviewSheet';
 import SelectionActionBar from '../components/SelectionActionBar';
@@ -114,16 +116,9 @@ export interface LibraryViewProps {
   onClearSelection: () => void;
   visibleTotal: number;
   searchResultCount?: number;
+  libraryGrid: UseLibraryGridResult;
+  libraryQueryEnabled: boolean;
   sections: { title: string; photos: PhotoSummary[] }[];
-  sectionBoundaries?: SectionBoundary[];
-  getPhotoAt?: (flatIndex: number) => PhotoSummary | undefined;
-  libraryLoading: boolean;
-  libraryLoadingMore: boolean;
-  libraryLoadedCount: number;
-  onEnsureRange?: (start: number, end: number) => void | Promise<void>;
-  onEvictOutside?: (anchor: number) => void;
-  onEnsureLoaded: (flatIndex: number) => void | Promise<void>;
-  resetScrollKey?: number;
   selectionAnchorId: string | null;
   similarDistances: Map<string, number> | undefined;
   similarLoading: boolean;
@@ -131,6 +126,7 @@ export interface LibraryViewProps {
   previewPhoto: PhotoSummary | undefined;
   previewNavIndex: number;
   previewNavIds: string[];
+  previewNavTotal?: number;
   lightboxHighlightFaceIds: string[] | undefined;
   onPreviewNavigate: (id: string) => void;
   onOpenFullscreen: (photoId: string) => void;
@@ -152,8 +148,8 @@ export interface LibraryViewProps {
     modifiers: { ctrl: boolean; shift: boolean; replace?: boolean },
   ) => void;
   onOpenLightbox: (id: string) => void;
-  onPreview: (photoId: string) => void;
-  onPreviewMetadata: (photoId: string) => void;
+  onPreview: (photoId: string, flatIndex?: number) => void;
+  onPreviewMetadata: (photoId: string, flatIndex?: number) => void;
   onStartSlideshowFromContext?: (scopedIds: string[], startAtId: string) => void;
   addLocation: (path?: string) => void;
   onExportToEditor: (photoId: string) => void;
@@ -239,16 +235,9 @@ function LibraryView({
   visibleTotal,
   searchResultCount,
   catalogHasContent,
+  libraryGrid,
+  libraryQueryEnabled,
   sections,
-  sectionBoundaries,
-  getPhotoAt,
-  libraryLoading,
-  libraryLoadingMore,
-  libraryLoadedCount,
-  onEnsureRange,
-  onEvictOutside,
-  onEnsureLoaded,
-  resetScrollKey,
   selectionAnchorId,
   similarDistances,
   similarLoading,
@@ -256,6 +245,7 @@ function LibraryView({
   previewPhoto,
   previewNavIndex,
   previewNavIds,
+  previewNavTotal,
   lightboxHighlightFaceIds,
   onPreviewNavigate,
   onOpenFullscreen,
@@ -305,9 +295,13 @@ function LibraryView({
         const match = section.photos.find((p) => p.id === id);
         if (match) return match;
       }
+      for (let i = 0; i < libraryGrid.total; i++) {
+        const photo = libraryGrid.getPhotoAt(i);
+        if (photo?.id === id) return photo;
+      }
       return undefined;
     },
-    [previewPhoto, sections],
+    [previewPhoto, sections, libraryGrid.getPhotoAt, libraryGrid.total],
   );
 
   const previewContextMenuScope = useMemo(
@@ -541,7 +535,7 @@ function LibraryView({
 
       <div className="library-panel-body">
 
-      {!catalogHasContent && libraryLoading ? (
+      {!catalogHasContent && libraryGrid.loading ? (
         <div className="library-loading">
           <ViewLoading />
           <div className="skeleton-grid" aria-hidden>
@@ -564,26 +558,7 @@ function LibraryView({
         </div>
       ) : (
         <div className="library-body">
-          {libraryLoading && sections.length === 0 ? (
-            <div className="library-loading">
-              <ViewLoading />
-              <div className="skeleton-grid" aria-hidden>
-                {Array.from({ length: 12 }, (_, i) => (
-                  <div key={i} className="skeleton-cell" />
-                ))}
-              </div>
-            </div>
-          ) : visibleTotal === 0 ? (
-            <div className="empty-state empty-state-filtered">
-              <h2>No matching media</h2>
-              <p>Nothing matches the current filters. Try different keywords or clear filters.</p>
-              {onClearAllFilters ? (
-                <button type="button" className="button-secondary" onClick={onClearAllFilters}>
-                  Clear all filters
-                </button>
-              ) : null}
-            </div>
-          ) : showMapView && libraryQueryOptions ? (
+          {showMapView && libraryQueryOptions ? (
             <GeoMapView
               queryOptions={libraryQueryOptions}
               activeBounds={geoBounds}
@@ -591,22 +566,54 @@ function LibraryView({
               onApplyGeoBounds={onSetGeoBounds}
               onClearGeoBounds={onClearGeoBounds}
             />
+          ) : similarFilter ? (
+            libraryGrid.loading && sections.length === 0 ? (
+              <div className="library-loading">
+                <ViewLoading />
+                <div className="skeleton-grid" aria-hidden>
+                  {Array.from({ length: 12 }, (_, i) => (
+                    <div key={i} className="skeleton-cell" />
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <PhotoGrid
+                sections={sections}
+                viewMode={libraryViewMode}
+                selectedPhotoId={selectionAnchorId}
+                selectedIds={selectedIds}
+                similarDistances={similarDistances}
+                totalCount={visibleTotal}
+                loadedCount={sections.reduce((n, s) => n + s.photos.length, 0)}
+                onPreview={onPreview}
+                onEditMetadata={onPreviewMetadata}
+                onOpen={onOpenLightbox}
+                onSelect={onPhotoSelect}
+                onEdit={onOpenEditor}
+                onShowSimilar={onShowSimilar}
+                onSendToFolder={onSendToFolderSingle}
+                onAiAnalyze={onAnalyzePhotos}
+                onRepair={onRepairPhoto}
+                onStraighten={onStraightenPhotos}
+                onRestoreStraighten={onRestoreStraightenPhoto}
+                onDeleteSelected={onDeleteSelected}
+                onSlideshow={onStartSlideshowFromContext}
+                onViewInMessages={onOpenMessageFromPhoto}
+                onDownloadBackup={onDownloadBackup}
+                isDownloadablePhoto={isDownloadablePhoto}
+                isDeletablePhoto={isDeletablePhoto}
+                lazyFetchEnabled={false}
+              />
+            )
           ) : (
-            <PhotoGrid
-              sections={sections}
-              sectionBoundaries={sectionBoundaries}
-              getPhotoAt={getPhotoAt}
+            <WindowedMediaGrid
+              queryOptions={libraryQueryOptions ?? {}}
+              enabled={libraryQueryEnabled}
+              store={libraryGrid}
               viewMode={libraryViewMode}
               selectedPhotoId={selectionAnchorId}
               selectedIds={selectedIds}
               similarDistances={similarDistances}
-              loadingMore={libraryLoadingMore}
-              totalCount={visibleTotal}
-              loadedCount={libraryLoadedCount}
-              onEnsureRange={similarFilter ? undefined : onEnsureRange}
-              onEvictOutside={similarFilter ? undefined : onEvictOutside}
-              onEnsureLoaded={similarFilter ? undefined : onEnsureLoaded}
-              resetScrollKey={resetScrollKey}
               onPreview={onPreview}
               onEditMetadata={onPreviewMetadata}
               onOpen={onOpenLightbox}
@@ -624,6 +631,17 @@ function LibraryView({
               onDownloadBackup={onDownloadBackup}
               isDownloadablePhoto={isDownloadablePhoto}
               isDeletablePhoto={isDeletablePhoto}
+              renderEmpty={() => (
+                <div className="empty-state empty-state-filtered">
+                  <h2>No matching media</h2>
+                  <p>Nothing matches the current filters. Try different keywords or clear filters.</p>
+                  {onClearAllFilters ? (
+                    <button type="button" className="button-secondary" onClick={onClearAllFilters}>
+                      Clear all filters
+                    </button>
+                  ) : null}
+                </div>
+              )}
             />
           )}
           {previewPanelOpen && !compactLayout && (
@@ -640,7 +658,7 @@ function LibraryView({
                 <PreviewPane
                   photo={previewPhoto}
                   index={previewNavIndex}
-                  total={previewNavIds.length}
+                  total={previewNavTotal ?? previewNavIds.length}
                   photoIds={previewNavIds}
                   similarLoading={similarLoading}
                   similarDistance={similarDistances?.get(previewPhoto.id)}
@@ -652,7 +670,7 @@ function LibraryView({
                     onEdit: onOpenEditor,
                     onShowSimilar: onShowSimilar,
                     onMetadataSaved: onSyncPhotos,
-                    onFacesChanged: onSyncPhotos,
+                    onFacesChanged: undefined,
                     onViewInMessages: onOpenMessageFromPhoto,
                     onRescanLocation: (id) => void api.rescanLocation(id),
                     onDownload: onDownloadBackup,
@@ -686,7 +704,7 @@ function LibraryView({
             <PreviewSheet
               photo={previewPhoto}
               index={previewNavIndex}
-              total={previewNavIds.length}
+              total={previewNavTotal ?? previewNavIds.length}
               photoIds={previewNavIds}
               similarLoading={similarLoading}
               similarDistance={similarDistances?.get(previewPhoto.id)}
@@ -698,7 +716,7 @@ function LibraryView({
                 onEdit: onOpenEditor,
                 onShowSimilar: onShowSimilar,
                 onMetadataSaved: onSyncPhotos,
-                onFacesChanged: onSyncPhotos,
+                onFacesChanged: undefined,
                 onViewInMessages: onOpenMessageFromPhoto,
                 onRescanLocation: (id) => void api.rescanLocation(id),
                 onDownload: onDownloadBackup,

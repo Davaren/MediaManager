@@ -6,12 +6,14 @@
   min-height: 0;
   position: relative;
   display: flex;
+  flex-direction: column;
 }
 
 .grid-viewport {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overflow-anchor: none;
   position: relative;
   overscroll-behavior: contain;
 }
@@ -25,10 +27,13 @@
 }
 
 .grid-load-more {
-  padding: 16px;
+  flex-shrink: 0;
+  padding: 8px 16px;
   text-align: center;
   color: var(--text-muted);
   font-size: 13px;
+  border-top: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
+  background: var(--surface-base, transparent);
 }
 
 .scroll-scrubber {
@@ -178,8 +183,8 @@
   bottom: 0;
   padding: 14px 8px 6px;
   font-size: 11.5px;
-  color: #fff;
-  background: linear-gradient(transparent, rgba(0, 0, 0, 0.65));
+  color: var(--text-on-inverse);
+  background: linear-gradient(transparent, var(--scrim-strong));
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -189,6 +194,41 @@
 
 .photo-cell:hover .photo-label {
   opacity: 1;
+}
+
+.photo-cell-actions {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: flex;
+  gap: 4px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s;
+  z-index: 2;
+}
+
+.photo-cell:hover .photo-cell-actions,
+.photo-cell:focus-within .photo-cell-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.photo-cell-action {
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  padding: 0;
+  border-radius: var(--radius-sm);
+  background: var(--scrim);
+  color: var(--text-on-inverse);
+  font-size: 14px;
+  line-height: 1;
+  backdrop-filter: blur(4px);
+}
+
+.photo-cell-action:hover {
+  background: var(--scrim-strong);
 }
 
 .grid-section-header {

@@ -5,7 +5,7 @@ import { toastError } from '../lib/globalFeedback';
 import FaceThumb from './FaceThumb';
 import LibraryToolbar from './LibraryToolbar';
 import PersonThumbnailDialog from './PersonThumbnailDialog';
-import PhotoGrid from './PhotoGrid';
+import WindowedMediaGrid from './WindowedMediaGrid';
 import PreviewPane from './PreviewPane';
 import PreviewSheet from './PreviewSheet';
 import ResizeHandle from './ResizeHandle';
@@ -20,7 +20,7 @@ import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { usePhotoChangeEffect } from '../context/PhotoChangeCoordinator';
 import { usePhotoLookup } from '../hooks/usePhotoLookup';
 import { usePhotoCellTap } from '../hooks/usePhotoCellTap';
-import { usePhotoWindow } from '../hooks/usePhotoWindow';
+import { useLibraryGrid, libraryGridLoadedScopeIds } from '../libraryGrid/useLibraryGrid';
 import { useResize } from '../hooks/useResize';
 import { useViewport } from '../hooks/useViewport';
 import { isCompactLayout, supportsImageStraighten } from '../platform';
@@ -122,25 +122,14 @@ export default function PersonDetailPane({
     [person.id, sortMode, groupBy, debouncedSearch],
   );
 
-  const {
-    sections,
-    total,
-    sectionBoundaries,
-    sortedIds,
-    getPhotoAt,
-    ensureRange,
-    evictOutside,
-    ensureLoadedIndex,
-    resetScrollKey,
-    loadingWindow,
-    loadedCount,
-    loading: photosLoading,
-    refresh: refreshPersonPhotos,
-  } = usePhotoWindow(queryOptions, tab === 'photos');
+  const libraryGrid = useLibraryGrid(queryOptions, tab === 'photos');
 
   const scopePhotoIds = useMemo(
-    () => (sortedIds.length > 0 ? sortedIds : (detail?.photoIds ?? [])),
-    [sortedIds, detail?.photoIds],
+    () => {
+      const loaded = libraryGridLoadedScopeIds(libraryGrid.getPhotoAt, libraryGrid.total);
+      return loaded.length > 0 ? loaded : (detail?.photoIds ?? []);
+    },
+    [libraryGrid.getPhotoAt, libraryGrid.total, libraryGrid.loadedCount, detail?.photoIds],
   );
 
   const handleDeleteSelected = useCallback(
@@ -151,13 +140,13 @@ export default function PersonDetailPane({
   );
 
   usePhotoChangeEffect(() => {
-    void refreshPersonPhotos();
+    void libraryGrid.bootstrap();
   }, 150);
 
   useEffect(() => {
     setSelectedIds((prev) => {
       if (prev.size === 0) return prev;
-      const valid = new Set(sortedIds);
+      const valid = new Set(scopePhotoIds);
       const next = new Set([...prev].filter((id) => valid.has(id)));
       return next.size === prev.size ? prev : next;
     });
@@ -168,7 +157,7 @@ export default function PersonDetailPane({
     ) {
       setPreviewPhotoId(null);
     }
-  }, [sortedIds, previewPhotoId, scopePhotoIds]);
+  }, [scopePhotoIds, previewPhotoId]);
 
   useEffect(() => {
     setNameInput(person.name);
@@ -222,11 +211,11 @@ export default function PersonDetailPane({
     (id: string): PhotoSummary | undefined => {
       const fromLookup = previewPhotosById.get(id);
       if (fromLookup) return fromLookup;
-      const idx = sortedIds.indexOf(id);
-      if (idx >= 0) return getPhotoAt(idx);
+      const idx = scopePhotoIds.indexOf(id);
+      if (idx >= 0) return libraryGrid.getPhotoAt(idx);
       return undefined;
     },
-    [previewPhotosById, sortedIds, getPhotoAt],
+    [previewPhotosById, scopePhotoIds, libraryGrid.getPhotoAt],
   );
 
   const previewPhoto = previewPhotoId ? resolvePreviewPhoto(previewPhotoId) : undefined;
@@ -295,6 +284,25 @@ export default function PersonDetailPane({
     saveViewMode(mode);
   }, []);
 
+  const findPhotoFlatIndex = useCallback(
+    (photoId: string) => {
+      for (let i = 0; i < libraryGrid.total; i++) {
+        if (libraryGrid.getPhotoAt(i)?.id === photoId) return i;
+      }
+      return -1;
+    },
+    [libraryGrid.getPhotoAt, libraryGrid.total],
+  );
+
+  const resolvePhotoById = useCallback(
+    (id: string) => {
+      const idx = findPhotoFlatIndex(id);
+      if (idx >= 0) return libraryGrid.getPhotoAt(idx);
+      return previewPhotosById.get(id);
+    },
+    [findPhotoFlatIndex, libraryGrid.getPhotoAt, previewPhotosById],
+  );
+
   const handlePhotoSelect = useCallback(
     (
       photo: PhotoSummary,
@@ -309,11 +317,16 @@ export default function PersonDetailPane({
       }
 
       if (modifiers.shift && selectionAnchorId) {
-        const anchorIdx = sortedIds.indexOf(selectionAnchorId);
+        const anchorIdx = findPhotoFlatIndex(selectionAnchorId);
         if (anchorIdx >= 0) {
           const start = Math.min(anchorIdx, flatIndex);
           const end = Math.max(anchorIdx, flatIndex);
-          setSelectedIds(new Set(sortedIds.slice(start, end + 1)));
+          const rangeIds: string[] = [];
+          for (let i = start; i <= end; i++) {
+            const cell = libraryGrid.getPhotoAt(i);
+            if (cell) rangeIds.push(cell.id);
+          }
+          setSelectedIds(new Set(rangeIds));
         } else {
           setSelectedIds(new Set([photo.id]));
         }
@@ -338,7 +351,7 @@ export default function PersonDetailPane({
       setSelectionAnchorId(photo.id);
       syncPreviewToSelection(photo.id);
     },
-    [sortedIds, selectionAnchorId, syncPreviewToSelection],
+    [findPhotoFlatIndex, libraryGrid.getPhotoAt, selectionAnchorId, syncPreviewToSelection],
   );
 
   const clearSelection = useCallback(() => {
@@ -358,37 +371,37 @@ export default function PersonDetailPane({
 
   const selectedReadOnly = useMemo(() => {
     for (const id of selectedIds) {
-      const photo = getPhotoAt(sortedIds.indexOf(id)) ?? previewPhotosById.get(id);
+      const photo = resolvePhotoById(id);
       if (!photo) continue;
       if (isBackupPhoto(photo, locations)) return true;
     }
     return false;
-  }, [selectedIds, getPhotoAt, sortedIds, previewPhotosById, locations]);
+  }, [selectedIds, resolvePhotoById, locations]);
 
   const selectedAllBackup = useMemo(() => {
     if (selectedIds.size === 0) return false;
     for (const id of selectedIds) {
-      const photo = getPhotoAt(sortedIds.indexOf(id)) ?? previewPhotosById.get(id);
+      const photo = resolvePhotoById(id);
       if (!photo || !isBackupPhoto(photo, locations)) return false;
     }
     return true;
-  }, [selectedIds, getPhotoAt, sortedIds, previewPhotosById, locations]);
+  }, [selectedIds, resolvePhotoById, locations]);
 
   const selectedHasDeletable = useMemo(() => {
     for (const id of selectedIds) {
-      const photo = getPhotoAt(sortedIds.indexOf(id)) ?? previewPhotosById.get(id);
+      const photo = resolvePhotoById(id);
       if (photo && !isBackupPhoto(photo, locations)) return true;
     }
     return false;
-  }, [selectedIds, getPhotoAt, sortedIds, previewPhotosById, locations]);
+  }, [selectedIds, resolvePhotoById, locations]);
 
   const singleStraightenSelection = useMemo(() => {
     if (selectedIds.size !== 1 || !supportsImageStraighten()) return undefined;
     const id = [...selectedIds][0]!;
-    const photo = getPhotoAt(sortedIds.indexOf(id)) ?? previewPhotosById.get(id);
+    const photo = resolvePhotoById(id);
     if (!photo || !isRepairablePhoto(photo)) return undefined;
     return id;
-  }, [selectedIds, getPhotoAt, sortedIds, previewPhotosById]);
+  }, [selectedIds, resolvePhotoById]);
 
   const photoTapAction = useCallback(
     (photoId: string, highlightFaceId?: string) => ({
@@ -461,7 +474,7 @@ export default function PersonDetailPane({
     });
   }, [previewPanelOpen, previewPhotoId, detail?.faces]);
 
-  const photoCount = total > 0 ? total : person.photoCount;
+  const photoCount = libraryGrid.total > 0 ? libraryGrid.total : person.photoCount;
 
   if (loadError && !detail) {
     return (
@@ -617,7 +630,7 @@ export default function PersonDetailPane({
                   }
                   searchQuery={searchQuery}
                   onSearchQueryChange={setSearchQuery}
-                  searchResultCount={debouncedSearch.trim() ? total : undefined}
+                  searchResultCount={debouncedSearch.trim() ? libraryGrid.total : undefined}
                   aria-label="Person photos controls"
                   startSlot={
                     <span className="count-pill">
@@ -660,17 +673,31 @@ export default function PersonDetailPane({
                   />
                 ) : null}
 
-                <div className="library-body person-photos-grid-body">
-                  {photosLoading && sections.length === 0 ? (
-                    <div className="library-loading">
-                      <ViewLoading />
-                      <div className="skeleton-grid" aria-hidden>
-                        {Array.from({ length: 12 }, (_, i) => (
-                          <div key={i} className="skeleton-cell" />
-                        ))}
-                      </div>
-                    </div>
-                  ) : total === 0 ? (
+                <WindowedMediaGrid
+                  queryOptions={queryOptions}
+                  enabled={tab === 'photos'}
+                  store={libraryGrid}
+                  className="library-body person-photos-grid-body"
+                  viewMode={viewMode}
+                  selectedPhotoId={selectionAnchorId}
+                  selectedIds={selectedIds}
+                  onPreview={(id) => openPreviewForPerson(id)}
+                  onOpen={(id) => openPhotoForPerson(id)}
+                  onSelect={handlePhotoSelect}
+                  onEdit={photoGridHostActions?.onEdit}
+                  onShowSimilar={photoGridHostActions?.onShowSimilar}
+                  onSendToFolder={photoGridHostActions?.onSendToFolder}
+                  onAiAnalyze={photoGridHostActions?.onAiAnalyze}
+                  onRepair={photoGridHostActions?.onRepair}
+                  onStraighten={photoGridHostActions?.onStraighten}
+                  onRestoreStraighten={photoGridHostActions?.onRestoreStraighten}
+                  onDeleteSelected={handleDeleteSelected}
+                  onSlideshow={photoGridHostActions?.onSlideshow}
+                  onViewInMessages={photoGridHostActions?.onViewInMessages}
+                  onDownloadBackup={photoGridHostActions?.onDownloadBackup}
+                  isDownloadablePhoto={isDownloadablePhoto}
+                  isDeletablePhoto={isDeletablePhoto}
+                  renderEmpty={() => (
                     <div className="empty-state empty-state-filtered">
                       <h2>{debouncedSearch.trim() ? 'No matching media' : 'No photos'}</h2>
                       <p>
@@ -679,40 +706,8 @@ export default function PersonDetailPane({
                           : 'This person has no tagged photos yet.'}
                       </p>
                     </div>
-                  ) : (
-                    <PhotoGrid
-                      sections={sections}
-                      sectionBoundaries={sectionBoundaries}
-                      getPhotoAt={getPhotoAt}
-                      viewMode={viewMode}
-                      selectedPhotoId={selectionAnchorId}
-                      selectedIds={selectedIds}
-                      totalCount={total}
-                      loadedCount={loadedCount}
-                      loadingMore={loadingWindow}
-                      onEnsureRange={ensureRange}
-                      onEvictOutside={evictOutside}
-                      onEnsureLoaded={ensureLoadedIndex}
-                      resetScrollKey={resetScrollKey}
-                      onPreview={(id) => openPreviewForPerson(id)}
-                      onOpen={(id) => openPhotoForPerson(id)}
-                      onSelect={handlePhotoSelect}
-                      onEdit={photoGridHostActions?.onEdit}
-                      onShowSimilar={photoGridHostActions?.onShowSimilar}
-                      onSendToFolder={photoGridHostActions?.onSendToFolder}
-                      onAiAnalyze={photoGridHostActions?.onAiAnalyze}
-                      onRepair={photoGridHostActions?.onRepair}
-                      onStraighten={photoGridHostActions?.onStraighten}
-                      onRestoreStraighten={photoGridHostActions?.onRestoreStraighten}
-                      onDeleteSelected={handleDeleteSelected}
-                      onSlideshow={photoGridHostActions?.onSlideshow}
-                      onViewInMessages={photoGridHostActions?.onViewInMessages}
-                      onDownloadBackup={photoGridHostActions?.onDownloadBackup}
-                      isDownloadablePhoto={isDownloadablePhoto}
-                      isDeletablePhoto={isDeletablePhoto}
-                    />
                   )}
-                </div>
+                />
               </div>
             ) : (
               <>

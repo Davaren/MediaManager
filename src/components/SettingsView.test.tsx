@@ -30,6 +30,10 @@ describe('SettingsView', () => {
         onAiUpdated={vi.fn()}
         theme="system"
         onThemeChange={onThemeChange}
+        embedMetadataOnSave={false}
+        onEmbedMetadataOnSaveChange={vi.fn()}
+        scanOnLoad={false}
+        onScanOnLoadChange={vi.fn()}
         section="general"
       />,
     );
@@ -48,6 +52,10 @@ describe('SettingsView', () => {
         onAiUpdated={vi.fn()}
         theme="light"
         onThemeChange={vi.fn()}
+        embedMetadataOnSave={false}
+        onEmbedMetadataOnSaveChange={vi.fn()}
+        scanOnLoad={false}
+        onScanOnLoadChange={vi.fn()}
         section="ai"
       />,
     );
@@ -62,8 +70,12 @@ describe('SettingsView', () => {
         onAiUpdated={vi.fn()}
         theme="light"
         onThemeChange={vi.fn()}
+        embedMetadataOnSave={false}
+        onEmbedMetadataOnSaveChange={vi.fn()}
+        scanOnLoad={false}
+        onScanOnLoadChange={vi.fn()}
         section="general"
-      />,
+      />
     );
 
     expect(screen.getByRole('heading', { name: 'Cache' })).toBeTruthy();

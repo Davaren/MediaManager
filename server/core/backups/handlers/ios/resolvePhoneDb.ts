@@ -7,6 +7,11 @@ import { createIosManifestAdapter } from '../../ios/createManifestAdapter';
 import { decryptIosFileToCache } from '../../ios/decrypt';
 import { findManifestFileLike } from '../../ios/mediaQuery';
 import { loadIosManifest, resolveIosBlobPath } from '../../ios/manifest';
+import {
+  estimateIosBackupBlobCoverage,
+  formatIosBackupIncompleteHint,
+} from '../../ios/backupCompleteness';
+import { resolveMdbackupBlobPath } from '../../ios/mdbackup';
 import { PhoneDbUnavailableError, phoneDbUnavailableMessage } from '../../phone/phoneDbErrors';
 import { backupPhotoId } from '../shared/backupPhotoId';
 import type { PhoneDbKey } from '../types';
@@ -15,7 +20,7 @@ import {
   findCachedPhoneDbPath,
   IOS_DB_CANDIDATES,
 } from './manifestAdapter';
-import { sortIosDbCandidates } from '../../phone/dbPaths/sortCandidates';
+import { sortIosDbCandidates, iosDbCandidateMatchesVersion } from '../../phone/dbPaths/sortCandidates';
 
 function findCachedPhoneDbForKey(locationId: string, key: PhoneDbKey): string | null {
   if (key === 'browser-history') return null;
@@ -43,6 +48,7 @@ function findIosPhoneDbRefInAdapter(
 
   if (!fileRef) {
     for (const candidate of candidates) {
+      if (!iosDbCandidateMatchesVersion(productVersion, candidate)) continue;
       const pathPattern = candidate.relativePath;
       if (candidate.wildcard) {
         if (session.handlerId === 'ios-manifest-db') {
@@ -93,7 +99,7 @@ export async function resolveIosPhoneDbPath(
 
   const session = getBackupSession(location.id) as IosKeybagSession | undefined;
   if (!session || session.type !== 'ios') return null;
-  if (session.encrypted && !session.keybag) return null;
+  if (session.encrypted && !session.keybag && session.manifestFormat !== 'mdbackup') return null;
 
   const cached = findCachedPhoneDbForKey(location.id, key);
   if (cached) return cached;
@@ -108,13 +114,34 @@ export async function resolveIosPhoneDbPath(
     );
     if (!fileRef) return null;
 
-    const blobPath = resolveIosBlobPath(session.backupRoot, fileRef.fileID);
+    if (session.manifestFormat === 'mdbackup') {
+      const ext = path.extname(fileRef.relativePath).toLowerCase() || '.db';
+      const fileIdCache = path.join(ensureBackupCacheDir(location.id), `${fileRef.fileID}${ext}`);
+      if (fs.existsSync(fileIdCache)) return fileIdCache;
+    }
+
+    const blobPath =
+      session.manifestFormat === 'mdbackup'
+        ? resolveMdbackupBlobPath(session.backupRoot, fileRef.fileID)
+        : resolveIosBlobPath(session.backupRoot, fileRef.fileID);
     if (!blobPath || !fs.existsSync(blobPath)) {
-      throw new PhoneDbUnavailableError(
-        key,
-        fileRef.relativePath,
-        phoneDbUnavailableMessage(fileRef.relativePath),
-      );
+      let message = phoneDbUnavailableMessage(fileRef.relativePath);
+      if (session.manifestFormat === 'db') {
+        try {
+          const manifest = loadIosManifest(session.backupRoot, session.keybag);
+          try {
+            const hint = formatIosBackupIncompleteHint(
+              estimateIosBackupBlobCoverage(session.backupRoot, manifest.manifestDb),
+            );
+            if (hint) message = `${message} ${hint}`;
+          } finally {
+            manifest.manifestDb.close();
+          }
+        } catch {
+          // optional completeness enrichment
+        }
+      }
+      throw new PhoneDbUnavailableError(key, fileRef.relativePath, message);
     }
 
     return await decryptIosFileToCache(session, location.id, {

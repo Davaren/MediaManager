@@ -142,7 +142,9 @@ export class ScanService {
     });
   }
 
-  updateGeneralSettings(patch: Pick<Settings, 'embedMetadataOnSave' | 'hideLivePhotoCompanions'>): Settings {
+  updateGeneralSettings(
+    patch: Pick<Settings, 'embedMetadataOnSave' | 'hideLivePhotoCompanions' | 'scanOnLoad'>,
+  ): Settings {
     return this.deps.settings.update(patch);
   }
 
@@ -436,6 +438,7 @@ export class ScanService {
   }
 
   rescanEmptyLocationsOnStartup(): void {
+    if (!this.deps.settings.get().scanOnLoad) return;
     for (const location of this.deps.settings.get().locations) {
       if (location.backupMeta?.locked) continue;
       if (this.deps.index.getIdsByLocation(location.id).length === 0) {

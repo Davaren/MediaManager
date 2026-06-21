@@ -14,6 +14,29 @@ export function productVersionMeetsMin(
   return min >= reqMin;
 }
 
+export function productVersionMeetsMax(
+  productVersion: string | undefined,
+  maxProductVersion: string | undefined,
+): boolean {
+  if (!maxProductVersion) return true;
+  if (!productVersion) return true;
+  const parse = (v: string) => v.split('.').map((n) => parseInt(n, 10) || 0);
+  const [maj, min = 0] = parse(productVersion);
+  const [maxMaj, maxMin = 0] = parse(maxProductVersion);
+  if (maj !== maxMaj) return maj < maxMaj;
+  return min <= maxMin;
+}
+
+export function iosDbCandidateMatchesVersion(
+  productVersion: string | undefined,
+  candidate: DbPathCandidate,
+): boolean {
+  return (
+    productVersionMeetsMin(productVersion, candidate.minProductVersion) &&
+    productVersionMeetsMax(productVersion, candidate.maxProductVersion)
+  );
+}
+
 export function sortIosDbCandidates(
   candidates: DbPathCandidate[],
   productVersion?: string,

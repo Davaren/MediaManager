@@ -1,9 +1,12 @@
 import type {
   FindSimilarOptions,
+  PhotosBootstrapResult,
+  PhotosIndicesResult,
   PhotosQueryOptions,
   PhotosQueryResult,
   PhotosSnapshotResult,
 } from '../../../src/shared/types';
+import { LIBRARY_PAGE_SIZE } from '../../../src/shared/photoPagination';
 import { sectionsForWindow } from '../../../src/shared/sectionLayout';
 import { listEditedPhotoIds } from '../edits';
 import { FilterIndex } from '../filterIndex';
@@ -20,6 +23,9 @@ import {
 } from '../library/queryIndex';
 import { collectSearchFieldsForRecord } from '../searchFields';
 import { InMemoryPhotoQueryRepository } from '../repositories/memory/inMemoryPhotoQueryRepository';
+import { queryPhotoFlatIndices } from '../query/sqlQueryPlanner';
+import { buildQuerySnapshot } from '../querySnapshot';
+import { useSqliteCatalog } from '../library/storePlan';
 import type { MediaManagerDeps } from './deps';
 import { PhotoSearchIndex } from '../../../src/shared/searchIndex';
 
@@ -282,5 +288,44 @@ export class QueryService {
       }
     }
     return findSimilarPhotos(targetPhotoId, candidateIds, this.deps.index, options);
+  }
+
+  queryPhotosBootstrap(options: PhotosQueryOptions): PhotosBootstrapResult {
+    const snapshot = this.queryPhotosSnapshot(options);
+    const pageResult = this.queryPhotos({
+      ...options,
+      offset: 0,
+      limit: LIBRARY_PAGE_SIZE,
+    });
+    const photos = pageResult.sections.flatMap((s) => s.photos);
+    return {
+      total: snapshot.total,
+      sectionBoundaries: snapshot.sectionBoundaries,
+      page: {
+        offset: 0,
+        ids: photos.map((p) => p.id),
+        photos,
+      },
+    };
+  }
+
+  queryPhotoIndices(options: PhotosQueryOptions, photoIds: string[]): PhotosIndicesResult {
+    const unique = [...new Set(photoIds)];
+    if (unique.length === 0) return { indices: {} };
+
+    if (useSqliteCatalog()) {
+      return {
+        indices: queryPhotoFlatIndices(options, this.getPlannerDeps(), unique),
+      };
+    }
+
+    const snapshot = buildQuerySnapshot(options, this.getPlannerDeps());
+    const sortedIds = snapshot.sortedIds;
+    const indices: Record<string, number> = {};
+    for (const id of unique) {
+      const idx = sortedIds.indexOf(id);
+      if (idx >= 0) indices[id] = idx;
+    }
+    return { indices };
   }
 }

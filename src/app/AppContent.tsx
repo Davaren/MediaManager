@@ -11,9 +11,11 @@ import { useBackgroundTaskActions, useBackgroundTaskState } from '../context/Bac
 import { usePhotoChangeEffect } from '../context/PhotoChangeCoordinator';
 import { useToast } from '../context/Toast';
 import { useDeletePhotos } from '../hooks/useDeletePhotos';
-import { usePhotoWindow } from '../hooks/usePhotoWindow';
+import { useLibraryGrid, libraryGridLoadedScopeIds } from '../libraryGrid/useLibraryGrid';
+import { useLibraryRefreshPolicy } from '../hooks/useLibraryRefreshPolicy';
 import { prefetchMediaRange } from '../media/MediaPrefetch';
 import { usePhotoLookup } from '../hooks/usePhotoLookup';
+import { getPhotoFromCache } from '../hooks/photoCache';
 import { usePhotoCacheSync } from '../hooks/usePhotoCacheSync';
 import { SearchHub } from '../components/search/SearchHub';
 import { useSearchHub } from '../components/search/useSearchHub';
@@ -261,6 +263,7 @@ function AppContentInner() {
 
   const [phoneBrowser, setPhoneBrowser] = useState<PhoneBrowserState | null>(null);
   const [previewPhotoId, setPreviewPhotoId] = useState<string | null>(null);
+  const [previewFlatIndex, setPreviewFlatIndex] = useState<number | null>(null);
   const [previewPanelOpen, setPreviewPanelOpen] = useState(() => loadLayoutPrefs().previewPanelOpen);
   const [navScopeIds, setNavScopeIds] = useState<string[] | null>(null);
   const [startSlideshow, setStartSlideshow] = useState(false);
@@ -587,25 +590,8 @@ function AppContentInner() {
   const libraryQueryEnabled =
     !bypassStartupLibraryPhotos() &&
     settingsEnabled &&
-    (libraryRouteFocused || !!lightboxPhotoId || !!previewPhotoId || similarFilter != null);
-  const {
-    sections: rawSections,
-    total: visibleTotal,
-    loadedCount: libraryLoadedCount,
-    sectionBoundaries: librarySectionBoundaries,
-    sortedIds: librarySortedIds,
-    loading: libraryLoading,
-    loadingWindow: libraryLoadingMore,
-    refresh: refreshLibrary,
-    refreshInPlace: refreshLibraryInPlace,
-    removePhotos: removeLibraryPhotos,
-    patchSparsePhotos,
-    ensureRange: ensureLibraryRange,
-    ensureLoadedIndex: ensureLibraryLoadedIndex,
-    evictOutside: evictLibraryOutside,
-    getPhotoAt: getLibraryPhotoAt,
-    resetScrollKey: libraryResetScrollKey,
-  } = usePhotoWindow(libraryQueryOptions, libraryQueryEnabled);
+    (libraryRouteFocused || similarFilter != null);
+  const libraryGrid = useLibraryGrid(libraryQueryOptions, libraryQueryEnabled);
 
   useEffect(() => {
     if (!libraryQueryEnabled) return;
@@ -614,79 +600,57 @@ function AppContentInner() {
     void api
       .queryPhotosSnapshot({ locationIds, kind: 'all' })
       .then((snapshot) => setCatalogTotal(snapshot.total))
-      .catch(() => setCatalogTotal(visibleTotal));
-  }, [libraryQueryEnabled, settings?.locations, locationFilter, visibleTotal]);
+      .catch(() => setCatalogTotal(libraryGrid.total));
+  }, [libraryQueryEnabled, settings?.locations, locationFilter, libraryGrid.total]);
 
   const catalogHasContent = catalogTotal > 0;
 
-  const handleEnsureLibraryRange = useCallback(
-    (start: number, end: number) => {
-      void ensureLibraryRange(start, end);
-    },
-    [ensureLibraryRange],
-  );
+  const applyLibrarySyncDelta = useLibraryRefreshPolicy(libraryGrid, {
+    tagFilters,
+    debounceMs: librarySyncDebounceMs,
+  });
 
-  const handleEvictLibraryOutside = useCallback(
-    (anchor: number) => {
-      evictLibraryOutside(anchor);
-    },
-    [evictLibraryOutside],
-  );
-
-  const handleEnsureLibraryLoadedIndex = useCallback(
-    (index: number) => {
-      void ensureLibraryLoadedIndex(index);
-    },
-    [ensureLibraryLoadedIndex],
-  );
-
-  const applyLibrarySyncDelta = useCallback(
-    (delta: import('../shared/types').PhotosSyncResult) => {
-      for (const id of delta.removed) removedFromLibraryRef.current.add(id);
-
-      if (delta.removed.length > 0 || tagFilters.length > 0) {
-        void refreshLibrary();
-        return;
-      }
-
-      if (delta.added.length > 0) {
-        void refreshLibraryInPlace();
-      }
-
-      const patches = [...delta.updated, ...delta.added];
-      if (patches.length > 0) {
-        patchSparsePhotos(patches);
-      }
-    },
-    [tagFilters, refreshLibrary, refreshLibraryInPlace, patchSparsePhotos],
-  );
-
-  applyLibrarySyncDeltaRef.current = applyLibrarySyncDelta;
+  applyLibrarySyncDeltaRef.current = (delta) => {
+    for (const id of delta.removed) removedFromLibraryRef.current.add(id);
+    applyLibrarySyncDelta(delta);
+  };
 
   const sections = useMemo(() => {
-    if (!similarFilter || rawSections.length === 0) return rawSections;
+    if (!similarFilter) return [];
     const order = new Map<string, number>();
     order.set(similarFilter.anchorId, 0);
     similarFilter.matchIds.forEach((m, i) => order.set(m.id, i + 1));
-    const photos = [...rawSections.flatMap((s) => s.photos)].sort(
-      (a, b) => (order.get(a.id) ?? 999) - (order.get(b.id) ?? 999),
-    );
+    const photos: PhotoSummary[] = [];
+    for (let i = 0; i < libraryGrid.total; i++) {
+      const photo = libraryGrid.getPhotoAt(i);
+      if (photo) photos.push(photo);
+    }
+    photos.sort((a, b) => (order.get(a.id) ?? 999) - (order.get(b.id) ?? 999));
     return [{ title: `Similar to ${similarFilter.anchorName}`, photos }];
-  }, [rawSections, similarFilter]);
+  }, [similarFilter, libraryGrid.total, libraryGrid.loadedCount, libraryGrid.getPhotoAt]);
+
+  const librarySortedIds = useMemo(() => {
+    if (similarFilter && sections.length > 0) {
+      return sections.flatMap((s) => s.photos.map((p) => p.id));
+    }
+    return libraryGridLoadedScopeIds(libraryGrid.getPhotoAt, libraryGrid.total);
+  }, [similarFilter, sections, libraryGrid.getPhotoAt, libraryGrid.total, libraryGrid.loadedCount]);
+
+  const visibleTotal = similarFilter ? sections.reduce((n, s) => n + s.photos.length, 0) : libraryGrid.total;
 
   useEffect(() => {
     if (!lightboxPhotoId || similarFilter) return;
     const idx = librarySortedIds.indexOf(lightboxPhotoId);
     if (idx < 0) return;
-    void ensureLibraryLoadedIndex(idx);
+    void libraryGrid.ensureLoadedIndex(idx);
     prefetchMediaRange(librarySortedIds, idx);
-  }, [lightboxPhotoId, similarFilter, librarySortedIds, ensureLibraryLoadedIndex]);
+  }, [lightboxPhotoId, similarFilter, librarySortedIds, libraryGrid.ensureLoadedIndex]);
 
   useEffect(() => {
-    if (!libraryLoading && libraryRouteFocused) {
+    if (!libraryGrid.loading && libraryRouteFocused) {
       markLibraryDataReady();
     }
-  }, [libraryLoading, libraryRouteFocused]);
+  }, [libraryGrid.loading, libraryRouteFocused]);
 
   useEffect(() => {
     if (bypassStartupLocations()) return;
@@ -727,11 +691,11 @@ function AppContentInner() {
   useEffect(() => {
     if (prevSourceScanRunningRef.current && !sourceScanRunning) {
       startTransition(() => {
-        void refreshLibrary();
+        void libraryGrid.bootstrap();
       });
     }
     prevSourceScanRunningRef.current = sourceScanRunning;
-  }, [sourceScanRunning, refreshLibrary]);
+  }, [sourceScanRunning, libraryGrid.bootstrap]);
 
   const visiblePhotoIds = librarySortedIds;
 
@@ -743,13 +707,11 @@ function AppContentInner() {
   const lookupPhotoIds = useMemo(() => {
     const ids = new Set<string>();
     for (const id of selectedIds) ids.add(id);
-    if (previewPhotoId) ids.add(previewPhotoId);
-    if (lightboxPhotoId) ids.add(lightboxPhotoId);
     if (sendToFolderIds) {
       for (const id of sendToFolderIds) ids.add(id);
     }
     return [...ids];
-  }, [selectedIds, previewPhotoId, lightboxPhotoId, sendToFolderIds]);
+  }, [selectedIds, sendToFolderIds]);
 
   const { photosById: lookupPhotosById, loading: lookupLoading } = usePhotoLookup(lookupPhotoIds);
 
@@ -758,10 +720,14 @@ function AppContentInner() {
       const cached = lookupPhotosById.get(id);
       if (cached) return cached;
       const idx = librarySortedIds.indexOf(id);
-      if (idx >= 0) return getLibraryPhotoAt(idx);
+      if (idx >= 0) return libraryGrid.getPhotoAt(idx);
+      for (let i = 0; i < libraryGrid.total; i++) {
+        const photo = libraryGrid.getPhotoAt(i);
+        if (photo?.id === id) return photo;
+      }
       return undefined;
     },
-    [lookupPhotosById, librarySortedIds, getLibraryPhotoAt],
+    [lookupPhotosById, librarySortedIds, libraryGrid.getPhotoAt, libraryGrid.total],
   );
 
   const orderPhotoIds = useCallback(
@@ -807,11 +773,56 @@ function AppContentInner() {
     updateLayoutPrefs({ previewPanelOpen: false });
   }, [lightboxPhotoId]);
 
-  const openPreview = useCallback((photoId: string) => {
+  const ensurePreviewPhotoAtIndex = useCallback(
+    (photoId: string, flatIndex: number) => {
+      if (similarFilter || flatIndex < 0) return;
+      const loaded = libraryGrid.getPhotoAt(flatIndex);
+      if (loaded?.id === photoId) return;
+      void libraryGrid.ensureLoadedIndex(flatIndex);
+    },
+    [similarFilter, libraryGrid],
+  );
+
+  const resolvePreviewFlatIndex = useCallback(
+    (photoId: string, flatIndex?: number): number => {
+      if (flatIndex != null && flatIndex >= 0) return flatIndex;
+      if (previewPhotoId === photoId && previewFlatIndex != null && previewFlatIndex >= 0) {
+        return previewFlatIndex;
+      }
+      if (similarFilter && sections.length > 0) {
+        let idx = 0;
+        for (const section of sections) {
+          for (const photo of section.photos) {
+            if (photo.id === photoId) return idx;
+            idx += 1;
+          }
+        }
+        return -1;
+      }
+      for (let i = 0; i < libraryGrid.total; i++) {
+        const cell = libraryGrid.getPhotoAt(i);
+        if (cell?.id === photoId) return i;
+      }
+      return -1;
+    },
+    [previewPhotoId, previewFlatIndex, similarFilter, sections, libraryGrid],
+  );
+
+  const openPreview = useCallback((photoId: string, flatIndex?: number) => {
     setPreviewPhotoId(photoId);
+    if (flatIndex != null && flatIndex >= 0) setPreviewFlatIndex(flatIndex);
     setPreviewPanelOpen(true);
     updateLayoutPrefs({ previewPanelOpen: true });
   }, []);
+
+  const handleOpenPreview = useCallback(
+    (photoId: string, flatIndex?: number) => {
+      const idx = resolvePreviewFlatIndex(photoId, flatIndex);
+      openPreview(photoId, idx >= 0 ? idx : flatIndex);
+      if (idx >= 0) ensurePreviewPhotoAtIndex(photoId, idx);
+    },
+    [openPreview, resolvePreviewFlatIndex, ensurePreviewPhotoAtIndex],
+  );
 
   const openPreviewMetadata = useCallback(
     (photoId: string) => {
@@ -819,6 +830,15 @@ function AppContentInner() {
       openPreview(photoId);
     },
     [openPreview],
+  );
+
+  const handleOpenPreviewMetadata = useCallback(
+    (photoId: string, flatIndex?: number) => {
+      openPreviewMetadata(photoId);
+      const idx = resolvePreviewFlatIndex(photoId, flatIndex);
+      if (idx >= 0) ensurePreviewPhotoAtIndex(photoId, idx);
+    },
+    [openPreviewMetadata, resolvePreviewFlatIndex, ensurePreviewPhotoAtIndex],
   );
 
   const togglePreviewPanel = useCallback(() => {
@@ -836,6 +856,49 @@ function AppContentInner() {
       return next;
     });
   }, [selectionAnchorId, selectedIds]);
+
+  const handleTogglePreviewPanel = useCallback(() => {
+    if (!previewPanelOpen) {
+      const photoId =
+        previewPhotoId ??
+        selectionAnchorId ??
+        (selectedIds.size > 0 ? [...selectedIds][0] : null);
+      togglePreviewPanel();
+      if (photoId) {
+        const idx = resolvePreviewFlatIndex(photoId);
+        if (idx >= 0) ensurePreviewPhotoAtIndex(photoId, idx);
+      }
+      return;
+    }
+    togglePreviewPanel();
+  }, [
+    previewPanelOpen,
+    previewPhotoId,
+    selectionAnchorId,
+    selectedIds,
+    togglePreviewPanel,
+    resolvePreviewFlatIndex,
+    ensurePreviewPhotoAtIndex,
+  ]);
+
+  const handlePreviewPhotoSync = useCallback(() => {
+    if (!previewPhotoId) return;
+    const cached = getPhotoFromCache(queryClient, previewPhotoId);
+    if (cached) libraryGrid.applyPatch([cached]);
+  }, [previewPhotoId, queryClient, libraryGrid.applyPatch]);
+
+  const handlePreviewNavigate = useCallback(
+    (photoId: string) => {
+      setPreviewPhotoId(photoId);
+      if (similarFilter || navScopeIds?.length) return;
+      const idx = resolvePreviewFlatIndex(photoId);
+      if (idx >= 0) {
+        setPreviewFlatIndex(idx);
+        ensurePreviewPhotoAtIndex(photoId, idx);
+      }
+    },
+    [similarFilter, navScopeIds, resolvePreviewFlatIndex, ensurePreviewPhotoAtIndex],
+  );
 
   const openFullscreenFromPreview = useCallback((photoId: string) => {
     setLightboxPhotoId(photoId);
@@ -883,11 +946,12 @@ function AppContentInner() {
   }, [lookupPhotosById, lookupLoading]);
 
   const syncPreviewToSelection = useCallback(
-    (photoId: string) => {
+    (photoId: string, flatIndex?: number) => {
       if (!previewPanelOpen) return;
       setNavScopeIds(null);
       setStartSlideshow(false);
       setPreviewPhotoId(photoId);
+      if (flatIndex != null && flatIndex >= 0) setPreviewFlatIndex(flatIndex);
     },
     [previewPanelOpen],
   );
@@ -1173,7 +1237,7 @@ function AppContentInner() {
       if (modifiers.replace) {
         setSelectedIds(new Set([photo.id]));
         setSelectionAnchorId(photo.id);
-        syncPreviewToSelection(photo.id);
+        syncPreviewToSelection(photo.id, flatIndex);
         return;
       }
 
@@ -1187,7 +1251,7 @@ function AppContentInner() {
           setSelectedIds(new Set([photo.id]));
         }
         setSelectionAnchorId(photo.id);
-        syncPreviewToSelection(photo.id);
+        syncPreviewToSelection(photo.id, flatIndex);
         return;
       }
 
@@ -1199,13 +1263,13 @@ function AppContentInner() {
           return next;
         });
         setSelectionAnchorId(photo.id);
-        syncPreviewToSelection(photo.id);
+        syncPreviewToSelection(photo.id, flatIndex);
         return;
       }
 
       setSelectedIds(new Set([photo.id]));
       setSelectionAnchorId(photo.id);
-      syncPreviewToSelection(photo.id);
+      syncPreviewToSelection(photo.id, flatIndex);
     },
     [selectionAnchorId, visiblePhotoIds, syncPreviewToSelection],
   );
@@ -1293,7 +1357,7 @@ function AppContentInner() {
   const handlePhotosRemoved = useCallback(
     (ids: string[]) => {
       for (const id of ids) removedFromLibraryRef.current.add(id);
-      removeLibraryPhotos(ids);
+      void libraryGrid.applyRemove(ids);
       clearSelection();
       if (previewPhotoId && ids.includes(previewPhotoId)) setPreviewPhotoId(null);
       if (lightboxPhotoId && ids.includes(lightboxPhotoId)) setLightboxPhotoId(null);
@@ -1306,7 +1370,7 @@ function AppContentInner() {
         return { ...prev, matchIds };
       });
     },
-    [removeLibraryPhotos, clearSelection, previewPhotoId, lightboxPhotoId],
+    [libraryGrid.applyRemove, clearSelection, previewPhotoId, lightboxPhotoId],
   );
 
   const deletePhotos = useDeletePhotos({ onRemoved: handlePhotosRemoved });
@@ -1345,11 +1409,27 @@ function AppContentInner() {
       .filter((p): p is PhotoSummary => !!p);
   }, [resolvePhotoById, sendToFolderIds]);
 
-  const previewPhoto = previewPhotoId ? resolvePhotoById(previewPhotoId) : undefined;
-  const previewIndex = previewPhotoId ? browsePhotoIds.indexOf(previewPhotoId) : -1;
+  const previewPhotoResolved = previewPhotoId ? resolvePhotoById(previewPhotoId) : undefined;
+  const lastPreviewPhotoRef = useRef<PhotoSummary | undefined>(undefined);
+  if (previewPhotoResolved) lastPreviewPhotoRef.current = previewPhotoResolved;
+  const previewPhoto =
+    previewPhotoResolved ??
+    (previewPhotoId && lastPreviewPhotoRef.current?.id === previewPhotoId
+      ? lastPreviewPhotoRef.current
+      : undefined);
+  const previewIndex =
+    previewFlatIndex != null && previewFlatIndex >= 0 && !similarFilter && !navScopeIds?.length
+      ? previewFlatIndex
+      : previewPhotoId
+        ? browsePhotoIds.indexOf(previewPhotoId)
+        : -1;
   const previewNavIds =
     previewIndex >= 0 ? browsePhotoIds : previewPhotoId ? [previewPhotoId] : [];
   const previewNavIndex = previewIndex >= 0 ? previewIndex : 0;
+  const previewNavTotal =
+    !similarFilter && !navScopeIds?.length && previewFlatIndex != null
+      ? libraryGrid.total
+      : previewNavIds.length;
 
   const setTheme = (t: ThemePreference) => {
     api.setTheme(t).then(setSettings);
@@ -1357,6 +1437,10 @@ function AppContentInner() {
 
   const setEmbedMetadataOnSave = (value: boolean) => {
     api.updateGeneralSettings({ embedMetadataOnSave: value }).then(setSettings);
+  };
+
+  const setScanOnLoad = (value: boolean) => {
+    api.updateGeneralSettings({ scanOnLoad: value }).then(setSettings);
   };
 
   const handleAiPhotosChanged = useCallback(() => {
@@ -1742,7 +1826,7 @@ function AppContentInner() {
           sortMode={sortMode}
           onSortModeChange={setSortMode}
           previewPanelOpen={previewPanelOpen}
-          onTogglePreviewPanel={togglePreviewPanel}
+          onTogglePreviewPanel={handleTogglePreviewPanel}
           backupSourceFilter={backupSourceFilter}
           onBackupSourceFilterChange={setBackupSourceFilter}
           showBackupSourceFilter={showBackupSourceFilter}
@@ -1820,17 +1904,9 @@ function AppContentInner() {
           onClearSelection={clearSelection}
           visibleTotal={visibleTotal}
           searchResultCount={hasActiveLibraryFilters ? visibleTotal : undefined}
-          catalogHasContent={catalogHasContent}
+          libraryGrid={libraryGrid}
+          libraryQueryEnabled={libraryQueryEnabled}
           sections={sections}
-          sectionBoundaries={librarySectionBoundaries}
-          getPhotoAt={getLibraryPhotoAt}
-          libraryLoading={libraryLoading}
-          libraryLoadingMore={libraryLoadingMore}
-          libraryLoadedCount={libraryLoadedCount}
-          onEnsureRange={handleEnsureLibraryRange}
-          onEvictOutside={handleEvictLibraryOutside}
-          onEnsureLoaded={handleEnsureLibraryLoadedIndex}
-          resetScrollKey={libraryResetScrollKey}
           selectionAnchorId={selectionAnchorId}
           similarDistances={similarDistances}
           similarLoading={similarLoading}
@@ -1838,13 +1914,14 @@ function AppContentInner() {
           previewPhoto={previewPhoto}
           previewNavIndex={previewNavIndex}
           previewNavIds={previewNavIds}
+          previewNavTotal={previewNavTotal}
           lightboxHighlightFaceIds={lightboxHighlightFaceIds}
-          onPreviewNavigate={(id) => setPreviewPhotoId(id)}
+          onPreviewNavigate={handlePreviewNavigate}
           onOpenFullscreen={openFullscreenFromPreview}
           onClosePreview={closePreview}
           onOpenEditor={openEditor}
           onShowSimilar={showSimilar}
-          onSyncPhotos={() => void syncPhotos()}
+          onSyncPhotos={handlePreviewPhotoSync}
           onOpenMessageFromPhoto={openMessageFromPhoto}
           onAnalyzePhotos={analyzePhotos}
           onSendToFolderSingle={openSendToFolder}
@@ -1861,13 +1938,13 @@ function AppContentInner() {
             if (!similarFilter) {
               const idx = librarySortedIds.indexOf(id);
               if (idx >= 0) {
-                void ensureLibraryLoadedIndex(idx);
+                void libraryGrid.ensureLoadedIndex(idx);
                 prefetchMediaRange(librarySortedIds, idx);
               }
             }
           }}
-          onPreview={openPreview}
-          onPreviewMetadata={openPreviewMetadata}
+          onPreview={handleOpenPreview}
+          onPreviewMetadata={handleOpenPreviewMetadata}
           onStartSlideshowFromContext={
             visibleTotal > 1 || selectedIds.size > 1 ? startSlideshowFromContext : undefined
           }
@@ -1890,7 +1967,7 @@ function AppContentInner() {
       groupBy,
       sortMode,
       previewPanelOpen,
-      togglePreviewPanel,
+      handleTogglePreviewPanel,
       backupSourceFilter,
       showBackupSourceFilter,
       showMapView,
@@ -1929,15 +2006,8 @@ function AppContentInner() {
       visibleTotal,
       catalogHasContent,
       sections,
-      librarySectionBoundaries,
-      getLibraryPhotoAt,
-      libraryLoading,
-      libraryLoadingMore,
-      libraryLoadedCount,
-      ensureLibraryRange,
-      evictLibraryOutside,
-      ensureLibraryLoadedIndex,
-      libraryResetScrollKey,
+      libraryGrid,
+      libraryQueryEnabled,
       selectionAnchorId,
       similarDistances,
       similarLoading,
@@ -1945,12 +2015,14 @@ function AppContentInner() {
       previewPhoto,
       previewNavIndex,
       previewNavIds,
+      previewNavTotal,
       lightboxHighlightFaceIds,
       openFullscreenFromPreview,
       closePreview,
       openEditor,
       showSimilar,
-      syncPhotos,
+      handlePreviewPhotoSync,
+      handlePreviewNavigate,
       openMessageFromPhoto,
       analyzePhotos,
       repairPhoto,
@@ -1960,8 +2032,9 @@ function AppContentInner() {
       handlePhotoSelect,
       similarFilter,
       librarySortedIds,
-      openPreview,
-      openPreviewMetadata,
+      libraryGrid,
+      handleOpenPreview,
+      handleOpenPreviewMetadata,
       startSlideshowFromContext,
       handleAddLocation,
       exportToEditor,
@@ -2126,6 +2199,8 @@ function AppContentInner() {
               onThemeChange={setTheme}
               embedMetadataOnSave={settings.embedMetadataOnSave ?? false}
               onEmbedMetadataOnSaveChange={setEmbedMetadataOnSave}
+              scanOnLoad={settings.scanOnLoad ?? false}
+              onScanOnLoadChange={setScanOnLoad}
               geo={settings.geo}
               onGeoSettingsChange={(patch) => void api.updateGeoSettings(patch)}
               onRerunGpsBackfill={() => void api.rerunGpsBackfill()}
@@ -2277,7 +2352,7 @@ function AppContentInner() {
                 setPreviewPhotoId(id);
                 const idx = browsePhotoIds.indexOf(id);
                 if (!similarFilter && idx >= 0) {
-                  void ensureLibraryLoadedIndex(idx);
+                  void libraryGrid.ensureLoadedIndex(idx);
                   prefetchMediaRange(browsePhotoIds, idx);
                 }
               },
@@ -2302,7 +2377,7 @@ function AppContentInner() {
                   ? () => {
                       const idx = browsePhotoIds.indexOf(lightboxPhotoId);
                       if (idx >= 0) {
-                        void ensureLibraryLoadedIndex(idx);
+                        void libraryGrid.ensureLoadedIndex(idx);
                         prefetchMediaRange(browsePhotoIds, idx);
                       }
                     }

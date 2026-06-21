@@ -97,7 +97,11 @@ export function createIosKeybag(backupRoot: string): Keybag | null {
 
 function sessionManifestPaths(backupRoot: string): Pick<
   IosKeybagSession,
-  'manifestFormat' | 'manifestDbPath' | 'manifestMbdbPath' | 'manifestMdinfoRoot'
+  | 'manifestFormat'
+  | 'manifestDbPath'
+  | 'manifestMbdbPath'
+  | 'manifestMdinfoRoot'
+  | 'manifestMdbackupRoot'
 > {
   const root = resolveIosBackupRoot(backupRoot);
   return {
@@ -105,6 +109,7 @@ function sessionManifestPaths(backupRoot: string): Pick<
     manifestDbPath: root.manifestFormat === 'db' ? path.join(root.path, 'Manifest.db') : null,
     manifestMbdbPath: root.manifestFormat === 'mbdb' ? path.join(root.path, 'Manifest.mbdb') : null,
     manifestMdinfoRoot: root.manifestFormat === 'mdinfo' ? root.path : null,
+    manifestMdbackupRoot: root.manifestFormat === 'mdbackup' ? root.path : null,
   };
 }
 
@@ -114,6 +119,10 @@ export function tryUnlockIosBackup(
   password: string,
 ): IosKeybagSession {
   const paths = sessionManifestPaths(backupRoot);
+  if (paths.manifestFormat === 'mdbackup') {
+    return initIosSession(backupRoot, locationId);
+  }
+
   const keybag = createIosKeybag(backupRoot);
   if (!keybag) {
     ensureBackupCacheDir(locationId);
@@ -144,9 +153,21 @@ export function tryUnlockIosBackup(
 }
 
 export function initIosSession(backupRoot: string, locationId: string): IosKeybagSession {
+  const paths = sessionManifestPaths(backupRoot);
+  // Legacy .mdbackup archives predate iOS backup encryption; plist payloads are always plaintext.
+  if (paths.manifestFormat === 'mdbackup') {
+    ensureBackupCacheDir(locationId);
+    return {
+      type: 'ios',
+      backupRoot,
+      encrypted: false,
+      keybag: null,
+      ...paths,
+    };
+  }
+
   const manifestPlist = parsePlist(path.join(backupRoot, 'Manifest.plist'));
   const encrypted = manifestPlist.IsEncrypted === true;
-  const paths = sessionManifestPaths(backupRoot);
   if (encrypted) {
     return {
       type: 'ios',

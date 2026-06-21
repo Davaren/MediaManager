@@ -132,6 +132,9 @@ function buildRequestBody(route: ApiRouteDefinition, args: unknown[]): string | 
   if (route.name === 'findSimilar') {
     return JSON.stringify({ photoId: args[0], options: args[1] });
   }
+  if (route.name === 'queryPhotoIndices') {
+    return JSON.stringify({ options: args[0], photoIds: args[1] });
+  }
   if (route.name === 'createPerson') {
     return JSON.stringify({ name: args[0], representativeFaceId: args[1] });
   }

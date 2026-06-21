@@ -42,8 +42,8 @@ export default function BackupAddDialog({ onClose, onAdded }: Props) {
   return (
     <Dialog open onClose={onClose} title="Add phone backup" panelClassName="send-to-folder-dialog">
       <p>
-        Choose an iPhone/iTunes backup folder (contains <code>Manifest.db</code>) or an Android{' '}
-        <code>.ab</code> file.
+        Choose an iPhone/iTunes backup folder (contains <code>Manifest.db</code> or legacy{' '}
+        <code>Manifest.plist</code>) or an Android <code>.ab</code> file.
       </p>
       <PathPickerField
         label="Backup path"

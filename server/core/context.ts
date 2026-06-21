@@ -287,7 +287,7 @@ export class MediaManagerContext {
   }
 
   updateGeneralSettings(
-    patch: Pick<Settings, 'embedMetadataOnSave' | 'hideLivePhotoCompanions'>,
+    patch: Pick<Settings, 'embedMetadataOnSave' | 'hideLivePhotoCompanions' | 'scanOnLoad'>,
   ): Settings {
     return this.scanService.updateGeneralSettings(patch);
   }
@@ -532,6 +532,14 @@ export class MediaManagerContext {
 
   queryPhotosSnapshot(options: PhotosQueryOptions) {
     return this.queryService.queryPhotosSnapshot(options);
+  }
+
+  queryPhotosBootstrap(options: PhotosQueryOptions) {
+    return this.queryService.queryPhotosBootstrap(options);
+  }
+
+  queryPhotoIndices(options: PhotosQueryOptions, photoIds: string[]) {
+    return this.queryService.queryPhotoIndices(options, photoIds);
   }
 
   listGeoPlaces(options?: { kind?: 'country' | 'city'; limit?: number }) {

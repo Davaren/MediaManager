@@ -393,7 +393,7 @@ function createIpcHandlerMap(): Record<string, (...args: unknown[]) => unknown> 
     'settings:updateGeneral': (patch) =>
       clientSettings(
         ctx!.updateGeneralSettings(
-          patch as Pick<Settings, 'embedMetadataOnSave' | 'hideLivePhotoCompanions'>,
+          patch as Pick<Settings, 'embedMetadataOnSave' | 'hideLivePhotoCompanions' | 'scanOnLoad'>,
         ),
       ),
     'cache:stats': () => ctx!.getCacheStats(),
@@ -459,6 +459,9 @@ function createIpcHandlerMap(): Record<string, (...args: unknown[]) => unknown> 
     'photos:messageLink': (photoId) => ctx!.getPhotoMessageLink(photoId as string),
     'photos:query': (options) => ctx!.queryPhotos(options as PhotosQueryOptions),
     'photos:snapshot': (options) => ctx!.queryPhotosSnapshot(options as PhotosQueryOptions),
+    'photos:bootstrap': (options) => ctx!.queryPhotosBootstrap(options as PhotosQueryOptions),
+    'photos:indices': (options, photoIds) =>
+      ctx!.queryPhotoIndices(options as PhotosQueryOptions, photoIds as string[]),
     'geo:places': (options) =>
       ctx!.listGeoPlaces(options as { kind?: 'country' | 'city'; limit?: number } | undefined),
     'geo:searchPlaces': (query, limit) =>

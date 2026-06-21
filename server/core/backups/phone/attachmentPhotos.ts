@@ -13,9 +13,11 @@ import {
   createManifestDbAdapter,
   createManifestMbdbAdapter,
   createManifestMdinfoAdapter,
+  createManifestMdbackupAdapter,
 } from '../handlers/ios/manifestAdapter';
 import type { ManifestAdapter, ManifestFileRef } from '../handlers/types';
 import { findMbdbAttachmentFile } from '../ios/mbdb';
+import { findMdbackupAttachmentFile, readMdbackupData } from '../ios/mdbackup';
 
 const MEDIA_DOMAINS = ['HomeDomain', 'MediaDomain'] as const;
 
@@ -69,6 +71,18 @@ function resolveIosAttachmentFileRef(
     if (rec) return mbdbRecordToFileRef(rec);
   }
 
+  if (session.handlerId === 'ios-manifest-mdbackup') {
+    const backupRoot = session.manifestMdbackupRoot ?? session.backupRoot;
+    const rec = findMdbackupAttachmentFile(backupRoot, storagePath);
+    if (rec) {
+      return {
+        fileID: rec.fileID,
+        relativePath: rec.relativePath.replace(/\\/g, '/'),
+        fileBlob: null,
+      };
+    }
+  }
+
   return null;
 }
 
@@ -113,6 +127,12 @@ export class IosAttachmentPhotoResolver {
         return undefined;
       }
 
+      let fileSize = stat.size;
+      if (session.manifestFormat === 'mdbackup' || blobPath.toLowerCase().endsWith('.mdbackup')) {
+        const dataLen = readMdbackupData(session.backupRoot, fileRef.fileID)?.length;
+        if (dataLen != null && dataLen > 0) fileSize = dataLen;
+      }
+
       const timestamps = photoTimestampsFromStat(stat);
       const mtimeMs = msg.dateMs || stat.mtimeMs;
 
@@ -123,7 +143,7 @@ export class IosAttachmentPhotoResolver {
         name: att.fileName ?? path.basename(resolvedRelativePath),
         ext,
         kind: mediaKind(ext),
-        size: stat.size,
+        size: fileSize,
         mtimeMs,
         birthtimeMs: timestamps.birthtimeMs,
         backupRef: {
@@ -164,7 +184,9 @@ export class IosAttachmentPhotoResolver {
           ? createManifestMbdbAdapter(session)
           : session.handlerId === 'ios-manifest-mdinfo'
             ? createManifestMdinfoAdapter(session)
-            : createManifestDbAdapter(session);
+            : session.handlerId === 'ios-manifest-mdbackup'
+              ? createManifestMdbackupAdapter(session)
+              : createManifestDbAdapter(session);
       return this.adapter;
     } catch {
       return null;

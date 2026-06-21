@@ -2,6 +2,7 @@ import type { ReadonlyDb } from '../../sqlite/readonlyDb';
 import type { MbdbRecord } from './mbdb';
 import { getMbdbRecords } from './mbdb';
 import { getMdinfoRecords } from './mdinfo';
+import { getMdbackupRecords } from './mdbackup';
 import { parseIosBundleFromDomain } from '../phone/apps/registry';
 
 export interface AppSandboxInfo {
@@ -214,6 +215,39 @@ export function listMdinfoFilesInDomain(
 ): { entries: AppFileListingEntry[]; hasMore: boolean } {
   const paths: { relativePath: string; size?: number; mtimeMs?: number }[] = [];
   for (const rec of getMdinfoRecords(backupRoot)) {
+    if (rec.domain !== domain || !rec.relativePath) continue;
+    paths.push({
+      relativePath: rec.relativePath.replace(/\\/g, '/'),
+      size: rec.size,
+      mtimeMs: rec.mtimeMs,
+    });
+  }
+  return listDirectoryEntries(paths, pathPrefix, opts);
+}
+
+export function listMdbackupAppSandboxes(backupRoot: string): AppSandboxInfo[] {
+  const byDomain = new Map<string, number>();
+  for (const rec of getMdbackupRecords(backupRoot)) {
+    if (!isAppDomain(rec.domain) || !rec.relativePath) continue;
+    byDomain.set(rec.domain, (byDomain.get(rec.domain) ?? 0) + 1);
+  }
+  return [...byDomain.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([domain, fileCount]) => ({
+      domain,
+      bundleId: parseIosBundleFromDomain(domain),
+      fileCount,
+    }));
+}
+
+export function listMdbackupFilesInDomain(
+  backupRoot: string,
+  domain: string,
+  pathPrefix: string,
+  opts: AppFileListingOptions = {},
+): { entries: AppFileListingEntry[]; hasMore: boolean } {
+  const paths: { relativePath: string; size?: number; mtimeMs?: number }[] = [];
+  for (const rec of getMdbackupRecords(backupRoot)) {
     if (rec.domain !== domain || !rec.relativePath) continue;
     paths.push({
       relativePath: rec.relativePath.replace(/\\/g, '/'),

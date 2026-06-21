@@ -49,6 +49,7 @@ export type BackupHandlerId =
   | 'ios-manifest-db'
   | 'ios-manifest-mbdb'
   | 'ios-manifest-mdinfo'
+  | 'ios-manifest-mdbackup'
   | 'android-ab'
   | 'android-folder'
   | 'google-takeout'
@@ -67,7 +68,7 @@ export type PhoneDbKey =
   | 'voicemail'
   | 'browser-history';
 
-export type IosManifestFormat = 'db' | 'mbdb' | 'mdinfo';
+export type IosManifestFormat = 'db' | 'mbdb' | 'mdinfo' | 'mdbackup';
 
 export type MediaKind = 'photo' | 'video' | 'audio';
 
@@ -275,6 +276,16 @@ export interface PhotosSnapshotResult {
   sectionBoundaries: SectionBoundary[];
   /** Omitted when server uses offset paging (SQLite catalog). */
   sortedIds?: string[];
+}
+
+export interface PhotosBootstrapResult {
+  total: number;
+  sectionBoundaries: SectionBoundary[];
+  page: { offset: number; ids: string[]; photos: PhotoSummary[] };
+}
+
+export interface PhotosIndicesResult {
+  indices: Record<string, number>;
 }
 
 export type PhotoChangeScope =
@@ -755,6 +766,8 @@ export interface Settings {
   hideLivePhotoCompanions?: boolean;
   /** When true, metadata edits are also embedded into the original file after save. */
   embedMetadataOnSave?: boolean;
+  /** When true, empty managed locations are scanned automatically on app startup. */
+  scanOnLoad?: boolean;
 }
 
 export type CacheCategory =

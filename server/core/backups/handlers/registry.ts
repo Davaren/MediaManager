@@ -6,12 +6,13 @@ import { androidFolderHandler } from './android/androidFolderHandler';
 import { googleTakeoutHandler } from './takeout/googleTakeoutHandler';
 import { samsungSmartSwitchHandler } from './samsung/smartSwitchHandler';
 import { icloudBackupHandler } from './icloud/icloudBackupHandler';
-import { iosManifestDbHandler, iosManifestMbdbHandler, iosManifestMdinfoHandler } from './ios/iosHandlers';
+import { iosManifestDbHandler, iosManifestMbdbHandler, iosManifestMdinfoHandler, iosManifestMdbackupHandler } from './ios/iosHandlers';
 
 const HANDLERS: BackupHandler[] = [
   iosManifestDbHandler,
   iosManifestMbdbHandler,
   iosManifestMdinfoHandler,
+  iosManifestMdbackupHandler,
   androidAbHandler,
   googleTakeoutHandler,
   samsungSmartSwitchHandler,

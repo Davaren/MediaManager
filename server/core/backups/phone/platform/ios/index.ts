@@ -62,8 +62,13 @@ export const iosPhonePlatform: PhoneDataPlatform = {
       if (category === 'calendar') {
         return schemaId('ios', 'calendar', 'calendar');
       }
-      if (category === 'call-history' && tableExists(db, 'ZCALLRECORD')) {
-        return schemaId('ios', 'call-history', 'zcallrecord');
+      if (category === 'call-history') {
+        if (tableExists(db, 'ZCALLRECORD')) {
+          return schemaId('ios', 'call-history', 'zcallrecord');
+        }
+        if (tableExists(db, 'call')) {
+          return schemaId('ios', 'call-history', 'legacy');
+        }
       }
       if (category === 'voicemail') {
         const vmTable = db

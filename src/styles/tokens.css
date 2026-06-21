@@ -79,6 +79,11 @@
   --transition-fast: 0.12s ease;
   --transition-normal: 0.2s ease;
 
+  /* Overlays on media (grid hover chrome, badges) */
+  --text-on-inverse: #ffffff;
+  --scrim: rgba(0, 0, 0, 0.45);
+  --scrim-strong: rgba(0, 0, 0, 0.65);
+
   color-scheme: light;
 }
 

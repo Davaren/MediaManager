@@ -14,8 +14,8 @@ import { loadLayoutPrefs, PREVIEW_PANEL_MAX_WIDTH, PREVIEW_PANEL_MIN_WIDTH, upda
 import { loadViewMode, saveViewMode, type LibraryViewMode } from '../../shared/viewMode';
 import { resolveSlideshowScope } from '../../shared/slideshow';
 import { useResize } from '../../hooks/useResize';
-import { usePhotoWindow } from '../../hooks/usePhotoWindow';
-import PhotoGrid from '../PhotoGrid';
+import { useLibraryGrid, libraryGridLoadedScopeIds } from '../../libraryGrid/useLibraryGrid';
+import WindowedMediaGrid from '../WindowedMediaGrid';
 import PreviewPane, { type PreviewPaneHandlers } from '../PreviewPane';
 import ResizeHandle from '../ResizeHandle';
 import SelectionActionBar from '../SelectionActionBar';
@@ -129,21 +129,12 @@ export default function PhoneMediaPane({
   );
 
   const queryEnabled = !isPhotoIdsMode || photoIds.length > 0;
-  const {
-    sections,
-    total,
-    sortedIds: visiblePhotoIds,
-    sectionBoundaries,
-    getPhotoAt,
-    loading: querying,
-    loadingWindow: loadingMore,
-    refresh,
-    ensureRange,
-    evictOutside,
-    ensureLoadedIndex,
-    resetScrollKey,
-    loadedCount,
-  } = usePhotoWindow(queryOptions, queryEnabled);
+  const libraryGrid = useLibraryGrid(queryOptions, queryEnabled);
+
+  const visiblePhotoIds = useMemo(
+    () => libraryGridLoadedScopeIds(libraryGrid.getPhotoAt, libraryGrid.total),
+    [libraryGrid.getPhotoAt, libraryGrid.total, libraryGrid.loadedCount],
+  );
 
   useEffect(() => {
     if (!isPhotoIdsMode) return;
@@ -154,11 +145,12 @@ export default function PhoneMediaPane({
 
   const photosById = useMemo(() => {
     const map = new Map<string, PhotoSummary>();
-    for (const section of sections) {
-      for (const photo of section.photos) map.set(photo.id, photo);
+    for (let i = 0; i < libraryGrid.total; i++) {
+      const photo = libraryGrid.getPhotoAt(i);
+      if (photo) map.set(photo.id, photo);
     }
     return map;
-  }, [sections]);
+  }, [libraryGrid.getPhotoAt, libraryGrid.total, libraryGrid.loadedCount]);
 
   const syncPreviewToSelection = useCallback(
     (photoId: string) => {
@@ -287,12 +279,12 @@ export default function PhoneMediaPane({
 
   const isLoading =
     isPhotoIdsMode &&
-    ((loadingPhotoIds && photoIds.length === 0) || (querying && total === 0));
+    ((loadingPhotoIds && photoIds.length === 0) || (libraryGrid.loading && libraryGrid.total === 0));
 
-  const countLabel = renderCountLabel({ total, isLoading, loadingPhotoIds });
+  const countLabel = renderCountLabel({ total: libraryGrid.total, isLoading, loadingPhotoIds });
 
   const emptyBody = renderEmptyBody({
-    total,
+    total: libraryGrid.total,
     isLoading,
     photoIds,
     loadingPhotoIds,
@@ -304,7 +296,18 @@ export default function PhoneMediaPane({
     onClose: closePreview,
     onEdit,
     onShowSimilar,
-    onMetadataSaved: () => void refresh(),
+    onMetadataSaved: async () => {
+      if (!previewPhoto) return;
+      const updated = await api.getPhoto(previewPhoto.id);
+      if (updated) {
+        libraryGrid.applyPatch([
+          {
+            ...updated,
+            hasEdits: updated.hasEdits,
+          } as PhotoSummary,
+        ]);
+      }
+    },
     onFacesChanged,
     onViewInMessages,
     onRescanLocation: (id) => void api.rescanLocation(id),
@@ -347,20 +350,13 @@ export default function PhoneMediaPane({
 
       <div className="library-body">
         {emptyBody ?? (
-          <PhotoGrid
-            sections={sections}
-            sectionBoundaries={sectionBoundaries}
-            getPhotoAt={getPhotoAt}
+          <WindowedMediaGrid
+            queryOptions={queryOptions}
+            enabled={queryEnabled}
+            store={libraryGrid}
             viewMode={viewMode}
             selectedPhotoId={selectionAnchorId}
             selectedIds={selectedIds}
-            totalCount={total}
-            loadedCount={loadedCount}
-            loadingMore={loadingMore}
-            onEnsureRange={ensureRange}
-            onEvictOutside={evictOutside}
-            onEnsureLoaded={ensureLoadedIndex}
-            resetScrollKey={resetScrollKey}
             onPreview={openPreview}
             onOpen={(id) => onOpenLightbox(id, visiblePhotoIds)}
             onSelect={handlePhotoSelect}
@@ -368,7 +364,9 @@ export default function PhoneMediaPane({
             onShowSimilar={onShowSimilar}
             onSendToFolder={onSendToFolder}
             onAiAnalyze={onAiAnalyze}
-            onSlideshow={total > 1 || selectedIds.size > 1 ? startSlideshowFromContext : undefined}
+            onSlideshow={
+              libraryGrid.total > 1 || selectedIds.size > 1 ? startSlideshowFromContext : undefined
+            }
             onViewInMessages={onViewInMessages}
             onDownloadBackup={onDownloadBackup}
             isDownloadablePhoto={isDownloadable}

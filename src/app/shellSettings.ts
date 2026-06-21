@@ -6,6 +6,7 @@ export const DEFAULT_SHELL_SETTINGS: Settings = {
   locations: [],
   theme: 'system',
   embedMetadataOnSave: false,
+  scanOnLoad: false,
   hideLivePhotoCompanions: false,
   ai: DEFAULT_AI_SETTINGS,
   geo: {},

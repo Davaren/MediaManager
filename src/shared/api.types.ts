@@ -125,7 +125,7 @@ export interface MediaManagerApi {
   setTheme(theme: ThemePreference): Promise<Settings>;
   updateAiSettings(patch: Partial<AiSettings>): Promise<Settings>;
   updateGeneralSettings(
-    patch: Pick<Settings, 'embedMetadataOnSave' | 'hideLivePhotoCompanions'>,
+    patch: Pick<Settings, 'embedMetadataOnSave' | 'hideLivePhotoCompanions' | 'scanOnLoad'>,
   ): Promise<Settings>;
   getCacheStats(): Promise<CacheStats>;
   clearCache(request: ClearCacheRequest): Promise<ClearCacheResult>;
@@ -176,6 +176,11 @@ export interface MediaManagerApi {
 
   queryPhotos(options: PhotosQueryOptions): Promise<PhotosQueryResult>;
   queryPhotosSnapshot(options: PhotosQueryOptions): Promise<PhotosSnapshotResult>;
+  queryPhotosBootstrap(options: PhotosQueryOptions): Promise<import('./types').PhotosBootstrapResult>;
+  queryPhotoIndices(
+    options: PhotosQueryOptions,
+    photoIds: string[],
+  ): Promise<import('./types').PhotosIndicesResult>;
   listGeoPlaces(options?: { kind?: 'country' | 'city'; limit?: number }): Promise<GeoPlaceSummary[]>;
   searchGeoPlaces(query: string, limit?: number): Promise<GeoPlaceSummary[]>;
   getGeoMapPoints(options: PhotosQueryOptions): Promise<GeoMapPoint[]>;

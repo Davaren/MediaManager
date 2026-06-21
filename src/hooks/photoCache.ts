@@ -5,6 +5,7 @@ import type { PhotoSection, PhotoSummary, PhotosQueryOptions, PhotosQueryResult,
 export const PHOTO_FETCH_BATCH_SIZE = 200;
 
 export const photosRootKey = ['photos'] as const;
+/** Legacy React Query infinite-list pages (lookup panels, etc.). Windowed library grids use PatchablePagedStore instead. */
 export const photosListRootKey = ['photos', 'list'] as const;
 export const photosLookupRootKey = ['photos', 'lookup'] as const;
 
