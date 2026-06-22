@@ -8,6 +8,11 @@ export const ORCHESTRATION_INLINE_BYPASS_SUBSCRIBERS = [
     description: 'Apply catalog sync patch to the library grid store',
   },
   {
+    id: 'gridBootstrap',
+    label: 'Grid bootstrap',
+    description: 'Patchable store cold bootstrap and refresh-bootstrap',
+  },
+  {
     id: 'gridWindowFetch',
     label: 'Grid window fetch',
     description: 'Lazy page fetch in the patchable grid store',

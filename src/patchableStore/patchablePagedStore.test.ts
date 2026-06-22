@@ -122,7 +122,7 @@ describe('patchablePagedStore', () => {
     expect(reset.sessionKey).toBe('key-b');
     expect(reset.total).toBe(0);
     expect(reset.cells.size).toBe(0);
-    expect(reset.status).toBe('bootstrapping');
+    expect(reset.status).toBe('idle');
   });
 
   it('refresh-style bootstrap preserves sessionId when merged manually', () => {

@@ -1,9 +1,34 @@
 import { useCallback, useEffect, useRef } from 'react';
 import type { PatchablePagedStoreController, PatchableSyncDelta } from './types';
 
+export type PatchableFullRefreshKind = 'bootstrap' | 'refresh';
+
 export interface UsePatchableSyncPolicyOptions<TItem> {
   debounceMs: (delta: PatchableSyncDelta<TItem>) => number;
   forceBootstrap?: (delta: PatchableSyncDelta<TItem>) => boolean;
+  beforeFullRefresh?: (
+    kind: PatchableFullRefreshKind,
+    delta: PatchableSyncDelta<TItem>,
+  ) => Promise<boolean>;
+  onFullRefreshDeferred?: (
+    kind: PatchableFullRefreshKind,
+    delta: PatchableSyncDelta<TItem>,
+  ) => void;
+}
+
+async function applyPartialDelta<TItem>(
+  ctrl: PatchablePagedStoreController<TItem>,
+  merged: PatchableSyncDelta<TItem>,
+): Promise<void> {
+  if (merged.removeIds?.length) {
+    await ctrl.applyRemove(merged.removeIds);
+  }
+  if (merged.insertItems?.length) {
+    await ctrl.applyInsert(merged.insertItems);
+  }
+  if (merged.patches?.length) {
+    ctrl.applyPatch(merged.patches);
+  }
 }
 
 export function usePatchableSyncPolicy<TItem>(
@@ -29,24 +54,32 @@ export function usePatchableSyncPolicy<TItem>(
     const opts = optionsRef.current;
 
     if (opts.forceBootstrap?.(merged)) {
+      if (opts.beforeFullRefresh) {
+        const ok = await opts.beforeFullRefresh('bootstrap', merged);
+        if (!ok) {
+          opts.onFullRefreshDeferred?.('bootstrap', merged);
+          await applyPartialDelta(ctrl, { ...merged, reset: false });
+          return;
+        }
+      }
       await ctrl.bootstrap();
       return;
     }
 
     if (merged.reset) {
+      if (opts.beforeFullRefresh) {
+        const ok = await opts.beforeFullRefresh('refresh', merged);
+        if (!ok) {
+          opts.onFullRefreshDeferred?.('refresh', merged);
+          await applyPartialDelta(ctrl, { ...merged, reset: false });
+          return;
+        }
+      }
       await ctrl.refreshBootstrap();
       return;
     }
 
-    if (merged.removeIds?.length) {
-      await ctrl.applyRemove(merged.removeIds);
-    }
-    if (merged.insertItems?.length) {
-      await ctrl.applyInsert(merged.insertItems);
-    }
-    if (merged.patches?.length) {
-      ctrl.applyPatch(merged.patches);
-    }
+    await applyPartialDelta(ctrl, merged);
   }, []);
 
   const applyDelta = useCallback(

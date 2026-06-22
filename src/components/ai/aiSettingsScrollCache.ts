@@ -36,3 +36,9 @@ export function restoreAiSettingsScroll(container: HTMLElement): void {
   cache.scrollTop = container.scrollTop;
   cache.scrollHeight = container.scrollHeight;
 }
+
+export const aiSettingsScrollPersistence = {
+  write: writeAiSettingsScroll,
+  restore: restoreAiSettingsScroll,
+  beginProgrammatic: beginAiSettingsProgrammaticScroll,
+};

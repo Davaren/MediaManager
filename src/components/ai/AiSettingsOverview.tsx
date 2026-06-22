@@ -1,11 +1,12 @@
 import type { AiCapabilityStatus, AiSettings } from '../../shared/types';
 import type { AiSettingsSectionId } from '../../shared/aiCapabilities';
+import { useSettingsSectionActions } from '../settings/SettingsSectionContext';
 import { providerLabel, statusPill } from './aiSettingsHelpers';
 
 interface Props {
   capabilityStatus: AiCapabilityStatus | null;
-  onNavigate: (section: AiSettingsSectionId) => void;
-  onScrollTo: (section: AiSettingsSectionId) => void;
+  onNavigate?: (section: AiSettingsSectionId) => void;
+  onScrollTo?: (section: AiSettingsSectionId) => void;
   draft: AiSettings;
   settings: AiSettings;
   saving: boolean;
@@ -36,14 +37,20 @@ export default function AiSettingsOverview({
   onSharedKeyChange,
   onSharedKeyBlur,
 }: Props) {
+  const sectionActions = useSettingsSectionActions();
   const goTo = (id: AiSettingsSectionId) => {
-    onNavigate(id);
-    onScrollTo(id);
+    if (sectionActions) {
+      sectionActions.setActiveSection(id);
+      sectionActions.scrollToSection(id);
+      return;
+    }
+    onNavigate?.(id);
+    onScrollTo?.(id);
   };
 
   return (
     <section id="ai-settings-overview" aria-labelledby="ai-settings-overview-title">
-      <h3 id="ai-settings-overview-title" className="ai-settings-section-title">
+      <h3 id="ai-settings-overview-title" className="settings-section-title">
         Overview
       </h3>
       <p className="settings-section-desc">

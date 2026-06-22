@@ -94,6 +94,7 @@ import {
   bypassStartupMetadata,
   bypassStartupPeople,
 } from '../../src/shared/startupBypass';
+import { bootMark, bootTimedSync } from '../../src/shared/bootLog';
 import { PhoneBrowserService } from './backups/phone/service';
 import { BackupPasswordStore } from './backupPasswordStore';
 import type { SecretCrypto } from './secretCrypto';
@@ -136,16 +137,21 @@ export class MediaManagerContext {
   private geoService: GeoService;
 
   constructor(options: MediaManagerOptions = {}) {
+    bootMark('context:constructor:start');
     const trashItem = options.trashItem ?? createDefaultTrashItem();
+    bootMark('context:settings:start');
     const settings = new SettingsStore();
+    bootMark('context:settings:done');
     const passwordStore = new BackupPasswordStore(options.secretCrypto);
     const hashStore = new HashStore();
     const metadataStore = getMetadataStore();
+    bootMark('context:photo-index:start');
     const index = createPhotoIndex(
       hashStore,
       (id) => hasEdits(id),
       (id) => metadataStore.getForSummary(id),
     );
+    bootMark('context:photo-index:done');
     const phoneBrowser = new PhoneBrowserService(index);
 
     this.deps = {
@@ -160,6 +166,7 @@ export class MediaManagerContext {
       emit: (channel, payload) => this.emit(channel, payload),
     };
 
+    bootMark('context:repositories:start');
     this.scanService = new ScanService(this.deps);
     this.queryService = new QueryService(this.deps);
     this.deps.repositories = initRepositories({
@@ -167,6 +174,9 @@ export class MediaManagerContext {
       metadataStore,
       getPlannerDeps: () => this.queryService.getPlannerDeps(),
     });
+    bootMark('context:repositories:done');
+
+    bootMark('context:services:start');
     this.organizeService = new OrganizeService(this.deps, this.scanService);
     this.metadataEmbedService = new MetadataEmbedService(
       this.deps,
@@ -196,6 +206,8 @@ export class MediaManagerContext {
 
     this.scanService.setStartAnalysis((opts) => this.aiService.startAnalysis(opts));
 
+    bootMark('context:services:done');
+    bootMark('context:constructor:done');
     setImmediate(() => this.runStartupMaintenance());
   }
 
@@ -206,17 +218,32 @@ export class MediaManagerContext {
       const locationPathById = new Map(
         this.deps.settings.get().locations.map((location) => [location.id, location.path]),
       );
-      void this.runDeferredDateBackfill(locationPathById, repositories.metadata);
+      bootMark('maintenance:date-backfill:start');
+      void this.runDeferredDateBackfill(locationPathById, repositories.metadata).finally(() =>
+        bootMark('maintenance:date-backfill:done'),
+      );
+    } else {
+      bootMark('maintenance:date-backfill:skipped');
     }
 
     if (!bypassStartupLocations()) {
-      this.scanService.purgeOrphanedPhotos();
-      this.scanService.reconcileBackupSessionsOnStartup();
-      this.scanService.rescanEmptyLocationsOnStartup();
+      bootTimedSync('maintenance:purge-orphaned', () => this.scanService.purgeOrphanedPhotos());
+      bootTimedSync('maintenance:reconcile-backups', () =>
+        this.scanService.reconcileBackupSessionsOnStartup(),
+      );
+      bootTimedSync('maintenance:rescan-empty', () =>
+        this.scanService.rescanEmptyLocationsOnStartup(),
+      );
+    } else {
+      bootMark('maintenance:locations:skipped');
     }
 
     if (!bypassStartupPeople()) {
-      this.aiService.reconcileFacePersonAssignmentsOnStartup();
+      bootTimedSync('maintenance:face-reconcile', () =>
+        this.aiService.reconcileFacePersonAssignmentsOnStartup(),
+      );
+    } else {
+      bootMark('maintenance:people:skipped');
     }
   }
 
@@ -287,7 +314,10 @@ export class MediaManagerContext {
   }
 
   updateGeneralSettings(
-    patch: Pick<Settings, 'embedMetadataOnSave' | 'hideLivePhotoCompanions' | 'scanOnLoad'>,
+    patch: Pick<
+      Settings,
+      'embedMetadataOnSave' | 'hideLivePhotoCompanions' | 'scanOnLoad' | 'preserveAppleOriginalsOnExport'
+    >,
   ): Settings {
     return this.scanService.updateGeneralSettings(patch);
   }
@@ -909,6 +939,10 @@ export class MediaManagerContext {
 
   async resolveMedia(id: string): Promise<MediaFileResult | null> {
     return this.mediaService.resolveMedia(id);
+  }
+
+  async resolveMotion(id: string): Promise<MediaFileResult | null> {
+    return this.mediaService.resolveMotion(id);
   }
 
   async resolveEditBase(id: string): Promise<MediaFileResult | null> {

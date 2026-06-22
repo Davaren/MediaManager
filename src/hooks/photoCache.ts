@@ -44,6 +44,12 @@ export function evictPhotos(client: QueryClient, ids: string[]): void {
   }
 }
 
+/** Drop cached photo records and list/lookup queries without touching settings or other data. */
+export function clearPhotoQueryCache(client: QueryClient): void {
+  client.removeQueries({ queryKey: photosRootKey });
+  client.removeQueries({ queryKey: ['photo'] });
+}
+
 export function applySyncDelta(client: QueryClient, delta: PhotosSyncResult): boolean {
   if (delta.resetCache) {
     client.removeQueries({ queryKey: photosRootKey });

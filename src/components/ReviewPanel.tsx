@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { useOrchestrationPublish } from '../orchestration/OrchestrationProvider';
-import { useInvalidatePeopleQuery, usePeopleQuery } from '../hooks/useDataQueries';
+import { usePeopleQuery } from '../hooks/useDataQueries';
 import { usePhotoLookup } from '../hooks/usePhotoLookup';
 import { useResize } from '../hooks/useResize';
 import { useViewport } from '../hooks/useViewport';
@@ -48,7 +48,6 @@ type ReviewPhotoPreviewHandlers = Omit<PreviewPaneHandlers, 'onNavigate' | 'onCl
 interface Props {
   settings?: AiSettings;
   onSettingsUpdated?: (ai: AiSettings) => void;
-  onPhotosChanged?: () => void;
   onOpenPhoto?: (
     photoId: string,
     opts?: { highlightFaceIds?: string[]; scopePhotoIds?: string[] },
@@ -104,7 +103,6 @@ function mergeFaceItems(
 export default function ReviewPanel({
   settings,
   onSettingsUpdated,
-  onPhotosChanged,
   onOpenPhoto,
   photoPreviewHandlers,
   onQueueUpdated,
@@ -136,7 +134,6 @@ export default function ReviewPanel({
   const [tab, setTab] = useState<ReviewTab>('faces');
   const [queue, setQueue] = useState<UnifiedReviewQueue | null>(null);
   const { data: people = [] } = usePeopleQuery();
-  const invalidatePeople = useInvalidatePeopleQuery();
   const { registerHandlers, publish } = useOrchestrationPublish();
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -578,9 +575,11 @@ export default function ReviewPanel({
   );
 
   const handleChanged = () => {
-    invalidatePeople();
-    publish('catalog.requestSync', { reason: 'review-panel-changed', wizardId: 'review' }, 'client.requestSync');
-    onPhotosChanged?.();
+    publish(
+      'catalog.peopleMutated',
+      { reason: 'review-panel-changed', scope: 'people' },
+      'client.peopleMutated',
+    );
   };
 
   const clearPlaceholders = async () => {
@@ -685,8 +684,16 @@ export default function ReviewPanel({
         setClusterProgress(null);
         setQueueBuilding(false);
       }
-      invalidatePeople();
-      onPhotosChanged?.();
+      publish(
+        'catalog.requestSync',
+        { reason: 'review-auto-assign-complete', scope: 'review' },
+        'client.requestSync',
+      );
+      publish(
+        'catalog.peopleMutated',
+        { reason: 'review-auto-assign-complete', scope: 'people' },
+        'client.peopleMutated',
+      );
       toastSuccess(`Assigned ${result.assigned} of ${result.scanned} unassigned faces`);
       setAutoAssignPreview(result.assigned);
     } catch (err) {
@@ -704,8 +711,7 @@ export default function ReviewPanel({
     autoAssignValues.faceAutoAssignMinScore,
     autoAssignOptions,
     autoAssignPreview,
-    invalidatePeople,
-    onPhotosChanged,
+    publish,
     queue,
     showTuning,
   ]);
@@ -949,7 +955,11 @@ export default function ReviewPanel({
                   scheduleBackgroundSync();
                 }
                 if (opts?.refreshPeople !== false) {
-                  invalidatePeople();
+                  publish(
+                    'catalog.peopleMutated',
+                    { reason: 'face-assigned', scope: 'people' },
+                    'client.peopleMutated',
+                  );
                 }
               }}
               onOpenPhoto={onOpenPhoto}
@@ -966,9 +976,11 @@ export default function ReviewPanel({
             groups={queue.tags}
             onChanged={(tag, affectedPhotoIds) => {
               applyTagReviewChange(tag, affectedPhotoIds);
-              invalidatePeople();
-              onPhotosChanged?.();
-              scheduleBackgroundSync();
+              publish(
+                'catalog.peopleMutated',
+                { reason: 'tag-review-changed', scope: 'people' },
+                'client.peopleMutated',
+              );
             }}
             onOpenPhoto={onOpenPhoto}
             onPreviewPhoto={photoPreviewHandlers ? openPreview : undefined}

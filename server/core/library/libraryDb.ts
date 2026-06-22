@@ -1,6 +1,7 @@
 import { userDataFile } from '../paths';
 import { openWritableDatabase, type WritableDb } from '../sqlite/writableDb';
 import { LIBRARY_FTS_SCHEMA_SQL, LIBRARY_INDEXES_SQL, LIBRARY_TABLES_SQL } from './schema';
+import { bootMark, bootTimedSync } from '../../../src/shared/bootLog';
 
 const FLUSH_INTERVAL = 25;
 
@@ -37,6 +38,7 @@ function integrityCheckOk(database: WritableDb): boolean {
 
 function repairLibraryDbIndexesIfNeeded(database: WritableDb): void {
   if (integrityCheckOk(database)) return;
+  bootMark('library:reindex-start');
   console.warn(
     '[PhotoManager] library.db integrity check failed — REINDEX started (this may take a few minutes)…',
   );
@@ -46,11 +48,14 @@ function repairLibraryDbIndexesIfNeeded(database: WritableDb): void {
     database.checkpoint();
     if (ok) {
       console.log('[PhotoManager] REINDEX finished — library.db integrity ok');
+      bootMark('library:reindex-done', { ok: true });
     } else {
       console.error('[PhotoManager] library.db still corrupt after REINDEX');
+      bootMark('library:reindex-done', { ok: false });
     }
   } catch (err) {
     console.error('[PhotoManager] library.db REINDEX failed:', err);
+    bootMark('library:reindex-failed');
   }
 }
 
@@ -123,17 +128,23 @@ function migrateLibrarySchema(database: WritableDb): void {
 export function getLibraryDb(): WritableDb {
   if (!db) {
     console.log('[PhotoManager] Opening library.db…');
-    db = openWritableDatabase(libraryDbPath());
-    db.exec(LIBRARY_TABLES_SQL);
-    migrateLibrarySchema(db);
-    db.exec(LIBRARY_INDEXES_SQL);
-    try {
-      db.exec(LIBRARY_FTS_SCHEMA_SQL);
-    } catch {
-      /* FTS5 trigram may be unavailable on older SQLite builds */
-    }
+    bootTimedSync('library:open-db', () => {
+      db = openWritableDatabase(libraryDbPath());
+    });
+    bootTimedSync('library:schema-migrate', () => {
+      db!.exec(LIBRARY_TABLES_SQL);
+      migrateLibrarySchema(db!);
+    });
+    bootTimedSync('library:indexes', () => db!.exec(LIBRARY_INDEXES_SQL));
+    bootTimedSync('library:fts', () => {
+      try {
+        db!.exec(LIBRARY_FTS_SCHEMA_SQL);
+      } catch {
+        /* FTS5 trigram may be unavailable on older SQLite builds */
+      }
+    });
   }
-  return db;
+  return db!;
 }
 
 export function scheduleLibraryFlush(): void {

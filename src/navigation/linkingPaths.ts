@@ -104,7 +104,7 @@ export function parseAppPath(
       const raw = rest[0] ?? 'general';
       const section = (raw === 'cache' ? 'general' : raw) as SettingsSection;
       return {
-        menuPath: [],
+        menuPath: ['settings'],
         content: {
           screen: 'Settings',
           section: SETTINGS_SECTIONS.has(section) ? section : 'general',

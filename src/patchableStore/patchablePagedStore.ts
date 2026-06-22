@@ -25,7 +25,7 @@ export function resetSessionState<TItem, TSessionMeta>(
 ): PatchablePagedStoreState<TItem, TSessionMeta> {
   return {
     ...createEmptyState(sessionKey, prev.sessionId + 1, initialMeta),
-    status: 'bootstrapping',
+    status: 'idle',
   };
 }
 

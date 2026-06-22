@@ -279,8 +279,8 @@ body.is-resizing * {
 .photo-select-check {
   position: absolute;
   top: 8px;
-  right: 8px;
-  left: auto;
+  left: 8px;
+  right: auto;
   width: 22px;
   height: 22px;
   border-radius: 6px;

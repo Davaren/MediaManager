@@ -25,6 +25,7 @@ export interface PhoneBackupExportEngineDeps {
   getLocation: (locationId: string) => ManagedLocation | undefined;
   getPhotosForLocation: (locationId: string) => PhotoRecord[];
   getPhoto: (photoId: string) => PhotoRecord | undefined;
+  preserveAppleOriginalsOnExport?: boolean;
 }
 
 export interface PhoneBackupExportContext extends PhoneBackupExportEngineDeps {

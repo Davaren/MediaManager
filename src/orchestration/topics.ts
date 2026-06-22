@@ -6,10 +6,18 @@ import type {
   ReviewQueueReadyEvent,
 } from '../shared/types';
 
+/** How broadly a client-initiated sync should refresh downstream subscribers. */
+export type CatalogSyncScope =
+  | 'full'
+  | 'people'
+  | 'review'
+  | 'metadata';
+
 /** Client-initiated catalog sync request (wizards, manual refresh). */
 export interface CatalogRequestSyncPayload {
   reason: string;
   wizardId?: string;
+  scope?: CatalogSyncScope;
 }
 
 /** People/face mutation after API success. */
@@ -17,6 +25,7 @@ export interface CatalogPeopleMutatedPayload {
   personId?: string;
   photoId?: string;
   reason: string;
+  scope?: CatalogSyncScope;
 }
 
 export interface CatalogPhotosChangedPayload {

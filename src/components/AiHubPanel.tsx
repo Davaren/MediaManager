@@ -26,7 +26,6 @@ interface Props {
   reviewBadgeCount?: number;
   reviewStats?: ReviewQueueStats;
   onReviewBadgeChange?: (count: number) => void;
-  onPhotosChanged: () => void;
   onSettingsUpdated?: (ai: AiSettings) => void;
   onOpenPhoto?: (
     photoId: string,
@@ -59,7 +58,6 @@ export default function AiHubPanel({
   reviewBadgeCount = 0,
   reviewStats,
   onReviewBadgeChange,
-  onPhotosChanged,
   onSettingsUpdated,
   onOpenPhoto,
   photoPreviewHandlers,
@@ -97,7 +95,6 @@ export default function AiHubPanel({
           locations={locations}
           personFilter={personFilter}
           onFilterPerson={onFilterPerson}
-          onPhotosChanged={onPhotosChanged}
           onNavigateReview={() => onTabChange('review')}
           onOpenPhoto={onOpenPhoto}
           photoPreviewHandlers={photoPreviewHandlers}
@@ -115,7 +112,6 @@ export default function AiHubPanel({
           selectedPhotoIds={selectedPhotoIds}
           forceReanalyze={forceReanalyze}
           onForceReanalyzeChange={onForceReanalyzeChange}
-          onPhotosChanged={onPhotosChanged}
           onReviewFaces={() => onTabChange('review')}
           resumeTaskId={resumeTaskId}
           onResumeConsumed={onResumeConsumed}
@@ -126,7 +122,6 @@ export default function AiHubPanel({
         <ReviewPanel
           settings={{ ...DEFAULT_AI_SETTINGS, ...settings }}
           onSettingsUpdated={onSettingsUpdated}
-          onPhotosChanged={onPhotosChanged}
           onOpenPhoto={onOpenPhoto}
           photoPreviewHandlers={photoPreviewHandlers}
           initialStats={reviewStats}

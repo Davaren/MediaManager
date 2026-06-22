@@ -17,7 +17,7 @@ interface UseLocationManagementOptions {
   locationFilter: string;
   setLocationFilter: (id: string) => void;
   onNavigateLibrary: () => void;
-  syncPhotos: () => Promise<import('../shared/types').PhotosSyncResult | null>;
+  requestCatalogSync: (reason: string) => void;
   setSettings: (settings: Settings) => void;
   onRemoveError?: (message: string) => void;
 }
@@ -27,7 +27,7 @@ export function useLocationManagement({
   locationFilter,
   setLocationFilter,
   onNavigateLibrary,
-  syncPhotos,
+  requestCatalogSync,
   setSettings,
   onRemoveError,
 }: UseLocationManagementOptions) {
@@ -208,9 +208,9 @@ export function useLocationManagement({
       const updated = await api.unlockLocation(unlockTarget.id, password, rememberPassword);
       setSettings(updated);
       advanceUnlockQueue();
-      void syncPhotos();
+      requestCatalogSync('location-unlocked');
     },
-    [unlockTarget, setSettings, advanceUnlockQueue, syncPhotos],
+    [unlockTarget, setSettings, advanceUnlockQueue, requestCatalogSync],
   );
 
   const confirmRemoveLocation = useCallback(
@@ -220,12 +220,12 @@ export function useLocationManagement({
         const s = await api.removeLocation(locationId, { purgeArtifacts });
         setSettings(s);
         if (removedIds.has(locationFilter)) setLocationFilter('all');
-        await syncPhotos();
+        requestCatalogSync('location-removed');
       } catch (err) {
         onRemoveError?.(err instanceof Error ? err.message : String(err));
       }
     },
-    [locations, locationFilter, setLocationFilter, setSettings, syncPhotos, onRemoveError],
+    [locations, locationFilter, setLocationFilter, setSettings, requestCatalogSync, onRemoveError],
   );
 
   const startLocationRename = useCallback((loc: ManagedLocation) => {

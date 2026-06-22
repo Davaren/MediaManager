@@ -256,6 +256,7 @@ export default function OrganizeWizard({ locations, resumeTaskId, onResumeConsum
 
   if (step === 'preview' && plan) {
     const renames = plan.moves.filter((m) => m.renamed).length;
+    const bundleCount = plan.livePhotoBundleCount ?? 0;
     return (
       <div className="wizard">
         {steps}
@@ -268,6 +269,13 @@ export default function OrganizeWizard({ locations, resumeTaskId, onResumeConsum
               <>
                 {' '}
                 · <strong>{renames}</strong> renamed to avoid collisions
+              </>
+            )}
+            {bundleCount > 0 && (
+              <>
+                {' '}
+                · <strong>{bundleCount}</strong> Live Photo bundle{bundleCount === 1 ? '' : 's'}{' '}
+                (companion videos and .AAE sidecars move together)
               </>
             )}
           </p>

@@ -83,6 +83,17 @@ protocol.registerSchemesAsPrivileged([
     },
   },
   {
+    scheme: 'motion',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      stream: true,
+      corsEnabled: true,
+      bypassCSP: true,
+    },
+  },
+  {
     scheme: 'edit-base',
     privileges: {
       standard: true,
@@ -304,6 +315,13 @@ function registerProtocols(): void {
     return serveMediaFetchResponse(request, result.path, result.contentType);
   });
 
+  protocol.handle('motion', async (request) => {
+    const id = extractId(request.url);
+    const result = await ctx!.resolveMotion(id);
+    if (!result) return new Response(null, { status: 404 });
+    return serveMediaFetchResponse(request, result.path, result.contentType);
+  });
+
   protocol.handle('edit-base', async (request) => {
     const id = extractId(request.url);
     const result = await ctx!.resolveEditBase(id);
@@ -404,7 +422,10 @@ function createIpcHandlerMap(): Record<string, (...args: unknown[]) => unknown> 
     'settings:updateGeneral': (patch) =>
       clientSettings(
         ctx!.updateGeneralSettings(
-          patch as Pick<Settings, 'embedMetadataOnSave' | 'hideLivePhotoCompanions' | 'scanOnLoad'>,
+          patch as Pick<
+            Settings,
+            'embedMetadataOnSave' | 'hideLivePhotoCompanions' | 'scanOnLoad' | 'preserveAppleOriginalsOnExport'
+          >,
         ),
       ),
     'cache:stats': () => ctx!.getCacheStats(),

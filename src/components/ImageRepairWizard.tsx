@@ -13,14 +13,12 @@ import type { ImageRepairProgress, ImageRepairResult, ManagedLocation } from '..
 
 interface Props {
   locations: ManagedLocation[];
-  onPhotosChanged?: () => void;
   resumeTaskId?: string | null;
   onResumeConsumed?: () => void;
 }
 
 export default function ImageRepairWizard({
   locations,
-  onPhotosChanged,
   resumeTaskId,
   onResumeConsumed,
 }: Props) {
@@ -37,10 +35,9 @@ export default function ImageRepairWizard({
     (repairResult: ImageRepairResult) => {
       if (repairResult.repaired > 0) {
         requestCatalogSync('image-repair-complete', 'image-repair');
-        onPhotosChanged?.();
       }
     },
-    [onPhotosChanged, requestCatalogSync],
+    [requestCatalogSync],
   );
 
   const {

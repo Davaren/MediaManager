@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import type Database from 'better-sqlite3';
 import initSqlJs, { type Database as SqlJsDatabase, type Statement as SqlJsStatement } from 'sql.js';
+import { bootMark, bootTimed } from '../../../src/shared/bootLog';
 
 export type ReadonlyDb = Pick<Database.Database, 'prepare' | 'close'>;
 
@@ -30,15 +31,20 @@ function canUseBetterSqlite(): boolean {
 
 export async function initReadonlySqliteBackend(): Promise<void> {
   if (useSqlJs !== null) return;
-  useSqlJs = !canUseBetterSqlite();
-  if (useSqlJs) {
-    console.warn(
-      '[PhotoManager] better-sqlite3 unavailable for readonly DB — using sql.js. Run: npx electron-rebuild -f -w better-sqlite3',
-    );
-    sqlJsModule = await initSqlJs({
-      locateFile: (file) => require.resolve(`sql.js/dist/${file}`),
+  await bootTimed('sqlite:readonly-init', async () => {
+    useSqlJs = !canUseBetterSqlite();
+    if (useSqlJs) {
+      console.warn(
+        '[PhotoManager] better-sqlite3 unavailable for readonly DB — using sql.js. Run: npx electron-rebuild -f -w better-sqlite3',
+      );
+      sqlJsModule = await initSqlJs({
+        locateFile: (file) => require.resolve(`sql.js/dist/${file}`),
+      });
+    }
+    bootMark('sqlite:readonly-init:backend', {
+      backend: useSqlJs ? 'sql.js' : 'better-sqlite3',
     });
-  }
+  });
 }
 
 class SqlJsPreparedStatement {

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { clearPhotoQueryCache } from '../hooks/photoCache';
 import { api } from '../api';
 import { useConfirm } from '../context/Confirm';
 import { formatBytes } from '../format';
@@ -112,7 +113,7 @@ export default function CacheManagementPanel({ embedded = false }: { embedded?: 
   const clearClientCache = (id: string) => {
     if (id === 'thumb-memory') thumbLoader.clear();
     else if (id === 'media-prefetch') clearMediaPrefetchCache();
-    else if (id === 'react-query') queryClient.clear();
+    else if (id === 'react-query') clearPhotoQueryCache(queryClient);
     refreshClientRows();
     setMessage('Cleared in-app cache.');
   };
@@ -120,7 +121,7 @@ export default function CacheManagementPanel({ embedded = false }: { embedded?: 
   const clearAllClientCaches = () => {
     thumbLoader.clear();
     clearMediaPrefetchCache();
-    queryClient.clear();
+    clearPhotoQueryCache(queryClient);
     refreshClientRows();
     setMessage('Cleared all in-app caches.');
   };

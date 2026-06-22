@@ -4,6 +4,15 @@ import { createMutableBypass } from './bypassState';
  * TEMP: isolate startup data loading while debugging SQLite catalog migration.
  * `true` = skip that load. Default `false` = normal behavior.
  *
+ * Boot timing logs (`[boot]` in the Electron main terminal, `[renderer] [boot]` via
+ * console bridge) complement these toggles for isolating slow phases. Enabled in
+ * DEV by default; set MEDIA_MANAGER_BOOT_LOG=1 for packaged builds.
+ *
+ * When all four core renderer milestones complete (shell, settings, locationCounts,
+ * libraryPhotos), `[boot] renderer:app-load-complete` prints an app-load summary. The renderer
+ * emits `renderer:app-load-complete` once shell, settings, location counts, and
+ * library grid have all reported or been bypassed.
+ *
  * RE-ENABLE ORDER — restart app after each step; confirm shell loads before next step:
  *  1. settings         — settings.json / mounted locations list
  *  2. catalogMigration — one-time JSON→SQLite catalog import (can be slow)

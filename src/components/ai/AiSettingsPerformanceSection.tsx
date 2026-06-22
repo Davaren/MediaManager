@@ -15,7 +15,7 @@ export default function AiSettingsPerformanceSection({
 }: Props) {
   return (
     <section id="ai-settings-performance" aria-labelledby="ai-settings-performance-title">
-      <h3 id="ai-settings-performance-title" className="ai-settings-section-title">
+      <h3 id="ai-settings-performance-title" className="settings-section-title">
         Performance
       </h3>
       <div className="ai-capability-card">

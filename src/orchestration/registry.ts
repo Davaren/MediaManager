@@ -2,6 +2,8 @@ import { startTransition } from 'react';
 import type { OrchestrationBus, OrchestrationPublisher, OrchestrationSubscriber } from './bus';
 import type { OrchestrationContext } from './context';
 import { registerInlineBypassSubscribers } from './inlineBypass';
+import { isRequestSyncPayload, resolveSyncScope, syncScopeAllows } from './syncScope';
+import type { CatalogPeopleMutatedPayload, CatalogSyncScope } from './topics';
 
 export const ORCHESTRATION_PUBLISHERS: OrchestrationPublisher[] = [
   {
@@ -174,6 +176,17 @@ const CATALOG_SYNC_ON_COMPLETE_KINDS = new Set([
   'ai-analysis',
 ]);
 
+function requestSyncScope(event: { topic: string; payload: unknown }): CatalogSyncScope {
+  if (event.topic !== 'catalog.requestSync' || !isRequestSyncPayload(event.payload)) {
+    return 'full';
+  }
+  return resolveSyncScope(event.payload);
+}
+
+function peopleMutatedScope(payload: CatalogPeopleMutatedPayload): CatalogSyncScope {
+  return resolveSyncScope(payload);
+}
+
 export const ORCHESTRATION_SUBSCRIBERS: OrchestrationSubscriber[] = [
   {
     id: 'photoCatalogSync',
@@ -183,6 +196,10 @@ export const ORCHESTRATION_SUBSCRIBERS: OrchestrationSubscriber[] = [
     debounceMs: (event) => (event.topic === 'catalog.requestSync' ? 0 : 150),
     debugOrder: 1,
     handle: (ctx, event) => {
+      if (event.topic === 'catalog.requestSync') {
+        const scope = requestSyncScope(event);
+        if (!syncScopeAllows(scope, ['full', 'metadata'])) return;
+      }
       if (event.topic !== 'catalog.requestSync' && ctx.isSourceScanRunning()) return;
       void ctx.handlers.syncPhotos?.();
     },
@@ -207,6 +224,10 @@ export const ORCHESTRATION_SUBSCRIBERS: OrchestrationSubscriber[] = [
     debounceMs: 1500,
     debugOrder: 4,
     handle: (ctx, event) => {
+      if (event.topic === 'catalog.requestSync') {
+        const scope = requestSyncScope(event);
+        if (!syncScopeAllows(scope, 'full')) return;
+      }
       if (event.topic !== 'catalog.requestSync' && ctx.isSourceScanRunning()) return;
       ctx.handlers.invalidateLocationCounts?.();
     },
@@ -248,7 +269,15 @@ export const ORCHESTRATION_SUBSCRIBERS: OrchestrationSubscriber[] = [
     topics: ['catalog.photosChanged', 'catalog.reviewQueueReady', 'catalog.reviewDelta', 'catalog.clusterProgress', 'catalog.requestSync', 'catalog.peopleMutated'],
     debounceMs: 500,
     debugOrder: 5,
-    handle: (ctx) => {
+    handle: (ctx, event) => {
+      if (event.topic === 'catalog.requestSync') {
+        const scope = requestSyncScope(event);
+        if (!syncScopeAllows(scope, ['full', 'people', 'review'])) return;
+      }
+      if (event.topic === 'catalog.peopleMutated') {
+        const scope = peopleMutatedScope(event.payload);
+        if (!syncScopeAllows(scope, ['full', 'people', 'review'])) return;
+      }
       ctx.handlers.invalidateReviewStats?.();
     },
   },
@@ -259,41 +288,63 @@ export const ORCHESTRATION_SUBSCRIBERS: OrchestrationSubscriber[] = [
     topics: ['catalog.photosChanged', 'catalog.peopleMutated', 'catalog.requestSync'],
     debounceMs: 200,
     debugOrder: 6,
-    handle: (ctx) => {
+    handle: (ctx, event) => {
+      if (event.topic === 'catalog.requestSync') {
+        const scope = requestSyncScope(event);
+        if (!syncScopeAllows(scope, ['full', 'people', 'review'])) return;
+      }
+      if (event.topic === 'catalog.peopleMutated') {
+        const scope = peopleMutatedScope(event.payload);
+        if (!syncScopeAllows(scope, ['full', 'people', 'review'])) return;
+      }
       ctx.handlers.invalidatePeopleQuery?.();
     },
   },
   {
     id: 'personDetailPhotos',
     label: 'Person detail photos',
-    description: 'Bootstrap person detail grid on catalog change',
-    topics: ['catalog.photosChanged', 'catalog.requestSync'],
+    description: 'Bootstrap person detail grid on scoped catalog sync or people mutation',
+    topics: ['catalog.requestSync', 'catalog.peopleMutated'],
     debounceMs: 200,
     debugOrder: 7,
-    handle: (ctx) => {
-      ctx.handlers.bootstrapPersonDetailGrid?.();
+    handle: (ctx, event) => {
+      if (event.topic === 'catalog.requestSync') {
+        const scope = requestSyncScope(event);
+        if (!syncScopeAllows(scope, ['full', 'people'])) return;
+        ctx.handlers.bootstrapPersonDetailGrid?.();
+        return;
+      }
+      const scope = peopleMutatedScope(event.payload);
+      if (!syncScopeAllows(scope, ['full', 'people'])) return;
+      ctx.handlers.bootstrapPersonDetailGrid?.(event.payload.personId);
     },
   },
   {
     id: 'reviewQueue',
     label: 'Review queue',
-    description: 'Reload review queue on catalog change',
-    topics: ['catalog.photosChanged', 'catalog.requestSync'],
+    description: 'Reload review queue on scoped catalog sync request',
+    topics: ['catalog.requestSync'],
     debounceMs: 200,
     debugOrder: 8,
-    handle: (ctx) => {
+    handle: (ctx, event) => {
+      const scope = requestSyncScope(event);
+      if (!syncScopeAllows(scope, ['full', 'review'])) return;
       ctx.handlers.reloadReviewQueue?.();
     },
   },
   {
     id: 'faceOverlayReload',
     label: 'Face overlay reload',
-    description: 'Reload face analysis on catalog change',
-    topics: ['catalog.photosChanged', 'catalog.requestSync'],
+    description: 'Reload face analysis when people or metadata changes affect the open photo',
+    topics: ['catalog.peopleMutated', 'ui.photoMetadataSaved'],
     debounceMs: 200,
     debugOrder: 9,
-    handle: (ctx) => {
-      ctx.handlers.reloadFaceOverlay?.();
+    handle: (ctx, event) => {
+      if (event.topic === 'catalog.peopleMutated') {
+        ctx.handlers.reloadFaceOverlay?.(event.payload.photoId);
+        return;
+      }
+      ctx.handlers.reloadFaceOverlay?.(event.payload.photoId);
     },
   },
   {
@@ -305,17 +356,6 @@ export const ORCHESTRATION_SUBSCRIBERS: OrchestrationSubscriber[] = [
     debugOrder: 10,
     handle: (ctx) => {
       ctx.handlers.invalidateSettings?.();
-    },
-  },
-  {
-    id: 'gridBootstrap',
-    label: 'Grid bootstrap',
-    description: 'Patchable store bootstrap on catalog reset',
-    topics: ['catalog.photosChanged'],
-    debounceMs: 200,
-    debugOrder: 11,
-    handle: (ctx) => {
-      ctx.handlers.bootstrapLibraryGrid?.();
     },
   },
   {
@@ -348,29 +388,6 @@ export const ORCHESTRATION_SUBSCRIBERS: OrchestrationSubscriber[] = [
     },
   },
   {
-    id: 'selectionLookup',
-    label: 'Selection lookup',
-    description: 'Fetch selected photo records',
-    topics: ['ui.selectionChanged'],
-    debugOrder: 16,
-    handle: (ctx, event) => {
-      ctx.handlers.lookupSelectedPhotos?.(event.payload.sessionKey, event.payload.photoIds);
-    },
-  },
-  {
-    id: 'previewPanelLoads',
-    label: 'Preview panel loads',
-    description: 'Preview pane API loads on focus change',
-    topics: ['ui.previewFocusChanged'],
-    debugOrder: 17,
-    handle: (ctx, event) => {
-      ctx.handlers.loadPreviewPanelData?.(event.payload.sessionKey, event.payload.photoId);
-      if (event.payload.flatIndex !== undefined && event.payload.photoId) {
-        ctx.handlers.ensurePreviewPhotoAtIndex?.(event.payload.sessionKey, event.payload.flatIndex);
-      }
-    },
-  },
-  {
     id: 'previewDetailsUi',
     label: 'Preview details UI',
     description: 'Preview details tab/expand',
@@ -398,16 +415,6 @@ export const ORCHESTRATION_SUBSCRIBERS: OrchestrationSubscriber[] = [
     debugOrder: 22,
     handle: (ctx, event) => {
       ctx.handlers.handleEditorSaved?.(event.payload.photoId);
-    },
-  },
-  {
-    id: 'peopleMutatedHandler',
-    label: 'People mutated handler',
-    description: 'Downstream updates after people mutation',
-    topics: ['catalog.peopleMutated'],
-    debugOrder: 23,
-    handle: (ctx, event) => {
-      ctx.handlers.handlePeopleMutated?.(event.payload.personId, event.payload.photoId);
     },
   },
   {

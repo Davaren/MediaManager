@@ -209,7 +209,8 @@
 }
 
 .photo-cell:hover .photo-cell-actions,
-.photo-cell:focus-within .photo-cell-actions {
+.photo-cell:focus-within .photo-cell-actions,
+.photo-cell.multi-selected .photo-cell-actions {
   opacity: 1;
   pointer-events: auto;
 }

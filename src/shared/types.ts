@@ -770,11 +770,14 @@ export interface Settings {
   embedMetadataOnSave?: boolean;
   /** When true, empty managed locations are scanned automatically on app startup. */
   scanOnLoad?: boolean;
+  /** When true (default), exports include original HEIC/JPG, companion MOV, and .aae sidecars. */
+  preserveAppleOriginalsOnExport?: boolean;
 }
 
 export type CacheCategory =
   | 'thumbnails'
   | 'heic'
+  | 'motion'
   | 'faceCrops'
   | 'backupCache'
   | 'models'
@@ -1054,6 +1057,8 @@ export interface OrganizePlan {
   cleanupEmptyDirs: boolean;
   /** When true, every entry is copied instead of moved. */
   copyOnly?: boolean;
+  /** Live Photo pairs that will move together (still + motion). */
+  livePhotoBundleCount?: number;
 }
 
 export interface OrganizeProgress {

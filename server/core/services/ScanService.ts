@@ -143,7 +143,10 @@ export class ScanService {
   }
 
   updateGeneralSettings(
-    patch: Pick<Settings, 'embedMetadataOnSave' | 'hideLivePhotoCompanions' | 'scanOnLoad'>,
+    patch: Pick<
+      Settings,
+      'embedMetadataOnSave' | 'hideLivePhotoCompanions' | 'scanOnLoad' | 'preserveAppleOriginalsOnExport'
+    >,
   ): Settings {
     return this.deps.settings.update(patch);
   }

@@ -3,6 +3,9 @@ import * as path from 'node:path';
 import { describe, it } from 'node:test';
 import type { ManagedLocation } from '../../src/shared/types';
 import { isManagedPath, planMoveToFolder } from './organizer';
+import type { PhotoIndex } from './store';
+
+const emptyIndex = { get: () => undefined } as unknown as PhotoIndex;
 
 const MANAGED_ROOT = path.resolve('C:/managed/photos');
 const NESTED_DIR = path.join(MANAGED_ROOT, 'vacation', '2024');
@@ -31,13 +34,13 @@ describe('organizer path validation', () => {
 
   it('planMoveToFolder throws when destination is not managed', () => {
     assert.throws(
-      () => planMoveToFolder([], OUTSIDE_DIR, locations),
+      () => planMoveToFolder([], OUTSIDE_DIR, locations, emptyIndex),
       /Destination must be inside a managed location/,
     );
   });
 
   it('planMoveToFolder accepts a managed destination', () => {
-    const plan = planMoveToFolder([], NESTED_DIR, locations);
+    const plan = planMoveToFolder([], NESTED_DIR, locations, emptyIndex);
     assert.equal(plan.pattern, 'type');
     assert.equal(plan.moves.length, 0);
     assert.equal(plan.alreadyOrganized, 0);

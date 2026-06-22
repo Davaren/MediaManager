@@ -5,12 +5,45 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
 }
 
-.settings-section {
+.settings-panel .settings-tabs.dupe-tabs {
+  flex-shrink: 0;
+  padding: 0 var(--space-5);
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--surface);
+}
+
+.settings-panel .app-toolbar--tabbed + .settings-tabs.dupe-tabs {
+  border-top: none;
+}
+
+.settings-panel .settings-segmented {
+  max-width: 100%;
+}
+
+.settings-page {
+  display: none;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+}
+
+.settings-page--active {
+  display: flex;
+}
+
+.settings-page-scroll,
+.settings-ai-host {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+}
+
+.settings-section {
   max-width: 720px;
   margin: 0 auto;
   padding: var(--space-5);

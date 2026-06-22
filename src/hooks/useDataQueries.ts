@@ -1,7 +1,9 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { api } from '../api';
 import { useStartupBypassEnabled } from './useBypassToggles';
+import { bootMark, bootMarkOnce } from '../shared/bootLog';
+import { noteAppLoadSecondary } from '../app/appLoadLog';
 
 type UsePeopleQueryOptions =
   | boolean
@@ -85,9 +87,12 @@ export function useInvalidateReviewStatsQuery() {
 
 export function useAiStatusQuery(enabled = true) {
   const aiStatusLoadEnabled = useStartupBypassEnabled('aiStatus');
-  return useQuery({
+  const readyLoggedRef = useRef(false);
+  const bypassLoggedRef = useRef(false);
+  const query = useQuery({
     queryKey: ['aiStatus'],
     queryFn: async () => {
+      bootMark('renderer:ai-status-fetch-start');
       const [caption, models] = await Promise.all([
         api.getCaptionProviderStatus(),
         api.getModelInstallStatus(),
@@ -97,6 +102,22 @@ export function useAiStatusQuery(enabled = true) {
     enabled: enabled && aiStatusLoadEnabled,
     staleTime: 60_000,
   });
+
+  useEffect(() => {
+    if (aiStatusLoadEnabled || bypassLoggedRef.current) return;
+    bypassLoggedRef.current = true;
+    bootMarkOnce('renderer:ai-status-ready', { bypassed: true });
+    noteAppLoadSecondary('ai-status', { bypassed: true });
+  }, [aiStatusLoadEnabled]);
+
+  useEffect(() => {
+    if (!aiStatusLoadEnabled || !query.isSuccess || readyLoggedRef.current) return;
+    readyLoggedRef.current = true;
+    bootMark('renderer:ai-status-ready');
+    noteAppLoadSecondary('ai-status');
+  }, [aiStatusLoadEnabled, query.isSuccess]);
+
+  return query;
 }
 
 export type { Person, ReviewQueueStats } from '../shared/types';

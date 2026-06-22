@@ -228,6 +228,7 @@ export const HTTP_ONLY_ROUTES: readonly HttpOnlyRoute[] = [
 export const MEDIA_ROUTES: readonly MediaRoute[] = [
   { name: 'mediaThumb', httpMethod: 'GET', httpPath: '/media/thumb/:id' },
   { name: 'mediaFull', httpMethod: 'GET', httpPath: '/media/full/:id' },
+  { name: 'mediaMotion', httpMethod: 'GET', httpPath: '/media/motion/:id' },
   { name: 'mediaEditBase', httpMethod: 'GET', httpPath: '/media/edit-base/:id' },
   { name: 'mediaFace', httpMethod: 'GET', httpPath: '/media/face/:id' },
   { name: 'mediaPersonAvatar', httpMethod: 'GET', httpPath: '/media/person-avatar/:id' },

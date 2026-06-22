@@ -60,8 +60,12 @@ describe('parseAppPath', () => {
       content: { screen: 'Tool', tool: 'organize' },
     });
     expect(parseAppPath('/settings/cache')).toEqual({
-      menuPath: [],
+      menuPath: ['settings'],
       content: { screen: 'Settings', section: 'general' },
+    });
+    expect(parseAppPath('/settings/ai')).toEqual({
+      menuPath: ['settings'],
+      content: { screen: 'Settings', section: 'ai' },
     });
     expect(parseAppPath('/tasks')).toEqual({
       menuPath: [],

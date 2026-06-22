@@ -1,8 +1,10 @@
+import * as path from 'path';
 import type { ManagedLocation, PhotoRecord, ScanProgress } from '../../src/shared/types';
 import { IMAGE_EXTENSIONS } from '../../src/shared/mediaKind';
 import type { PhotoIndex } from './store';
 import type { ScanLocationOptions } from './scanner';
 import {
+  fileContainsContentId,
   isLivePhotoProbeCandidate,
   readLivePhotoSignals,
 } from './livePhotoMetadata';
@@ -127,6 +129,64 @@ interface ProbeResult {
   embeddedMotionPhoto?: boolean;
 }
 
+const BASENAME_STILL_EXTS = new Set(['.heic', '.heif', '.jpg', '.jpeg']);
+
+function basenameKey(record: PhotoRecord): string {
+  return path.basename(record.path, path.extname(record.path)).toLowerCase();
+}
+
+function pairByBasename(
+  records: PhotoRecord[],
+  usedPhotos: Set<string>,
+  usedVideos: Set<string>,
+): Map<string, { primaryId: string; companionId: string }> {
+  const byDir = new Map<string, { photos: PhotoRecord[]; videos: PhotoRecord[] }>();
+
+  for (const record of records) {
+    const dir = path.dirname(record.path).toLowerCase();
+    const bucket = byDir.get(dir) ?? { photos: [], videos: [] };
+    if (
+      isStillCandidate(record) &&
+      BASENAME_STILL_EXTS.has(record.ext.toLowerCase()) &&
+      !usedPhotos.has(record.id)
+    ) {
+      bucket.photos.push(record);
+    } else if (
+      isVideoCandidate(record) &&
+      record.ext.toLowerCase() === '.mov' &&
+      !usedVideos.has(record.id)
+    ) {
+      bucket.videos.push(record);
+    }
+    byDir.set(dir, bucket);
+  }
+
+  const pairs = new Map<string, { primaryId: string; companionId: string }>();
+  for (const [dir, bucket] of byDir) {
+    const videosByBase = new Map(bucket.videos.map((v) => [basenameKey(v), v]));
+    const photosByBase = new Map<string, PhotoRecord[]>();
+    for (const photo of bucket.photos) {
+      const base = basenameKey(photo);
+      const list = photosByBase.get(base) ?? [];
+      list.push(photo);
+      photosByBase.set(base, list);
+    }
+    for (const [base, photos] of photosByBase) {
+      const video = videosByBase.get(base);
+      if (!video || usedVideos.has(video.id)) continue;
+      const stillCandidates = photos.filter((p) => !usedPhotos.has(p.id));
+      if (stillCandidates.length === 0) continue;
+      const primary = pickPrimaryStill(stillCandidates, video);
+      const key = `basename:${dir}:${base}`;
+      pairs.set(key, { primaryId: primary.id, companionId: video.id });
+      usedPhotos.add(primary.id);
+      usedVideos.add(video.id);
+    }
+  }
+
+  return pairs;
+}
+
 function pairByContentIds(
   records: PhotoRecord[],
 ): Map<string, { primaryId: string; companionId: string }> {
@@ -162,6 +222,61 @@ function pairByContentIds(
   return pairs;
 }
 
+async function pairByBinaryContentId(
+  records: PhotoRecord[],
+  usedPhotos: Set<string>,
+  usedVideos: Set<string>,
+  resolvePath: (record: PhotoRecord) => Promise<string | null>,
+): Promise<Map<string, { primaryId: string; companionId: string }>> {
+  const byDir = new Map<string, { photos: PhotoRecord[]; videos: PhotoRecord[] }>();
+
+  for (const record of records) {
+    const dir = path.dirname(record.path).toLowerCase();
+    const bucket = byDir.get(dir) ?? { photos: [], videos: [] };
+    if (
+      isStillCandidate(record) &&
+      BASENAME_STILL_EXTS.has(record.ext.toLowerCase()) &&
+      !usedPhotos.has(record.id)
+    ) {
+      bucket.photos.push(record);
+    } else if (
+      isVideoCandidate(record) &&
+      record.ext.toLowerCase() === '.mov' &&
+      record.livePhotoContentId &&
+      !usedVideos.has(record.id)
+    ) {
+      bucket.videos.push(record);
+    }
+    byDir.set(dir, bucket);
+  }
+
+  const pairs = new Map<string, { primaryId: string; companionId: string }>();
+
+  for (const bucket of byDir.values()) {
+    for (const video of bucket.videos) {
+      if (usedVideos.has(video.id)) continue;
+      const contentId = video.livePhotoContentId;
+      if (!contentId) continue;
+
+      const matches: PhotoRecord[] = [];
+      for (const still of bucket.photos) {
+        if (usedPhotos.has(still.id)) continue;
+        const filePath = await resolvePath(still);
+        if (!filePath) continue;
+        if (await fileContainsContentId(filePath, contentId)) matches.push(still);
+      }
+      if (matches.length === 0) continue;
+
+      const primary = pickPrimaryStill(matches, video);
+      pairs.set(`binary:${contentId}`, { primaryId: primary.id, companionId: video.id });
+      usedPhotos.add(primary.id);
+      usedVideos.add(video.id);
+    }
+  }
+
+  return pairs;
+}
+
 export async function linkLivePhotosForLocation(
   locationId: string,
   index: PhotoIndex,
@@ -180,14 +295,28 @@ export async function linkLivePhotosForLocation(
     probeTargets,
     limits.dupeConcurrency,
     async (record): Promise<ProbeResult> => {
-      const filePath = options.resolvePath ? await options.resolvePath(record) : record.path;
-      if (!filePath) return { id: record.id };
-      const signals = await readLivePhotoSignals(filePath, record.kind, record.ext);
-      return {
-        id: record.id,
-        ...(signals.contentId ? { contentId: signals.contentId } : {}),
-        ...(signals.embeddedMotionPhoto ? { embeddedMotionPhoto: true } : {}),
-      };
+      try {
+        if (record.livePhotoContentId) {
+          return { id: record.id, contentId: record.livePhotoContentId };
+        }
+        if (
+          record.isLivePhoto &&
+          record.livePhotoRole !== 'companion' &&
+          !record.livePhotoCompanionId
+        ) {
+          return { id: record.id, embeddedMotionPhoto: true };
+        }
+        const filePath = options.resolvePath ? await options.resolvePath(record) : record.path;
+        if (!filePath) return { id: record.id };
+        const signals = await readLivePhotoSignals(filePath, record.kind, record.ext);
+        return {
+          id: record.id,
+          ...(signals.contentId ? { contentId: signals.contentId } : {}),
+          ...(signals.embeddedMotionPhoto ? { embeddedMotionPhoto: true } : {}),
+        };
+      } catch {
+        return { id: record.id };
+      }
     },
     { isCancelled: options.isCancelled },
   );
@@ -195,6 +324,7 @@ export async function linkLivePhotosForLocation(
   const embeddedMotion = new Set<string>();
   const contentIds = new Map<string, string>();
   for (const result of probeResults) {
+    if (!result) continue;
     if (result.embeddedMotionPhoto) embeddedMotion.add(result.id);
     if (result.contentId) contentIds.set(result.id, result.contentId);
   }
@@ -213,6 +343,27 @@ export async function linkLivePhotosForLocation(
   });
 
   const pairs = pairByContentIds(working);
+  const usedPhotos = new Set<string>();
+  const usedVideos = new Set<string>();
+  for (const { primaryId, companionId } of pairs.values()) {
+    usedPhotos.add(primaryId);
+    usedVideos.add(companionId);
+  }
+  for (const [key, pair] of pairByBasename(working, usedPhotos, usedVideos)) {
+    pairs.set(key, pair);
+  }
+
+  const resolvePath =
+    options.resolvePath ?? (async (record: PhotoRecord) => record.path);
+  for (const [key, pair] of await pairByBinaryContentId(
+    working,
+    usedPhotos,
+    usedVideos,
+    resolvePath,
+  )) {
+    pairs.set(key, pair);
+  }
+
   const primaryById = new Map<string, PhotoRecord>();
   const companionById = new Map<string, PhotoRecord>();
 
@@ -220,7 +371,10 @@ export async function linkLivePhotosForLocation(
     const primary = working.find((r) => r.id === primaryId);
     const companion = working.find((r) => r.id === companionId);
     if (!primary || !companion) continue;
-    const contentId = primary.livePhotoContentId ?? companion.livePhotoContentId ?? '';
+    const contentId =
+      primary.livePhotoContentId ??
+      companion.livePhotoContentId ??
+      `path:${primaryId}:${companionId}`;
     applyPair(primary, companion, contentId);
     primaryById.set(primaryId, primary);
     companionById.set(companionId, companion);
@@ -269,10 +423,14 @@ export async function finishLocationScanWithLivePhotoLink(
     processed: stats.processed,
     currentFolder: stats.currentFolder,
   });
-  await linkLivePhotosForLocation(location.id, index, {
-    resolvePath: options.resolvePath,
-    isCancelled: options.shouldCancel,
-  });
+  try {
+    await linkLivePhotosForLocation(location.id, index, {
+      resolvePath: options.resolvePath,
+      isCancelled: options.shouldCancel,
+    });
+  } catch (err) {
+    console.error('[live-photo-link] failed for location', location.id, err);
+  }
   index.flush();
   onProgress({
     locationId: location.id,

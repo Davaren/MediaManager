@@ -17,7 +17,6 @@ interface Props {
   locations: ManagedLocation[];
   personFilter?: string | null;
   onFilterPerson?: (personId: string | null) => void;
-  onPhotosChanged?: () => void;
   onNavigateReview?: () => void;
   onOpenPhoto?: (
     photoId: string,
@@ -37,7 +36,6 @@ export default function PeoplePanel({
   locations,
   personFilter,
   onFilterPerson,
-  onPhotosChanged,
   onNavigateReview,
   onOpenPhoto,
   photoPreviewHandlers,
@@ -73,9 +71,11 @@ export default function PeoplePanel({
   }, [registerHandlers, invalidatePeople]);
 
   const handleChanged = async () => {
-    invalidatePeople();
-    publish('catalog.peopleMutated', { reason: 'people-panel-changed' }, 'client.peopleMutated');
-    onPhotosChanged?.();
+    publish(
+      'catalog.peopleMutated',
+      { reason: 'people-panel-changed', scope: 'people' },
+      'client.peopleMutated',
+    );
   };
 
   const selectedPerson = effectiveSelectedId

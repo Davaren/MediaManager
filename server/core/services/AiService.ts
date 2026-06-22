@@ -568,7 +568,13 @@ export class AiService {
   ): Promise<PhotosExportResult> {
     const { index, settings, metadataStore } = this.deps;
     return exportPhotosToFolder(
-      { photoIds, destDir, collectionTitle, highlightPersonId },
+      {
+        photoIds,
+        destDir,
+        collectionTitle,
+        highlightPersonId,
+        preserveAppleOriginalsOnExport: settings.get().preserveAppleOriginalsOnExport !== false,
+      },
       {
         getPhoto: (id) => index.get(id),
         getPhotoAnalysis: (id) => this.getPhotoAnalysis(id),

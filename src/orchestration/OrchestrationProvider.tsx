@@ -17,6 +17,8 @@ import { orchestrationBusRef, notifyOrchestrationBusReady } from './busRef';
 import { setGlobalOrchestrationPublish } from './globalPublish';
 import { registerOrchestrationOnContext } from './registry';
 import type { OrchestrationTopic, TopicPayload } from './topics';
+import { bootMarkOnce } from '../shared/bootLog';
+import { noteAppLoadSecondary } from '../app/appLoadLog';
 
 interface OrchestrationPublishContextValue {
   publish: <T extends OrchestrationTopic>(topic: T, payload: TopicPayload<T>, publisherId?: string) => void;
@@ -40,6 +42,8 @@ export function OrchestrationProvider({ children }: { children: ReactNode }) {
     notifyOrchestrationBusReady();
     const unsubRegistry = registerOrchestrationOnContext(bus, ctx);
     const unsubIpc = startIpcEventBridge(bus);
+    bootMarkOnce('renderer:orchestration-ready');
+    noteAppLoadSecondary('orchestration');
     return () => {
       unsubIpc();
       unsubRegistry();

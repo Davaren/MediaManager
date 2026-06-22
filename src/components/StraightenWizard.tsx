@@ -13,7 +13,6 @@ import type { ImageStraightenProgress, ImageStraightenResult, ManagedLocation } 
 
 interface Props {
   locations: ManagedLocation[];
-  onPhotosChanged?: () => void;
   resumeTaskId?: string | null;
   onResumeConsumed?: () => void;
 }
@@ -24,7 +23,6 @@ function formatStraightenReason(reason?: string): string {
 
 export default function StraightenWizard({
   locations,
-  onPhotosChanged,
   resumeTaskId,
   onResumeConsumed,
 }: Props) {
@@ -41,10 +39,9 @@ export default function StraightenWizard({
     (straightenResult: ImageStraightenResult) => {
       if (straightenResult.straightened > 0) {
         requestCatalogSync('straighten-complete', 'straighten');
-        onPhotosChanged?.();
       }
     },
-    [onPhotosChanged, requestCatalogSync],
+    [requestCatalogSync],
   );
 
   const {

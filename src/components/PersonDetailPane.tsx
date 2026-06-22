@@ -18,6 +18,7 @@ import { MenuItem } from './ui/Menu';
 import { Toolbar, ToolbarGroups, ToolbarStart } from './ui/Toolbar';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { useOrchestrationPublish } from '../orchestration/OrchestrationProvider';
+import { ViewerOrchestrationBridge } from '../orchestration/ViewerOrchestrationBridge';
 import { PERSON_DETAIL_SESSION_KEY } from '../orchestration/sessionKeys';
 import { useOrchestrationSubscriberBypassed } from '../hooks/useBypassToggles';
 import { usePhotoLookup } from '../hooks/usePhotoLookup';
@@ -28,6 +29,7 @@ import { useViewport } from '../hooks/useViewport';
 import { isCompactLayout, supportsImageStraighten } from '../platform';
 import { isRepairablePhoto } from '../shared/imageRepair';
 import { loadLayoutPrefs, PREVIEW_PANEL_MAX_WIDTH, PREVIEW_PANEL_MIN_WIDTH, updateLayoutPrefs } from '../shared/layoutPrefs';
+import { primaryLivePhotoViewId } from '../shared/livePhotoView';
 import type { PhotoGridHostActions } from '../shared/photoGridActions';
 import type { GroupBy, ManagedLocation, PersonDetail, PersonWithStats, PhotoSummary, SortMode } from '../shared/types';
 import { loadViewMode, saveViewMode, type LibraryViewMode } from '../shared/viewMode';
@@ -111,10 +113,8 @@ export default function PersonDetailPane({
   const [groupBy, setGroupBy] = useState<GroupBy>('none');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [selectionAnchorId, setSelectionAnchorId] = useState<string | null>(null);
-  const gridSelectionBypassed = useOrchestrationSubscriberBypassed('selectionLookup');
   const selectionPreviewBypassed = useOrchestrationSubscriberBypassed('selectionPreviewSync');
-  const previewPanelBypassed = useOrchestrationSubscriberBypassed('previewPanelLoads');
-  const { registerHandlers, publish } = useOrchestrationPublish();
+  const { registerHandlers } = useOrchestrationPublish();
 
   const FACES_PER_PAGE = 48;
 
@@ -147,11 +147,12 @@ export default function PersonDetailPane({
 
   useEffect(() => {
     return registerHandlers({
-      bootstrapPersonDetailGrid: () => {
+      bootstrapPersonDetailGrid: (mutatedPersonId) => {
+        if (mutatedPersonId != null && mutatedPersonId !== person.id) return;
         void libraryGrid.bootstrap();
       },
     });
-  }, [registerHandlers, libraryGrid]);
+  }, [registerHandlers, libraryGrid, person.id]);
 
   useEffect(() => {
     setSelectedIds((prev) => {
@@ -213,8 +214,7 @@ export default function PersonDetailPane({
     ? Math.max(1, Math.ceil(detail.faces.length / FACES_PER_PAGE))
     : 1;
 
-  const previewLookupIds =
-    previewPanelBypassed || !previewPhotoId ? [] : [previewPhotoId];
+  const previewLookupIds = !previewPhotoId ? [] : [previewPhotoId];
   const { photosById: previewPhotosById, loading: previewLookupLoading } =
     usePhotoLookup(previewLookupIds);
 
@@ -236,38 +236,41 @@ export default function PersonDetailPane({
 
   const openPhotoForPerson = useCallback(
     (photoId: string, highlightFaceId?: string) => {
+      const viewId = primaryLivePhotoViewId(resolvePreviewPhoto(photoId), resolvePreviewPhoto) ?? photoId;
       const facesOnPhoto =
         detail?.faces.filter((f) => f.photoId === photoId).map((f) => f.faceId) ?? [];
-      onOpenPhoto?.(photoId, {
+      onOpenPhoto?.(viewId, {
         highlightFaceIds: highlightFaceId ? [highlightFaceId] : facesOnPhoto,
         scopePhotoIds,
       });
     },
-    [detail?.faces, scopePhotoIds, onOpenPhoto],
+    [detail?.faces, scopePhotoIds, onOpenPhoto, resolvePreviewPhoto],
   );
 
   const syncPreviewToSelection = useCallback(
     (photoId: string) => {
       if (selectionPreviewBypassed) return;
       if (!previewPanelOpen) return;
+      const viewId = primaryLivePhotoViewId(resolvePreviewPhoto(photoId), resolvePreviewPhoto) ?? photoId;
       const facesOnPhoto =
         detail?.faces.filter((f) => f.photoId === photoId).map((f) => f.faceId) ?? [];
-      setPreviewPhotoId(photoId);
+      setPreviewPhotoId(viewId);
       setPreviewHighlightFaceIds(facesOnPhoto);
     },
-    [detail?.faces, previewPanelOpen, selectionPreviewBypassed],
+    [detail?.faces, previewPanelOpen, selectionPreviewBypassed, resolvePreviewPhoto],
   );
 
   const openPreviewForPerson = useCallback(
     (photoId: string, highlightFaceId?: string) => {
+      const viewId = primaryLivePhotoViewId(resolvePreviewPhoto(photoId), resolvePreviewPhoto) ?? photoId;
       const facesOnPhoto =
         detail?.faces.filter((f) => f.photoId === photoId).map((f) => f.faceId) ?? [];
-      setPreviewPhotoId(photoId);
+      setPreviewPhotoId(viewId);
       setPreviewHighlightFaceIds(highlightFaceId ? [highlightFaceId] : facesOnPhoto);
       setPreviewPanelOpen(true);
       updateLayoutPrefs({ previewPanelOpen: true });
     },
-    [detail?.faces],
+    [detail?.faces, resolvePreviewPhoto],
   );
 
   const closePreview = useCallback(() => {
@@ -440,15 +443,16 @@ export default function PersonDetailPane({
     return {
       ...photoPreviewHandlers,
       onNavigate: (photoId) => {
+        const viewId = primaryLivePhotoViewId(resolvePreviewPhoto(photoId), resolvePreviewPhoto) ?? photoId;
         const facesOnPhoto =
           detail?.faces.filter((f) => f.photoId === photoId).map((f) => f.faceId) ?? [];
-        setPreviewPhotoId(photoId);
+        setPreviewPhotoId(viewId);
         setPreviewHighlightFaceIds(facesOnPhoto);
       },
       onOpenFullscreen: () => openPhotoForPerson(previewPhotoId),
       onClose: closePreview,
     };
-  }, [photoPreviewHandlers, detail?.faces, previewPhotoId, openPhotoForPerson, closePreview]);
+  }, [photoPreviewHandlers, detail?.faces, previewPhotoId, openPhotoForPerson, closePreview, resolvePreviewPhoto]);
 
   const setAvatar = useCallback(
     async (faceId: string) => {
@@ -521,6 +525,9 @@ export default function PersonDetailPane({
     <div
       className={`person-detail-layout${previewPanelOpen && !compact ? ' person-detail-layout--preview-open' : ''}${tab === 'photos' ? ' person-detail-layout--photos-grid' : ''}`}
     >
+      {previewPanelOpen && previewPhotoId ? (
+        <ViewerOrchestrationBridge openPhotoId={previewPhotoId} />
+      ) : null}
       <div className="people-detail-pane">
         <div className="person-detail-header-card">
           <div className="person-detail-header">

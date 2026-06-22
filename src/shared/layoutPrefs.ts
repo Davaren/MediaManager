@@ -23,6 +23,7 @@ export interface LayoutPrefs {
   previewDetailsExpanded: boolean;
   previewDetailsTab: PreviewDetailsTab;
   lightboxShowFaceBoxes: boolean;
+  livePhotoHoldHintDismissed?: boolean;
   editorPanelsWidth: number;
   editorPanelOrder: EditorPanelId[];
   editorPanelHeights: Partial<Record<EditorPanelId, number>>;
@@ -50,6 +51,7 @@ const DEFAULTS: LayoutPrefs = {
   previewDetailsExpanded: false,
   previewDetailsTab: 'summary',
   lightboxShowFaceBoxes: true,
+  livePhotoHoldHintDismissed: false,
   editorPanelsWidth: 260,
   editorPanelOrder: ['colors', 'layers', 'history'],
   editorPanelHeights: { layers: 200, history: 160 },
@@ -148,6 +150,7 @@ function sanitize(raw: unknown): LayoutPrefs {
     previewDetailsTab: previewDetails.tab,
     lightboxShowFaceBoxes:
       data.lightboxShowFaceBoxes !== undefined ? Boolean(data.lightboxShowFaceBoxes) : DEFAULTS.lightboxShowFaceBoxes,
+    livePhotoHoldHintDismissed: Boolean(data.livePhotoHoldHintDismissed),
     editorPanelsWidth: clamp(Number(data.editorPanelsWidth) || DEFAULTS.editorPanelsWidth, 200, 420),
     editorPanelOrder: uniqueOrder,
     editorPanelHeights: { ...DEFAULTS.editorPanelHeights, ...heights },
