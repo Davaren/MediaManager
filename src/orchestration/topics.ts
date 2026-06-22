@@ -66,6 +66,10 @@ export interface UiPreviewDetailsRequestedPayload {
   expanded?: boolean;
 }
 
+export interface UiEditorSessionPayload {
+  photoId: string;
+}
+
 export interface UiGridItemsLoadedPayload {
   sessionKey: string;
   photoIds: string[];
@@ -104,6 +108,8 @@ export interface TopicPayloadMap {
   'ui.sourceScanCompleted': UiSourceScanCompletedPayload;
   'ui.photoMetadataSaved': UiPhotoMetadataSavedPayload;
   'ui.previewDetailsRequested': UiPreviewDetailsRequestedPayload;
+  'ui.editorSaved': UiEditorSessionPayload;
+  'ui.editorClosed': UiEditorSessionPayload;
   'ui.gridItemsLoaded': UiGridItemsLoadedPayload;
   'task.scanProgress': import('../shared/types').ScanProgress;
   'task.dupeProgress': import('../shared/types').DupeProgress;

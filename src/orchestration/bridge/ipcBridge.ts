@@ -1,6 +1,7 @@
 import { api } from '../../api';
 import type { OrchestrationBus } from './bus';
 
+/** Bridge server IPC (and mobile shim `api.on*`) to orchestration topics. */
 export function startIpcEventBridge(bus: OrchestrationBus): () => void {
   const unsubs = [
     api.onPhotosChanged(() => {

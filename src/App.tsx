@@ -1,6 +1,7 @@
 import { BackgroundTasksProvider } from './context/BackgroundTasks';
 import { OrchestrationProvider } from './orchestration/OrchestrationProvider';
 import { OrchestrationFindTaskBridge } from './orchestration/OrchestrationFindTaskBridge';
+import { SourceScanOrchestrationBridge } from './orchestration/SourceScanOrchestrationBridge';
 import AppErrorBoundary from './components/AppErrorBoundary';
 import AppContent from './app/AppContent';
 
@@ -10,6 +11,7 @@ export default function App() {
       <BackgroundTasksProvider>
         <OrchestrationProvider>
           <OrchestrationFindTaskBridge />
+          <SourceScanOrchestrationBridge />
           <AppContent />
         </OrchestrationProvider>
       </BackgroundTasksProvider>

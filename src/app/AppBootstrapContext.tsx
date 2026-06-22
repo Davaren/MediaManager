@@ -1,12 +1,10 @@
 import { createContext, useContext } from 'react';
 import type { Settings, ThemePreference } from '../shared/types';
-import type { UseQueryResult } from '@tanstack/react-query';
 
 export interface AppBootstrapContextValue {
   apiConnected: boolean;
   settingsEnabled: boolean;
   settings: Settings | undefined;
-  settingsQuery: UseQueryResult<Settings, Error>;
   theme: ThemePreference;
   syncPhotos?: (sinceRevision?: number) => Promise<unknown>;
   updateSettings: (

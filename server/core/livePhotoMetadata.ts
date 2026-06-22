@@ -1,5 +1,5 @@
 import * as path from 'path';
-import exifr from 'exifr';
+import { parseExif } from './exifrRead';
 import type { MediaKind } from '../../src/shared/types';
 import { IMAGE_EXTENSIONS, VIDEO_EXTENSIONS } from '../../src/shared/mediaKind';
 import { runFfmpeg } from './ffmpeg';
@@ -66,7 +66,7 @@ export function parseVideoContentIdentifier(stderr: string): string | undefined 
 
 async function readImageSignals(filePath: string): Promise<LivePhotoSignals> {
   try {
-    const data = (await exifr.parse(filePath, {
+    const data = (await parseExif(filePath, {
       xmp: true,
       makerNote: true,
       mergeOutput: true,

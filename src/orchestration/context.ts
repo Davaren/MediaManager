@@ -36,6 +36,7 @@ export interface OrchestrationHandlers {
   prefetchPhotoThumbs?: (photoIds: string[]) => void;
   handlePreviewDetailsRequested?: (tab?: string, expanded?: boolean) => void;
   handlePhotoMetadataSaved?: (photoId: string) => void;
+  handleEditorSaved?: (photoId: string) => void;
   handlePeopleMutated?: (personId?: string, photoId?: string) => void;
   handleScanUnlockPrompt?: (progress: ScanProgress) => void;
   handleAiAnalysisProgress?: (progress: AiProgress) => void;

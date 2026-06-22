@@ -19,6 +19,10 @@ vi.mock('./CacheManagementPanel', () => ({
   default: () => <div>Cache panel</div>,
 }));
 
+vi.mock('./ContentToolbarLeading', () => ({
+  default: () => null,
+}));
+
 describe('SettingsView', () => {
   afterEach(() => cleanup());
 

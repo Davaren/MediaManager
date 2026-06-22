@@ -2,14 +2,16 @@ import { useEffect } from 'react';
 import { StyleSheet, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import type { ContentStackParamList } from '../../app/nav/types';
-import { useAppSession } from '../../context/AppSessionContext';
+import type { SettingsTab } from '../../components/SettingsView';
+import { useAppSessionActions } from '../../context/AppSessionContext';
 import { loadSettingsRouteStyles } from '../../styles/loadStyles';
+import { SettingsRouteContent } from './SettingsRouteContent';
 
 type SettingsProps = NativeStackScreenProps<ContentStackParamList, 'Settings'>;
 
 export function SettingsScreen({ route }: SettingsProps) {
-  const { renderSettings, setContentNavLeafId } = useAppSession();
-  const section = route.params.section;
+  const { setContentNavLeafId } = useAppSessionActions();
+  const section = route.params.section as SettingsTab;
 
   useEffect(() => {
     void loadSettingsRouteStyles();
@@ -22,7 +24,9 @@ export function SettingsScreen({ route }: SettingsProps) {
 
   return (
     <View style={styles.screen}>
-      <div className="nav-screen-body">{renderSettings(section)}</div>
+      <div className="nav-screen-body">
+        <SettingsRouteContent section={section} />
+      </div>
     </View>
   );
 }

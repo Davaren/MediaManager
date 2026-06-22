@@ -118,11 +118,17 @@
   background: var(--accent-soft);
 }
 
+.ai-settings-main > .settings-system-banner,
+.ai-settings-main > .metadata-error {
+  margin: 0;
+}
+
 .ai-settings-main {
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
+  overflow-anchor: none;
   display: flex;
   flex-direction: column;
   gap: var(--space-6);

@@ -1,0 +1,83 @@
+import { useCallback, useMemo } from 'react';
+import { api } from '../../api';
+import AppErrorBoundary from '../../components/AppErrorBoundary';
+import SettingsView, { type SettingsTab } from '../../components/SettingsView';
+import { useAppBootstrap } from '../../app/AppBootstrapContext';
+import { DEFAULT_SHELL_SETTINGS } from '../../app/shellSettings';
+import type { ThemePreference } from '../../shared/types';
+import { DEFAULT_AI_SETTINGS } from '../../shared/types';
+
+interface Props {
+  section: SettingsTab;
+}
+
+/** Settings route — reads bootstrap only; not tied to scan progress session updates. */
+export function SettingsRouteContent({ section }: Props) {
+  const { settings: settingsData, theme, updateSettings, setSettings } = useAppBootstrap();
+  const settings = settingsData ?? DEFAULT_SHELL_SETTINGS;
+  const aiSettingsSnapshot = JSON.stringify(settings.ai);
+  const aiSettings = useMemo(
+    () => ({ ...DEFAULT_AI_SETTINGS, ...settings.ai }),
+    [aiSettingsSnapshot],
+  );
+
+  const onAiUpdated = useCallback(
+    (ai: typeof aiSettings) => {
+      updateSettings((s) => (s ? { ...s, ai } : s));
+    },
+    [updateSettings],
+  );
+
+  const onThemeChange = useCallback(
+    (next: ThemePreference) => {
+      void api.setTheme(next).then(setSettings);
+    },
+    [setSettings],
+  );
+
+  const onEmbedMetadataOnSaveChange = useCallback(
+    (value: boolean) => {
+      void api.updateGeneralSettings({ embedMetadataOnSave: value }).then(setSettings);
+    },
+    [setSettings],
+  );
+
+  const onScanOnLoadChange = useCallback(
+    (value: boolean) => {
+      void api.updateGeneralSettings({ scanOnLoad: value }).then(setSettings);
+    },
+    [setSettings],
+  );
+
+  const onGeoSettingsChange = useCallback((patch: Parameters<typeof api.updateGeoSettings>[0]) => {
+    void api.updateGeoSettings(patch);
+  }, []);
+
+  const onRerunGpsBackfill = useCallback(() => {
+    void api.rerunGpsBackfill();
+  }, []);
+
+  const onStartGeocode = useCallback(() => {
+    void api.startGeocodeJob();
+  }, []);
+
+  return (
+    <AppErrorBoundary label="Settings">
+      <SettingsView
+        settings={aiSettings}
+        onAiUpdated={onAiUpdated}
+        theme={theme}
+        onThemeChange={onThemeChange}
+        embedMetadataOnSave={settings.embedMetadataOnSave ?? false}
+        onEmbedMetadataOnSaveChange={onEmbedMetadataOnSaveChange}
+        scanOnLoad={settings.scanOnLoad ?? false}
+        onScanOnLoadChange={onScanOnLoadChange}
+        geo={settings.geo}
+        onGeoSettingsChange={onGeoSettingsChange}
+        onRerunGpsBackfill={onRerunGpsBackfill}
+        onStartGeocode={onStartGeocode}
+        section={section}
+      />
+    </AppErrorBoundary>
+  );
+}

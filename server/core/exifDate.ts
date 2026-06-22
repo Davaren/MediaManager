@@ -1,5 +1,5 @@
 import * as path from 'path';
-import exifr from 'exifr';
+import { parseExif } from './exifrRead';
 import { supportsExifDate } from '../../src/shared/mediaExtensions';
 
 function dateToMs(value: unknown): number | undefined {
@@ -23,7 +23,7 @@ export async function readExifDateTakenMs(filePath: string, ext?: string): Promi
   if (!supportsExifDate(lower)) return undefined;
 
   try {
-    const data = (await exifr.parse(filePath, {
+    const data = (await parseExif(filePath, {
       pick: ['DateTimeOriginal', 'CreateDate', 'ModifyDate'],
       reviveValues: true,
     })) as Record<string, unknown> | undefined;

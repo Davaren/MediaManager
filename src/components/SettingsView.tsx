@@ -1,4 +1,3 @@
-import type { ReactNode } from 'react';
 import SegmentedControl from './ui/SegmentedControl';
 import AiSettingsPanel from './AiSettingsPanel';
 import CacheManagementPanel from './CacheManagementPanel';
@@ -28,7 +27,6 @@ interface Props {
   onRerunGpsBackfill?: () => void;
   onStartGeocode?: () => void;
   section: SettingsTab;
-  leadingSlot?: ReactNode;
 }
 
 export default function SettingsView({
@@ -45,10 +43,9 @@ export default function SettingsView({
   onRerunGpsBackfill,
   onStartGeocode,
   section,
-  leadingSlot,
 }: Props) {
   return (
-    <SettingsShell leadingSlot={leadingSlot}>
+    <SettingsShell>
       <div className="settings-view">
         {section === 'general' && (
           <section className="settings-section" aria-label="General">
@@ -152,7 +149,9 @@ export default function SettingsView({
             </div>
           </section>
         )}
-        {section === 'ai' && <AiSettingsPanel settings={settings} onUpdated={onAiUpdated} />}
+        <div hidden={section !== 'ai'}>
+          <AiSettingsPanel settings={settings} onUpdated={onAiUpdated} />
+        </div>
         {section === 'debug' && import.meta.env.DEV && <DebugBypassPanel />}
       </div>
     </SettingsShell>

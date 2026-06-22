@@ -658,6 +658,7 @@ export function createMobileApi(): MediaManagerApi {
     onPhoneBackupExportProgress: (cb) => subscribeMobileEvent('phone-backup-export:progress', cb),
     onRepairProgress: (cb) => subscribeMobileEvent('repair:progress', cb),
     onPhotosChanged: (cb) => subscribeMobileEvent('photos:changed', () => cb()),
+    // Mobile `api.on*` mirrors desktop IPC; OrchestrationProvider ipcBridge publishes catalog/task topics.
     onSettingsChanged: () => () => undefined,
     onReviewQueueReady: () => () => undefined,
     onReviewDelta: () => () => undefined,

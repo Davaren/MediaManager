@@ -7,7 +7,7 @@ import ViewLoading from '../components/ViewLoading';
 import ToolShell from '../components/ToolShell';
 import BackgroundTasksPanel from '../components/BackgroundTasksPanel';
 import AppErrorBoundary from '../components/AppErrorBoundary';
-import { useBackgroundTaskActions, useBackgroundTaskState } from '../context/BackgroundTasks';
+import { useBackgroundTaskActions } from '../context/BackgroundTasks';
 import { useOrchestrationPublish } from '../orchestration/OrchestrationProvider';
 import { LIBRARY_SESSION_KEY } from '../orchestration/sessionKeys';
 import { isSubscriberSkipped } from '../orchestration/bypass';
@@ -48,7 +48,6 @@ import type {
   PhotosExportResult,
   PhotosQueryOptions,
   ReviewQueueStats,
-  ThemePreference,
 } from '../shared/types';
 import { DEFAULT_SIMILAR_THRESHOLD, DEFAULT_AI_SETTINGS } from '../shared/types';
 import { isLibraryAssistantSearchEnabled } from '../shared/aiCapabilities';
@@ -77,7 +76,6 @@ import { shouldIgnoreAppShortcuts } from '../keyboard';
 import { isMobileFirstLevelNavigation } from '../navigation/isMobileFirstLevelNavigation';
 import { toolTitle } from '../app/nav/descriptions';
 import type { AiHubTab } from '../components/AiHubPanel';
-import type { SettingsTab } from '../components/SettingsView';
 import NavBackButton from '../components/ui/NavBackButton';
 import { useLibraryFilters } from './useLibraryFilters';
 import { useLocationManagement } from './useLocationManagement';
@@ -97,7 +95,6 @@ const StraightenWizard = lazy(() => import('../components/StraightenWizard'));
 const AnalyzeWizard = lazy(() => import('../components/AnalyzeWizard'));
 const EmbedMetadataWizard = lazy(() => import('../components/EmbedMetadataWizard'));
 const PhoneBackupExportWizard = lazy(() => import('../components/PhoneBackupExportWizard'));
-const SettingsView = lazy(() => import('../components/SettingsView'));
 const Lightbox = lazy(() => import('../components/Lightbox'));
 const SendToFolderDialog = lazy(() => import('../components/SendToFolderDialog'));
 const BackupUnlockDialog = lazy(() => import('../components/BackupUnlockDialog'));
@@ -128,24 +125,25 @@ function AppContentInner() {
     apiConnected,
     settingsEnabled,
     settings: settingsData,
-    theme,
     updateSettings,
     invalidateSettings,
     setSettings,
   } = useAppBootstrap();
   const settings = settingsData ?? DEFAULT_SHELL_SETTINGS;
+  const aiSettingsSnapshot = JSON.stringify(settings.ai);
+  const aiSettings = useMemo(
+    () => ({ ...DEFAULT_AI_SETTINGS, ...settings.ai }),
+    [aiSettingsSnapshot],
+  );
   const { showError, showSuccess, showToast } = useToast();
-  const { visibleTasks } = useBackgroundTaskState();
   const {
     startAiAnalysis,
     startImageRepair,
     startImageStraighten,
     startMetadataEmbed,
     syncScanLocations,
-    findTask,
   } = useBackgroundTaskActions();
-  const { publish, registerHandlers, registerGridController, setSourceScanRunning } =
-    useOrchestrationPublish();
+  const { publish, registerHandlers, registerGridController } = useOrchestrationPublish();
   const invalidateReviewStats = useInvalidateReviewStatsQuery();
 
   const libraryRouteFocused = useRouteFocused('Library');
@@ -676,16 +674,6 @@ function AppContentInner() {
     }, 500);
   }, [invalidateReviewStats]);
 
-  const sourceScanRunning = !!findTask('source-scan', 'running');
-  const prevSourceScanRunningRef = useRef(sourceScanRunning);
-  useEffect(() => {
-    setSourceScanRunning(sourceScanRunning);
-    if (prevSourceScanRunningRef.current && !sourceScanRunning) {
-      publish('ui.sourceScanCompleted', {}, 'client.sourceScanCompleted');
-    }
-    prevSourceScanRunningRef.current = sourceScanRunning;
-  }, [sourceScanRunning, setSourceScanRunning, publish]);
-
   const visiblePhotoIds = librarySortedIds;
 
   const browsePhotoIds = useMemo(
@@ -879,6 +867,14 @@ function AppContentInner() {
     if (cached) libraryGrid.applyPatch([cached]);
   }, [previewPhotoId, queryClient, libraryGrid.applyPatch]);
 
+  const handleEditorSaved = useCallback(
+    (photoId: string) => {
+      const cached = getPhotoFromCache(queryClient, photoId);
+      if (cached) libraryGrid.applyPatch([cached]);
+    },
+    [queryClient, libraryGrid.applyPatch],
+  );
+
   const handlePreviewNavigate = useCallback(
     (photoId: string) => {
       setPreviewPhotoId(photoId);
@@ -978,6 +974,7 @@ function AppContentInner() {
         if (sessionKey !== LIBRARY_SESSION_KEY) return;
         ensurePreviewPhotoAtIndex(photoId, flatIndex);
       },
+      handleEditorSaved,
     });
   }, [
     registerHandlers,
@@ -986,6 +983,7 @@ function AppContentInner() {
     libraryGrid,
     syncPreviewToSelection,
     ensurePreviewPhotoAtIndex,
+    handleEditorSaved,
   ]);
 
   useEffect(
@@ -1490,18 +1488,6 @@ function AppContentInner() {
     !similarFilter && !navScopeIds?.length && previewFlatIndex != null
       ? libraryGrid.total
       : previewNavIds.length;
-
-  const setTheme = (t: ThemePreference) => {
-    api.setTheme(t).then(setSettings);
-  };
-
-  const setEmbedMetadataOnSave = (value: boolean) => {
-    api.updateGeneralSettings({ embedMetadataOnSave: value }).then(setSettings);
-  };
-
-  const setScanOnLoad = (value: boolean) => {
-    api.updateGeneralSettings({ scanOnLoad: value }).then(setSettings);
-  };
 
   const handleAiPhotosChanged = useCallback(() => {
     publish('catalog.requestSync', { reason: 'wizard-complete' }, 'client.requestSync');
@@ -2103,18 +2089,24 @@ function AppContentInner() {
     ],
   );
 
-  const sessionValue = useMemo(
+  const sessionActions = useMemo(
+    () => ({
+      setContentNavLeafId,
+      setLocationFilter,
+      clearResumeTask,
+      handleViewTask,
+      onNavBack: onNavBackHandler,
+    }),
+    [setContentNavLeafId, setLocationFilter, clearResumeTask, handleViewTask, onNavBackHandler],
+  );
+
+  const sessionState = useMemo(
     () => ({
       locations,
       reviewBadgeCount,
-      tasksBadgeCount: visibleTasks.length,
       activeNavLeafId,
-      setContentNavLeafId,
       locationPanelProps: { ...locationPanelProps, locations },
-      setLocationFilter,
       resumeTaskId,
-      clearResumeTask,
-      handleViewTask,
       renderLibrary,
       renderPeople: (params: { tab?: string; personId?: string }) => (
         <AppErrorBoundary label="People">
@@ -2122,7 +2114,7 @@ function AppContentInner() {
             <AiHubPanel
               locations={locations}
               selectedPhotoIds={selectedIds.size > 0 ? [...selectedIds] : undefined}
-              settings={{ ...DEFAULT_AI_SETTINGS, ...settings.ai }}
+              settings={aiSettings}
               activeTab={(params.tab as AiHubTab) ?? aiHubTab}
               onTabChange={setPeopleTab}
               toolbarTitle={aiHubToolbarTitle}
@@ -2249,28 +2241,6 @@ function AppContentInner() {
           </ToolShell>
         );
       },
-      renderSettings: (section: string) => (
-        <AppErrorBoundary label="Settings">
-          <Suspense fallback={<ViewLoading />}>
-            <SettingsView
-              settings={{ ...DEFAULT_AI_SETTINGS, ...settings.ai }}
-              onAiUpdated={(ai) => updateSettings((s) => (s ? { ...s, ai } : s))}
-              theme={theme}
-              onThemeChange={setTheme}
-              embedMetadataOnSave={settings.embedMetadataOnSave ?? false}
-              onEmbedMetadataOnSaveChange={setEmbedMetadataOnSave}
-              scanOnLoad={settings.scanOnLoad ?? false}
-              onScanOnLoadChange={setScanOnLoad}
-              geo={settings.geo}
-              onGeoSettingsChange={(patch) => void api.updateGeoSettings(patch)}
-              onRerunGpsBackfill={() => void api.rerunGpsBackfill()}
-              onStartGeocode={() => void api.startGeocodeJob()}
-              section={section as SettingsTab}
-              leadingSlot={navLeadingSlot}
-            />
-          </Suspense>
-        </AppErrorBoundary>
-      ),
       renderTasks: () => <BackgroundTasksPanel onViewTask={handleViewTask} />,
       renderPhoneBrowser: (params: Record<string, unknown>) => {
         const loc = locations.find((l) => l.id === params.locationId);
@@ -2328,19 +2298,13 @@ function AppContentInner() {
         );
       },
       canGoBack: canGoBackNav,
-      onNavBack: onNavBackHandler,
     }),
     [
       locations,
       reviewBadgeCount,
-      visibleTasks.length,
       activeNavLeafId,
-      setContentNavLeafId,
       locationPanelProps,
-      setLocationFilter,
       resumeTaskId,
-      clearResumeTask,
-      handleViewTask,
       renderLibrary,
       settings,
       selectedIds,
@@ -2361,7 +2325,6 @@ function AppContentInner() {
       aiHubToolbarTitle,
       stackNavLayout,
       selectPerson,
-      onNavBackHandler,
       navLeadingSlot,
       openEditor,
       syncPhotos,
@@ -2371,8 +2334,6 @@ function AppContentInner() {
       downloadBackupPhotos,
       openMessageFromPhoto,
       applyAssistantFilters,
-      theme,
-      setTheme,
       phoneBrowser,
       openPhoneBackupExportWizard,
       patchPhoneBrowser,
@@ -2385,7 +2346,8 @@ function AppContentInner() {
 
   return (
     <AppShell
-      sessionValue={sessionValue}
+      sessionActions={sessionActions}
+      sessionState={sessionState}
       viewportLayout={viewportLayout}
       touchPrimary={touchPrimary}
       apiConnected={apiConnected}
@@ -2454,8 +2416,13 @@ function AppContentInner() {
                 photo={editorPhoto}
                 layout={viewportLayout}
                 touchPrimary={touchPrimary}
-                onClose={() => setEditorPhoto(null)}
-                onSaved={() => {}}
+                onClose={() => {
+                  publish('ui.editorClosed', { photoId: editorPhoto.id }, 'client.editorClosed');
+                  setEditorPhoto(null);
+                }}
+                onSaved={() => {
+                  publish('ui.editorSaved', { photoId: editorPhoto.id }, 'client.editorSaved');
+                }}
               />
             </Suspense>
           </AppErrorBoundary>

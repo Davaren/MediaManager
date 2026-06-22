@@ -880,6 +880,10 @@ export function useBackgroundTaskActions() {
   return ctx;
 }
 
+export function useVisibleTaskCount(): number {
+  return useBackgroundTaskState().visibleTasks.length;
+}
+
 export function useBackgroundTasks(): BackgroundTasksContextValue {
   const ctx = useContext(BackgroundTasksContext);
   if (!ctx) throw new Error('useBackgroundTasks must be used within BackgroundTasksProvider');

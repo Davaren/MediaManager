@@ -7,9 +7,10 @@ import { useActiveRootNav } from './useActiveRootNav';
 
 export default function MobileBottomNav() {
   const active = useActiveRootNav();
-  const { reviewBadgeCount, tasksBadgeCount } = useAppSession();
-  const { runningTasks } = useBackgroundTaskState();
+  const { reviewBadgeCount } = useAppSession();
+  const { visibleTasks, runningTasks } = useBackgroundTaskState();
   const tasksRunning = runningTasks.length > 0;
+  const tasksBadgeCount = visibleTasks.length;
 
   return (
     <nav className="mobile-bottom-nav" aria-label="Main navigation">

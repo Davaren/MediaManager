@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { useOrchestrationPublish } from '../orchestration/OrchestrationProvider';
 import { toastError } from '../lib/globalFeedback';
@@ -13,7 +13,20 @@ import type {
 import { DEFAULT_AI_SETTINGS } from '../shared/types';
 import { bypassStartupAiStatus } from '../shared/startupBypass';
 import { AI_SETTINGS_SECTIONS, type AiSettingsSectionId } from '../shared/aiCapabilities';
-import { pendingAiDraftPatch } from './ai/aiSettingsHelpers';
+import {
+  aiSettingsContentEqual,
+  aiSettingsStatusRefreshKey,
+  pendingAiDraftPatch,
+} from './ai/aiSettingsHelpers';
+import {
+  readAiSettingsStatusCache,
+  writeAiSettingsStatusCache,
+} from './ai/aiSettingsStatusCache';
+import {
+  beginAiSettingsProgrammaticScroll,
+  restoreAiSettingsScroll,
+  writeAiSettingsScroll,
+} from './ai/aiSettingsScrollCache';
 import AiSettingsSectionNav from './ai/AiSettingsSectionNav';
 import AiSettingsOverview from './ai/AiSettingsOverview';
 import AiSettingsAnalysisSection from './ai/AiSettingsAnalysisSection';
@@ -28,7 +41,7 @@ interface Props {
   onUpdated: (ai: AiSettings) => void;
 }
 
-export default function AiSettingsPanel({ settings, onUpdated }: Props) {
+function AiSettingsPanel({ settings, onUpdated }: Props) {
   const { registerHandlers } = useOrchestrationPublish();
   const [draft, setDraft] = useState(settings);
   const [saving, setSaving] = useState(false);
@@ -45,7 +58,10 @@ export default function AiSettingsPanel({ settings, onUpdated }: Props) {
   const [downloadingEmbeddedChat, setDownloadingEmbeddedChat] = useState(false);
   const [embeddedChatProgress, setEmbeddedChatProgress] = useState<AiProgress | null>(null);
   const mainRef = useRef<HTMLDivElement>(null);
+  const activeSectionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const externalSettingsRef = useRef(settings);
   const embeddedChatDownloadActiveRef = useRef(false);
+  const lastFetchedStatusKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
     return registerHandlers({
@@ -58,6 +74,10 @@ export default function AiSettingsPanel({ settings, onUpdated }: Props) {
     });
   }, [registerHandlers]);
 
+  useEffect(() => {
+    void api.getHardwareProfile().then(setHardware);
+  }, []);
+
   const scrollToSection = useCallback((id: AiSettingsSectionId) => {
     const container = mainRef.current;
     const el = document.getElementById(`ai-settings-${id}`);
@@ -66,53 +86,117 @@ export default function AiSettingsPanel({ settings, onUpdated }: Props) {
       el.getBoundingClientRect().top -
       container.getBoundingClientRect().top +
       container.scrollTop;
-    container.scrollTo({ top: Math.max(0, top - 12), behavior: 'smooth' });
+    const targetTop = Math.max(0, top - 12);
+    beginAiSettingsProgrammaticScroll(targetTop, container.scrollHeight);
+    container.scrollTo({ top: targetTop, behavior: 'smooth' });
   }, []);
 
   useEffect(() => {
     const container = mainRef.current;
     if (!container) return;
 
-    const sections = AI_SETTINGS_SECTIONS.map((s) =>
-      document.getElementById(`ai-settings-${s.id}`),
-    ).filter((el): el is HTMLElement => el != null);
+    let sectionObserver: IntersectionObserver | null = null;
 
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const visible = entries
-          .filter((e) => e.isIntersecting)
-          .sort((a, b) => b.intersectionRatio - a.intersectionRatio)[0];
-        if (!visible?.target.id) return;
-        const id = visible.target.id.replace('ai-settings-', '') as AiSettingsSectionId;
-        setActiveSection(id);
-      },
-      { root: container, rootMargin: '-10% 0px -55% 0px', threshold: [0, 0.15, 0.4] },
-    );
+    const onScroll = () => {
+      writeAiSettingsScroll(container.scrollTop, container.scrollHeight);
+    };
+    container.addEventListener('scroll', onScroll, { passive: true });
+    onScroll();
 
-    for (const el of sections) observer.observe(el);
-    return () => observer.disconnect();
+    const attachSectionObserver = () => {
+      sectionObserver?.disconnect();
+      sectionObserver = null;
+      if (container.clientHeight === 0) return;
+
+      const sections = AI_SETTINGS_SECTIONS.map((s) =>
+        document.getElementById(`ai-settings-${s.id}`),
+      ).filter((el): el is HTMLElement => el != null);
+      if (sections.length === 0) return;
+
+      sectionObserver = new IntersectionObserver(
+        (entries) => {
+          const visible = entries
+            .filter((e) => e.isIntersecting)
+            .sort((a, b) => b.intersectionRatio - a.intersectionRatio)[0];
+          if (!visible?.target.id) return;
+          const id = visible.target.id.replace('ai-settings-', '') as AiSettingsSectionId;
+          if (activeSectionTimerRef.current) clearTimeout(activeSectionTimerRef.current);
+          activeSectionTimerRef.current = setTimeout(() => {
+            setActiveSection(id);
+          }, 120);
+        },
+        { root: container, rootMargin: '-10% 0px -55% 0px', threshold: [0, 0.15, 0.4] },
+      );
+
+      for (const el of sections) sectionObserver.observe(el);
+    };
+
+    attachSectionObserver();
+
+    const resizeObserver = new ResizeObserver(() => {
+      restoreAiSettingsScroll(container);
+      attachSectionObserver();
+    });
+    resizeObserver.observe(container);
+
+    return () => {
+      container.removeEventListener('scroll', onScroll);
+      resizeObserver.disconnect();
+      sectionObserver?.disconnect();
+      if (activeSectionTimerRef.current) clearTimeout(activeSectionTimerRef.current);
+    };
   }, []);
 
   useEffect(() => {
-    if (!saving) setDraft(settings);
+    if (saving) return;
+    if (aiSettingsContentEqual(externalSettingsRef.current, settings)) return;
+    externalSettingsRef.current = settings;
+    setDraft(settings);
   }, [settings, saving]);
 
-  const refreshStatus = useCallback(() => {
-    void api.getHardwareProfile().then(setHardware);
-    void api.getModelInstallStatus().then(setInstallStatus);
-    if (!bypassStartupAiStatus() && typeof api.getAiCapabilityStatus === 'function') {
-      void api.getAiCapabilityStatus().then(setCapabilityStatus);
-    }
+  const refreshCapabilityStatus = useCallback(() => {
+    const key = aiSettingsStatusRefreshKey(draft);
+    void (async () => {
+      const install = await api.getModelInstallStatus();
+      let capability: AiCapabilityStatus | null = null;
+      if (!bypassStartupAiStatus() && typeof api.getAiCapabilityStatus === 'function') {
+        capability = await api.getAiCapabilityStatus();
+      }
+      writeAiSettingsStatusCache(key, install, capability);
+      setInstallStatus((prev) =>
+        prev && JSON.stringify(prev) === JSON.stringify(install) ? prev : install,
+      );
+      setCapabilityStatus((prev) =>
+        prev && capability && JSON.stringify(prev) === JSON.stringify(capability)
+          ? prev
+          : capability,
+      );
+    })();
     if (draft.faceTier === 'cloud') {
-      void api.getCloudFaceStatus().then(setCloudStatus);
+      void api.getCloudFaceStatus().then((next) => {
+        setCloudStatus((prev) =>
+          prev && JSON.stringify(prev) === JSON.stringify(next) ? prev : next,
+        );
+      });
     } else {
-      setCloudStatus(null);
+      setCloudStatus((prev) => (prev === null ? prev : null));
     }
-  }, [draft.faceTier]);
+  }, [draft]);
+
+  const statusRefreshKey = aiSettingsStatusRefreshKey(draft);
 
   useEffect(() => {
-    refreshStatus();
-  }, [refreshStatus, draft.captioning, draft.aiModalityProviders, draft.aiCapabilities]);
+    const cached = readAiSettingsStatusCache(statusRefreshKey);
+    if (cached) {
+      setInstallStatus(cached.installStatus);
+      setCapabilityStatus(cached.capabilityStatus);
+      lastFetchedStatusKeyRef.current = statusRefreshKey;
+      return;
+    }
+    if (lastFetchedStatusKeyRef.current === statusRefreshKey) return;
+    lastFetchedStatusKeyRef.current = statusRefreshKey;
+    refreshCapabilityStatus();
+  }, [refreshCapabilityStatus, statusRefreshKey]);
 
   const save = async (partial: Partial<AiSettings>) => {
     const next = { ...draft, ...partial };
@@ -128,8 +212,10 @@ export default function AiSettingsPanel({ settings, onUpdated }: Props) {
     try {
       const payload = { ...pendingAiDraftPatch(settings, next), ...partial };
       const updated = await api.updateAiSettings(payload);
-      onUpdated({ ...DEFAULT_AI_SETTINGS, ...updated.ai });
-      refreshStatus();
+      const merged = { ...DEFAULT_AI_SETTINGS, ...updated.ai };
+      externalSettingsRef.current = merged;
+      onUpdated(merged);
+      refreshCapabilityStatus();
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : String(err));
       setDraft(settings);
@@ -147,7 +233,7 @@ export default function AiSettingsPanel({ settings, onUpdated }: Props) {
       } else {
         toastError(result.error ?? 'Download failed');
       }
-      refreshStatus();
+      refreshCapabilityStatus();
     } finally {
       setDownloadingEnhanced(false);
     }
@@ -165,7 +251,7 @@ export default function AiSettingsPanel({ settings, onUpdated }: Props) {
       if (!result.ok) {
         toastError(result.error ?? 'Download failed');
       }
-      refreshStatus();
+      refreshCapabilityStatus();
     } finally {
       window.clearInterval(poll);
       embeddedChatDownloadActiveRef.current = false;
@@ -181,7 +267,7 @@ export default function AiSettingsPanel({ settings, onUpdated }: Props) {
       if (!result.ok) {
         toastError(result.error ?? 'Download failed');
       }
-      refreshStatus();
+      refreshCapabilityStatus();
     } finally {
       setDownloadingNsfw(false);
     }
@@ -221,25 +307,6 @@ export default function AiSettingsPanel({ settings, onUpdated }: Props) {
 
   return (
     <section className="ai-settings-shell" aria-label="AI settings">
-      {saveError && (
-        <p className="metadata-error" role="alert">
-          {saveError}
-        </p>
-      )}
-
-      {hardware && (
-        <div className="settings-system-banner">
-          <strong>Your system:</strong> {hardware.profile.totalRamGb} GB RAM (
-          {hardware.profile.freeRamGb} GB free), {hardware.profile.cpuCount} cores — suggested:{' '}
-          {hardware.recommendedFaceTier} faces
-          {hardware.recommendedCaptionProvider !== 'none'
-            ? `, remote LLM captions${hardware.ollamaDetected ? ' (Ollama detected)' : ''}`
-            : ''}
-          {' · '}
-          max analyze parallelism: {hardware.performanceLimits.recommendedMaxAnalyzeParallelism}
-        </div>
-      )}
-
       <div className="ai-settings-nav-chips-wrap">
         <AiSettingsSectionNav
           variant="chips"
@@ -260,6 +327,25 @@ export default function AiSettingsPanel({ settings, onUpdated }: Props) {
         </aside>
 
         <div className="ai-settings-main" ref={mainRef}>
+          {saveError && (
+            <p className="metadata-error" role="alert">
+              {saveError}
+            </p>
+          )}
+
+          {hardware && (
+            <div className="settings-system-banner">
+              <strong>Your system:</strong> {hardware.profile.totalRamGb} GB RAM (
+              {hardware.profile.freeRamGb} GB free), {hardware.profile.cpuCount} cores — suggested:{' '}
+              {hardware.recommendedFaceTier} faces
+              {hardware.recommendedCaptionProvider !== 'none'
+                ? `, remote LLM captions${hardware.ollamaDetected ? ' (Ollama detected)' : ''}`
+                : ''}
+              {' · '}
+              max analyze parallelism: {hardware.performanceLimits.recommendedMaxAnalyzeParallelism}
+            </div>
+          )}
+
           <AiSettingsOverview
             draft={draft}
             settings={settings}
@@ -294,7 +380,7 @@ export default function AiSettingsPanel({ settings, onUpdated }: Props) {
             save={save}
             setDraft={setDraft}
             capabilityStatus={capabilityStatus}
-            refreshStatus={refreshStatus}
+            refreshStatus={refreshCapabilityStatus}
           />
 
           <AiSettingsAssistantSection
@@ -332,3 +418,7 @@ export default function AiSettingsPanel({ settings, onUpdated }: Props) {
     </section>
   );
 }
+
+export default memo(AiSettingsPanel, (prev, next) =>
+  aiSettingsContentEqual(prev.settings, next.settings) && prev.onUpdated === next.onUpdated,
+);

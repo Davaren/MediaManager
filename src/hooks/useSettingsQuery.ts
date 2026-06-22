@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect } from 'react';
 import { api } from '../api';
 import { useOrchestrationPublish } from '../orchestration/OrchestrationProvider';
@@ -15,6 +15,7 @@ export function useSettingsQuery(enabled = true) {
     queryKey: ['settings'],
     queryFn: () => api.getSettings(),
     enabled: queryEnabled,
+    placeholderData: keepPreviousData,
   });
 
   const updateSettings = useCallback(

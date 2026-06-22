@@ -4,10 +4,10 @@ import { supportsOpenExternal } from '../platform';
 import { mediaUrl } from '../mediaUrls';
 import {
   loadLayoutPrefs,
-  PREVIEW_DETAILS_EVENT,
   updateLayoutPrefs,
   type PreviewDetailsTab,
 } from '../shared/layoutPrefs';
+import { useOrchestrationPublish } from '../orchestration/OrchestrationProvider';
 import {
   filterAnalyzableIds,
   filterBackupIds,
@@ -115,6 +115,7 @@ export default function PreviewPane({
   } = handlers;
 
   const previewPanelBypassed = useOrchestrationSubscriberBypassed('previewPanelLoads');
+  const { registerHandlers } = useOrchestrationPublish();
 
   const [detailsExpanded, setDetailsExpanded] = useState(
     () => defaultDetailsExpanded ?? loadLayoutPrefs().previewDetailsExpanded,
@@ -174,15 +175,22 @@ export default function PreviewPane({
     [detailsExpanded, persistDetails],
   );
 
+  const handlePreviewDetailsRequested = useCallback(
+    (tab?: string, expanded?: boolean) => {
+      const resolvedTab: PreviewDetailsTab =
+        tab === 'ai' || tab === 'edit' ? tab : tab === 'summary' ? 'summary' : detailsTab;
+      if (tab) setDetailsTab(resolvedTab);
+      if (expanded !== false) {
+        setDetailsExpanded(true);
+        persistDetails(true, resolvedTab);
+      }
+    },
+    [detailsTab, persistDetails],
+  );
+
   useEffect(() => {
-    const onDetailsRequest = (e: Event) => {
-      const detail = (e as CustomEvent<{ tab?: PreviewDetailsTab; expanded?: boolean }>).detail;
-      if (detail?.tab) setDetailsTab(detail.tab);
-      if (detail?.expanded !== false) setDetailsExpanded(true);
-    };
-    window.addEventListener(PREVIEW_DETAILS_EVENT, onDetailsRequest);
-    return () => window.removeEventListener(PREVIEW_DETAILS_EVENT, onDetailsRequest);
-  }, []);
+    return registerHandlers({ handlePreviewDetailsRequested });
+  }, [registerHandlers, handlePreviewDetailsRequested]);
 
   const shell = usePhotoViewerShell({
     photo,

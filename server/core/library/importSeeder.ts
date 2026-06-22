@@ -1,4 +1,4 @@
-import exifr from 'exifr';
+import { parseExif } from '../exifrRead';
 import type { PhotoMetadata } from '../../../src/shared/types';
 import { supportsExifDate } from '../../../src/shared/mediaExtensions';
 import { getLibraryDb, scheduleLibraryFlush } from './libraryDb';
@@ -40,7 +40,7 @@ export async function readEmbeddedMetadata(
   }
 
   try {
-    const data = (await exifr.parse(filePath, {
+    const data = (await parseExif(filePath, {
       pick: [
         'DateTimeOriginal',
         'CreateDate',

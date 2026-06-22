@@ -117,6 +117,20 @@ export const ORCHESTRATION_PUBLISHERS: OrchestrationPublisher[] = [
     source: 'client',
   },
   {
+    id: 'client.editorSaved',
+    label: 'Client editor saved',
+    description: 'Photo editor save completed',
+    topic: 'ui.editorSaved',
+    source: 'client',
+  },
+  {
+    id: 'client.editorClosed',
+    label: 'Client editor closed',
+    description: 'Photo editor session closed',
+    topic: 'ui.editorClosed',
+    source: 'client',
+  },
+  {
     id: 'ipc.scanProgress',
     label: 'IPC scan:progress',
     description: 'Source scan progress',
@@ -327,6 +341,7 @@ export const ORCHESTRATION_SUBSCRIBERS: OrchestrationSubscriber[] = [
     label: 'Settings refetch',
     description: 'Refetch settings on settings:changed',
     topics: ['catalog.settingsChanged'],
+    debounceMs: 500,
     debugOrder: 10,
     handle: (ctx) => {
       ctx.handlers.invalidateSettings?.();
@@ -461,11 +476,21 @@ export const ORCHESTRATION_SUBSCRIBERS: OrchestrationSubscriber[] = [
     },
   },
   {
+    id: 'editorSavedRefresh',
+    label: 'Editor saved refresh',
+    description: 'Patch grid/preview cache after editor save',
+    topics: ['ui.editorSaved'],
+    debugOrder: 22,
+    handle: (ctx, event) => {
+      ctx.handlers.handleEditorSaved?.(event.payload.photoId);
+    },
+  },
+  {
     id: 'peopleMutatedFollowup',
     label: 'People mutated followup',
     description: 'Downstream updates after people mutation',
     topics: ['catalog.peopleMutated'],
-    debugOrder: 22,
+    debugOrder: 23,
     handle: (ctx, event) => {
       ctx.handlers.handlePeopleMutated?.(event.payload.personId, event.payload.photoId);
     },

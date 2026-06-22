@@ -1,5 +1,9 @@
 import type { ReactNode } from 'react';
-import { AppSessionProvider, type AppSessionContextValue } from '../context/AppSessionContext';
+import {
+  AppSessionProvider,
+  type AppSessionActions,
+  type AppSessionState,
+} from '../context/AppSessionContext';
 import NavigationRoot from '../navigation/NavigationRoot';
 import RunningTasksBar from '../components/RunningTasksBar';
 import { isBrowser } from '../platform';
@@ -7,7 +11,8 @@ import { useEffect } from 'react';
 import { markShellPaint } from './bootMetrics';
 
 export interface AppShellProps {
-  sessionValue: AppSessionContextValue;
+  sessionActions: AppSessionActions;
+  sessionState: AppSessionState;
   viewportLayout: string;
   touchPrimary: boolean;
   apiConnected: boolean;
@@ -17,7 +22,8 @@ export interface AppShellProps {
 }
 
 export default function AppShell({
-  sessionValue,
+  sessionActions,
+  sessionState,
   viewportLayout,
   touchPrimary,
   apiConnected,
@@ -54,7 +60,7 @@ export default function AppShell({
           </button>
         </div>
       )}
-      <AppSessionProvider value={sessionValue}>
+      <AppSessionProvider actions={sessionActions} state={sessionState}>
         <div className="app navigation-host">
           <NavigationRoot />
         </div>

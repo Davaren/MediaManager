@@ -80,6 +80,20 @@ export function publishPreviewDetailsRequested(
   publishOrchestrationEvent(bus, 'ui.previewDetailsRequested', payload, 'client.previewDetailsRequested');
 }
 
+export function publishEditorSaved(
+  bus: OrchestrationBus,
+  payload: TopicPayload<'ui.editorSaved'>,
+): void {
+  publishOrchestrationEvent(bus, 'ui.editorSaved', payload, 'client.editorSaved');
+}
+
+export function publishEditorClosed(
+  bus: OrchestrationBus,
+  payload: TopicPayload<'ui.editorClosed'>,
+): void {
+  publishOrchestrationEvent(bus, 'ui.editorClosed', payload, 'client.editorClosed');
+}
+
 export function publishTaskCompleted(
   bus: OrchestrationBus,
   payload: TopicPayload<'task.completed'>,

@@ -305,6 +305,8 @@ const topicDescriptions: Partial<Record<OrchestrationTopic, string>> = {
   'ui.gridViewportChanged': 'Grid scroll viewport changed',
   'ui.photoMetadataSaved': 'Photo metadata saved in editor',
   'ui.previewDetailsRequested': 'Preview details panel tab/expand',
+  'ui.editorSaved': 'Photo editor save completed',
+  'ui.editorClosed': 'Photo editor session closed',
   'task.completed': 'Background task finished',
 };
 
@@ -325,6 +327,8 @@ const debugOrderByTopic: Partial<Record<OrchestrationTopic, number>> = {
   'ui.sourceScanCompleted': 25,
   'ui.photoMetadataSaved': 26,
   'ui.previewDetailsRequested': 27,
+  'ui.editorSaved': 28,
+  'ui.editorClosed': 29,
   'task.scanProgress': 40,
   'task.completed': 50,
 };

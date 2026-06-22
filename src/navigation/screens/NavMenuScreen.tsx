@@ -12,18 +12,18 @@ import BrowseLocationsSection from '../BrowseLocationsSection';
 type Props = NativeStackScreenProps<MobileStackParamList, 'NavMenu'>;
 
 export default function NavMenuScreen({ navigation, route }: Props) {
-  const { locations, reviewBadgeCount, tasksBadgeCount, activeNavLeafId } = useAppSession();
-  const { runningTasks } = useBackgroundTaskState();
+  const { locations, reviewBadgeCount, activeNavLeafId } = useAppSession();
+  const { visibleTasks, runningTasks } = useBackgroundTaskState();
   const path = route.params?.path ?? [];
 
   const nodes = useMemo(
     () =>
       buildNavTree(locations, path, {
         review: reviewBadgeCount,
-        tasks: tasksBadgeCount,
+        tasks: visibleTasks.length,
         tasksRunning: runningTasks.length,
       }),
-    [locations, path, reviewBadgeCount, tasksBadgeCount, runningTasks.length],
+    [locations, path, reviewBadgeCount, visibleTasks.length, runningTasks.length],
   );
 
   const handleBranch = useCallback(

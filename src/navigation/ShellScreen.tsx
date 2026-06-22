@@ -34,8 +34,8 @@ function navigateDesktopContent(action: NavAction): void {
 }
 
 export default function ShellScreen() {
-  const { locations, reviewBadgeCount, tasksBadgeCount, activeNavLeafId } = useAppSession();
-  const { runningTasks } = useBackgroundTaskState();
+  const { locations, reviewBadgeCount, activeNavLeafId } = useAppSession();
+  const { visibleTasks, runningTasks } = useBackgroundTaskState();
   const [menuPath, setMenuPath] = useState<NavPath>([]);
   const [debugOpen, setDebugOpen] = useState(
     () => import.meta.env.DEV && loadLayoutPrefs().debugPanelOpen,
@@ -98,10 +98,10 @@ export default function ShellScreen() {
     () =>
       buildNavTree(locations, menuPath, {
         review: reviewBadgeCount,
-        tasks: tasksBadgeCount,
+        tasks: visibleTasks.length,
         tasksRunning: runningTasks.length,
       }),
-    [locations, menuPath, reviewBadgeCount, tasksBadgeCount, runningTasks.length],
+    [locations, menuPath, reviewBadgeCount, visibleTasks.length, runningTasks.length],
   );
 
   const handleBranch = useCallback((path: NavPath) => {

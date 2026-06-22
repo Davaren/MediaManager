@@ -5,10 +5,12 @@ Client-side pub/sub layer in `src/orchestration/` unifying catalog IPC events, U
 ## Topics
 
 - **catalog.*** — server truth changed (IPC bridged via `ipcBridge.ts`)
-- **ui.*** — client focus/demand (selection, preview, scroll)
+- **ui.*** — client focus/demand (selection, preview, scroll, editor session)
 - **task.*** — background task progress and completion (IPC bridged)
 
-IPC listeners live only in `src/orchestration/bridge/ipcBridge.ts`. UI code registers handlers via `registerHandlers()` or publishes from event handlers.
+IPC listeners live only in `src/orchestration/bridge/ipcBridge.ts`. On mobile, the platform `api.on*` shim feeds the same bridge (see `platform/mobile/index.ts`).
+
+UI code registers handlers via `registerHandlers()` or publishes from event handlers.
 
 ## Debug bypass
 
@@ -22,6 +24,26 @@ Registry in `registry.ts` drives the Settings debug panel (`OrchestrationDebugPa
 - Publish via `useOrchestrationPublish()` from event handlers, not effects
 - Register handlers via `registerHandlers()` from hooks/AppContent
 - Bypass UI uses `useSyncExternalStore` via `useOrchestrationBypass()`
+
+## Tier C (intentional boundaries)
+
+These areas stay **outside** the bus by design:
+
+| Area | Rationale |
+|------|-----------|
+| API health polling | `AppBootstrap` connectivity banner — local polling, not catalog refresh |
+| Navigation / filters | Route state and SearchHub filters — use React state unless cross-panel `ui.navigationIntent` is needed later |
+| Layout prefs | `localStorage` reads/writes — synchronous, local (except `ui.previewDetailsRequested` for cross-component expand) |
+
+### Tier C topics added
+
+| Topic | Publisher | Subscriber |
+|-------|-----------|------------|
+| `ui.previewDetailsRequested` | `layoutPrefs.requestPreviewDetails`, client bridge | `previewDetailsUi` → `PreviewPane` |
+| `ui.editorSaved` | `AppContent` on editor save | `editorSavedRefresh` → grid cache patch |
+| `ui.editorClosed` | `AppContent` on editor close | (observability only; no default subscriber) |
+
+Server-side `photos:changed` still fires after editor saves with geometry/metadata updates. `ui.editorSaved` gives immediate client cache/thumbnail refresh without waiting for IPC.
 
 ## Phase 13 handlers (AI progress UI)
 

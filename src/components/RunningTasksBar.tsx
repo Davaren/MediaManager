@@ -1,11 +1,11 @@
 import { useBackgroundTaskActions, useBackgroundTaskState } from '../context/BackgroundTasks';
-import { useAppSession } from '../context/AppSessionContext';
+import { useAppSessionActions } from '../context/AppSessionContext';
 import { formatTaskProgressLabel } from '../shared/progressLabel';
 import ProgressTrack from './ui/ProgressTrack';
 
 export default function RunningTasksBar() {
   const { runningTasks } = useBackgroundTaskState();
-  const { handleViewTask } = useAppSession();
+  const { handleViewTask } = useAppSessionActions();
 
   if (runningTasks.length === 0) return null;
 

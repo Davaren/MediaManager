@@ -61,8 +61,6 @@ const DEFAULTS: LayoutPrefs = {
 
 const STORAGE_KEY = 'layoutPrefs';
 
-export const PREVIEW_DETAILS_EVENT = 'mediamanager:preview-details';
-
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
@@ -192,12 +190,9 @@ export function updateLayoutPrefs(patch: Partial<LayoutPrefs>): LayoutPrefs {
 
 export function requestPreviewDetails(tab: PreviewDetailsTab = 'summary'): void {
   updateLayoutPrefs({ previewDetailsExpanded: true, previewDetailsTab: tab });
-  const publish = getGlobalOrchestrationPublish();
-  if (publish) {
-    publish('ui.previewDetailsRequested', { tab, expanded: true }, 'client.previewDetailsRequested');
-    return;
-  }
-  window.dispatchEvent(
-    new CustomEvent(PREVIEW_DETAILS_EVENT, { detail: { expanded: true, tab } }),
+  getGlobalOrchestrationPublish()?.(
+    'ui.previewDetailsRequested',
+    { tab, expanded: true },
+    'client.previewDetailsRequested',
   );
 }
