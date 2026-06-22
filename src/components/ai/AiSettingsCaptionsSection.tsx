@@ -98,7 +98,7 @@ export default function AiSettingsCaptionsSection({
 
   return (
     <section id="ai-settings-captions" aria-labelledby="ai-settings-captions-title">
-      <h3 id="ai-settings-captions-title" className="ai-settings-section-title">
+      <h3 id="ai-settings-captions-title" className="settings-section-title">
         Captions
       </h3>
       <p className="settings-section-desc">

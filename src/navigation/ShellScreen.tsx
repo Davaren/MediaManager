@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { NavigationIndependentTree, NavigationContainer } from '@react-navigation/native';
 import { useAppSession } from '../context/AppSessionContext';
 import { useBackgroundTaskState } from '../context/BackgroundTasks';
@@ -13,10 +13,11 @@ import { DesktopNavContext } from './DesktopNavContext';
 import { useResize } from '../hooks/useResize';
 import { loadLayoutPrefs, updateLayoutPrefs } from '../shared/layoutPrefs';
 import ResizeHandle from '../components/ResizeHandle';
-import DebugSidebar from '../components/DebugSidebar';
 import { useViewport } from '../hooks/useViewport';
 import { shouldIgnoreAppShortcuts } from '../keyboard';
 import { registerDebugPanel, unregisterDebugPanel } from './debugPanelRef';
+
+const DebugSidebar = lazy(() => import('../components/DebugSidebar'));
 
 function navigateDesktopContent(action: NavAction): void {
   const run = () => {
@@ -177,7 +178,11 @@ export default function ShellScreen() {
             </NavigationIndependentTree>
           </div>
         </main>
-        {import.meta.env.DEV && debugOpen && <DebugSidebar onClose={closeDebugPanel} />}
+        {import.meta.env.DEV && debugOpen && (
+          <Suspense fallback={null}>
+            <DebugSidebar onClose={closeDebugPanel} />
+          </Suspense>
+        )}
       </div>
     </DesktopNavContext.Provider>
   );

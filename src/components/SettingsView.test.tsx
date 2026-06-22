@@ -15,13 +15,44 @@ vi.mock('./AiSettingsPanel', () => ({
   default: () => <div>AI settings panel</div>,
 }));
 
-vi.mock('./CacheManagementPanel', () => ({
-  default: () => <div>Cache panel</div>,
+vi.mock('./GeneralSettingsPanel', () => ({
+  default: ({ onThemeChange }: { onThemeChange: (theme: string) => void }) => (
+    <div>
+      <h3>Appearance</h3>
+      <div role="tablist" aria-label="Theme">
+        <button type="button" role="tab" onClick={() => onThemeChange('dark')}>
+          Dark
+        </button>
+      </div>
+      <h3>Storage &amp; cache</h3>
+      <div>Cache panel</div>
+    </div>
+  ),
+}));
+
+vi.mock('./DebugBypassPanel', () => ({
+  default: () => <div>Debug panel</div>,
 }));
 
 vi.mock('./ContentToolbarLeading', () => ({
   default: () => null,
 }));
+
+const baseProps = {
+  settings: DEFAULT_AI_SETTINGS,
+  onAiUpdated: vi.fn(),
+  theme: 'light' as const,
+  onThemeChange: vi.fn(),
+  embedMetadataOnSave: false,
+  onEmbedMetadataOnSaveChange: vi.fn(),
+  scanOnLoad: false,
+  onScanOnLoadChange: vi.fn(),
+  preserveAppleOriginalsOnExport: true,
+  onPreserveAppleOriginalsOnExportChange: vi.fn(),
+  hideLivePhotoCompanions: true,
+  onHideLivePhotoCompanionsChange: vi.fn(),
+  onSectionChange: vi.fn(),
+};
 
 describe('SettingsView', () => {
   afterEach(() => cleanup());
@@ -29,17 +60,7 @@ describe('SettingsView', () => {
   it('renders General section with theme control', () => {
     const onThemeChange = vi.fn();
     render(
-      <SettingsView
-        settings={DEFAULT_AI_SETTINGS}
-        onAiUpdated={vi.fn()}
-        theme="system"
-        onThemeChange={onThemeChange}
-        embedMetadataOnSave={false}
-        onEmbedMetadataOnSaveChange={vi.fn()}
-        scanOnLoad={false}
-        onScanOnLoadChange={vi.fn()}
-        section="general"
-      />,
+      <SettingsView {...baseProps} theme="system" onThemeChange={onThemeChange} section="general" />,
     );
 
     expect(screen.getByRole('heading', { name: 'Appearance' })).toBeTruthy();
@@ -50,39 +71,27 @@ describe('SettingsView', () => {
   });
 
   it('shows AI panel when section is ai', () => {
-    render(
-      <SettingsView
-        settings={DEFAULT_AI_SETTINGS}
-        onAiUpdated={vi.fn()}
-        theme="light"
-        onThemeChange={vi.fn()}
-        embedMetadataOnSave={false}
-        onEmbedMetadataOnSaveChange={vi.fn()}
-        scanOnLoad={false}
-        onScanOnLoadChange={vi.fn()}
-        section="ai"
-      />,
-    );
+    render(<SettingsView {...baseProps} section="ai" />);
 
     expect(screen.getByText('AI settings panel')).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'Appearance' })).toBeNull();
   });
 
-  it('shows cache panel in general section', () => {
-    render(
-      <SettingsView
-        settings={DEFAULT_AI_SETTINGS}
-        onAiUpdated={vi.fn()}
-        theme="light"
-        onThemeChange={vi.fn()}
-        embedMetadataOnSave={false}
-        onEmbedMetadataOnSaveChange={vi.fn()}
-        scanOnLoad={false}
-        onScanOnLoadChange={vi.fn()}
-        section="general"
-      />
-    );
+  it('shows storage panel in general section', () => {
+    render(<SettingsView {...baseProps} section="general" />);
 
-    expect(screen.getByRole('heading', { name: 'Cache' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Storage & cache' })).toBeTruthy();
     expect(screen.getByText('Cache panel')).toBeTruthy();
+  });
+
+  it('renders top-level settings tabs and switches sections', () => {
+    const onSectionChange = vi.fn();
+    render(<SettingsView {...baseProps} section="general" onSectionChange={onSectionChange} />);
+
+    const settingsTabs = screen.getByRole('tablist', { name: 'Settings sections' });
+    expect(settingsTabs).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'AI' }));
+    expect(onSectionChange).toHaveBeenCalledWith('ai');
   });
 });

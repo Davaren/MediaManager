@@ -1,35 +1,57 @@
-import { describe, it, before } from 'node:test';
+import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseVideoContentIdentifier } from './livePhotoMetadata';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { fileContainsContentId, parseVideoContentIdentifier } from './livePhotoMetadata';
 import {
   buildBackupPathIndex,
   linkLivePhotosForLocation,
   normalizeBackupMediaPath,
 } from './livePhotoLink';
 import { HashStore } from './hashStore';
-import { createPhotoIndex } from './catalogStores';
-import { resetLibraryDbForTests } from './library/libraryDb';
-import { resetLibraryInitForTests } from './library/init';
-import { resetCatalogStoresForTests } from './catalogStores';
 import type { PhotoIndex } from './store';
 import type { PhotoRecord } from '../../src/shared/types';
-import * as fs from 'fs';
-import * as os from 'os';
-import * as path from 'path';
-import { configurePaths } from './paths';
-import { initWritableSqliteBackend } from './sqlite/writableDb';
 
-before(async () => {
-  await initWritableSqliteBackend();
-});
-
-function makeIndex(): PhotoIndex {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mm-livephoto-'));
-  configurePaths({ userDataDir: tmpDir });
-  resetLibraryDbForTests();
-  resetLibraryInitForTests();
-  resetCatalogStoresForTests();
-  return createPhotoIndex(new HashStore());
+function makeMemoryIndex(): PhotoIndex {
+  const records = new Map<string, PhotoRecord>();
+  const hashStore = {
+    get: () => undefined,
+    set: () => {},
+    delete: () => {},
+    clearHashesForPhoto: () => {},
+  } as unknown as HashStore;
+  return {
+    hashStore,
+    getRevision: () => 0,
+    get: (id) => records.get(id),
+    upsert: (record) => {
+      records.set(record.id, { ...record });
+    },
+    remove: (id) => {
+      records.delete(id);
+    },
+    removeByLocation: (locationId) => {
+      for (const [id, record] of records) {
+        if (record.locationId === locationId) records.delete(id);
+      }
+    },
+    all: () => [...records.values()],
+    allSummaries: () => [],
+    forEachByLocation: (locationId, fn) => {
+      for (const record of records.values()) {
+        if (record.locationId === locationId) fn({ ...record });
+      }
+    },
+    getIdsByLocation: (locationId) =>
+      [...records.values()].filter((record) => record.locationId === locationId).map((r) => r.id),
+    getLocationCounts: () => ({ total: records.size, byLocation: {} }),
+    sync: () => ({ revision: 0, added: [], updated: [], removed: [] }),
+    getChangesSince: () => [],
+    setHasEditsFn: () => {},
+    setGetMetadataFn: () => {},
+    flush: () => {},
+  };
 }
 
 function upsert(
@@ -66,7 +88,7 @@ describe('parseVideoContentIdentifier', () => {
 
 describe('linkLivePhotosForLocation', () => {
   it('pairs still and video sharing a cached content id in the same location', async () => {
-    const index = makeIndex();
+    const index = makeMemoryIndex();
     const locationId = 'loc-1';
     const contentId = 'F906FE4C-506A-4F85-B9BE-5F862ED06C90';
 
@@ -103,7 +125,7 @@ describe('linkLivePhotosForLocation', () => {
   });
 
   it('does not pair across locations with the same content id', async () => {
-    const index = makeIndex();
+    const index = makeMemoryIndex();
     const contentId = 'F906FE4C-506A-4F85-B9BE-5F862ED06C90';
 
     upsert(index, {
@@ -132,8 +154,122 @@ describe('linkLivePhotosForLocation', () => {
     assert.equal(index.get('video-b')?.livePhotoRole, undefined);
   });
 
+  it('pairs still and video by matching basename when content id is absent', async () => {
+    const index = makeMemoryIndex();
+    const locationId = 'loc-basename';
+
+    upsert(index, {
+      id: 'still-base',
+      path: 'D:/photos/roll/IMG_0042.HEIC',
+      locationId,
+      name: 'IMG_0042.HEIC',
+      ext: '.heic',
+      kind: 'photo',
+    });
+    upsert(index, {
+      id: 'video-base',
+      path: 'D:/photos/roll/IMG_0042.MOV',
+      locationId,
+      name: 'IMG_0042.MOV',
+      ext: '.mov',
+      kind: 'video',
+    });
+
+    const linked = await linkLivePhotosForLocation(locationId, index);
+    assert.equal(linked, 1);
+
+    const still = index.get('still-base');
+    const video = index.get('video-base');
+    assert.equal(still?.isLivePhoto, true);
+    assert.equal(still?.livePhotoCompanionId, 'video-base');
+    assert.equal(video?.livePhotoRole, 'companion');
+    assert.equal(video?.livePhotoCompanionId, 'still-base');
+  });
+
+  it('pairs one MOV with the preferred still when multiple formats share a basename', async () => {
+    const index = makeMemoryIndex();
+    const locationId = 'loc-multi';
+
+    upsert(index, {
+      id: 'jpeg-still',
+      path: 'D:/photos/2025/005.JPEG',
+      locationId,
+      name: '005.JPEG',
+      ext: '.jpeg',
+      kind: 'photo',
+    });
+    upsert(index, {
+      id: 'heic-still',
+      path: 'D:/photos/2025/005.HEIC',
+      locationId,
+      name: '005.HEIC',
+      ext: '.heic',
+      kind: 'photo',
+    });
+    upsert(index, {
+      id: 'jpg-still',
+      path: 'D:/photos/2025/005.JPG',
+      locationId,
+      name: '005.JPG',
+      ext: '.jpg',
+      kind: 'photo',
+    });
+    upsert(index, {
+      id: 'video-base',
+      path: 'D:/photos/2025/005.MOV',
+      locationId,
+      name: '005.MOV',
+      ext: '.mov',
+      kind: 'video',
+    });
+
+    const linked = await linkLivePhotosForLocation(locationId, index);
+    assert.equal(linked, 1);
+
+    const heic = index.get('heic-still');
+    const jpeg = index.get('jpeg-still');
+    const jpg = index.get('jpg-still');
+    const video = index.get('video-base');
+
+    assert.equal(heic?.isLivePhoto, true);
+    assert.equal(heic?.livePhotoCompanionId, 'video-base');
+    assert.equal(jpeg?.isLivePhoto, undefined);
+    assert.equal(jpg?.isLivePhoto, undefined);
+    assert.equal(video?.livePhotoRole, 'companion');
+  });
+
+  it('reuses cached content ids when relinking a location', async () => {
+    const index = makeMemoryIndex();
+    const locationId = 'loc-cached';
+    const contentId = 'AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE';
+
+    upsert(index, {
+      id: 'still-cached',
+      path: 'D:/photos/roll/IMG_100.HEIC',
+      locationId,
+      name: 'IMG_100.HEIC',
+      ext: '.heic',
+      kind: 'photo',
+      livePhotoContentId: contentId,
+    });
+    upsert(index, {
+      id: 'video-cached',
+      path: 'D:/photos/roll/IMG_100.MOV',
+      locationId,
+      name: 'IMG_100.MOV',
+      ext: '.mov',
+      kind: 'video',
+      livePhotoContentId: contentId,
+    });
+
+    const linked = await linkLivePhotosForLocation(locationId, index);
+    assert.equal(linked, 1);
+    assert.equal(index.get('still-cached')?.livePhotoCompanionId, 'video-cached');
+    assert.equal(index.get('video-cached')?.livePhotoRole, 'companion');
+  });
+
   it('clears stale companion role when pair is broken', async () => {
-    const index = makeIndex();
+    const index = makeMemoryIndex();
     const locationId = 'loc-1';
 
     upsert(index, {
@@ -164,6 +300,53 @@ describe('linkLivePhotosForLocation', () => {
 
     assert.equal(index.get('still-1')?.livePhotoRole, undefined);
     assert.equal(index.get('video-1')?.livePhotoRole, undefined);
+  });
+
+  it('pairs still and video when content id is embedded in HEIC binary but not readable via EXIF', async () => {
+    const index = makeMemoryIndex();
+    const locationId = 'loc-binary';
+    const contentId = '6F998CEE-0A03-4883-A48A-A99482860F7A';
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mm-live-photo-'));
+    const stillPath = path.join(tmpDir, '118.HEIC');
+    const videoPath = path.join(tmpDir, '117.MOV');
+    fs.writeFileSync(stillPath, Buffer.concat([
+      Buffer.from('ftypheic'),
+      Buffer.from(contentId, 'ascii'),
+    ]));
+    fs.writeFileSync(videoPath, Buffer.from('fake mov'));
+
+    upsert(index, {
+      id: 'still-binary',
+      path: stillPath,
+      locationId,
+      name: '118.HEIC',
+      ext: '.heic',
+      kind: 'photo',
+      mtimeMs: 1_700_000_000_002,
+    });
+    upsert(index, {
+      id: 'video-binary',
+      path: videoPath,
+      locationId,
+      name: '117.MOV',
+      ext: '.mov',
+      kind: 'video',
+      livePhotoContentId: contentId,
+      mtimeMs: 1_700_000_000_001,
+    });
+
+    const linked = await linkLivePhotosForLocation(locationId, index);
+    assert.equal(linked, 1);
+
+    const still = index.get('still-binary');
+    const video = index.get('video-binary');
+    assert.equal(still?.isLivePhoto, true);
+    assert.equal(still?.livePhotoCompanionId, 'video-binary');
+    assert.equal(still?.livePhotoContentId, contentId);
+    assert.equal(video?.livePhotoRole, 'companion');
+    assert.equal(video?.livePhotoCompanionId, 'still-binary');
+
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 });
 

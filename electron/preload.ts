@@ -16,6 +16,7 @@ import type {
 } from '../src/shared/types';
 import { IPC_EVENT_CHANNELS } from '../src/shared/routes';
 import { createIpcApiMethods } from '../src/shared/routeBinding';
+import { bootMark } from '../src/shared/bootLog';
 
 function subscribe<T>(channel: string, callback: (payload: T) => void): () => void {
   const listener = (_event: Electron.IpcRendererEvent, payload: T) => callback(payload);
@@ -111,6 +112,7 @@ const api: MediaManagerApi = {
 export type Api = MediaManagerApi;
 contextBridge.exposeInMainWorld('api', api);
 ipcRenderer.once('startup:ready', () => {
+  bootMark('preload:startup-ready-received');
   ipcReadyResolve?.();
 });
 contextBridge.exposeInMainWorld('runtimePlatform', process.platform);

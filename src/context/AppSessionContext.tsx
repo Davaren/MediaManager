@@ -20,7 +20,6 @@ export interface AppSessionState {
   locationPanelProps: LocationScopePanelProps;
   resumeTaskId: string | null;
   canGoBack: boolean;
-  renderLibrary: (params: { locationId?: string; title?: string }) => ReactNode;
   renderPeople: (params: { tab?: string; personId?: string }) => ReactNode;
   renderTool: (tool: string) => ReactNode;
   renderTasks: () => ReactNode;

@@ -34,7 +34,6 @@ type Step = 'configure' | 'scanning' | 'review' | 'trashing' | 'done';
 
 interface Props {
   locations: ManagedLocation[];
-  onPhotosChanged?: () => void;
   resumeTaskId?: string | null;
   onResumeConsumed?: () => void;
   onEdit?: (photo: PhotoSummary) => void;
@@ -50,7 +49,6 @@ const STEP_ORDER: Step[] = ['configure', 'scanning', 'review', 'trashing', 'done
 
 export default function DuplicateWizard({
   locations,
-  onPhotosChanged,
   resumeTaskId,
   onResumeConsumed,
   onEdit,
@@ -121,8 +119,6 @@ export default function DuplicateWizard({
     setGroups(found);
     setReviewKey((key) => key + 1);
     setStep('review');
-    requestCatalogSync('dupe-scan-complete', 'duplicates');
-    onPhotosChanged?.();
   };
 
   useResumeBackgroundTask(
@@ -162,13 +158,11 @@ export default function DuplicateWizard({
 
       if (options?.background) {
         options.onComplete?.(trashResult);
-        requestCatalogSync('dupe-scan-complete', 'duplicates');
-    onPhotosChanged?.();
+        requestCatalogSync('dupe-trash-complete', 'duplicates');
       } else {
         setResult(trashResult);
         setStep('done');
-        requestCatalogSync('dupe-scan-complete', 'duplicates');
-    onPhotosChanged?.();
+        requestCatalogSync('dupe-trash-complete', 'duplicates');
       }
     } else if (trashTask.status === 'failed') {
       pendingTrashOptionsRef.current = null;
@@ -177,7 +171,7 @@ export default function DuplicateWizard({
         setStep('review');
       }
     }
-  }, [trashTask?.status, trashTask?.result, trashTask, onPhotosChanged, step]);
+  }, [trashTask?.status, trashTask?.result, trashTask, step, requestCatalogSync]);
 
   const startScan = () => {
     const id = startDupeScan({
@@ -377,8 +371,7 @@ export default function DuplicateWizard({
         onConfirmTrash={handleConfirmTrash}
         onGroupsChange={setGroups}
         onMetadataSaved={() => {
-          requestCatalogSync('dupe-metadata-saved', 'duplicates');
-          onPhotosChanged?.();
+          requestCatalogSync('dupe-metadata-saved', 'duplicates', 'metadata');
         }}
         onOpenLightbox={onOpenLightbox}
       />

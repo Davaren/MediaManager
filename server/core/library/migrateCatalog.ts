@@ -13,6 +13,7 @@ import {
 import { ensurePhotoRow } from './ensurePhotoRow';
 import { upsertPhotoBackupRef } from './backupCatalogSync';
 import { migrateLibraryFromJsonIfNeeded as migrateAiShardsFromJson } from './migrateFromJson';
+import { bootMark } from '../../../src/shared/bootLog';
 
 interface MetadataFile {
   entries: Record<string, PhotoMetadata>;
@@ -140,9 +141,13 @@ function importCatalogFromJson(): void {
 export function migrateCatalogFromJsonIfNeeded(): void {
   if (isCatalogMigrationComplete()) return;
 
+  bootMark('catalog:migrate-json:start');
   const hasLegacyIndex = fs.existsSync(userDataFile('index.json'));
+  let imported = 0;
 
   if (hasLegacyIndex) {
+    const index = readJson<IndexData>(userDataFile('index.json'), { photos: {} });
+    imported = Object.keys(index.photos).length;
     importCatalogFromJson();
   }
 
@@ -153,6 +158,7 @@ export function migrateCatalogFromJsonIfNeeded(): void {
   markCatalogMigrationComplete();
 
   for (const file of LEGACY_FILES) archiveLegacyFile(file);
+  bootMark('catalog:migrate-json:done', { imported });
 }
 
 export function catalogRevision(): number {

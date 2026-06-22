@@ -16,6 +16,7 @@ import { useSlideshowAdvance } from '../hooks/useSlideshowAdvance';
 import { useChromeAutoHide } from '../hooks/useChromeAutoHide';
 import { DEFAULT_SLIDESHOW_SECONDS, SLIDESHOW_INTERVALS } from '../shared/slideshow';
 import SlideshowChrome from './lightbox/SlideshowChrome';
+import LivePhotoStage from './viewer/LivePhotoStage';
 import ViewerNavButton from './viewer/ViewerNavButton';
 import ViewerAnalyzeButton from './viewer/ViewerAnalyzeButton';
 import ViewerRotateButtons from './viewer/ViewerRotateButtons';
@@ -269,6 +270,7 @@ export default function Lightbox({
             <h2 className="lightbox-title" title={title}>
               {title}
               {photo.hasEdits && <span className="edited-badge">Edited</span>}
+              {photo.isLivePhoto && <span className="live-photo-badge live-photo-badge--viewer">LIVE</span>}
               {similarDistance !== undefined && (
                 <span className="viewer-similar-badge">~{similarDistance.toFixed(3)}</span>
               )}
@@ -410,6 +412,23 @@ export default function Lightbox({
                 />
               </div>
             )
+          ) : shell.isLivePhoto && !shell.showOriginal ? (
+            <LivePhotoStage
+              photo={photo}
+              stillSrc={shell.resolveMediaUrl(photo.id)}
+              motionVideoSrc={shell.motionVideoSrc}
+              transformStyle={slideshowActive ? undefined : shell.transformStyle}
+              slideshowActive={slideshowActive}
+              zoomPanBlocked={slideshowActive}
+            >
+              <PhotoViewerShellFaceOverlay
+                shell={shell}
+                callbacks={shellCallbacks}
+                highlightFaceIds={highlightFaceIds}
+                hidden={slideshowActive}
+                showBoxes={shell.faceBoxesVisible}
+              />
+            </LivePhotoStage>
           ) : (
             <div
               className="lightbox-image-wrap"

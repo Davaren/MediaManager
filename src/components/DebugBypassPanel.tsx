@@ -1,17 +1,22 @@
+import { useMemo } from 'react';
 import { STARTUP_BYPASS_ROWS } from '../shared/bypassLabels';
 import { useStartupBypassToggles } from '../hooks/useBypassToggles';
 import OrchestrationDebugPanel from './OrchestrationDebugPanel';
+import SettingsSectionShell from './settings/SettingsSectionShell';
+import { settingsScrollPersistence } from './settingsScrollCache';
+
+export const DEBUG_SETTINGS_SECTIONS = [
+  { id: 'overview', label: 'Overview' },
+  { id: 'startup', label: 'Startup' },
+  { id: 'orchestration', label: 'Orchestration' },
+] as const;
 
 function BypassGroup({
-  title,
-  description,
   rows,
   snapshot,
   onToggle,
   onSetAll,
 }: {
-  title: string;
-  description: string;
   rows: Array<{ key: string; label: string; description: string }>;
   snapshot: Record<string, boolean>;
   onToggle: (key: string, skip: boolean) => void;
@@ -22,10 +27,9 @@ function BypassGroup({
 
   return (
     <div className="settings-card">
-      <div className="settings-card-header">
-        <h3>{title}</h3>
-        <p className="settings-section-desc">{description}</p>
-      </div>
+      <p className="settings-section-desc">
+        Checked = skip that load at startup (or when queries first enable).
+      </p>
       <div className="settings-actions" style={{ marginBottom: '0.75rem' }}>
         <button type="button" className="button-secondary" disabled={allSkipped} onClick={() => onSetAll(true)}>
           Skip all
@@ -54,32 +58,63 @@ function BypassGroup({
   );
 }
 
-export default function DebugBypassPanel() {
+interface Props {
+  active: boolean;
+}
+
+export default function DebugBypassPanel({ active }: Props) {
   const startup = useStartupBypassToggles();
+  const scrollCache = useMemo(() => settingsScrollPersistence('debug'), []);
 
   return (
-    <section className="settings-section" aria-label="Debug bypasses">
-      <div className="settings-card">
-        <div className="settings-card-header">
-          <h3>Load &amp; refresh bypasses</h3>
+    <SettingsSectionShell
+      ariaLabel="Debug settings"
+      navLabel="Debug settings sections"
+      sections={DEBUG_SETTINGS_SECTIONS}
+      idPrefix="debug-settings"
+      scrollCache={scrollCache}
+      active={active}
+      initialSection="overview"
+      header={
+        <header className="settings-section-page-header">
+          <h2>Debug</h2>
+          <p>Development-only toggles for startup bypass and orchestration tracing.</p>
+        </header>
+      }
+    >
+      <section id="debug-settings-overview" aria-labelledby="debug-settings-overview-title">
+        <h3 id="debug-settings-overview-title" className="settings-section-title">
+          Overview
+        </h3>
+        <div className="settings-card">
           <p className="settings-section-desc">
             Development-only toggles to isolate startup loads and reactive refresh paths. Checked =
             skip that path. Startup location/scan bypasses may require an app restart; orchestration
-            toggles apply immediately.
+            toggles apply immediately. Watch the dev terminal for <code>[boot]</code> timing lines;{' '}
+            <code>renderer:app-load-complete</code> marks when shell, settings, location counts, and
+            library grid have all reported (or were bypassed).
           </p>
         </div>
-      </div>
+      </section>
 
-      <BypassGroup
-        title="Startup / bootstrap"
-        description="Checked = skip that load at startup (or when queries first enable)."
-        rows={STARTUP_BYPASS_ROWS}
-        snapshot={startup.snapshot}
-        onToggle={(key, skip) => startup.set(key as keyof typeof startup.snapshot, skip)}
-        onSetAll={startup.setAll}
-      />
+      <section id="debug-settings-startup" aria-labelledby="debug-settings-startup-title">
+        <h3 id="debug-settings-startup-title" className="settings-section-title">
+          Startup / bootstrap
+        </h3>
+        <BypassGroup
+          rows={STARTUP_BYPASS_ROWS}
+          snapshot={startup.snapshot}
+          onToggle={(key, skip) => startup.set(key as keyof typeof startup.snapshot, skip)}
+          onSetAll={startup.setAll}
+        />
+      </section>
 
-      <OrchestrationDebugPanel />
-    </section>
+      <section id="debug-settings-orchestration" aria-labelledby="debug-settings-orchestration-title">
+        <h3 id="debug-settings-orchestration-title" className="settings-section-title">
+          Event orchestration
+        </h3>
+        <OrchestrationDebugPanel embedded />
+      </section>
+    </SettingsSectionShell>
   );
 }

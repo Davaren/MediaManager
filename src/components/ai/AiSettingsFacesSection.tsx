@@ -37,7 +37,7 @@ export default function AiSettingsFacesSection({
 }: Props) {
   return (
     <section id="ai-settings-faces" aria-labelledby="ai-settings-faces-title">
-      <h3 id="ai-settings-faces-title" className="ai-settings-section-title">
+      <h3 id="ai-settings-faces-title" className="settings-section-title">
         Face matching
       </h3>
 

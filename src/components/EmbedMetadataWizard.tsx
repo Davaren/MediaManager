@@ -30,7 +30,6 @@ interface Props {
   libraryQuery?: PhotosQueryOptions;
   hasActiveLibraryFilters?: boolean;
   libraryMatchCount?: number;
-  onPhotosChanged?: () => void;
   resumeTaskId?: string | null;
   onResumeConsumed?: () => void;
 }
@@ -43,7 +42,6 @@ export default function EmbedMetadataWizard({
   libraryQuery,
   hasActiveLibraryFilters,
   libraryMatchCount = 0,
-  onPhotosChanged,
   resumeTaskId,
   onResumeConsumed,
 }: Props) {
@@ -99,7 +97,6 @@ export default function EmbedMetadataWizard({
     setStep('done');
     if (embedResult.embedded > 0) {
       requestCatalogSync('metadata-embed-complete', 'metadata-embed');
-      onPhotosChanged?.();
     }
   };
 

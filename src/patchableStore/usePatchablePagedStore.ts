@@ -19,6 +19,7 @@ import {
   resetSessionState,
 } from './patchablePagedStore';
 import { isSubscriberSkipped } from '../orchestration/bypass';
+import { bootMark } from '../shared/bootLog';
 import type {
   PatchablePagedStoreConfig,
   PatchablePagedStoreController,
@@ -43,9 +44,9 @@ function needsInitialBootstrap<TItem, TSessionMeta>(
   sessionKey: string,
 ): boolean {
   if (state.sessionKey !== sessionKey) return true;
+  if (state.status === 'bootstrapping' || state.status === 'fetching') return false;
   if (state.status === 'idle') return true;
-  if (state.status === 'bootstrapping') return true;
-  return state.total === 0 && state.cells.size === 0 && state.status !== 'error';
+  return false;
 }
 
 export function usePatchablePagedStore<TItem, TQuery, TSessionMeta>(
@@ -98,6 +99,8 @@ export function usePatchablePagedStore<TItem, TQuery, TSessionMeta>(
   const runBootstrap = useCallback(
     async (mode: 'hard' | 'refresh') => {
       if (isSubscriberSkipped('gridBootstrap') && initialWindowFetchDoneRef.current) return;
+      if (inFlightRef.current) return;
+
       const gen = ++fetchGenRef.current;
       const pagesToReload =
         mode === 'refresh' ? [...stateRef.current.loadedPages].sort((a, b) => a - b) : [];
@@ -108,49 +111,61 @@ export function usePatchablePagedStore<TItem, TQuery, TSessionMeta>(
         error: null,
       }));
 
-      try {
-        const cfg = configRef.current;
-        const q = queryRef.current;
-        const result = await cfg.bootstrap(q);
-        if (gen !== fetchGenRef.current) return;
-        cfg.onItemsLoaded?.(result.page.items);
+      const run = async () => {
+        try {
+          const cfg = configRef.current;
+          const q = queryRef.current;
+          if (mode === 'hard') bootMark('renderer:grid-bootstrap:start');
+          const result = await cfg.bootstrap(q);
+          if (mode === 'hard') bootMark('renderer:grid-bootstrap:done', { total: result.total });
+          if (gen !== fetchGenRef.current) return;
+          cfg.onItemsLoaded?.(result.page.items);
 
-        setState((prev) => {
-          const base =
-            mode === 'refresh'
-              ? { ...prev, cells: new Map<number, TItem>(), loadedPages: new Set<number>() }
-              : prev;
-          const next = applyBootstrapToState(
-            base,
-            result.total,
-            result.meta,
-            result.page.offset,
-            result.page.items,
-            pageSize,
-          );
-          return mode === 'refresh'
-            ? { ...next, sessionId: prev.sessionId, status: 'ready' as const }
-            : next;
-        });
+          setState((prev) => {
+            const base =
+              mode === 'refresh'
+                ? { ...prev, cells: new Map<number, TItem>(), loadedPages: new Set<number>() }
+                : prev;
+            const next = applyBootstrapToState(
+              base,
+              result.total,
+              result.meta,
+              result.page.offset,
+              result.page.items,
+              pageSize,
+            );
+            return mode === 'refresh'
+              ? { ...next, sessionId: prev.sessionId, status: 'ready' as const }
+              : next;
+          });
 
-        if (mode === 'refresh') {
-          for (const pageNum of pagesToReload) {
-            if (pageNum === 0) continue;
-            const cfgInner = configRef.current;
-            const items = await cfgInner.fetchPage(queryRef.current, pageNum);
-            if (gen !== fetchGenRef.current) return;
-            cfgInner.onItemsLoaded?.(items);
-            setState((prev) => mergePageIntoState(prev, pageNum, items, pageSize));
+          if (mode === 'refresh') {
+            for (const pageNum of pagesToReload) {
+              if (pageNum === 0) continue;
+              const cfgInner = configRef.current;
+              const items = await cfgInner.fetchPage(queryRef.current, pageNum);
+              if (gen !== fetchGenRef.current) return;
+              cfgInner.onItemsLoaded?.(items);
+              setState((prev) => mergePageIntoState(prev, pageNum, items, pageSize));
+            }
           }
+          initialWindowFetchDoneRef.current = true;
+        } catch (e) {
+          if (gen !== fetchGenRef.current) return;
+          setState((prev) => ({
+            ...prev,
+            status: 'error',
+            error: e instanceof Error ? e.message : String(e),
+          }));
         }
-        initialWindowFetchDoneRef.current = true;
-      } catch (e) {
-        if (gen !== fetchGenRef.current) return;
-        setState((prev) => ({
-          ...prev,
-          status: 'error',
-          error: e instanceof Error ? e.message : String(e),
-        }));
+      };
+
+      const promise = run();
+      inFlightRef.current = promise;
+      try {
+        await promise;
+      } finally {
+        if (inFlightRef.current === promise) inFlightRef.current = null;
       }
     },
     [pageSize],

@@ -20,7 +20,7 @@ export const TOOL_ITEMS: { id: ToolId; label: string; description: string }[] = 
 ];
 
 const SETTINGS_ITEMS_BASE = [
-  { id: 'general' as const, label: 'General', description: 'Theme, appearance, and cache' },
+  { id: 'general' as const, label: 'General', description: 'Theme, library behavior, places, and storage' },
   { id: 'ai' as const, label: 'AI', description: 'Analysis and face recognition' },
 ] as const;
 

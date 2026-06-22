@@ -43,8 +43,6 @@ const LEGACY_SUBSCRIBER_MAP: Record<string, string> = {
   gridWindowFetch: 'gridWindowFetch',
   gridEviction: 'gridEviction',
   sourceScanBootstrap: 'libraryGridBootstrapOnScan',
-  gridSelection: 'selectionLookup',
-  previewPanel: 'previewPanelLoads',
 };
 
 /** Reactive read: returns true when the orchestration subscriber is skipped. */

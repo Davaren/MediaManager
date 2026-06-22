@@ -109,7 +109,7 @@ function EventGroupCard({
   );
 }
 
-export default function OrchestrationDebugPanel() {
+export default function OrchestrationDebugPanel({ embedded = false }: { embedded?: boolean }) {
   const {
     eventGroups,
     isPublisherSkipped,
@@ -123,16 +123,13 @@ export default function OrchestrationDebugPanel() {
   const uiGroups = eventGroups.filter((g) => g.topic.startsWith('ui.'));
   const taskGroups = eventGroups.filter((g) => g.topic.startsWith('task.'));
 
-  return (
-    <section className="settings-section" aria-label="Orchestration events">
+  const body = (
+    <>
       <div className="settings-card">
-        <div className="settings-card-header">
-          <h3>Event orchestration</h3>
-          <p className="settings-section-desc">
-            One card per event topic. Checked = skip that publisher or subscriber. Registry-driven from{' '}
-            <code>src/orchestration/registry.ts</code>.
-          </p>
-        </div>
+        <p className="settings-section-desc">
+          One card per event topic. Checked = skip that publisher or subscriber. Registry-driven
+          from <code>src/orchestration/registry.ts</code>.
+        </p>
       </div>
 
       {catalogGroups.length > 0 && (
@@ -208,6 +205,14 @@ export default function OrchestrationDebugPanel() {
           </div>
         </>
       )}
+    </>
+  );
+
+  if (embedded) return body;
+
+  return (
+    <section className="settings-section" aria-label="Orchestration events">
+      {body}
     </section>
   );
 }

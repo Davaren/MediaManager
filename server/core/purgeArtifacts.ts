@@ -3,6 +3,7 @@ import { deleteFaceCrop } from './ai/faceCrop';
 import { getFacesStore } from './ai/facesStore';
 import { revertProject } from './edits';
 import { deleteHeicCache } from './heic';
+import { deleteMotionCache } from './motionPhotoExtract';
 import type { MetadataStore } from './metadata';
 import { deleteThumbnail } from './thumbnails';
 
@@ -14,6 +15,7 @@ export function purgePhotoArtifacts(photoId: string, metadataStore: MetadataStor
   }
   deleteThumbnail(photoId);
   deleteHeicCache(photoId);
+  deleteMotionCache(photoId);
   revertProject(photoId);
   metadataStore.delete(photoId);
   getAnalysisStore().delete(photoId);

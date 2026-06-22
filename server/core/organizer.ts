@@ -9,6 +9,10 @@ import type {
   OrganizeResult,
   PhotoRecord,
 } from '../../src/shared/types';
+import {
+  expandPhotoIdsForBundle,
+  planSidecarMoves,
+} from './appleMediaBundle';
 import { isReadOnlyLocation } from './backups/detect';
 import { normalizePathForCompare } from './pathNormalize';
 import { photoId as makePhotoId } from './scanner';
@@ -20,6 +24,7 @@ import { rekeyFaces } from './ai/facesStore';
 import { rekeyAnalysis } from './ai/analysisStore';
 import { rekeyThumbnail } from './thumbnails';
 import { rekeyLivePhotoReferences } from './livePhotoLink';
+import { rekeyMotionCache } from './motionPhotoExtract';
 import { removeEmptyDirs } from './emptyDirs';
 import { runPool } from './workPool';
 import { getPerformanceLimits } from './ai/hardwareProfile';
@@ -78,37 +83,107 @@ function resolveLocationForPath(
   return best;
 }
 
-function planMovesToDir(photos: PhotoRecord[], destDir: string): OrganizePlan {
-  const moves: OrganizePlanEntry[] = [];
-  let alreadyOrganized = 0;
-  const claimed = new Set<string>();
+function collectExpandedPhotos(photos: PhotoRecord[], index: PhotoIndex): PhotoRecord[] {
+  const ids = expandPhotoIdsForBundle(
+    photos.map((p) => p.id),
+    index,
+  );
+  const out: PhotoRecord[] = [];
+  const seen = new Set<string>();
+  for (const id of ids) {
+    if (seen.has(id)) continue;
+    const record = index.get(id) ?? photos.find((p) => p.id === id);
+    if (!record) continue;
+    seen.add(id);
+    out.push(record);
+  }
+  return out;
+}
 
-  for (const photo of photos) {
-    let dest = path.join(destDir, photo.name);
+function planMoveForPhoto(
+  photo: PhotoRecord,
+  destDir: string,
+  claimed: Set<string>,
+): { move?: OrganizePlanEntry; alreadyOrganized: boolean } {
+  let dest = path.join(destDir, photo.name);
 
-    if (samePath(dest, photo.path)) {
-      alreadyOrganized++;
-      claimed.add(normalizePathForCompare(dest));
-      continue;
-    }
-
-    const ext = path.extname(photo.name);
-    const base = photo.name.slice(0, photo.name.length - ext.length);
-    let renamed = false;
-    let n = 2;
-    while (
-      claimed.has(normalizePathForCompare(dest)) ||
-      (fs.existsSync(dest) && !samePath(dest, photo.path))
-    ) {
-      dest = path.join(destDir, `${base} (${n})${ext}`);
-      n++;
-      renamed = true;
-    }
-
-    claimed.add(dest.toLowerCase());
-    moves.push({ photoId: photo.id, from: photo.path, to: dest, renamed });
+  if (samePath(dest, photo.path)) {
+    claimed.add(normalizePathForCompare(dest));
+    return { alreadyOrganized: true };
   }
 
+  const ext = path.extname(photo.name);
+  const base = photo.name.slice(0, photo.name.length - ext.length);
+  let renamed = false;
+  let n = 2;
+  while (
+    claimed.has(normalizePathForCompare(dest)) ||
+    (fs.existsSync(dest) && !samePath(dest, photo.path))
+  ) {
+    dest = path.join(destDir, `${base} (${n})${ext}`);
+    n++;
+    renamed = true;
+  }
+
+  claimed.add(normalizePathForCompare(dest));
+  return {
+    move: { photoId: photo.id, from: photo.path, to: dest, renamed },
+    alreadyOrganized: false,
+  };
+}
+
+function planBundleMoves(
+  photos: PhotoRecord[],
+  index: PhotoIndex,
+  resolveDestDir: (photo: PhotoRecord) => string | null,
+): { moves: OrganizePlanEntry[]; alreadyOrganized: number } {
+  const expanded = collectExpandedPhotos(photos, index);
+  const photoSet = new Set(expanded.map((p) => p.id));
+  const claimed = new Set<string>();
+  const moves: OrganizePlanEntry[] = [];
+  let alreadyOrganized = 0;
+  const companionsPlanned = new Set<string>();
+
+  const planOne = (photo: PhotoRecord, destDir: string) => {
+    const result = planMoveForPhoto(photo, destDir, claimed);
+    if (result.alreadyOrganized) {
+      alreadyOrganized++;
+      return;
+    }
+    if (result.move) moves.push(result.move);
+  };
+
+  for (const photo of expanded) {
+    if (photo.livePhotoRole === 'companion') continue;
+    const destDir = resolveDestDir(photo);
+    if (!destDir) continue;
+
+    planOne(photo, destDir);
+
+    const companionId = photo.livePhotoCompanionId;
+    if (!companionId || !photoSet.has(companionId)) continue;
+    const companion = index.get(companionId) ?? expanded.find((p) => p.id === companionId);
+    if (!companion) continue;
+    planOne(companion, destDir);
+    companionsPlanned.add(companion.id);
+  }
+
+  for (const photo of expanded) {
+    if (photo.livePhotoRole !== 'companion' || companionsPlanned.has(photo.id)) continue;
+    const destDir = resolveDestDir(photo);
+    if (!destDir) continue;
+    planOne(photo, destDir);
+  }
+
+  return { moves, alreadyOrganized };
+}
+
+function planMovesToDir(
+  photos: PhotoRecord[],
+  destDir: string,
+  index: PhotoIndex,
+): OrganizePlan {
+  const { moves, alreadyOrganized } = planBundleMoves(photos, index, () => destDir);
   return {
     pattern: 'type',
     moves,
@@ -121,13 +196,14 @@ export function planMoveToFolder(
   photos: PhotoRecord[],
   destDir: string,
   locations: ManagedLocation[],
+  index: PhotoIndex,
 ): OrganizePlan {
   const resolved = path.resolve(destDir);
   const location = resolveLocationForPath(resolved, locations);
   if (!location) {
     throw new Error('Destination must be inside a managed location.');
   }
-  return planMovesToDir(photos, resolved);
+  return planMovesToDir(photos, resolved, index);
 }
 
 export function isManagedPath(targetPath: string, locations: ManagedLocation[]): boolean {
@@ -138,44 +214,15 @@ export function planOrganize(
   photos: PhotoRecord[],
   locations: ManagedLocation[],
   options: OrganizeOptions,
+  index: PhotoIndex,
 ): OrganizePlan {
   const locationById = new Map(locations.map((l) => [l.id, l]));
-  const moves: OrganizePlanEntry[] = [];
-  let alreadyOrganized = 0;
-  // Destinations claimed by this plan (lowercased), so two photos with the
-  // same name never get planned into the same target path.
-  const claimed = new Set<string>();
 
-  for (const photo of photos) {
+  const { moves, alreadyOrganized } = planBundleMoves(photos, index, (photo) => {
     const location = locationById.get(photo.locationId);
-    if (!location) continue;
-    if (isReadOnlyLocation(location.kind)) continue;
-
-    const destDir = path.join(location.path, targetRelativeDir(photo, options.pattern));
-    let dest = path.join(destDir, photo.name);
-
-    if (samePath(dest, photo.path)) {
-      alreadyOrganized++;
-      claimed.add(normalizePathForCompare(dest));
-      continue;
-    }
-
-    const ext = path.extname(photo.name);
-    const base = photo.name.slice(0, photo.name.length - ext.length);
-    let renamed = false;
-    let n = 2;
-    while (
-      claimed.has(normalizePathForCompare(dest)) ||
-      (fs.existsSync(dest) && !samePath(dest, photo.path))
-    ) {
-      dest = path.join(destDir, `${base} (${n})${ext}`);
-      n++;
-      renamed = true;
-    }
-
-    claimed.add(dest.toLowerCase());
-    moves.push({ photoId: photo.id, from: photo.path, to: dest, renamed });
-  }
+    if (!location || isReadOnlyLocation(location.kind)) return null;
+    return path.join(location.path, targetRelativeDir(photo, options.pattern));
+  });
 
   return {
     pattern: options.pattern,
@@ -201,6 +248,14 @@ async function copyFile(from: string, to: string): Promise<void> {
   await fs.promises.copyFile(from, to);
 }
 
+async function applySidecarMoves(mediaFrom: string, mediaTo: string, copyOnly: boolean): Promise<void> {
+  for (const sidecar of planSidecarMoves(mediaFrom, mediaTo)) {
+    if (!fs.existsSync(sidecar.from)) continue;
+    if (copyOnly) await copyFile(sidecar.from, sidecar.to);
+    else await moveFile(sidecar.from, sidecar.to);
+  }
+}
+
 function entryIsCopyOnly(plan: OrganizePlan, move: OrganizePlanEntry): boolean {
   return plan.copyOnly === true || move.copyOnly === true;
 }
@@ -213,7 +268,6 @@ export async function applyOrganize(
   resolveSourcePath?: (photo: PhotoRecord) => Promise<string>,
 ): Promise<OrganizeResult> {
   const result: OrganizeResult = { moved: 0, failed: [] };
-  let done = 0;
   const resolveFrom = resolveSourcePath ?? (async (photo) => photo.path);
   const limits = getPerformanceLimits();
   const organizeConcurrency = Math.min(4, limits.dupeConcurrency);
@@ -230,9 +284,11 @@ export async function applyOrganize(
         throw new Error('Cannot move media from a read-only phone backup.');
       }
 
+      const mediaFrom = copyOnly ? await resolveFrom(record) : move.from;
+
       if (copyOnly) {
-        const from = await resolveFrom(record);
-        await copyFile(from, move.to);
+        await copyFile(mediaFrom, move.to);
+        await applySidecarMoves(mediaFrom, move.to, true);
         const newId = makePhotoId(move.to);
         const destLocation = resolveLocationForPath(move.to, locations);
         const stat = fs.statSync(move.to);
@@ -248,6 +304,7 @@ export async function applyOrganize(
         });
       } else {
         await moveFile(move.from, move.to);
+        await applySidecarMoves(move.from, move.to, false);
         const newId = makePhotoId(move.to);
         index.remove(record.id);
         const location = resolveLocationForPath(move.to, locations);
@@ -260,6 +317,7 @@ export async function applyOrganize(
         });
         rekeyThumbnail(record.id, newId);
         rekeyHeicCache(record.id, newId);
+        rekeyMotionCache(record.id, newId);
         rekeyEdits(record.id, newId);
         rekeyMetadata(record.id, newId);
         rekeyFaces(record.id, newId);
@@ -307,8 +365,7 @@ export async function applyOrganize(
     result.moved += batch.moved;
     result.failed.push(...batch.failed);
   }
-  done = plan.moves.length;
-  onProgress({ done, total: plan.moves.length });
+  onProgress({ done: plan.moves.length, total: plan.moves.length });
 
   index.flush();
 

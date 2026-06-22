@@ -1,8 +1,4 @@
-import { useEffect, useState } from 'react';
-import type { GeoPlaceSummary } from '../shared/types';
-import { isElectron } from '../platform';
-
-import { bypassStartupGeo } from '../shared/startupBypass';
+import { useGeoPlacesQuery } from '../hooks/useGeoPlacesQuery';
 
 interface PlaceFilterControlProps {
   placeIds: string[];
@@ -21,29 +17,7 @@ export default function PlaceFilterControl({
   onPlaceSearchChange,
   onHasGeoChange,
 }: PlaceFilterControlProps) {
-  const [places, setPlaces] = useState<GeoPlaceSummary[]>([]);
-  const [loading, setLoading] = useState(false);
-
-  useEffect(() => {
-    if (bypassStartupGeo()) return;
-    let cancelled = false;
-    setLoading(true);
-    void (async () => {
-      try {
-        const api = isElectron() ? window.api : (await import('../httpApiClient')).createHttpApi();
-        const result = await api.listGeoPlaces({ kind: 'city', limit: 100 });
-        if (!cancelled) setPlaces(result);
-      } catch {
-        if (!cancelled) setPlaces([]);
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
+  const { places, loading } = useGeoPlacesQuery();
   const selectedId = placeIds[0];
 
   return (

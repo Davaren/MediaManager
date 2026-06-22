@@ -12,6 +12,7 @@ import type {
 import { deleteFaceCrop } from './ai/faceCrop';
 import { getFacesStore } from './ai/facesStore';
 import { deleteHeicCache, heicCachePath } from './heic';
+import { deleteMotionCache, motionCachePath } from './motionPhotoExtract';
 import { getUserDataDir, modelsDir } from './paths';
 import { invalidateQuerySnapshots, getQuerySnapshotCacheSize } from './querySnapshot';
 import type { PhotoIndex } from './store';
@@ -65,6 +66,7 @@ async function clearDir(dir: string): Promise<DirStats> {
 const CATEGORY_DIRS: Record<Exclude<CacheCategory, 'memory'>, () => string> = {
   thumbnails: () => path.join(getUserDataDir(), 'thumbs'),
   heic: () => path.join(getUserDataDir(), 'heic-cache'),
+  motion: () => path.join(getUserDataDir(), 'motion-cache'),
   faceCrops: () => path.join(getUserDataDir(), 'face-crops'),
   backupCache: () => path.join(getUserDataDir(), 'backup-cache'),
   models: () => modelsDir(),
@@ -81,6 +83,10 @@ const CATEGORY_META: Record<
   heic: {
     label: 'HEIC / TIFF conversions',
     description: 'JPEG copies of HEIC/HEIF and TIFF files used for display and analysis.',
+  },
+  motion: {
+    label: 'Motion photo extracts',
+    description: 'Extracted MP4 clips from Android motion photos for playback in the viewer.',
   },
   faceCrops: {
     label: 'Face crops',
@@ -264,6 +270,13 @@ async function buildCategoryGroups(
         (photoId) => photoLocationId(deps.index, photoId),
         deps.locations,
       );
+    case 'motion':
+      return groupFlatPhotoCache(
+        dir,
+        (name) => (name.endsWith('.mp4') ? name.slice(0, -4) : null),
+        (photoId) => photoLocationId(deps.index, photoId),
+        deps.locations,
+      );
     case 'faceCrops':
       return groupFlatPhotoCache(
         dir,
@@ -289,16 +302,22 @@ function fileSizeIfExists(filePath: string): number {
 }
 
 function clearPhotoCacheForLocation(
-  category: 'thumbnails' | 'heic',
+  category: 'thumbnails' | 'heic' | 'motion',
   locationId: string,
   deps: CacheStatsDeps,
 ): number {
   let freed = 0;
   for (const photoId of deps.index.getIdsByLocation(locationId)) {
-    const filePath = category === 'thumbnails' ? thumbnailPath(photoId) : heicCachePath(photoId);
+    const filePath =
+      category === 'thumbnails'
+        ? thumbnailPath(photoId)
+        : category === 'heic'
+          ? heicCachePath(photoId)
+          : motionCachePath(photoId);
     freed += fileSizeIfExists(filePath);
     if (category === 'thumbnails') deleteThumbnail(photoId);
-    else deleteHeicCache(photoId);
+    else if (category === 'heic') deleteHeicCache(photoId);
+    else deleteMotionCache(photoId);
   }
   return freed;
 }
@@ -317,16 +336,18 @@ function clearFaceCropsForLocation(locationId: string, deps: CacheStatsDeps): nu
 }
 
 async function clearOrphanedFlatCache(
-  category: 'thumbnails' | 'heic' | 'faceCrops',
+  category: 'thumbnails' | 'heic' | 'motion' | 'faceCrops',
   deps: CacheStatsDeps,
 ): Promise<number> {
-  const dir = CATEGORY_DIRS[category]();
+  const dir = CATEGORY_DIRS[category === 'faceCrops' ? 'faceCrops' : category]();
   const idFromName =
     category === 'faceCrops'
       ? (name: string) => (name.endsWith('.jpg') ? name.slice(0, -4) : null)
       : category === 'heic'
         ? (name: string) => (name.endsWith('.jpg') ? name.slice(0, -4) : null)
-        : (name: string) => (name.endsWith('.webp') ? name.slice(0, -5) : null);
+        : category === 'motion'
+          ? (name: string) => (name.endsWith('.mp4') ? name.slice(0, -4) : null)
+          : (name: string) => (name.endsWith('.webp') ? name.slice(0, -5) : null);
   const resolveLocationId =
     category === 'faceCrops'
       ? (id: string) => faceLocationId(deps.index, id)
@@ -374,7 +395,7 @@ async function clearCacheGroup(
   if (category === 'memory') return 0;
 
   if (groupId === ORPHANED_GROUP_ID || groupId === '__root__') {
-    if (category === 'thumbnails' || category === 'heic' || category === 'faceCrops') {
+    if (category === 'thumbnails' || category === 'heic' || category === 'motion' || category === 'faceCrops') {
       return clearOrphanedFlatCache(category, deps);
     }
     return 0;
@@ -383,6 +404,7 @@ async function clearCacheGroup(
   switch (category) {
     case 'thumbnails':
     case 'heic':
+    case 'motion':
       return clearPhotoCacheForLocation(category, groupId, deps);
     case 'faceCrops':
       return clearFaceCropsForLocation(groupId, deps);

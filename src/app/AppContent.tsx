@@ -9,12 +9,14 @@ import BackgroundTasksPanel from '../components/BackgroundTasksPanel';
 import AppErrorBoundary from '../components/AppErrorBoundary';
 import { useBackgroundTaskActions } from '../context/BackgroundTasks';
 import { useOrchestrationPublish } from '../orchestration/OrchestrationProvider';
+import { useCatalogRequestSync } from '../orchestration/useCatalogRequestSync';
 import { LIBRARY_SESSION_KEY } from '../orchestration/sessionKeys';
 import { isSubscriberSkipped } from '../orchestration/bypass';
 import { useToast } from '../context/Toast';
 import { useDeletePhotos } from '../hooks/useDeletePhotos';
 import { useLibraryGrid, libraryGridLoadedScopeIds } from '../libraryGrid/useLibraryGrid';
 import { useLibraryRefreshPolicy } from '../hooks/useLibraryRefreshPolicy';
+import { useLibraryGridRefreshGate } from '../hooks/useLibraryGridRefreshGate';
 import { prefetchMediaRange } from '../media/MediaPrefetch';
 import { usePhotoLookup } from '../hooks/usePhotoLookup';
 import { getPhotoFromCache } from '../hooks/photoCache';
@@ -35,7 +37,9 @@ import AppShell from './AppShell';
 import { useAppBootstrap } from './AppBootstrapContext';
 import { DEFAULT_SHELL_SETTINGS } from './shellSettings';
 import { markLibraryDataReady } from './bootMetrics';
-import { useOrchestrationSubscriberBypassed, useStartupBypassEnabled } from '../hooks/useBypassToggles';
+import { bootMark, bootMarkOnce } from '../shared/bootLog';
+import { noteAppLoadBypassed, noteAppLoadMilestone, noteAppLoadSecondary } from './appLoadLog';
+import { useStartupBypassEnabled } from '../hooks/useBypassToggles';
 import { loadEditorFeatureStyles } from '../styles/loadStyles';
 import { isBackupLocation, isBackupPhoto } from '../backupPhotos';
 import { locationDisplayName } from '../format';
@@ -55,6 +59,8 @@ import { buildAssistantScreenContext } from '../shared/assistantContext';
 import { describeExportTitle } from '../shared/describeExportTitle';
 import { effectiveMediaKind } from '../shared/mediaKind';
 import { loadLayoutPrefs, PREVIEW_PANEL_MAX_WIDTH, PREVIEW_PANEL_MIN_WIDTH, requestPreviewDetails, updateLayoutPrefs } from '../shared/layoutPrefs';
+import { filterHiddenLivePhotoCompanionIds, primaryLivePhotoViewId } from '../shared/livePhotoView';
+import { photoDisplayRevision } from '../shared/photoDisplayRevision';
 import { resolveSlideshowScope } from '../shared/slideshow';
 import type { PhotoGridHostActions } from '../shared/photoGridActions';
 import { useGlobalFeedbackBridge } from '../hooks/useGlobalFeedbackBridge';
@@ -82,7 +88,9 @@ import { useLocationManagement } from './useLocationManagement';
 import { useAppOverlays } from './useAppOverlays';
 import { usePhoneBrowserNavigation } from './usePhoneBrowserNavigation';
 import PhoneBrowserRouteView from './PhoneBrowserRouteView';
-import LibraryView from './LibraryView';
+import { LibrarySessionProvider, type LibrarySessionValue } from '../context/LibrarySessionContext';
+import { ViewerOrchestrationBridge } from '../orchestration/ViewerOrchestrationBridge';
+import type { LightboxHandlers } from '../components/Lightbox';
 
 const EditorShell = lazy(() => import('../components/editor/EditorShell'));
 const DuplicateWizard = lazy(() => import('../components/DuplicateWizard'));
@@ -119,6 +127,11 @@ export default function AppContent() {
 }
 
 function AppContentInner() {
+  useEffect(() => {
+    bootMarkOnce('renderer:app-content-ready');
+    noteAppLoadSecondary('content-inner');
+  }, []);
+
   useGlobalFeedbackBridge();
   const queryClient = useQueryClient();
   const {
@@ -144,6 +157,7 @@ function AppContentInner() {
     syncScanLocations,
   } = useBackgroundTaskActions();
   const { publish, registerHandlers } = useOrchestrationPublish();
+  const requestCatalogSync = useCatalogRequestSync();
   const invalidateReviewStats = useInvalidateReviewStatsQuery();
 
   const libraryRouteFocused = useRouteFocused('Library');
@@ -152,9 +166,8 @@ function AppContentInner() {
   const peopleLoadEnabled = useStartupBypassEnabled('people');
   const libraryPhotosLoadEnabled = useStartupBypassEnabled('libraryPhotos');
   const locationsLoadEnabled = useStartupBypassEnabled('locations');
-  const gridSelectionBypassed = useOrchestrationSubscriberBypassed('selectionLookup');
 
-  const { data: reviewStats } = useReviewStatsQuery(
+  const { data: reviewStats, isSuccess: reviewStatsSuccess } = useReviewStatsQuery(
     supportsAiAnalysis() && settingsEnabled && peopleLoadEnabled,
   );
 
@@ -425,7 +438,7 @@ function AppContentInner() {
     [locations],
   );
 
-  const { data: people = [] } = usePeopleQuery({
+  const { data: people = [], isSuccess: peopleSuccess } = usePeopleQuery({
     enabled:
       peopleLoadEnabled &&
       (peopleRouteFocused || personFilters.length > 0 || searchHub.open),
@@ -436,7 +449,7 @@ function AppContentInner() {
     locationFilter,
     setLocationFilter,
     onNavigateLibrary: () => goToLibrary('all', 'All'),
-    syncPhotos,
+    requestCatalogSync,
     setSettings,
     onRemoveError: showError,
   });
@@ -601,6 +614,22 @@ function AppContentInner() {
     (libraryRouteFocused || similarFilter != null);
   const libraryGrid = useLibraryGrid(libraryQueryOptions, libraryQueryEnabled);
 
+  const {
+    pendingRefresh: pendingLibraryGridRefresh,
+    confirmBeforeFullRefresh,
+    applyPendingRefresh: applyPendingLibraryGridRefresh,
+    dismissPendingRefresh: dismissPendingLibraryGridRefresh,
+    onFullRefreshDeferred: onLibraryGridFullRefreshDeferred,
+  } = useLibraryGridRefreshGate(libraryGrid);
+
+  const libraryPhotosBypassLoggedRef = useRef(false);
+  useEffect(() => {
+    if (libraryPhotosLoadEnabled || libraryPhotosBypassLoggedRef.current) return;
+    libraryPhotosBypassLoggedRef.current = true;
+    bootMark('renderer:library-photos-ready', { bypassed: true });
+    noteAppLoadBypassed('libraryPhotos');
+  }, [libraryPhotosLoadEnabled]);
+
   useEffect(() => {
     if (!libraryQueryEnabled) return;
     const locs = settings?.locations ?? [];
@@ -616,6 +645,8 @@ function AppContentInner() {
   const applyLibrarySyncDelta = useLibraryRefreshPolicy(libraryGrid, {
     tagFilters,
     debounceMs: librarySyncDebounceMs,
+    beforeFullRefresh: confirmBeforeFullRefresh,
+    onFullRefreshDeferred: onLibraryGridFullRefreshDeferred,
   });
 
   applyLibrarySyncDeltaRef.current = (delta) => {
@@ -644,53 +675,17 @@ function AppContentInner() {
     return libraryGridLoadedScopeIds(libraryGrid.getPhotoAt, libraryGrid.total);
   }, [similarFilter, sections, libraryGrid.getPhotoAt, libraryGrid.total, libraryGrid.loadedCount]);
 
-  const visibleTotal = similarFilter ? sections.reduce((n, s) => n + s.photos.length, 0) : libraryGrid.total;
-
-  useEffect(() => {
-    if (!lightboxPhotoId || similarFilter) return;
-    const idx = librarySortedIds.indexOf(lightboxPhotoId);
-    if (idx < 0) return;
-    void libraryGrid.ensureLoadedIndex(idx);
-    prefetchMediaRange(librarySortedIds, idx);
-  }, [lightboxPhotoId, similarFilter, librarySortedIds, libraryGrid.ensureLoadedIndex]);
-
-  useEffect(() => {
-    if (!libraryGrid.loading && libraryRouteFocused) {
-      markLibraryDataReady();
-    }
-  }, [libraryGrid.loading, libraryRouteFocused]);
-
-  useEffect(() => {
-    if (!locationsLoadEnabled) return;
-    syncScanLocations(settings.locations);
-  }, [settings.locations, syncScanLocations, locationsLoadEnabled]);
-
-  const scheduleReviewStatsInvalidation = useCallback(() => {
-    if (isSubscriberSkipped('reviewStats')) return;
-    if (reviewStatsTimerRef.current) clearTimeout(reviewStatsTimerRef.current);
-    reviewStatsTimerRef.current = setTimeout(() => {
-      reviewStatsTimerRef.current = null;
-      invalidateReviewStats();
-    }, 500);
-  }, [invalidateReviewStats]);
-
-  const visiblePhotoIds = librarySortedIds;
-
-  const browsePhotoIds = useMemo(
-    () => (navScopeIds && navScopeIds.length > 0 ? navScopeIds : librarySortedIds),
-    [navScopeIds, librarySortedIds],
-  );
+  const librarySortedIdsRef = useRef(librarySortedIds);
+  librarySortedIdsRef.current = librarySortedIds;
 
   const lookupPhotoIds = useMemo(() => {
     const ids = new Set<string>();
-    if (!gridSelectionBypassed) {
-      for (const id of selectedIds) ids.add(id);
-    }
+    for (const id of selectedIds) ids.add(id);
     if (sendToFolderIds) {
       for (const id of sendToFolderIds) ids.add(id);
     }
     return [...ids];
-  }, [selectedIds, sendToFolderIds, gridSelectionBypassed]);
+  }, [selectedIds, sendToFolderIds]);
 
   const { photosById: lookupPhotosById, loading: lookupLoading } = usePhotoLookup(lookupPhotoIds);
 
@@ -709,6 +704,123 @@ function AppContentInner() {
     [lookupPhotosById, librarySortedIds, libraryGrid.getPhotoAt, libraryGrid.total],
   );
 
+  const hideLivePhotoCompanions = settings.hideLivePhotoCompanions !== false;
+
+  const filterViewerPhotoIds = useCallback(
+    (ids: string[]) =>
+      filterHiddenLivePhotoCompanionIds(ids, resolvePhotoById, hideLivePhotoCompanions),
+    [resolvePhotoById, hideLivePhotoCompanions],
+  );
+
+  const visibleTotal = similarFilter ? sections.reduce((n, s) => n + s.photos.length, 0) : libraryGrid.total;
+
+  const libraryPhotosMilestoneLoggedRef = useRef(false);
+  useEffect(() => {
+    if (!libraryPhotosLoadEnabled) {
+      if (!libraryPhotosMilestoneLoggedRef.current) {
+        libraryPhotosMilestoneLoggedRef.current = true;
+        noteAppLoadBypassed('libraryPhotos');
+      }
+      return;
+    }
+    if (!libraryQueryEnabled || libraryGrid.loading || libraryPhotosMilestoneLoggedRef.current) return;
+    libraryPhotosMilestoneLoggedRef.current = true;
+    noteAppLoadMilestone('libraryPhotos', { total: libraryGrid.total });
+  }, [
+    libraryPhotosLoadEnabled,
+    libraryQueryEnabled,
+    libraryGrid.loading,
+    libraryGrid.total,
+  ]);
+
+  const libraryReadyLoggedRef = useRef(false);
+  useEffect(() => {
+    if (!libraryGrid.loading && libraryRouteFocused && !libraryReadyLoggedRef.current) {
+      libraryReadyLoggedRef.current = true;
+      markLibraryDataReady({ total: libraryGrid.total });
+    }
+  }, [libraryGrid.loading, libraryRouteFocused, libraryGrid.total]);
+
+  const peopleReadyLoggedRef = useRef(false);
+  useEffect(() => {
+    if (!peopleLoadEnabled) {
+      if (!peopleReadyLoggedRef.current) {
+        peopleReadyLoggedRef.current = true;
+        bootMarkOnce('renderer:people-ready', { bypassed: true });
+        noteAppLoadSecondary('people', { bypassed: true });
+      }
+      return;
+    }
+    if (!peopleSuccess || peopleReadyLoggedRef.current) return;
+    peopleReadyLoggedRef.current = true;
+    bootMark('renderer:people-ready', { count: people.length });
+    noteAppLoadSecondary('people', { count: people.length });
+  }, [peopleLoadEnabled, peopleSuccess, people.length]);
+
+  const reviewStatsReadyLoggedRef = useRef(false);
+  useEffect(() => {
+    if (!peopleLoadEnabled) {
+      if (!reviewStatsReadyLoggedRef.current) {
+        reviewStatsReadyLoggedRef.current = true;
+        bootMarkOnce('renderer:review-stats-ready', { bypassed: true });
+        noteAppLoadSecondary('review-stats', { bypassed: true });
+      }
+      return;
+    }
+    if (!reviewStatsSuccess || reviewStatsReadyLoggedRef.current) return;
+    reviewStatsReadyLoggedRef.current = true;
+    bootMark('renderer:review-stats-ready', { badgeCount: reviewStats?.badgeCount ?? 0 });
+    noteAppLoadSecondary('review-stats', { badgeCount: reviewStats?.badgeCount ?? 0 });
+  }, [peopleLoadEnabled, reviewStatsSuccess, reviewStats?.badgeCount]);
+
+  const locationsSyncLoggedRef = useRef(false);
+  useEffect(() => {
+    if (!locationsLoadEnabled) {
+      if (!locationsSyncLoggedRef.current) {
+        locationsSyncLoggedRef.current = true;
+        bootMarkOnce('renderer:locations-sync-start', { bypassed: true });
+        noteAppLoadSecondary('locations', { bypassed: true });
+      }
+      return;
+    }
+    if (!locationsSyncLoggedRef.current) {
+      locationsSyncLoggedRef.current = true;
+      bootMark('renderer:locations-sync-start', { count: settings.locations.length });
+      noteAppLoadSecondary('locations', { count: settings.locations.length });
+    }
+    syncScanLocations(settings.locations);
+  }, [settings.locations, syncScanLocations, locationsLoadEnabled]);
+
+  const scheduleReviewStatsInvalidation = useCallback(() => {
+    if (isSubscriberSkipped('reviewStats')) return;
+    if (reviewStatsTimerRef.current) clearTimeout(reviewStatsTimerRef.current);
+    reviewStatsTimerRef.current = setTimeout(() => {
+      reviewStatsTimerRef.current = null;
+      invalidateReviewStats();
+    }, 500);
+  }, [invalidateReviewStats]);
+
+  const visiblePhotoIds = useMemo(
+    () => filterViewerPhotoIds(librarySortedIds),
+    [librarySortedIds, filterViewerPhotoIds],
+  );
+
+  const browsePhotoIds = useMemo(
+    () =>
+      filterViewerPhotoIds(
+        navScopeIds && navScopeIds.length > 0 ? navScopeIds : librarySortedIds,
+      ),
+    [navScopeIds, librarySortedIds, filterViewerPhotoIds],
+  );
+
+  useEffect(() => {
+    if (!lightboxPhotoId || similarFilter) return;
+    const idx = browsePhotoIds.indexOf(lightboxPhotoId);
+    if (idx < 0) return;
+    void libraryGrid.ensureLoadedIndex(idx);
+    prefetchMediaRange(browsePhotoIds, idx, 3, resolvePhotoById);
+  }, [lightboxPhotoId, similarFilter, browsePhotoIds, libraryGrid.ensureLoadedIndex, resolvePhotoById]);
+
   const orderPhotoIds = useCallback(
     (ids: string[]) => {
       const scope = new Set(ids);
@@ -719,14 +831,22 @@ function AppContentInner() {
 
   const startSlideshowFullscreen = useCallback(
     (startAtId: string, scopedIds: string[], slideshowSeconds = 3) => {
-      if (scopedIds.length < 2) return;
-      setNavScopeIds(scopedIds);
-      setPreviewPhotoId(startAtId);
+      const scopeIds = filterHiddenLivePhotoCompanionIds(
+        scopedIds,
+        resolvePhotoById,
+        hideLivePhotoCompanions,
+      );
+      if (scopeIds.length < 2) return;
+      const viewStartId =
+        primaryLivePhotoViewId(resolvePhotoById(startAtId), resolvePhotoById) ?? startAtId;
+      const startId = scopeIds.includes(viewStartId) ? viewStartId : scopeIds[0];
+      setNavScopeIds(scopeIds);
+      setPreviewPhotoId(startId);
       setLightboxSlideshowSeconds(slideshowSeconds);
-      setLightboxPhotoId(startAtId);
+      setLightboxPhotoId(startId);
       setStartSlideshow(true);
     },
-    [],
+    [resolvePhotoById, hideLivePhotoCompanions],
   );
 
   const startSlideshowFromContext = useCallback(
@@ -754,13 +874,12 @@ function AppContentInner() {
 
   const ensurePreviewPhotoAtIndex = useCallback(
     (photoId: string, flatIndex: number) => {
-      if (isSubscriberSkipped('previewPanelLoads')) return;
       if (similarFilter || flatIndex < 0) return;
       const loaded = libraryGrid.getPhotoAt(flatIndex);
       if (loaded?.id === photoId) return;
       void libraryGrid.ensureLoadedIndex(flatIndex);
     },
-    [similarFilter, libraryGrid],
+    [similarFilter, libraryGrid.getPhotoAt, libraryGrid.ensureLoadedIndex],
   );
 
   const resolvePreviewFlatIndex = useCallback(
@@ -785,15 +904,24 @@ function AppContentInner() {
       }
       return -1;
     },
-    [previewPhotoId, previewFlatIndex, similarFilter, sections, libraryGrid],
+    [
+      previewPhotoId,
+      previewFlatIndex,
+      similarFilter,
+      sections,
+      libraryGrid.getPhotoAt,
+      libraryGrid.total,
+    ],
   );
 
   const openPreview = useCallback((photoId: string, flatIndex?: number) => {
-    setPreviewPhotoId(photoId);
+    const photo = resolvePhotoById(photoId);
+    const viewId = primaryLivePhotoViewId(photo, resolvePhotoById) ?? photoId;
+    setPreviewPhotoId(viewId);
     if (flatIndex != null && flatIndex >= 0) setPreviewFlatIndex(flatIndex);
     setPreviewPanelOpen(true);
     updateLayoutPrefs({ previewPanelOpen: true });
-  }, []);
+  }, [resolvePhotoById]);
 
   const handleOpenPreview = useCallback(
     (photoId: string, flatIndex?: number) => {
@@ -879,20 +1007,23 @@ function AppContentInner() {
 
   const handlePreviewNavigate = useCallback(
     (photoId: string) => {
-      setPreviewPhotoId(photoId);
+      const photo = resolvePhotoById(photoId);
+      const viewId = primaryLivePhotoViewId(photo, resolvePhotoById) ?? photoId;
+      setPreviewPhotoId(viewId);
       if (similarFilter || navScopeIds?.length) return;
-      const idx = resolvePreviewFlatIndex(photoId);
+      const idx = resolvePreviewFlatIndex(viewId);
       if (idx >= 0) {
         setPreviewFlatIndex(idx);
-        ensurePreviewPhotoAtIndex(photoId, idx);
+        ensurePreviewPhotoAtIndex(viewId, idx);
       }
     },
-    [similarFilter, navScopeIds, resolvePreviewFlatIndex, ensurePreviewPhotoAtIndex],
+    [similarFilter, navScopeIds, resolvePreviewFlatIndex, ensurePreviewPhotoAtIndex, resolvePhotoById],
   );
 
   const openFullscreenFromPreview = useCallback((photoId: string) => {
-    setLightboxPhotoId(photoId);
-  }, []);
+    const viewId = primaryLivePhotoViewId(resolvePhotoById(photoId), resolvePhotoById) ?? photoId;
+    setLightboxPhotoId(viewId);
+  }, [resolvePhotoById]);
 
   const closeLightbox = useCallback(() => {
     setLightboxPhotoId(null);
@@ -906,12 +1037,16 @@ function AppContentInner() {
       photoId: string,
       opts?: { highlightFaceIds?: string[]; scopePhotoIds?: string[] },
     ) => {
-      if (opts?.scopePhotoIds?.length) setNavScopeIds(opts.scopePhotoIds);
+      const viewId =
+        primaryLivePhotoViewId(resolvePhotoById(photoId), resolvePhotoById) ?? photoId;
+      if (opts?.scopePhotoIds?.length) {
+        setNavScopeIds(filterViewerPhotoIds(opts.scopePhotoIds));
+      }
       setLightboxHighlightFaceIds(opts?.highlightFaceIds);
-      setLightboxPhotoId(photoId);
-      setPreviewPhotoId(photoId);
+      setLightboxPhotoId(viewId);
+      setPreviewPhotoId(viewId);
     },
-    [setLightboxHighlightFaceIds, setLightboxPhotoId],
+    [resolvePhotoById, filterViewerPhotoIds, setLightboxHighlightFaceIds, setLightboxPhotoId],
   );
 
   const similarDistances = useMemo(() => {
@@ -921,9 +1056,51 @@ function AppContentInner() {
 
   useEffect(() => {
     if (lookupLoading) return;
-    if (previewPhotoId && !resolvePhotoById(previewPhotoId)) setPreviewPhotoId(null);
-    if (lightboxPhotoId && !resolvePhotoById(lightboxPhotoId)) setLightboxPhotoId(null);
-  }, [previewPhotoId, lightboxPhotoId, resolvePhotoById, lookupLoading]);
+    const sortedIds = librarySortedIdsRef.current;
+    if (previewPhotoId) {
+      const previewPhoto = resolvePhotoById(previewPhotoId);
+      const previewViewId =
+        primaryLivePhotoViewId(previewPhoto, resolvePhotoById) ?? previewPhotoId;
+      if (previewViewId !== previewPhotoId) {
+        setPreviewPhotoId(previewViewId);
+        const idx = sortedIds.indexOf(previewViewId);
+        if (idx >= 0) void libraryGrid.ensureLoadedIndex(idx);
+        return;
+      }
+      if (!previewPhoto) {
+        const idx = sortedIds.indexOf(previewPhotoId);
+        if (idx >= 0) {
+          void libraryGrid.ensureLoadedIndex(idx);
+        } else {
+          setPreviewPhotoId(null);
+        }
+      }
+    }
+    if (!lightboxPhotoId) return;
+    const photo = resolvePhotoById(lightboxPhotoId);
+    const lightboxViewId = primaryLivePhotoViewId(photo, resolvePhotoById) ?? lightboxPhotoId;
+    if (lightboxViewId !== lightboxPhotoId) {
+      setLightboxPhotoId(lightboxViewId);
+      const idx = sortedIds.indexOf(lightboxViewId);
+      if (idx >= 0) void libraryGrid.ensureLoadedIndex(idx);
+      return;
+    }
+    if (!photo) {
+      const idx = sortedIds.indexOf(lightboxPhotoId);
+      if (idx >= 0) {
+        void libraryGrid.ensureLoadedIndex(idx);
+      } else {
+        setLightboxPhotoId(null);
+      }
+    }
+  }, [
+    previewPhotoId,
+    lightboxPhotoId,
+    resolvePhotoById,
+    lookupLoading,
+    setLightboxPhotoId,
+    libraryGrid.ensureLoadedIndex,
+  ]);
 
   useEffect(() => {
     if (lookupLoading) return;
@@ -939,12 +1116,14 @@ function AppContentInner() {
     (photoId: string, flatIndex?: number) => {
       if (isSubscriberSkipped('selectionPreviewSync')) return;
       if (!previewPanelOpen) return;
+      const photo = resolvePhotoById(photoId);
+      const viewId = primaryLivePhotoViewId(photo, resolvePhotoById) ?? photoId;
       setNavScopeIds(null);
       setStartSlideshow(false);
-      setPreviewPhotoId(photoId);
+      setPreviewPhotoId(viewId);
       if (flatIndex != null && flatIndex >= 0) setPreviewFlatIndex(flatIndex);
     },
-    [previewPanelOpen],
+    [previewPanelOpen, resolvePhotoById],
   );
 
   useEffect(() => {
@@ -952,9 +1131,16 @@ function AppContentInner() {
       queueLibrarySyncDelta,
       invalidateReviewStats: scheduleReviewStatsInvalidation,
       bootstrapLibraryGrid: () => {
-        startTransition(() => {
-          void libraryGrid.bootstrap();
-        });
+        void (async () => {
+          const ok = await confirmBeforeFullRefresh(
+            'bootstrap',
+            'A folder scan finished. Refresh the library grid to show new or updated photos.',
+          );
+          if (!ok) return;
+          startTransition(() => {
+            void libraryGrid.bootstrap();
+          });
+        })();
       },
       syncPreviewToSelection: (sessionKey, photoId, flatIndex) => {
         if (sessionKey !== LIBRARY_SESSION_KEY) return;
@@ -971,7 +1157,8 @@ function AppContentInner() {
     registerHandlers,
     queueLibrarySyncDelta,
     scheduleReviewStatsInvalidation,
-    libraryGrid,
+    libraryGrid.bootstrap,
+    confirmBeforeFullRefresh,
     syncPreviewToSelection,
     ensurePreviewPhotoAtIndex,
     handleEditorSaved,
@@ -1247,11 +1434,6 @@ function AppContentInner() {
     [stackNavLayout],
   );
 
-  const handlePhoneBackupExportPhotosChanged = useCallback(() => {
-    void invalidateSettings();
-    void syncPhotos(0);
-  }, [invalidateSettings, syncPhotos]);
-
   const isLocationActive = useCallback(
     (loc: import('../shared/types').ManagedLocation) =>
       locationFilter === loc.id || phoneBrowser?.location.id === loc.id,
@@ -1461,12 +1643,26 @@ function AppContentInner() {
 
   const previewPhotoResolved = previewPhotoId ? resolvePhotoById(previewPhotoId) : undefined;
   const lastPreviewPhotoRef = useRef<PhotoSummary | undefined>(undefined);
+  const previewDisplayPhotoRef = useRef<PhotoSummary | undefined>(undefined);
   if (previewPhotoResolved) lastPreviewPhotoRef.current = previewPhotoResolved;
-  const previewPhoto =
+  const previewPhotoFallback =
     previewPhotoResolved ??
     (previewPhotoId && lastPreviewPhotoRef.current?.id === previewPhotoId
       ? lastPreviewPhotoRef.current
       : undefined);
+  if (previewPhotoFallback) {
+    const prev = previewDisplayPhotoRef.current;
+    if (
+      !prev ||
+      prev.id !== previewPhotoFallback.id ||
+      photoDisplayRevision(prev) !== photoDisplayRevision(previewPhotoFallback)
+    ) {
+      previewDisplayPhotoRef.current = previewPhotoFallback;
+    }
+  } else if (!previewPhotoId) {
+    previewDisplayPhotoRef.current = undefined;
+  }
+  const previewPhoto = previewDisplayPhotoRef.current ?? previewPhotoFallback;
   const previewIndex =
     previewFlatIndex != null && previewFlatIndex >= 0 && !similarFilter && !navScopeIds?.length
       ? previewFlatIndex
@@ -1476,15 +1672,20 @@ function AppContentInner() {
   const previewNavIds =
     previewIndex >= 0 ? browsePhotoIds : previewPhotoId ? [previewPhotoId] : [];
   const previewNavIndex = previewIndex >= 0 ? previewIndex : 0;
-  const previewNavTotal =
+  const previewNavTotalComputed =
     !similarFilter && !navScopeIds?.length && previewFlatIndex != null
       ? libraryGrid.total
       : previewNavIds.length;
-
-  const handleAiPhotosChanged = useCallback(() => {
-    publish('catalog.requestSync', { reason: 'wizard-complete' }, 'client.requestSync');
-    scheduleReviewStatsInvalidation();
-  }, [publish, scheduleReviewStatsInvalidation]);
+  const previewNavTotalComputedRef = useRef(previewNavTotalComputed);
+  previewNavTotalComputedRef.current = previewNavTotalComputed;
+  const [previewNavTotal, setPreviewNavTotal] = useState(0);
+  useEffect(() => {
+    if (!previewPhotoId) {
+      setPreviewNavTotal(0);
+      return;
+    }
+    setPreviewNavTotal(previewNavTotalComputedRef.current);
+  }, [previewPhotoId, previewNavIndex, previewFlatIndex]);
 
   const personFilterLabels = useMemo(
     () =>
@@ -1580,13 +1781,13 @@ function AppContentInner() {
         startMetadataEmbed(
           { photoIds: plan.embeddable },
           `Embed metadata (${plan.embeddable.length})`,
-          () => void syncPhotos(),
+          () => requestCatalogSync('metadata-embed-batch-complete', 'metadata-embed'),
         );
       } catch (err) {
         showError(err instanceof Error ? err.message : String(err));
       }
     },
-    [showError, showToast, startMetadataEmbed, syncPhotos],
+    [showError, showToast, startMetadataEmbed, requestCatalogSync],
   );
 
   const exportAssistantResultsHandler = useCallback(
@@ -1629,6 +1830,93 @@ function AppContentInner() {
     },
     [resolvePhotoById, openEditor],
   );
+
+  const lightboxPhotoStableRef = useRef<{ id: string; photo: PhotoSummary } | undefined>();
+  const resolveLightboxPhoto = useCallback(
+    (id: string): PhotoSummary | undefined => {
+      const resolved = resolvePhotoById(id);
+      if (!resolved) return undefined;
+      const cached = lightboxPhotoStableRef.current;
+      if (
+        cached?.id === id &&
+        photoDisplayRevision(cached.photo) === photoDisplayRevision(resolved)
+      ) {
+        return cached.photo;
+      }
+      lightboxPhotoStableRef.current = { id, photo: resolved };
+      return resolved;
+    },
+    [resolvePhotoById],
+  );
+
+  useEffect(() => {
+    if (!lightboxPhotoId) lightboxPhotoStableRef.current = undefined;
+  }, [lightboxPhotoId]);
+
+  const handleLightboxNavigate = useCallback(
+    (id: string) => {
+      const viewId = primaryLivePhotoViewId(resolvePhotoById(id), resolvePhotoById) ?? id;
+      setLightboxPhotoId(viewId);
+      setPreviewPhotoId(viewId);
+      const idx = browsePhotoIds.indexOf(viewId);
+      if (!similarFilter && idx >= 0) {
+        void libraryGrid.ensureLoadedIndex(idx);
+        prefetchMediaRange(browsePhotoIds, idx, 3, resolvePhotoById);
+      }
+    },
+    [browsePhotoIds, similarFilter, libraryGrid, resolvePhotoById],
+  );
+
+  const handleLightboxRequestPrefetch = useCallback(() => {
+    if (!lightboxPhotoId || similarFilter) return;
+    const idx = browsePhotoIds.indexOf(lightboxPhotoId);
+    if (idx >= 0) {
+      void libraryGrid.ensureLoadedIndex(idx);
+      prefetchMediaRange(browsePhotoIds, idx, 3, resolvePhotoById);
+    }
+  }, [lightboxPhotoId, similarFilter, browsePhotoIds, libraryGrid, resolvePhotoById]);
+
+  const lightboxHandlers = useMemo((): LightboxHandlers => {
+    return {
+      onNavigate: handleLightboxNavigate,
+      onClose: closeLightbox,
+      onEdit: openEditor,
+      onShowSimilar: showSimilar,
+      onFacesChanged: () => {},
+      onViewInMessages: openMessageFromPhoto,
+      onRescanLocation: (id) => void api.rescanLocation(id),
+      onDownload: (ids) => void downloadBackupPhotos(ids),
+      onAiAnalyze: (id) => analyzePhotos([id]),
+      onSendToFolder: openSendToFolder,
+      onDelete: deleteSelectedPhotos,
+      onRepair: repairPhoto,
+      onStraighten: (ids: string[]) => straightenPhotos(ids),
+      onFilterPersonByName: filterByPersonName,
+      onFilterSceneTag: filterBySceneTag,
+      onExport: exportToEditor,
+      onRequestPrefetch: similarFilter ? undefined : handleLightboxRequestPrefetch,
+    };
+  }, [
+    handleLightboxNavigate,
+    closeLightbox,
+    openEditor,
+    showSimilar,
+    openMessageFromPhoto,
+    downloadBackupPhotos,
+    analyzePhotos,
+    openSendToFolder,
+    deleteSelectedPhotos,
+    repairPhoto,
+    straightenPhotos,
+    filterByPersonName,
+    filterBySceneTag,
+    exportToEditor,
+    similarFilter,
+    handleLightboxRequestPrefetch,
+  ]);
+
+  const viewerOpenPhotoId =
+    lightboxPhotoId ?? (previewPanelOpen && previewPhotoId ? previewPhotoId : null);
 
   const personPhotoPreviewHandlers = useMemo(
     () => ({
@@ -1756,6 +2044,25 @@ function AppContentInner() {
     return 'All';
   }, [activeLocation]);
 
+  const openLibraryLightbox = useCallback(
+    (id: string) => {
+      const photo = resolvePhotoById(id);
+      const viewId = primaryLivePhotoViewId(photo, resolvePhotoById) ?? id;
+      setNavScopeIds(null);
+      setStartSlideshow(false);
+      setLightboxPhotoId(viewId);
+      setPreviewPhotoId(viewId);
+      if (!similarFilter) {
+        const idx = librarySortedIds.indexOf(viewId);
+        if (idx >= 0) {
+          void libraryGrid.ensureLoadedIndex(idx);
+          prefetchMediaRange(librarySortedIds, idx, 3, resolvePhotoById);
+        }
+      }
+    },
+    [resolvePhotoById, similarFilter, librarySortedIds, libraryGrid.ensureLoadedIndex],
+  );
+
   const lightboxScopeLabel = useMemo(() => {
     if (locationFilter !== 'all') {
       const loc = locations.find((l) => l.id === locationFilter);
@@ -1836,215 +2143,107 @@ function AppContentInner() {
     return locationDisplayName(phoneBrowser.location);
   }, [phoneBrowser]);
 
-  const renderLibrary = useCallback(
-    (params: { locationId?: string; title?: string }) => {
-      const title = params.title ?? libraryToolbarTitle;
-      return (
-        <LibraryView
-          locations={locations}
-          leadingSlot={navLeadingSlot}
-          toolbarTitle={title}
-          onOpenPhoneBrowser={
-            activeLocation && isBackupLocation(activeLocation) && !activeLocation.backupMeta?.locked
-              ? () => openBackupPhoneData(activeLocation)
-              : undefined
-          }
-          onUnlockBackup={
-            activeLocation && isBackupLocation(activeLocation) && activeLocation.backupMeta?.locked
-              ? () => locationMgmt.openUnlockDialog(activeLocation)
-              : undefined
-          }
-          activeLocation={activeLocation}
-          libraryViewMode={libraryViewMode}
-          onLibraryViewModeChange={handleLibraryViewMode}
-          kindFilter={kindFilter}
-          onKindFilterChange={setKindFilter}
-          groupBy={groupBy}
-          onGroupByChange={setGroupBy}
-          sortMode={sortMode}
-          onSortModeChange={setSortMode}
-          previewPanelOpen={previewPanelOpen}
-          onTogglePreviewPanel={handleTogglePreviewPanel}
-          backupSourceFilter={backupSourceFilter}
-          onBackupSourceFilterChange={setBackupSourceFilter}
-          showBackupSourceFilter={showBackupSourceFilter}
-          showMapView={showMapView}
-          onShowMapViewChange={setShowMapView}
-          placeIds={placeIds}
-          onPlaceIdsChange={setPlaceIds}
-          placeSearch={placeSearch}
-          onPlaceSearchChange={setPlaceSearch}
-          hasGeoFilter={hasGeoFilter}
-          onHasGeoFilterChange={setHasGeoFilter}
-          libraryQueryOptions={libraryQueryOptions}
-          geoBounds={geoBounds}
-          onSetGeoBounds={setGeoBounds}
-          onClearGeoBounds={() => setGeoBounds(undefined)}
-          personFilters={personFilters}
-          personFilterLabels={personFilterLabels}
-          personMatch={personMatch}
-          onPersonMatchChange={setPersonMatch}
-          onRemovePersonFilter={removePersonFilter}
-          onClearPersonFilters={() => setPersonFilters([])}
-          personFilter={personFilter}
-          onClearPersonFilter={() => setPersonFilter(null)}
-          tagFilters={tagFilters}
-          onRemoveTagFilter={removeTagFilter}
-          onClearTagFilters={() => setTagFilters([])}
-          tagFilter={tagFilter}
-          onClearTagFilter={() => setTagFilter(null)}
-          hasFacesFilter={hasFacesFilter}
-          onClearHasFacesFilter={() => setHasFacesFilter(false)}
-          hideNsfwFilter={hideNsfwFilter}
-          onHideNsfwFilterChange={setHideNsfwFilter}
-          onClearHideNsfwFilter={() => setHideNsfwFilter(false)}
-          nsfwOnlyFilter={nsfwOnlyFilter}
-          onClearNsfwOnlyFilter={() => setNsfwOnlyFilter(false)}
-          dateFromMs={dateFromMs}
-          dateToMs={dateToMs}
-          onClearDateFilter={() => {
-            setDateFromMs(undefined);
-            setDateToMs(undefined);
-          }}
-          onExportAll={
-            hasActiveLibraryFilters && visibleTotal > 0
-              ? () => void exportQueryHandler(libraryQueryOptions)
-              : undefined
-          }
-          searchQuery={searchQuery}
-          onSearchQueryChange={setSearchQuery}
-          onOpenSearchHub={() => searchHub.openSearchHub(librarySearchState)}
-          librarySearchState={librarySearchState}
-          onClearAllFilters={clearAllLibraryFilters}
-          onClearResultLimit={() => {
-            setResultLimit(undefined);
-            setRecencyIntent(false);
-          }}
-          catalogHasContent={catalogHasContent}
-          similarFilter={similarFilter}
-          onClearSimilarFilter={clearSimilarFilter}
-          selectedIds={selectedIds}
-          selectedAllBackup={selectedAllBackup}
-          selectedReadOnly={selectedReadOnly}
-          selectedHasDeletable={selectedHasDeletable}
-          onSendToFolder={openSendToFolder}
-          onDownloadBackup={(ids) => void downloadBackupPhotos(ids)}
-          onExportSelected={
-            selectedIds.size > 0 ? () => void exportPhotosHandler([...selectedIds]) : undefined
-          }
-          onEmbedMetadata={
-            selectedIds.size > 0 && supportsMetadataEmbed() && !selectedAllBackup
-              ? () => void embedSelectedMetadata([...selectedIds])
-              : undefined
-          }
-          embedMetadataOnSave={settings?.embedMetadataOnSave}
-          onDeleteSelected={deleteSelectedPhotos}
-          onClearSelection={clearSelection}
-          visibleTotal={visibleTotal}
-          searchResultCount={hasActiveLibraryFilters ? visibleTotal : undefined}
-          libraryGrid={libraryGrid}
-          libraryQueryEnabled={libraryQueryEnabled}
-          sections={sections}
-          selectionAnchorId={selectionAnchorId}
-          similarDistances={similarDistances}
-          similarLoading={similarLoading}
-          previewResize={previewResize}
-          previewPhoto={previewPhoto}
-          previewNavIndex={previewNavIndex}
-          previewNavIds={previewNavIds}
-          previewNavTotal={previewNavTotal}
-          lightboxHighlightFaceIds={lightboxHighlightFaceIds}
-          onPreviewNavigate={handlePreviewNavigate}
-          onOpenFullscreen={openFullscreenFromPreview}
-          onClosePreview={closePreview}
-          onOpenEditor={openEditor}
-          onShowSimilar={showSimilar}
-          onOpenMessageFromPhoto={openMessageFromPhoto}
-          onAnalyzePhotos={analyzePhotos}
-          onSendToFolderSingle={openSendToFolder}
-          onRepairPhoto={repairPhoto}
-          onStraightenPhotos={straightenPhotos}
-          onRestoreStraightenPhoto={restoreStraightenPhoto}
-          onFilterByPersonName={filterByPersonName}
-          onFilterSceneTag={filterBySceneTag}
-          onPhotoSelect={handlePhotoSelect}
-          onOpenLightbox={(id) => {
-            setNavScopeIds(null);
-            setStartSlideshow(false);
-            setLightboxPhotoId(id);
-            if (!similarFilter) {
-              const idx = librarySortedIds.indexOf(id);
-              if (idx >= 0) {
-                void libraryGrid.ensureLoadedIndex(idx);
-                prefetchMediaRange(librarySortedIds, idx);
-              }
-            }
-          }}
-          onPreview={handleOpenPreview}
-          onPreviewMetadata={handleOpenPreviewMetadata}
-          onStartSlideshowFromContext={
-            visibleTotal > 1 || selectedIds.size > 1 ? startSlideshowFromContext : undefined
-          }
-          addLocation={handleAddLocation}
-          onExportToEditor={exportToEditor}
-          compactLayout={compactLayout}
-          showResizeHandles={showResizeHandles}
-        />
-      );
-    },
-    [
-      libraryToolbarTitle,
+  const librarySessionValue = useMemo((): LibrarySessionValue => {
+    return {
+      defaultToolbarTitle: libraryToolbarTitle,
       locations,
-      navLeadingSlot,
+      leadingSlot: navLeadingSlot,
+      onOpenPhoneBrowser:
+        activeLocation && isBackupLocation(activeLocation) && !activeLocation.backupMeta?.locked
+          ? () => openBackupPhoneData(activeLocation)
+          : undefined,
+      onUnlockBackup:
+        activeLocation && isBackupLocation(activeLocation) && activeLocation.backupMeta?.locked
+          ? () => locationMgmt.openUnlockDialog(activeLocation)
+          : undefined,
       activeLocation,
-      openBackupPhoneData,
       libraryViewMode,
-      handleLibraryViewMode,
+      onLibraryViewModeChange: handleLibraryViewMode,
       kindFilter,
+      onKindFilterChange: setKindFilter,
       groupBy,
+      onGroupByChange: setGroupBy,
       sortMode,
+      onSortModeChange: setSortMode,
       previewPanelOpen,
-      handleTogglePreviewPanel,
+      onTogglePreviewPanel: handleTogglePreviewPanel,
       backupSourceFilter,
+      onBackupSourceFilterChange: setBackupSourceFilter,
       showBackupSourceFilter,
       showMapView,
+      onShowMapViewChange: setShowMapView,
       placeIds,
+      onPlaceIdsChange: setPlaceIds,
       placeSearch,
+      onPlaceSearchChange: setPlaceSearch,
       hasGeoFilter,
+      onHasGeoFilterChange: setHasGeoFilter,
+      libraryQueryOptions,
       geoBounds,
-      setGeoBounds,
+      onSetGeoBounds: setGeoBounds,
+      onClearGeoBounds: () => setGeoBounds(undefined),
       personFilters,
+      personFilterLabels,
       personMatch,
+      onPersonMatchChange: setPersonMatch,
+      onRemovePersonFilter: removePersonFilter,
+      onClearPersonFilters: () => setPersonFilters([]),
+      personFilter,
+      onClearPersonFilter: () => setPersonFilter(null),
       tagFilters,
+      onRemoveTagFilter: removeTagFilter,
+      onClearTagFilters: () => setTagFilters([]),
+      tagFilter,
+      onClearTagFilter: () => setTagFilter(null),
       hasFacesFilter,
-      searchQuery,
+      onClearHasFacesFilter: () => setHasFacesFilter(false),
       hideNsfwFilter,
+      onHideNsfwFilterChange: setHideNsfwFilter,
+      onClearHideNsfwFilter: () => setHideNsfwFilter(false),
       nsfwOnlyFilter,
-      searchHub,
-      librarySearchState,
-      clearAllLibraryFilters,
-      setResultLimit,
-      setRecencyIntent,
-      hasActiveLibraryFilters,
+      onClearNsfwOnlyFilter: () => setNsfwOnlyFilter(false),
       dateFromMs,
       dateToMs,
-      exportQueryHandler,
-      libraryQueryOptions,
-      clearSimilarFilter,
+      onClearDateFilter: () => {
+        setDateFromMs(undefined);
+        setDateToMs(undefined);
+      },
+      onExportAll:
+        hasActiveLibraryFilters && visibleTotal > 0
+          ? () => void exportQueryHandler(libraryQueryOptions)
+          : undefined,
+      searchQuery,
+      onSearchQueryChange: setSearchQuery,
+      onOpenSearchHub: () => searchHub.openSearchHub(librarySearchState),
+      librarySearchState,
+      onClearAllFilters: clearAllLibraryFilters,
+      onClearResultLimit: () => {
+        setResultLimit(undefined);
+        setRecencyIntent(false);
+      },
+      catalogHasContent,
       similarFilter,
+      onClearSimilarFilter: clearSimilarFilter,
       selectedIds,
       selectedAllBackup,
       selectedReadOnly,
       selectedHasDeletable,
-      openSendToFolder,
-      downloadBackupPhotos,
-      deleteSelectedPhotos,
-      clearSelection,
+      onSendToFolder: openSendToFolder,
+      onDownloadBackup: (ids) => void downloadBackupPhotos(ids),
+      onExportSelected:
+        selectedIds.size > 0 ? () => void exportPhotosHandler([...selectedIds]) : undefined,
+      onEmbedMetadata:
+        selectedIds.size > 0 && supportsMetadataEmbed() && !selectedAllBackup
+          ? () => void embedSelectedMetadata([...selectedIds])
+          : undefined,
+      embedMetadataOnSave: settings?.embedMetadataOnSave,
+      onDeleteSelected: deleteSelectedPhotos,
+      onClearSelection: clearSelection,
       visibleTotal,
-      catalogHasContent,
-      sections,
+      searchResultCount: hasActiveLibraryFilters ? visibleTotal : undefined,
       libraryGrid,
       libraryQueryEnabled,
+      sections,
       selectionAnchorId,
       similarDistances,
       similarLoading,
@@ -2054,30 +2253,124 @@ function AppContentInner() {
       previewNavIds,
       previewNavTotal,
       lightboxHighlightFaceIds,
-      openFullscreenFromPreview,
-      closePreview,
-      openEditor,
-      showSimilar,
-      handlePreviewNavigate,
-      openMessageFromPhoto,
-      analyzePhotos,
-      repairPhoto,
-      straightenPhotos,
-      filterByPersonName,
-      filterBySceneTag,
-      handlePhotoSelect,
-      similarFilter,
-      librarySortedIds,
-      libraryGrid,
-      handleOpenPreview,
-      handleOpenPreviewMetadata,
-      startSlideshowFromContext,
-      handleAddLocation,
-      exportToEditor,
+      onPreviewNavigate: handlePreviewNavigate,
+      onOpenFullscreen: openFullscreenFromPreview,
+      onClosePreview: closePreview,
+      onOpenEditor: openEditor,
+      onShowSimilar: showSimilar,
+      onOpenMessageFromPhoto: openMessageFromPhoto,
+      onAnalyzePhotos: analyzePhotos,
+      onSendToFolderSingle: openSendToFolder,
+      onRepairPhoto: repairPhoto,
+      onStraightenPhotos: straightenPhotos,
+      onRestoreStraightenPhoto: restoreStraightenPhoto,
+      onFilterByPersonName: filterByPersonName,
+      onFilterSceneTag: filterBySceneTag,
+      onPhotoSelect: handlePhotoSelect,
+      onOpenLightbox: openLibraryLightbox,
+      onPreview: handleOpenPreview,
+      onPreviewMetadata: handleOpenPreviewMetadata,
+      onStartSlideshowFromContext:
+        visibleTotal > 1 || selectedIds.size > 1 ? startSlideshowFromContext : undefined,
+      addLocation: handleAddLocation,
+      onExportToEditor: exportToEditor,
       compactLayout,
       showResizeHandles,
-    ],
-  );
+      pendingGridRefresh: pendingLibraryGridRefresh,
+      onApplyPendingGridRefresh: () => void applyPendingLibraryGridRefresh(),
+      onDismissPendingGridRefresh: dismissPendingLibraryGridRefresh,
+    };
+  }, [
+    libraryToolbarTitle,
+    locations,
+    navLeadingSlot,
+    activeLocation,
+    openBackupPhoneData,
+    libraryViewMode,
+    handleLibraryViewMode,
+    kindFilter,
+    groupBy,
+    sortMode,
+    previewPanelOpen,
+    handleTogglePreviewPanel,
+    backupSourceFilter,
+    showBackupSourceFilter,
+    showMapView,
+    placeIds,
+    placeSearch,
+    hasGeoFilter,
+    geoBounds,
+    personFilters,
+    personFilterLabels,
+    personMatch,
+    tagFilters,
+    hasFacesFilter,
+    searchQuery,
+    hideNsfwFilter,
+    nsfwOnlyFilter,
+    searchHub,
+    librarySearchState,
+    clearAllLibraryFilters,
+    hasActiveLibraryFilters,
+    dateFromMs,
+    dateToMs,
+    exportQueryHandler,
+    libraryQueryOptions,
+    clearSimilarFilter,
+    similarFilter,
+    selectedIds,
+    selectedAllBackup,
+    selectedReadOnly,
+    selectedHasDeletable,
+    openSendToFolder,
+    downloadBackupPhotos,
+    deleteSelectedPhotos,
+    clearSelection,
+    visibleTotal,
+    catalogHasContent,
+    sections,
+    libraryGrid,
+    libraryQueryEnabled,
+    pendingLibraryGridRefresh,
+    applyPendingLibraryGridRefresh,
+    dismissPendingLibraryGridRefresh,
+    selectionAnchorId,
+    similarDistances,
+    similarLoading,
+    previewResize,
+    previewPhoto,
+    previewNavIndex,
+    previewNavIds,
+    previewNavTotal,
+    lightboxHighlightFaceIds,
+    openFullscreenFromPreview,
+    closePreview,
+    openEditor,
+    showSimilar,
+    handlePreviewNavigate,
+    openMessageFromPhoto,
+    analyzePhotos,
+    repairPhoto,
+    straightenPhotos,
+    filterByPersonName,
+    filterBySceneTag,
+    handlePhotoSelect,
+    openLibraryLightbox,
+    handleOpenPreview,
+    handleOpenPreviewMetadata,
+    startSlideshowFromContext,
+    handleAddLocation,
+    exportToEditor,
+    compactLayout,
+    showResizeHandles,
+    settings?.embedMetadataOnSave,
+    embedSelectedMetadata,
+    exportPhotosHandler,
+    locationMgmt.openUnlockDialog,
+    removePersonFilter,
+    personFilter,
+    tagFilter,
+  ]);
 
   const sessionActions = useMemo(
     () => ({
@@ -2097,7 +2390,6 @@ function AppContentInner() {
       activeNavLeafId,
       locationPanelProps: { ...locationPanelProps, locations },
       resumeTaskId,
-      renderLibrary,
       renderPeople: (params: { tab?: string; personId?: string }) => (
         <AppErrorBoundary label="People">
           <Suspense fallback={<ViewLoading />}>
@@ -2114,7 +2406,6 @@ function AppContentInner() {
               reviewBadgeCount={reviewBadgeCount}
               reviewStats={reviewStats}
               onReviewBadgeChange={handleReviewBadgeChange}
-              onPhotosChanged={handleAiPhotosChanged}
               onSettingsUpdated={(ai) => updateSettings((s) => (s ? { ...s, ai } : s))}
               onOpenPhoto={openContextPhoto}
               photoPreviewHandlers={personPhotoPreviewHandlers}
@@ -2158,7 +2449,6 @@ function AppContentInner() {
                 {tool === 'repair' && (
                   <ImageRepairWizard
                     locations={locations}
-                    onPhotosChanged={() => {}}
                     resumeTaskId={resumeTaskId}
                     onResumeConsumed={clearResumeTask}
                   />
@@ -2166,7 +2456,6 @@ function AppContentInner() {
                 {tool === 'straighten' && (
                   <StraightenWizard
                     locations={locations}
-                    onPhotosChanged={() => {}}
                     resumeTaskId={resumeTaskId}
                     onResumeConsumed={clearResumeTask}
                   />
@@ -2174,7 +2463,6 @@ function AppContentInner() {
                 {tool === 'duplicates' && (
                   <DuplicateWizard
                     locations={locations}
-                    onPhotosChanged={() => {}}
                     resumeTaskId={resumeTaskId}
                     onResumeConsumed={clearResumeTask}
                     onEdit={openEditor}
@@ -2192,7 +2480,6 @@ function AppContentInner() {
                     selectedPhotoIds={selectedIds.size > 0 ? [...selectedIds] : undefined}
                     forceReanalyze={aiForceReanalyze}
                     onForceReanalyzeChange={setAiForceReanalyze}
-                    onPhotosChanged={handleAiPhotosChanged}
                     onReviewFaces={() => setPeopleTab('review')}
                     resumeTaskId={resumeTaskId}
                     onResumeConsumed={clearResumeTask}
@@ -2205,7 +2492,6 @@ function AppContentInner() {
                     libraryQuery={libraryQueryOptions}
                     hasActiveLibraryFilters={hasActiveLibraryFilters}
                     libraryMatchCount={visibleTotal}
-                    onPhotosChanged={() => {}}
                     resumeTaskId={resumeTaskId}
                     onResumeConsumed={clearResumeTask}
                   />
@@ -2213,7 +2499,6 @@ function AppContentInner() {
                 {tool === 'phone-backup-export' && (
                   <PhoneBackupExportWizard
                     locations={locations}
-                    onPhotosChanged={handlePhoneBackupExportPhotosChanged}
                     onOpenLocation={(locationId) => {
                       const loc = locations.find((l) => l.id === locationId);
                       if (loc) {
@@ -2265,14 +2550,18 @@ function AppContentInner() {
             onBrowseMedia={() => openBackupMedia(loc)}
             onUnlock={() => locationMgmt.openUnlockDialog(loc)}
             onOpenPhoto={(id) => {
+              const viewId =
+                primaryLivePhotoViewId(resolvePhotoById(id), resolvePhotoById) ?? id;
               setNavScopeIds(null);
-              setLightboxPhotoId(id);
+              setLightboxPhotoId(viewId);
             }}
             cameraRollActions={{
               locations,
               onOpenLightbox: (id, scopeIds) => {
-                setNavScopeIds(scopeIds);
-                setLightboxPhotoId(id);
+                const viewId =
+                  primaryLivePhotoViewId(resolvePhotoById(id), resolvePhotoById) ?? id;
+                setNavScopeIds(filterViewerPhotoIds(scopeIds));
+                setLightboxPhotoId(viewId);
               },
               onStartSlideshow: startSlideshowFullscreen,
               onEdit: openEditor,
@@ -2295,13 +2584,11 @@ function AppContentInner() {
       activeNavLeafId,
       locationPanelProps,
       resumeTaskId,
-      renderLibrary,
       settings,
       selectedIds,
       aiHubTab,
       setPeopleTab,
       aiForceReanalyze,
-      handleAiPhotosChanged,
       handleReviewBadgeChange,
       updateSettings,
       openContextPhoto,
@@ -2335,6 +2622,7 @@ function AppContentInner() {
   );
 
   return (
+    <LibrarySessionProvider value={librarySessionValue}>
     <AppShell
       sessionActions={sessionActions}
       sessionState={sessionState}
@@ -2344,13 +2632,14 @@ function AppContentInner() {
       apiBannerDismissed={apiBannerDismissed}
       onDismissApiBanner={() => setApiBannerDismissed(true)}
     >
+      {viewerOpenPhotoId ? <ViewerOrchestrationBridge openPhotoId={viewerOpenPhotoId} /> : null}
       {lightboxPhotoId && !editorPhoto && (
         <Suspense fallback={null}>
           <Lightbox
             photoIds={browsePhotoIds}
             photoId={lightboxPhotoId}
             photosById={lookupPhotosById}
-            getPhoto={resolvePhotoById}
+            getPhoto={resolveLightboxPhoto}
             scopeLabel={lightboxScopeLabel}
             similarLoading={similarLoading}
             similarDistance={similarDistances?.get(lightboxPhotoId)}
@@ -2358,42 +2647,7 @@ function AppContentInner() {
             autoStartSlideshow={startSlideshow}
             onSlideshowStarted={() => setStartSlideshow(false)}
             initialSlideshowSeconds={lightboxSlideshowSeconds}
-            handlers={{
-              onNavigate: (id) => {
-                setLightboxPhotoId(id);
-                setPreviewPhotoId(id);
-                const idx = browsePhotoIds.indexOf(id);
-                if (!similarFilter && idx >= 0) {
-                  void libraryGrid.ensureLoadedIndex(idx);
-                  prefetchMediaRange(browsePhotoIds, idx);
-                }
-              },
-              onClose: closeLightbox,
-              onEdit: openEditor,
-              onShowSimilar: showSimilar,
-              onFacesChanged: () => {},
-              onViewInMessages: openMessageFromPhoto,
-              onRescanLocation: (id) => void api.rescanLocation(id),
-              onDownload: (ids) => void downloadBackupPhotos(ids),
-              onAiAnalyze: (id) => analyzePhotos([id]),
-              onSendToFolder: openSendToFolder,
-              onDelete: deleteSelectedPhotos,
-              onRepair: repairPhoto,
-              onStraighten: (ids: string[]) => straightenPhotos(ids),
-              onFilterPersonByName: filterByPersonName,
-              onFilterSceneTag: filterBySceneTag,
-              onExport: exportToEditor,
-              onRequestPrefetch:
-                !similarFilter
-                  ? () => {
-                      const idx = browsePhotoIds.indexOf(lightboxPhotoId);
-                      if (idx >= 0) {
-                        void libraryGrid.ensureLoadedIndex(idx);
-                        prefetchMediaRange(browsePhotoIds, idx);
-                      }
-                    }
-                  : undefined,
-            }}
+            handlers={lightboxHandlers}
           />
         </Suspense>
       )}
@@ -2505,5 +2759,6 @@ function AppContentInner() {
       />
 
     </AppShell>
+    </LibrarySessionProvider>
   );
 }

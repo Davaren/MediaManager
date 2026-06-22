@@ -73,4 +73,30 @@ describe('usePatchablePagedStore', () => {
     expect(result.current.sessionId).toBeGreaterThan(firstSessionId);
     expect(config.bootstrap.mock.calls.length).toBeGreaterThan(0);
   });
+
+  it('does not re-bootstrap when filters match zero items', async () => {
+    const config = createConfig({
+      bootstrap: vi.fn(async () => ({
+        total: 0,
+        meta: {},
+        page: { offset: 0, items: [] },
+      })),
+    });
+    const { result, rerender } = renderHook(
+      ({ query }) => usePatchablePagedStore(config, query, { enabled: true }),
+      { initialProps: { query: { q: 'no-matches' } } },
+    );
+
+    await waitFor(() => {
+      expect(result.current.status).toBe('ready');
+      expect(result.current.total).toBe(0);
+    });
+
+    expect(config.bootstrap.mock.calls.length).toBe(1);
+
+    rerender({ query: { q: 'no-matches' } });
+
+    await waitFor(() => expect(result.current.status).toBe('ready'));
+    expect(config.bootstrap.mock.calls.length).toBe(1);
+  });
 });

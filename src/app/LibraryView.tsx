@@ -1,4 +1,4 @@
-import { useCallback, useMemo, memo } from 'react';
+import { lazy, Suspense, useCallback, useMemo, memo } from 'react';
 import PhotoGrid from '../components/PhotoGrid';
 import WindowedMediaGrid from '../components/WindowedMediaGrid';
 import type { UseLibraryGridResult } from '../libraryGrid/useLibraryGrid';
@@ -19,7 +19,6 @@ import { locationDisplayName } from '../format';
 import { kindAwareMediaLabel, searchQuerySummary } from '../shared/librarySearch';
 import type { LibrarySearchState } from '../shared/librarySearch';
 import type { PhotosQueryOptions } from '../shared/types';
-import GeoMapView from '../components/GeoMapView';
 import type {
   BackupSourceFilter,
   GroupBy,
@@ -31,6 +30,8 @@ import type {
   SortMode,
 } from '../shared/types';
 import type { LibraryViewMode } from '../shared/viewMode';
+
+const GeoMapView = lazy(() => import('../components/GeoMapView'));
 
 function isDownloadableBackupPhoto(
   photo: PhotoSummary | undefined,
@@ -159,6 +160,9 @@ export interface LibraryViewProps {
   toolbarTitle?: string;
   onOpenPhoneBrowser?: () => void;
   onUnlockBackup?: () => void;
+  pendingGridRefresh?: { reason: string } | null;
+  onApplyPendingGridRefresh?: () => void;
+  onDismissPendingGridRefresh?: () => void;
 }
 
 function LibraryView({
@@ -273,6 +277,9 @@ function LibraryView({
   toolbarTitle,
   onOpenPhoneBrowser,
   onUnlockBackup,
+  pendingGridRefresh,
+  onApplyPendingGridRefresh,
+  onDismissPendingGridRefresh,
 }: LibraryViewProps) {
   const { layout } = useViewport();
   const compact = isCompactLayout(layout);
@@ -500,6 +507,22 @@ function LibraryView({
         </div>
       ) : null}
 
+      {pendingGridRefresh ? (
+        <div className="library-context-banner" role="status">
+          <span>{pendingGridRefresh.reason}</span>
+          {onApplyPendingGridRefresh ? (
+            <button type="button" className="button-primary" onClick={onApplyPendingGridRefresh}>
+              Refresh now
+            </button>
+          ) : null}
+          {onDismissPendingGridRefresh ? (
+            <button type="button" className="button-secondary" onClick={onDismissPendingGridRefresh}>
+              Dismiss
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
       {similarFilter ? (
         <div className="library-context-banner similar-filter-banner" role="status">
           <span>
@@ -514,25 +537,25 @@ function LibraryView({
       ) : null}
 
       <div className="library-panel-body">
-      <div className="library-selection-bar-slot">
-        {selectedIds.size > 0 ? (
-          <SelectionActionBar
-            count={selectedIds.size}
-            copyOnly={selectedAllBackup}
-            onSendToFolder={() => onSendToFolder([...selectedIds])}
-            onDownload={selectedReadOnly ? () => onDownloadBackup([...selectedIds]) : undefined}
-            onExport={onExportSelected}
-            onEmbedMetadata={!selectedAllBackup ? onEmbedMetadata : undefined}
-            onStraighten={
-              singleStraightenSelection
-                ? () => onStraightenPhotos([singleStraightenSelection])
-                : undefined
-            }
-            onDelete={selectedHasDeletable ? () => onDeleteSelected([...selectedIds]) : undefined}
-            onClear={onClearSelection}
-          />
-        ) : null}
-      </div>
+        <div className="library-selection-bar-slot">
+          {selectedIds.size > 0 ? (
+            <SelectionActionBar
+              count={selectedIds.size}
+              copyOnly={selectedAllBackup}
+              onSendToFolder={() => onSendToFolder([...selectedIds])}
+              onDownload={selectedReadOnly ? () => onDownloadBackup([...selectedIds]) : undefined}
+              onExport={onExportSelected}
+              onEmbedMetadata={!selectedAllBackup ? onEmbedMetadata : undefined}
+              onStraighten={
+                singleStraightenSelection
+                  ? () => onStraightenPhotos([singleStraightenSelection])
+                  : undefined
+              }
+              onDelete={selectedHasDeletable ? () => onDeleteSelected([...selectedIds]) : undefined}
+              onClear={onClearSelection}
+            />
+          ) : null}
+        </div>
 
       {!catalogHasContent && libraryGrid.loading ? (
         <div className="library-loading">
@@ -558,13 +581,15 @@ function LibraryView({
       ) : (
         <div className="library-body">
           {showMapView && libraryQueryOptions ? (
-            <GeoMapView
-              queryOptions={libraryQueryOptions}
-              activeBounds={geoBounds}
-              onSelectPhoto={(id) => onOpenLightbox(id)}
-              onApplyGeoBounds={onSetGeoBounds}
-              onClearGeoBounds={onClearGeoBounds}
-            />
+            <Suspense fallback={<ViewLoading />}>
+              <GeoMapView
+                queryOptions={libraryQueryOptions}
+                activeBounds={geoBounds}
+                onSelectPhoto={(id) => onOpenLightbox(id)}
+                onApplyGeoBounds={onSetGeoBounds}
+                onClearGeoBounds={onClearGeoBounds}
+              />
+            </Suspense>
           ) : similarFilter ? (
             libraryGrid.loading && sections.length === 0 ? (
               <div className="library-loading">

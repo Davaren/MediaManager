@@ -1,7 +1,11 @@
-import { useCallback, useMemo } from 'react';
+import { lazy, Suspense, useCallback, useMemo } from 'react';
 import { api } from '../../api';
 import AppErrorBoundary from '../../components/AppErrorBoundary';
-import SettingsView, { type SettingsTab } from '../../components/SettingsView';
+import type { SettingsTab } from '../../components/SettingsView';
+import RouteScreenFallback from '../RouteScreenFallback';
+import { contentNavigationRef } from '../navigationRef';
+
+const SettingsView = lazy(() => import('../../components/SettingsView'));
 import { useAppBootstrap } from '../../app/AppBootstrapContext';
 import { DEFAULT_SHELL_SETTINGS } from '../../app/shellSettings';
 import type { ThemePreference } from '../../shared/types';
@@ -49,9 +53,28 @@ export function SettingsRouteContent({ section }: Props) {
     [setSettings],
   );
 
-  const onGeoSettingsChange = useCallback((patch: Parameters<typeof api.updateGeoSettings>[0]) => {
-    void api.updateGeoSettings(patch);
-  }, []);
+  const onPreserveAppleOriginalsOnExportChange = useCallback(
+    (value: boolean) => {
+      void api.updateGeneralSettings({ preserveAppleOriginalsOnExport: value }).then(setSettings);
+    },
+    [setSettings],
+  );
+
+  const onHideLivePhotoCompanionsChange = useCallback(
+    (value: boolean) => {
+      void api.updateGeneralSettings({ hideLivePhotoCompanions: value }).then(setSettings);
+    },
+    [setSettings],
+  );
+
+  const onGeoSettingsChange = useCallback(
+    (patch: Parameters<typeof api.updateGeoSettings>[0]) => {
+      void api.updateGeoSettings(patch).then((geo) => {
+        updateSettings((s) => (s ? { ...s, geo } : s));
+      });
+    },
+    [updateSettings],
+  );
 
   const onRerunGpsBackfill = useCallback(() => {
     void api.rerunGpsBackfill();
@@ -61,23 +84,36 @@ export function SettingsRouteContent({ section }: Props) {
     void api.startGeocodeJob();
   }, []);
 
+  const onSectionChange = useCallback((next: SettingsTab) => {
+    if (contentNavigationRef.isReady()) {
+      contentNavigationRef.navigate('Settings', { section: next });
+    }
+  }, []);
+
   return (
     <AppErrorBoundary label="Settings">
-      <SettingsView
-        settings={aiSettings}
-        onAiUpdated={onAiUpdated}
-        theme={theme}
-        onThemeChange={onThemeChange}
-        embedMetadataOnSave={settings.embedMetadataOnSave ?? false}
-        onEmbedMetadataOnSaveChange={onEmbedMetadataOnSaveChange}
-        scanOnLoad={settings.scanOnLoad ?? false}
-        onScanOnLoadChange={onScanOnLoadChange}
-        geo={settings.geo}
-        onGeoSettingsChange={onGeoSettingsChange}
-        onRerunGpsBackfill={onRerunGpsBackfill}
-        onStartGeocode={onStartGeocode}
-        section={section}
-      />
+      <Suspense fallback={<RouteScreenFallback />}>
+        <SettingsView
+          settings={aiSettings}
+          onAiUpdated={onAiUpdated}
+          theme={theme}
+          onThemeChange={onThemeChange}
+          embedMetadataOnSave={settings.embedMetadataOnSave ?? false}
+          onEmbedMetadataOnSaveChange={onEmbedMetadataOnSaveChange}
+          scanOnLoad={settings.scanOnLoad ?? false}
+          onScanOnLoadChange={onScanOnLoadChange}
+          preserveAppleOriginalsOnExport={settings.preserveAppleOriginalsOnExport !== false}
+          onPreserveAppleOriginalsOnExportChange={onPreserveAppleOriginalsOnExportChange}
+          hideLivePhotoCompanions={settings.hideLivePhotoCompanions !== false}
+          onHideLivePhotoCompanionsChange={onHideLivePhotoCompanionsChange}
+          geo={settings.geo}
+          onGeoSettingsChange={onGeoSettingsChange}
+          onRerunGpsBackfill={onRerunGpsBackfill}
+          onStartGeocode={onStartGeocode}
+          section={section}
+          onSectionChange={onSectionChange}
+        />
+      </Suspense>
     </AppErrorBoundary>
   );
 }

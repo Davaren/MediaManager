@@ -132,14 +132,6 @@ function updateTask(map: TaskMap, id: string, patch: Partial<BackgroundTask>): T
   return next;
 }
 
-function subscribeProgress<T>(
-  subscribe: ((cb: (payload: T) => void) => () => void) | undefined,
-  handler: (payload: T) => void,
-): () => void {
-  if (typeof subscribe !== 'function') return () => {};
-  return subscribe(handler);
-}
-
 export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
   const [tasks, setTasks] = useState<TaskMap>(new Map());
   const activeDupeScanId = useRef<string | null>(null);

@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import type Database from 'better-sqlite3';
 import initSqlJs, { type Database as SqlJsDatabase, type Statement as SqlJsStatement } from 'sql.js';
+import { bootMark, bootTimed } from '../../../src/shared/bootLog';
 
 export interface WritableStatement {
   run(...params: unknown[]): { changes: number };
@@ -43,15 +44,20 @@ function canUseBetterSqlite(): boolean {
 
 export async function initWritableSqliteBackend(): Promise<void> {
   if (useSqlJs !== null) return;
-  useSqlJs = !canUseBetterSqlite();
-  if (useSqlJs) {
-    console.warn(
-      '[PhotoManager] better-sqlite3 unavailable — using sql.js (in-memory WASM). Large libraries may be slow or run out of memory. Run: npx electron-rebuild -f -w better-sqlite3',
-    );
-    sqlJsModule = await initSqlJs({
-      locateFile: (file) => require.resolve(`sql.js/dist/${file}`),
+  await bootTimed('sqlite:writable-init', async () => {
+    useSqlJs = !canUseBetterSqlite();
+    if (useSqlJs) {
+      console.warn(
+        '[PhotoManager] better-sqlite3 unavailable — using sql.js (in-memory WASM). Large libraries may be slow or run out of memory. Run: npx electron-rebuild -f -w better-sqlite3',
+      );
+      sqlJsModule = await initSqlJs({
+        locateFile: (file) => require.resolve(`sql.js/dist/${file}`),
+      });
+    }
+    bootMark('sqlite:writable-init:backend', {
+      backend: useSqlJs ? 'sql.js' : 'better-sqlite3',
     });
-  }
+  });
 }
 
 export function sqliteUsesSqlJs(): boolean {

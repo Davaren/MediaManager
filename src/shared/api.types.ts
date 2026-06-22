@@ -125,7 +125,10 @@ export interface MediaManagerApi {
   setTheme(theme: ThemePreference): Promise<Settings>;
   updateAiSettings(patch: Partial<AiSettings>): Promise<Settings>;
   updateGeneralSettings(
-    patch: Pick<Settings, 'embedMetadataOnSave' | 'hideLivePhotoCompanions' | 'scanOnLoad'>,
+    patch: Pick<
+      Settings,
+      'embedMetadataOnSave' | 'hideLivePhotoCompanions' | 'scanOnLoad' | 'preserveAppleOriginalsOnExport'
+    >,
   ): Promise<Settings>;
   getCacheStats(): Promise<CacheStats>;
   clearCache(request: ClearCacheRequest): Promise<ClearCacheResult>;

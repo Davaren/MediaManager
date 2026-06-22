@@ -22,6 +22,7 @@ import { useSqliteCatalog } from './library/storePlan';
 import { resolvePathDateTakenMs } from './scanDate';
 import { deleteThumbnail } from './thumbnails';
 import { deleteHeicCache } from './heic';
+import { deleteMotionCache } from './motionPhotoExtract';
 import { yieldEventLoop, yieldIfBusy } from './asyncUtils';
 
 export { IMAGE_EXTENSIONS, VIDEO_EXTENSIONS, AUDIO_EXTENSIONS, mediaKind };
@@ -242,6 +243,7 @@ export async function scanLocation(
       index.hashStore.clearHashesForPhoto(id);
       deleteThumbnail(id);
       deleteHeicCache(id);
+      deleteMotionCache(id);
     }
 
     index.upsert(nextRecord, false, ['pixels']);

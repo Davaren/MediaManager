@@ -49,6 +49,10 @@ function createMockPhoneBrowser(
     listMail: async () => [],
     listBrowserHistory: async () => [],
     getPhotoMessageLink: () => null,
+    getAppDataService: () => ({
+      listAppChats: async () => [],
+      getAppMessages: async () => ({ messages: [], hasMore: false }),
+    }),
   } as unknown as PhoneBrowserService;
 }
 

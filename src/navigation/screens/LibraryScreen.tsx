@@ -2,13 +2,14 @@ import { useEffect } from 'react';
 import { StyleSheet, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import type { ContentStackParamList } from '../../app/nav/types';
-import { useAppSession } from '../../context/AppSessionContext';
+import { useAppSessionActions } from '../../context/AppSessionContext';
 import { loadGeoRouteStyles } from '../../styles/loadStyles';
+import { LibraryRouteContent } from './LibraryRouteContent';
 
 type LibraryProps = NativeStackScreenProps<ContentStackParamList, 'Library'>;
 
 export function LibraryScreen({ route }: LibraryProps) {
-  const { renderLibrary, setLocationFilter, setContentNavLeafId } = useAppSession();
+  const { setLocationFilter, setContentNavLeafId } = useAppSessionActions();
   const locationId = route.params?.locationId ?? 'all';
 
   useEffect(() => {
@@ -24,7 +25,7 @@ export function LibraryScreen({ route }: LibraryProps) {
   return (
     <View style={styles.screen}>
       <div className="nav-screen-body" id="main-content">
-        {renderLibrary({ locationId, title: route.params?.title })}
+        <LibraryRouteContent title={route.params?.title} />
       </div>
     </View>
   );

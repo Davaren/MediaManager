@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   bootMark,
+  bootAdvanceSummaryCursor,
+  bootMarkOnce,
   bootSummary,
+  bootSummarySince,
   bootTimed,
   bootTimedSync,
   getBootMarks,
@@ -82,8 +85,35 @@ describe('bootLog', () => {
     bootMark('alpha');
     bootMark('beta');
     bootSummary('test-phase');
-    expect(logs.some((l) => l.includes('── test-phase summary ──'))).toBe(true);
+    expect(logs.some((l) => l.includes('── test-phase summary'))).toBe(true);
     expect(logs.some((l) => l.includes('alpha'))).toBe(true);
     expect(logs.some((l) => l.includes('beta'))).toBe(true);
+  });
+
+  it('bootMarkOnce logs only the first call', () => {
+    bootMarkOnce('once-a');
+    bootMarkOnce('once-a', { retry: true });
+    expect(getBootMarks()).toHaveLength(1);
+    expect(logs).toHaveLength(1);
+  });
+
+  it('bootSummarySince prints only marks after the previous summary', () => {
+    bootMark('before');
+    bootSummary('first');
+    bootMark('after');
+    bootSummarySince('second');
+    const sinceLines = logs.filter((l) => l.includes('after'));
+    const beforeLines = logs.filter((l) => l.includes('before') && l.includes('summary'));
+    expect(sinceLines.length).toBeGreaterThan(0);
+    expect(beforeLines).toHaveLength(0);
+  });
+
+  it('bootAdvanceSummaryCursor excludes earlier marks from bootSummarySince', () => {
+    bootMark('ignored');
+    bootAdvanceSummaryCursor();
+    bootMark('tracked');
+    bootSummarySince('scoped');
+    expect(logs.some((l) => l.includes('ignored') && l.includes('summary'))).toBe(false);
+    expect(logs.some((l) => l.includes('tracked'))).toBe(true);
   });
 });

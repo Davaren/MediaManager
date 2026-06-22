@@ -13,6 +13,9 @@ import type {
 } from '../../../../src/shared/types';
 import type { PhoneBrowserService } from '../phone/service';
 import { copyBackupPhotoToDest } from '../../downloadPhotos';
+import { copyAppleBundleToDir } from '../../appleMediaBundle';
+import { resolvePhotoDiskPath } from '../../backups/resolve';
+import type { PhotoIndex } from '../../store';
 import {
   browserHistoryDedupKey,
   calendarEventDedupKey,
@@ -71,8 +74,11 @@ export async function fetchAllMessages(
 export function collectPhotosForLocation(
   photos: PhotoRecord[],
   source: 'camera' | 'music',
+  preserveAppleOriginals = true,
 ): PhotoRecord[] {
-  return photos.filter((p) => p.backupRef?.source === source);
+  const filtered = photos.filter((p) => p.backupRef?.source === source);
+  if (!preserveAppleOriginals) return filtered;
+  return filtered.filter((p) => p.livePhotoRole !== 'companion');
 }
 
 export interface ExportedChatData {
@@ -468,6 +474,50 @@ export async function copyMediaBatch(
       reportProgress(ctx, 'copying-media', done, Math.max(total, 1), `Copying ${categoryLabel}`);
     }
 
+    const preserve = ctx.preserveAppleOriginalsOnExport !== false;
+    const useBundle =
+      preserve && (photo.isLivePhoto === true || !!photo.livePhotoCompanionId);
+
+    if (useBundle) {
+      try {
+        const indexAdapter = { get: (id: string) => ctx.getPhoto(id) } as PhotoIndex;
+        const claimed = new Set<string>();
+        const nameFor = (name: string) => {
+          let candidate = name;
+          let n = 2;
+          const ext = path.extname(name);
+          const base = path.basename(name, ext);
+          while (claimed.has(candidate.toLowerCase()) || fs.existsSync(path.join(destDir, candidate))) {
+            candidate = `${base} (${n})${ext}`;
+            n++;
+          }
+          claimed.add(candidate.toLowerCase());
+          return candidate;
+        };
+        const paths = await copyAppleBundleToDir(photo, indexAdapter, destDir, {
+          resolvePath: async (record) => {
+            const location = ctx.getLocation(record.locationId);
+            if (!location) throw new Error('Location not found.');
+            return resolvePhotoDiskPath(record, location);
+          },
+          copyFile: async (from, to) => {
+            await fs.promises.mkdir(path.dirname(to), { recursive: true });
+            await fs.promises.copyFile(from, to);
+          },
+        }, nameFor);
+        for (const absolutePath of paths) {
+          saved++;
+          files.push({
+            fileName: path.basename(absolutePath),
+            relativePath: path.posix.join(mediaRelPrefix, path.basename(absolutePath)),
+          });
+        }
+      } catch {
+        failed++;
+      }
+      continue;
+    }
+
     if (ctx.dedup) {
       const result = await copyBackupPhotoDeduped(photo, destDir, ctx.dedup);
       if (result?.skipped) skippedDupes++;
@@ -522,7 +572,11 @@ async function exportMediaCategory(
 
   for (const location of ctx.sources) {
     allPhotos = allPhotos.concat(
-      collectPhotosForLocation(ctx.getPhotosForLocation(location.id), source),
+      collectPhotosForLocation(
+        ctx.getPhotosForLocation(location.id),
+        source,
+        ctx.preserveAppleOriginalsOnExport !== false,
+      ),
     );
   }
 

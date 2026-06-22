@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { useOrchestrationPublish } from '../orchestration/OrchestrationProvider';
 import { toastError } from '../lib/globalFeedback';
@@ -12,7 +12,7 @@ import type {
 } from '../shared/types';
 import { DEFAULT_AI_SETTINGS } from '../shared/types';
 import { bypassStartupAiStatus } from '../shared/startupBypass';
-import { AI_SETTINGS_SECTIONS, type AiSettingsSectionId } from '../shared/aiCapabilities';
+import { AI_SETTINGS_SECTIONS } from '../shared/aiCapabilities';
 import {
   aiSettingsContentEqual,
   aiSettingsStatusRefreshKey,
@@ -22,12 +22,8 @@ import {
   readAiSettingsStatusCache,
   writeAiSettingsStatusCache,
 } from './ai/aiSettingsStatusCache';
-import {
-  beginAiSettingsProgrammaticScroll,
-  restoreAiSettingsScroll,
-  writeAiSettingsScroll,
-} from './ai/aiSettingsScrollCache';
-import AiSettingsSectionNav from './ai/AiSettingsSectionNav';
+import { aiSettingsScrollPersistence } from './ai/aiSettingsScrollCache';
+import SettingsSectionShell from './settings/SettingsSectionShell';
 import AiSettingsOverview from './ai/AiSettingsOverview';
 import AiSettingsAnalysisSection from './ai/AiSettingsAnalysisSection';
 import AiSettingsCaptionsSection from './ai/AiSettingsCaptionsSection';
@@ -39,14 +35,14 @@ import { isMobile } from '../platform';
 interface Props {
   settings: AiSettings;
   onUpdated: (ai: AiSettings) => void;
+  active: boolean;
 }
 
-function AiSettingsPanel({ settings, onUpdated }: Props) {
+function AiSettingsPanel({ settings, onUpdated, active }: Props) {
   const { registerHandlers } = useOrchestrationPublish();
   const [draft, setDraft] = useState(settings);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [activeSection, setActiveSection] = useState<AiSettingsSectionId>('overview');
   const [reembedding, setReembedding] = useState(false);
   const [reembedMessage, setReembedMessage] = useState<string | null>(null);
   const [hardware, setHardware] = useState<AiProfileRecommendation | null>(null);
@@ -57,11 +53,10 @@ function AiSettingsPanel({ settings, onUpdated }: Props) {
   const [downloadingNsfw, setDownloadingNsfw] = useState(false);
   const [downloadingEmbeddedChat, setDownloadingEmbeddedChat] = useState(false);
   const [embeddedChatProgress, setEmbeddedChatProgress] = useState<AiProgress | null>(null);
-  const mainRef = useRef<HTMLDivElement>(null);
-  const activeSectionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const externalSettingsRef = useRef(settings);
   const embeddedChatDownloadActiveRef = useRef(false);
   const lastFetchedStatusKeyRef = useRef<string | null>(null);
+  const scrollCache = useMemo(() => aiSettingsScrollPersistence, []);
 
   useEffect(() => {
     return registerHandlers({
@@ -76,75 +71,6 @@ function AiSettingsPanel({ settings, onUpdated }: Props) {
 
   useEffect(() => {
     void api.getHardwareProfile().then(setHardware);
-  }, []);
-
-  const scrollToSection = useCallback((id: AiSettingsSectionId) => {
-    const container = mainRef.current;
-    const el = document.getElementById(`ai-settings-${id}`);
-    if (!container || !el) return;
-    const top =
-      el.getBoundingClientRect().top -
-      container.getBoundingClientRect().top +
-      container.scrollTop;
-    const targetTop = Math.max(0, top - 12);
-    beginAiSettingsProgrammaticScroll(targetTop, container.scrollHeight);
-    container.scrollTo({ top: targetTop, behavior: 'smooth' });
-  }, []);
-
-  useEffect(() => {
-    const container = mainRef.current;
-    if (!container) return;
-
-    let sectionObserver: IntersectionObserver | null = null;
-
-    const onScroll = () => {
-      writeAiSettingsScroll(container.scrollTop, container.scrollHeight);
-    };
-    container.addEventListener('scroll', onScroll, { passive: true });
-    onScroll();
-
-    const attachSectionObserver = () => {
-      sectionObserver?.disconnect();
-      sectionObserver = null;
-      if (container.clientHeight === 0) return;
-
-      const sections = AI_SETTINGS_SECTIONS.map((s) =>
-        document.getElementById(`ai-settings-${s.id}`),
-      ).filter((el): el is HTMLElement => el != null);
-      if (sections.length === 0) return;
-
-      sectionObserver = new IntersectionObserver(
-        (entries) => {
-          const visible = entries
-            .filter((e) => e.isIntersecting)
-            .sort((a, b) => b.intersectionRatio - a.intersectionRatio)[0];
-          if (!visible?.target.id) return;
-          const id = visible.target.id.replace('ai-settings-', '') as AiSettingsSectionId;
-          if (activeSectionTimerRef.current) clearTimeout(activeSectionTimerRef.current);
-          activeSectionTimerRef.current = setTimeout(() => {
-            setActiveSection(id);
-          }, 120);
-        },
-        { root: container, rootMargin: '-10% 0px -55% 0px', threshold: [0, 0.15, 0.4] },
-      );
-
-      for (const el of sections) sectionObserver.observe(el);
-    };
-
-    attachSectionObserver();
-
-    const resizeObserver = new ResizeObserver(() => {
-      restoreAiSettingsScroll(container);
-      attachSectionObserver();
-    });
-    resizeObserver.observe(container);
-
-    return () => {
-      container.removeEventListener('scroll', onScroll);
-      resizeObserver.disconnect();
-      sectionObserver?.disconnect();
-      if (activeSectionTimerRef.current) clearTimeout(activeSectionTimerRef.current);
-    };
   }, []);
 
   useEffect(() => {
@@ -289,11 +215,6 @@ function AiSettingsPanel({ settings, onUpdated }: Props) {
     }
   };
 
-  const scrollToCaptions = () => {
-    setActiveSection('captions');
-    scrollToSection('captions');
-  };
-
   const saveSharedKey = (value: string) => {
     setDraft((d) => ({ ...d, remoteLlmApiKey: value }));
   };
@@ -306,27 +227,21 @@ function AiSettingsPanel({ settings, onUpdated }: Props) {
   };
 
   return (
-    <section className="ai-settings-shell" aria-label="AI settings">
-      <div className="ai-settings-nav-chips-wrap">
-        <AiSettingsSectionNav
-          variant="chips"
-          active={activeSection}
-          onSelect={setActiveSection}
-          onScrollTo={scrollToSection}
-        />
-      </div>
+    <SettingsSectionShell
+      ariaLabel="AI settings"
+      navLabel="AI settings sections"
+      sections={AI_SETTINGS_SECTIONS}
+      idPrefix="ai-settings"
+      scrollCache={scrollCache}
+      active={active}
+      initialSection="overview"
+      header={
+        <>
+          <header className="settings-section-page-header">
+            <h2>AI</h2>
+            <p>Analysis, face recognition, captions, and the library assistant.</p>
+          </header>
 
-      <div className="ai-settings-layout">
-        <aside className="ai-settings-nav-aside">
-          <AiSettingsSectionNav
-            variant="sidebar"
-            active={activeSection}
-            onSelect={setActiveSection}
-            onScrollTo={scrollToSection}
-          />
-        </aside>
-
-        <div className="ai-settings-main" ref={mainRef}>
           {saveError && (
             <p className="metadata-error" role="alert">
               {saveError}
@@ -345,80 +260,79 @@ function AiSettingsPanel({ settings, onUpdated }: Props) {
               max analyze parallelism: {hardware.performanceLimits.recommendedMaxAnalyzeParallelism}
             </div>
           )}
+        </>
+      }
+    >
+      <AiSettingsOverview
+        draft={draft}
+        settings={settings}
+        saving={saving}
+        capabilityStatus={capabilityStatus}
+        onSharedKeyChange={saveSharedKey}
+        onSharedKeyBlur={commitSharedKey}
+      />
 
-          <AiSettingsOverview
-            draft={draft}
-            settings={settings}
-            saving={saving}
-            capabilityStatus={capabilityStatus}
-            onNavigate={setActiveSection}
-            onScrollTo={scrollToSection}
-            onSharedKeyChange={saveSharedKey}
-            onSharedKeyBlur={commitSharedKey}
-          />
+      <AiSettingsAnalysisSection
+        draft={draft}
+        settings={settings}
+        saving={saving}
+        save={save}
+        setDraft={setDraft}
+        installStatus={installStatus}
+        capabilityStatus={capabilityStatus}
+        cloudStatus={cloudStatus}
+        downloadingEnhanced={downloadingEnhanced}
+        downloadingNsfw={downloadingNsfw}
+        onDownloadEnhanced={() => void downloadEnhanced()}
+        onDownloadNsfw={() => void downloadNsfw()}
+      />
 
-          <AiSettingsAnalysisSection
-            draft={draft}
-            settings={settings}
-            saving={saving}
-            save={save}
-            setDraft={setDraft}
-            installStatus={installStatus}
-            capabilityStatus={capabilityStatus}
-            cloudStatus={cloudStatus}
-            downloadingEnhanced={downloadingEnhanced}
-            downloadingNsfw={downloadingNsfw}
-            onDownloadEnhanced={() => void downloadEnhanced()}
-            onDownloadNsfw={() => void downloadNsfw()}
-            onScrollToCaptions={scrollToCaptions}
-          />
+      <AiSettingsFacesSection
+        draft={draft}
+        settings={settings}
+        saving={saving}
+        save={save}
+        setDraft={setDraft}
+        reembedding={reembedding}
+        reembedMessage={reembedMessage}
+        onReembed={() => void runReembed()}
+      />
 
-          <AiSettingsCaptionsSection
-            draft={draft}
-            settings={settings}
-            saving={saving}
-            save={save}
-            setDraft={setDraft}
-            capabilityStatus={capabilityStatus}
-            refreshStatus={refreshCapabilityStatus}
-          />
+      <AiSettingsCaptionsSection
+        draft={draft}
+        settings={settings}
+        saving={saving}
+        save={save}
+        setDraft={setDraft}
+        capabilityStatus={capabilityStatus}
+        refreshStatus={refreshCapabilityStatus}
+      />
 
-          <AiSettingsAssistantSection
-            draft={draft}
-            settings={settings}
-            saving={saving}
-            save={save}
-            setDraft={setDraft}
-            capabilityStatus={capabilityStatus}
-            installStatus={installStatus}
-            downloadingEmbeddedChat={downloadingEmbeddedChat}
-            embeddedChatProgress={embeddedChatProgress}
-            onDownloadEmbeddedChat={() => void downloadEmbeddedChat()}
-          />
+      <AiSettingsAssistantSection
+        draft={draft}
+        settings={settings}
+        saving={saving}
+        save={save}
+        setDraft={setDraft}
+        capabilityStatus={capabilityStatus}
+        installStatus={installStatus}
+        downloadingEmbeddedChat={downloadingEmbeddedChat}
+        embeddedChatProgress={embeddedChatProgress}
+        onDownloadEmbeddedChat={() => void downloadEmbeddedChat()}
+      />
 
-          <AiSettingsFacesSection
-            draft={draft}
-            settings={settings}
-            saving={saving}
-            save={save}
-            setDraft={setDraft}
-            reembedding={reembedding}
-            reembedMessage={reembedMessage}
-            onReembed={() => void runReembed()}
-          />
-
-          <AiSettingsPerformanceSection
-            draft={draft}
-            saving={saving}
-            save={save}
-            hardware={hardware}
-          />
-        </div>
-      </div>
-    </section>
+      <AiSettingsPerformanceSection
+        draft={draft}
+        saving={saving}
+        save={save}
+        hardware={hardware}
+      />
+    </SettingsSectionShell>
   );
 }
 
 export default memo(AiSettingsPanel, (prev, next) =>
-  aiSettingsContentEqual(prev.settings, next.settings) && prev.onUpdated === next.onUpdated,
+  aiSettingsContentEqual(prev.settings, next.settings) &&
+    prev.onUpdated === next.onUpdated &&
+    prev.active === next.active,
 );

@@ -228,9 +228,9 @@ export function resolveAnalysisStepsFromCapabilities(settings: AiSettings): Anal
 export const AI_SETTINGS_SECTIONS = [
   { id: 'overview', label: 'Overview' },
   { id: 'analysis', label: 'Library analysis' },
+  { id: 'faces', label: 'Face matching' },
   { id: 'captions', label: 'Captions' },
   { id: 'assistant', label: 'Library Assistant' },
-  { id: 'faces', label: 'Face matching' },
   { id: 'performance', label: 'Performance' },
 ] as const;
 

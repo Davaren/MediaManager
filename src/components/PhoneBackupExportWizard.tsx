@@ -19,7 +19,6 @@ type Step = 'configure' | 'running' | 'done';
 
 interface Props {
   locations: ManagedLocation[];
-  onPhotosChanged?: () => void;
   onOpenLocation?: (locationId: string) => void;
   initialScopeIds?: string[];
   resumeTaskId?: string | null;
@@ -30,7 +29,6 @@ const STEP_ORDER: Step[] = ['configure', 'running', 'done'];
 
 export default function PhoneBackupExportWizard({
   locations,
-  onPhotosChanged,
   onOpenLocation,
   initialScopeIds,
   resumeTaskId,
@@ -70,7 +68,6 @@ export default function PhoneBackupExportWizard({
     setResult(exportResult);
     setStep('done');
     requestCatalogSync('phone-backup-export-complete', 'phone-backup-export');
-    onPhotosChanged?.();
   };
 
   useResumeBackgroundTask(
@@ -133,7 +130,6 @@ export default function PhoneBackupExportWizard({
       },
       () => {
         requestCatalogSync('phone-backup-export-complete', 'phone-backup-export');
-        onPhotosChanged?.();
       },
     );
     setExportTaskId(taskId);

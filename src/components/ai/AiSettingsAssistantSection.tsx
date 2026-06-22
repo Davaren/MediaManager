@@ -123,7 +123,7 @@ export default function AiSettingsAssistantSection({
 
   return (
     <section id="ai-settings-assistant" aria-labelledby="ai-settings-assistant-title">
-      <h3 id="ai-settings-assistant-title" className="ai-settings-section-title">
+      <h3 id="ai-settings-assistant-title" className="settings-section-title">
         Library Assistant
       </h3>
       <p className="settings-section-desc">

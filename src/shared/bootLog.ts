@@ -11,6 +11,8 @@ export interface BootMark {
 const bootOrigin = Date.now();
 let lastMarkMs = bootOrigin;
 const marks: BootMark[] = [];
+const onceLabels = new Set<string>();
+let summaryCursor = 0;
 
 export function isBootLogEnabled(): boolean {
   if (typeof process !== 'undefined' && process.env?.MEDIA_MANAGER_BOOT_LOG === '1') {
@@ -44,16 +46,42 @@ export function bootMark(label: string, detail?: BootMarkDetail): void {
   console.log(`[boot] ${label} +${elapsed}ms (Δ${delta}ms)${formatDetail(detail)}`);
 }
 
-export function bootSummary(phase: string): void {
-  if (!isBootLogEnabled() || marks.length === 0) return;
-  const maxLabelLen = Math.max(...marks.map((m) => m.label.length), 5);
-  console.log(`[boot] ── ${phase} summary ──`);
-  for (const m of marks) {
+export function bootMarkOnce(label: string, detail?: BootMarkDetail): void {
+  if (onceLabels.has(label)) return;
+  onceLabels.add(label);
+  bootMark(label, detail);
+}
+
+function printBootSummary(phase: string, slice: BootMark[]): void {
+  if (slice.length === 0) return;
+  const maxLabelLen = Math.max(...slice.map((m) => m.label.length), 5);
+  const since = slice[0]!.elapsed;
+  console.log(`[boot] ── ${phase} summary (from +${since}ms) ──`);
+  for (const m of slice) {
     const pad = m.label.padEnd(maxLabelLen);
     console.log(
       `[boot]   ${pad}  +${String(m.elapsed).padStart(6)}ms  Δ${String(m.delta).padStart(6)}ms${formatDetail(m.detail)}`,
     );
   }
+}
+
+export function bootAdvanceSummaryCursor(): void {
+  summaryCursor = marks.length;
+}
+
+export function bootSummary(phase: string): void {
+  if (!isBootLogEnabled() || marks.length === 0) return;
+  printBootSummary(phase, marks);
+  summaryCursor = marks.length;
+}
+
+/** Print marks recorded since the previous summary (or boot start). */
+export function bootSummarySince(phase: string): void {
+  if (!isBootLogEnabled()) return;
+  const slice = marks.slice(summaryCursor);
+  if (slice.length === 0) return;
+  printBootSummary(phase, slice);
+  summaryCursor = marks.length;
 }
 
 export async function bootTimed<T>(
@@ -85,5 +113,7 @@ export function getBootMarks(): readonly BootMark[] {
 /** @internal test helper */
 export function resetBootLogForTests(): void {
   marks.length = 0;
+  onceLabels.clear();
+  summaryCursor = 0;
   lastMarkMs = Date.now();
 }

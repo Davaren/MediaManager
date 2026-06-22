@@ -19,6 +19,7 @@ import {
   handleHttpOnlyRoute,
   handleMediaRoute,
 } from './routeHandlers';
+import { bootMark, bootSummary, bootTimed, bootTimedSync } from '../src/shared/bootLog';
 
 const PORT = Number(process.env.MEDIA_MANAGER_PORT ?? 8787);
 const HOST = process.env.MEDIA_MANAGER_HOST ?? '0.0.0.0';
@@ -270,13 +271,20 @@ export async function listenHttpApi(
 }
 
 export async function startServer(): Promise<http.Server> {
-  configurePaths({ userDataDir: getDefaultUserDataDir() });
-  await initWritableSqliteBackend();
-  initLibraryStore();
+  bootMark('server:start');
+  bootTimedSync('server:configure-paths', () =>
+    configurePaths({ userDataDir: getDefaultUserDataDir() }),
+  );
+  await bootTimed('server:sqlite-writable', () => initWritableSqliteBackend());
+  bootTimedSync('server:library-store', () => initLibraryStore());
 
-  const context = new MediaManagerContext();
+  const context = bootTimedSync('server:context', () => new MediaManagerContext());
+  bootMark('server:backup-unlock:start');
   await context.autoUnlockSavedBackups();
-  return listenHttpApi(context);
+  bootMark('server:backup-unlock:done');
+  const server = await bootTimed('server:http-listen', () => listenHttpApi(context));
+  bootSummary('server-start');
+  return server;
 }
 
 if (require.main === module) {

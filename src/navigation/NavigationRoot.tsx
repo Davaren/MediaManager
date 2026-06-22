@@ -7,8 +7,16 @@ import { isBrowser } from '../platform';
 import { mobileNavigationRef } from './navigationRef';
 import RootNavigator from './RootNavigator';
 import WebUrlSync from './WebUrlSync';
+import { useEffect } from 'react';
+import { bootMarkOnce } from '../shared/bootLog';
+import { noteAppLoadSecondary } from '../app/appLoadLog';
 
 export default function NavigationRoot() {
+  useEffect(() => {
+    bootMarkOnce('renderer:navigation-ready');
+    noteAppLoadSecondary('navigation');
+  }, []);
+
   return (
     <GestureHandlerRootView style={styles.root}>
       <SafeAreaProvider style={styles.root}>
