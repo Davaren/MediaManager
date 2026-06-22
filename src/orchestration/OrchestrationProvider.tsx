@@ -21,7 +21,6 @@ import type { OrchestrationTopic, TopicPayload } from './topics';
 interface OrchestrationPublishContextValue {
   publish: <T extends OrchestrationTopic>(topic: T, payload: TopicPayload<T>, publisherId?: string) => void;
   registerHandlers: (patch: Partial<OrchestrationHandlers>) => () => void;
-  registerGridController: OrchestrationContext['registerGridController'];
   setSourceScanRunning: (running: boolean) => void;
   setCatalogSuppressed: (suppressed: boolean) => void;
 }
@@ -61,12 +60,6 @@ export function OrchestrationProvider({ children }: { children: ReactNode }) {
     [ctx],
   );
 
-  const registerGridController = useCallback(
-    (sessionKey: string, controller: Parameters<OrchestrationContext['registerGridController']>[1]) =>
-      ctx.registerGridController(sessionKey, controller),
-    [ctx],
-  );
-
   const setSourceScanRunning = useCallback(
     (running: boolean) => {
       ctx.setSourceScanRunning(running);
@@ -89,11 +82,10 @@ export function OrchestrationProvider({ children }: { children: ReactNode }) {
     (): OrchestrationPublishContextValue => ({
       publish,
       registerHandlers,
-      registerGridController,
       setSourceScanRunning,
       setCatalogSuppressed,
     }),
-    [publish, registerHandlers, registerGridController, setSourceScanRunning, setCatalogSuppressed],
+    [publish, registerHandlers, setSourceScanRunning, setCatalogSuppressed],
   );
 
   return (

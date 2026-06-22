@@ -51,6 +51,7 @@ import {
   bypassStartupBackupUnlock,
   bypassStartupHttpApi,
 } from '../src/shared/startupBypass';
+import { bootMark, bootSummary, bootTimed, bootTimedSync } from '../src/shared/bootLog';
 import {
   downloadGeneratedImageBuffer,
   suggestGeneratedMediaFilename,
@@ -155,7 +156,16 @@ let backendReady = false;
 let rendererLoaded = false;
 
 function signalStartupReady(): void {
-  if (!backendReady || !rendererLoaded) return;
+  if (!backendReady || !rendererLoaded) {
+    bootMark('main:waiting-for-startup', {
+      backendReady,
+      rendererLoaded,
+      waitingFor: !backendReady ? 'backend' : 'renderer',
+    });
+    return;
+  }
+  bootMark('main:startup-ready');
+  bootSummary('main-to-ready');
   send('startup:ready', {});
 }
 
@@ -225,6 +235,7 @@ function createWindow(): void {
   });
   mainWindow.webContents.on('did-finish-load', () => {
     rendererLoaded = true;
+    bootMark('main:renderer-did-finish-load', { backendReady });
     signalStartupReady();
   });
 
@@ -777,22 +788,27 @@ function registerIpc(): void {
 
 async function bootstrapBackend(): Promise<void> {
   console.log('[PhotoManager] Initializing SQLite backends…');
-  await initReadonlySqliteBackend();
-  await initWritableSqliteBackend();
+  await bootTimed('main:sqlite-readonly', () => initReadonlySqliteBackend());
+  await bootTimed('main:sqlite-writable', () => initWritableSqliteBackend());
 
   console.log('[PhotoManager] Opening library store…');
-  initLibraryStore();
+  bootTimedSync('main:library-store', () => initLibraryStore());
 
   console.log('[PhotoManager] Starting MediaManagerContext…');
-  ctx = new MediaManagerContext({
-    trashItem: (filePath) => shell.trashItem(filePath),
-    secretCrypto: createSecretCrypto(),
-  });
-  wireContextEvents();
-  registerProtocols();
-  registerIpc();
+  ctx = bootTimedSync(
+    'main:context',
+    () =>
+      new MediaManagerContext({
+        trashItem: (filePath) => shell.trashItem(filePath),
+        secretCrypto: createSecretCrypto(),
+      }),
+  );
+  bootTimedSync('main:wire-events', () => wireContextEvents());
+  bootTimedSync('main:register-protocols', () => registerProtocols());
+  bootTimedSync('main:register-ipc', () => registerIpc());
 
   backendReady = true;
+  bootMark('main:backend-ready');
   signalStartupReady();
   console.log(
     `[PhotoManager] Indexed ${ctx!.getIndexedCount().toLocaleString()} photos (revision ${ctx!.getRevision()})`,
@@ -803,20 +819,30 @@ function runDeferredStartupTasks(): void {
   setImmediate(() => {
     try {
       if (process.env.VITE_DEV_SERVER_URL && !bypassStartupHttpApi()) {
-        void listenHttpApi(ctx!, { serveStatic: false }).catch((err) => {
-          const code = (err as NodeJS.ErrnoException).code;
-          if (code === 'EADDRINUSE') {
-            console.log(
-              `[PhotoManager] HTTP API port ${process.env.MEDIA_MANAGER_PORT ?? 8787} already in use — browser dev will use the existing server`,
-            );
-          } else {
-            console.error('[PhotoManager] Failed to start HTTP API for browser dev:', err);
-          }
-        });
+        bootMark('main:http-api-start');
+        void listenHttpApi(ctx!, { serveStatic: false })
+          .then(() => bootMark('main:http-api-done'))
+          .catch((err) => {
+            const code = (err as NodeJS.ErrnoException).code;
+            if (code === 'EADDRINUSE') {
+              console.log(
+                `[PhotoManager] HTTP API port ${process.env.MEDIA_MANAGER_PORT ?? 8787} already in use — browser dev will use the existing server`,
+              );
+              bootMark('main:http-api-done', { alreadyInUse: true });
+            } else {
+              console.error('[PhotoManager] Failed to start HTTP API for browser dev:', err);
+              bootMark('main:http-api-failed');
+            }
+          });
+      } else {
+        bootMark('main:http-api-skipped');
       }
 
       if (!bypassStartupBackupUnlock()) {
-        void ctx!.autoUnlockSavedBackups();
+        bootMark('main:backup-unlock:start');
+        void ctx!.autoUnlockSavedBackups().finally(() => bootMark('main:backup-unlock:done'));
+      } else {
+        bootMark('main:backup-unlock:skipped');
       }
     } catch (err) {
       console.error('[PhotoManager] Deferred startup failed:', err);
@@ -825,14 +851,18 @@ function runDeferredStartupTasks(): void {
 }
 
 app.whenReady().then(async () => {
+  bootMark('main:electron-ready');
   console.log('[PhotoManager] Electron main ready');
-  importLegacyUserDataDir();
-  configurePaths({
-    userDataDir: app.getPath('userData'),
-    tempDir: app.getPath('temp'),
-  });
+  bootTimedSync('main:legacy-import', () => importLegacyUserDataDir());
+  bootTimedSync('main:configure-paths', () =>
+    configurePaths({
+      userDataDir: app.getPath('userData'),
+      tempDir: app.getPath('temp'),
+    }),
+  );
 
   console.log('[PhotoManager] Opening window…');
+  bootMark('main:create-window');
   createWindow();
 
   try {

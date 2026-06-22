@@ -1,9 +1,27 @@
 import { describe, expect, it } from 'vitest';
 import {
   arraysEqual,
+  mergeReviewDeltaIntoQueue,
   resolveReviewIndex,
   resolveTagReviewIndex,
+  shouldDeferAdvanceAfterAssign,
 } from './reviewNavigation';
+
+describe('shouldDeferAdvanceAfterAssign', () => {
+  const list = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
+
+  it('defers while the assigned cluster is still in the queue', () => {
+    expect(shouldDeferAdvanceAfterAssign(list, 'a')).toBe(true);
+  });
+
+  it('does not defer once the cluster is removed', () => {
+    expect(shouldDeferAdvanceAfterAssign(list.filter((item) => item.id !== 'a'), 'a')).toBe(false);
+  });
+
+  it('does not defer without a pending assignment', () => {
+    expect(shouldDeferAdvanceAfterAssign(list, null)).toBe(false);
+  });
+});
 
 describe('resolveReviewIndex', () => {
   const list = [
@@ -57,6 +75,18 @@ describe('resolveReviewIndex', () => {
         filterChanged: false,
       }),
     ).toEqual({ index: 1, trackedId: 'c' });
+  });
+
+  it('stays at index 0 when the first cluster is removed', () => {
+    const withoutA = list.filter((item) => item.id !== 'a');
+    expect(
+      resolveReviewIndex(withoutA, {
+        trackedId: 'a',
+        preferredIndex: 0,
+        advanceFromId: 'a',
+        filterChanged: false,
+      }),
+    ).toEqual({ index: 0, trackedId: 'b' });
   });
 
   it('resets to first item when filter changes and tracked id is missing', () => {
@@ -124,6 +154,55 @@ describe('arraysEqual', () => {
     expect(arraysEqual(['a'], ['a', 'b'])).toBe(false);
     expect(arraysEqual(undefined, undefined)).toBe(true);
     expect(arraysEqual(['a'], undefined)).toBe(false);
+  });
+});
+
+describe('mergeReviewDeltaIntoQueue', () => {
+  const baseQueue = {
+    faces: [
+      { id: 'a', kind: 'unassigned' as const, faceIds: ['f1'], photoIds: ['p1'], representativeFaceId: 'f1', sampleFaceIds: ['f1'], topMatches: [] },
+      { id: 'b', kind: 'unassigned' as const, faceIds: ['f2'], photoIds: ['p2'], representativeFaceId: 'f2', sampleFaceIds: ['f2'], topMatches: [] },
+      { id: 'c', kind: 'unassigned' as const, faceIds: ['f3'], photoIds: ['p3'], representativeFaceId: 'f3', sampleFaceIds: ['f3'], topMatches: [] },
+    ],
+    tags: [],
+    stats: {
+      unassignedFaces: 3,
+      suggestedMatches: 0,
+      pendingTags: 0,
+      placeholderCount: 0,
+    },
+    partial: true,
+  };
+
+  it('removes assigned clusters in place without reordering the rest', () => {
+    const next = mergeReviewDeltaIntoQueue(baseQueue, {
+      faces: [],
+      removedIds: ['b'],
+      stats: { ...baseQueue.stats, unassignedFaces: 2 },
+      badgeCount: 2,
+      faceReviewCount: 2,
+      tagReviewCount: 0,
+    });
+    expect(next.faces.map((item) => item.id)).toEqual(['a', 'c']);
+    expect(next.partial).toBe(true);
+  });
+
+  it('updates a shrunk cluster while preserving order', () => {
+    const shrunk = {
+      ...baseQueue.faces[0],
+      faceIds: ['f1', 'f4'],
+      photoIds: ['p1', 'p4'],
+    };
+    const next = mergeReviewDeltaIntoQueue(baseQueue, {
+      faces: [shrunk],
+      removedIds: [],
+      stats: baseQueue.stats,
+      badgeCount: 3,
+      faceReviewCount: 3,
+      tagReviewCount: 0,
+    });
+    expect(next.faces[0].faceIds).toEqual(['f1', 'f4']);
+    expect(next.faces.map((item) => item.id)).toEqual(['a', 'b', 'c']);
   });
 });
 

@@ -400,7 +400,9 @@ export class ScanService {
   getCandidatesByLocation(locationIds: string[]): PhotoRecord[] {
     if (locationIds.length === 0) {
       const result: PhotoRecord[] = [];
-      for (const batch of this.deps.repositories.catalog.iterPhotoRecords(500)) {
+      for (const batch of this.deps.repositories.catalog.iterPhotoRecords(500, {
+        orderBy: 'date-desc',
+      })) {
         result.push(...batch);
       }
       return result;

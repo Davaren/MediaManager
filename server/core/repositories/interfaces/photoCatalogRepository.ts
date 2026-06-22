@@ -5,6 +5,14 @@ import type {
 } from '../../../../src/shared/types';
 import type { HasEditsFn, GetMetadataFn, IndexChangeEntry } from '../../store';
 
+import type { PhotoRecordOrderBy } from '../../library/photoRowCodec';
+
+export type { PhotoRecordOrderBy } from '../../library/photoRowCodec';
+
+export interface IterPhotoRecordsOptions {
+  orderBy?: PhotoRecordOrderBy;
+}
+
 export interface LocationCounts {
   total: number;
   byLocation: Record<string, number>;
@@ -19,7 +27,7 @@ export interface PhotoCatalogRepository {
   forEachByLocation(locationId: string, fn: (record: PhotoRecord) => void): void;
   getIdsByLocation(locationId: string): string[];
   /** Paginated catalog walk for maintenance jobs. */
-  iterPhotoRecords(batchSize: number): Iterable<PhotoRecord[]>;
+  iterPhotoRecords(batchSize: number, options?: IterPhotoRecordsOptions): Iterable<PhotoRecord[]>;
   getRevision(): number;
   getChangesSince(sinceRevision: number): ReadonlyArray<IndexChangeEntry>;
   sync(sinceRevision: number): PhotosSyncResult;

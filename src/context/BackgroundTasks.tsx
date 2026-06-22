@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import { orchestrationBusRef, subscribeOrchestrationBusReady } from '../orchestration/busRef';
+import { publishTaskCompletedIfTerminal } from '../orchestration/publishTaskCompleted';
 import { api } from '../api';
 import { deleteProgressLabel, deleteProgressTitle } from '../deleteCopy';
 import { locationDisplayName } from '../format';
@@ -163,7 +164,10 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
     setTasks((prev) => {
       let next = prev;
       for (const [id, patch] of patches) {
+        const before = next.get(id);
         next = updateTask(next, id, patch);
+        const after = next.get(id);
+        if (after) publishTaskCompletedIfTerminal(before, after);
       }
       return next;
     });
@@ -172,7 +176,13 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
   const patchTask = useCallback((id: string, patch: Partial<BackgroundTask>) => {
     if (isImmediateTaskPatch(patch)) {
       coalescerRef.current?.flush();
-      setTasks((prev) => updateTask(prev, id, patch));
+      setTasks((prev) => {
+        const before = prev.get(id);
+        const next = updateTask(prev, id, patch);
+        const after = next.get(id);
+        if (after) publishTaskCompletedIfTerminal(before, after);
+        return next;
+      });
       return;
     }
     coalescerRef.current?.queue(id, patch);

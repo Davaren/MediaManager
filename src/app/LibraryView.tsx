@@ -133,7 +133,6 @@ export interface LibraryViewProps {
   onClosePreview: () => void;
   onOpenEditor: (photo: PhotoSummary) => void;
   onShowSimilar: (photo: PhotoSummary, opts?: { keepViewer?: boolean }) => void;
-  onSyncPhotos: () => void;
   onOpenMessageFromPhoto: (link: import('../shared/types').PhoneMessageLink) => void;
   onAnalyzePhotos: (ids: string[]) => void;
   onSendToFolderSingle: (ids: string[]) => void;
@@ -252,7 +251,6 @@ function LibraryView({
   onClosePreview,
   onOpenEditor,
   onShowSimilar,
-  onSyncPhotos,
   onOpenMessageFromPhoto,
   onAnalyzePhotos,
   onSendToFolderSingle,
@@ -670,7 +668,6 @@ function LibraryView({
                     onClose: onClosePreview,
                     onEdit: onOpenEditor,
                     onShowSimilar: onShowSimilar,
-                    onMetadataSaved: onSyncPhotos,
                     onFacesChanged: undefined,
                     onViewInMessages: onOpenMessageFromPhoto,
                     onRescanLocation: (id) => void api.rescanLocation(id),
@@ -716,7 +713,6 @@ function LibraryView({
                 onClose: onClosePreview,
                 onEdit: onOpenEditor,
                 onShowSimilar: onShowSimilar,
-                onMetadataSaved: onSyncPhotos,
                 onFacesChanged: undefined,
                 onViewInMessages: onOpenMessageFromPhoto,
                 onRescanLocation: (id) => void api.rescanLocation(id),

@@ -1,5 +1,6 @@
 import { useOrchestrationBypass } from '../orchestration/OrchestrationProvider';
 import type { OrchestrationEventGroup } from '../orchestration/bus';
+import { ORCHESTRATION_INLINE_BYPASS_SUBSCRIBERS } from '../orchestration/inlineBypass';
 
 function EndpointChip({
   id,
@@ -182,6 +183,29 @@ export default function OrchestrationDebugPanel() {
               setEventSkipped={setEventSkipped}
             />
           ))}
+        </>
+      )}
+
+      {ORCHESTRATION_INLINE_BYPASS_SUBSCRIBERS.length > 0 && (
+        <>
+          <h4 className="settings-subsection-title">Inline grid bypasses</h4>
+          <div className="settings-card orchestration-event-row">
+            <p className="settings-section-desc">
+              Checked in the patchable grid store directly (no bus subscriber).
+            </p>
+            <div className="orchestration-endpoint-row">
+              {ORCHESTRATION_INLINE_BYPASS_SUBSCRIBERS.map((entry) => (
+                <EndpointChip
+                  key={entry.id}
+                  id={entry.id}
+                  label={entry.label}
+                  description={entry.description}
+                  skipped={isSubscriberSkipped(entry.id)}
+                  onToggle={(skipped) => setSubscriberSkipped(entry.id, skipped)}
+                />
+              ))}
+            </div>
+          </div>
         </>
       )}
     </section>

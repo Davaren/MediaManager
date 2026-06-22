@@ -195,7 +195,8 @@ export class FacesStoreSqlite {
          FROM faces f
          INNER JOIN photos p ON p.id = f.photo_id
          WHERE ${reviewBaseWhere(placeholders)}
-           AND ${reviewClusterCandidateWhere()}`,
+           AND ${reviewClusterCandidateWhere()}
+         ORDER BY p.effective_date_taken_ms DESC, (f.confidence * f.box_w * f.box_h) DESC, f.id`,
       )
       .all(...locationIds, embeddingVersion, minConfidence) as Array<Record<string, unknown>>;
     return rows.map(rowToFace);

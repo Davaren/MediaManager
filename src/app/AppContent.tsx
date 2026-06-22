@@ -143,7 +143,7 @@ function AppContentInner() {
     startMetadataEmbed,
     syncScanLocations,
   } = useBackgroundTaskActions();
-  const { publish, registerHandlers, registerGridController } = useOrchestrationPublish();
+  const { publish, registerHandlers } = useOrchestrationPublish();
   const invalidateReviewStats = useInvalidateReviewStatsQuery();
 
   const libraryRouteFocused = useRouteFocused('Library');
@@ -253,7 +253,7 @@ function AppContentInner() {
   }, []);
 
   const queueLibrarySyncDelta = useCallback((delta: import('../shared/types').PhotosSyncResult) => {
-    if (isSubscriberSkipped('libraryGridRefresh')) return;
+    if (isSubscriberSkipped('libraryGridDelta')) return;
     pendingLibraryDeltaRef.current = delta;
     if (libraryDeltaTimerRef.current) clearTimeout(libraryDeltaTimerRef.current);
     libraryDeltaTimerRef.current = setTimeout(() => {
@@ -861,13 +861,15 @@ function AppContentInner() {
     ensurePreviewPhotoAtIndex,
   ]);
 
-  const handlePreviewPhotoSync = useCallback(() => {
-    if (!previewPhotoId) return;
-    const cached = getPhotoFromCache(queryClient, previewPhotoId);
-    if (cached) libraryGrid.applyPatch([cached]);
-  }, [previewPhotoId, queryClient, libraryGrid.applyPatch]);
-
   const handleEditorSaved = useCallback(
+    (photoId: string) => {
+      const cached = getPhotoFromCache(queryClient, photoId);
+      if (cached) libraryGrid.applyPatch([cached]);
+    },
+    [queryClient, libraryGrid.applyPatch],
+  );
+
+  const handlePhotoMetadataSaved = useCallback(
     (photoId: string) => {
       const cached = getPhotoFromCache(queryClient, photoId);
       if (cached) libraryGrid.applyPatch([cached]);
@@ -946,10 +948,6 @@ function AppContentInner() {
   );
 
   useEffect(() => {
-    return registerGridController(LIBRARY_SESSION_KEY, libraryGrid);
-  }, [registerGridController, libraryGrid]);
-
-  useEffect(() => {
     return registerHandlers({
       queueLibrarySyncDelta,
       invalidateReviewStats: scheduleReviewStatsInvalidation,
@@ -957,14 +955,6 @@ function AppContentInner() {
         startTransition(() => {
           void libraryGrid.bootstrap();
         });
-      },
-      ensureGridPage: (sessionKey, page) => {
-        if (sessionKey !== LIBRARY_SESSION_KEY) return;
-        void libraryGrid.ensurePage(page);
-      },
-      evictGridOutside: (sessionKey, anchorIndex) => {
-        if (sessionKey !== LIBRARY_SESSION_KEY) return;
-        libraryGrid.evictOutside(anchorIndex);
       },
       syncPreviewToSelection: (sessionKey, photoId, flatIndex) => {
         if (sessionKey !== LIBRARY_SESSION_KEY) return;
@@ -975,6 +965,7 @@ function AppContentInner() {
         ensurePreviewPhotoAtIndex(photoId, flatIndex);
       },
       handleEditorSaved,
+      handlePhotoMetadataSaved,
     });
   }, [
     registerHandlers,
@@ -984,6 +975,7 @@ function AppContentInner() {
     syncPreviewToSelection,
     ensurePreviewPhotoAtIndex,
     handleEditorSaved,
+    handlePhotoMetadataSaved,
   ]);
 
   useEffect(
@@ -1967,7 +1959,6 @@ function AppContentInner() {
           onClosePreview={closePreview}
           onOpenEditor={openEditor}
           onShowSimilar={showSimilar}
-          onSyncPhotos={handlePreviewPhotoSync}
           onOpenMessageFromPhoto={openMessageFromPhoto}
           onAnalyzePhotos={analyzePhotos}
           onSendToFolderSingle={openSendToFolder}
@@ -2067,7 +2058,6 @@ function AppContentInner() {
       closePreview,
       openEditor,
       showSimilar,
-      handlePreviewPhotoSync,
       handlePreviewNavigate,
       openMessageFromPhoto,
       analyzePhotos,
@@ -2390,7 +2380,6 @@ function AppContentInner() {
               onDelete: deleteSelectedPhotos,
               onRepair: repairPhoto,
               onStraighten: (ids: string[]) => straightenPhotos(ids),
-              onMetadataSaved: () => {},
               onFilterPersonByName: filterByPersonName,
               onFilterSceneTag: filterBySceneTag,
               onExport: exportToEditor,
@@ -2417,7 +2406,6 @@ function AppContentInner() {
                 layout={viewportLayout}
                 touchPrimary={touchPrimary}
                 onClose={() => {
-                  publish('ui.editorClosed', { photoId: editorPhoto.id }, 'client.editorClosed');
                   setEditorPhoto(null);
                 }}
                 onSaved={() => {

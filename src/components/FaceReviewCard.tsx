@@ -4,7 +4,7 @@ import { confirmAsync, toastError } from '../lib/globalFeedback';
 import FaceThumb from './FaceThumb';
 import PersonPicker from './PersonPicker';
 import ReviewPhotoStrip from './ReviewPhotoStrip';
-import { resolveReviewIndex } from './reviewNavigation';
+import { resolveReviewIndex, shouldDeferAdvanceAfterAssign } from './reviewNavigation';
 import { prefetchReviewItemImages } from './reviewImagePrefetch';
 import type { FaceReviewItem, PersonWithStats, ReviewDeltaEvent } from '../shared/types';
 import type { ReviewPreviewSyncContext } from './reviewPreviewContext';
@@ -74,6 +74,9 @@ export default function FaceReviewCard({
     prevFilterRef.current = filter;
 
     const advanceFromId = advanceAfterAssignIdRef.current;
+    if (shouldDeferAdvanceAfterAssign(queue, advanceFromId)) {
+      return;
+    }
     if (advanceFromId) {
       advanceAfterAssignIdRef.current = null;
     }
@@ -88,7 +91,7 @@ export default function FaceReviewCard({
     currentIdRef.current = resolved.trackedId;
     indexRef.current = resolved.index;
     setIndex(resolved.index);
-  }, [queueKey, filter, queue]);
+  }, [queueKey, filter]);
 
   const current = queue[index] ?? null;
 
@@ -167,8 +170,8 @@ export default function FaceReviewCard({
     setSaving(true);
     try {
       if (current.faceIds.length <= 1) {
-        await api.deleteFace(faceId);
         advanceAfterAssign(itemId);
+        await api.deleteFace(faceId);
         onAssigned();
       } else {
         const result = await api.excludeFacesFromReviewCluster({ faceIds: [faceId] });

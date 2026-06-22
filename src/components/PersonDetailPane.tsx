@@ -114,7 +114,7 @@ export default function PersonDetailPane({
   const gridSelectionBypassed = useOrchestrationSubscriberBypassed('selectionLookup');
   const selectionPreviewBypassed = useOrchestrationSubscriberBypassed('selectionPreviewSync');
   const previewPanelBypassed = useOrchestrationSubscriberBypassed('previewPanelLoads');
-  const { registerHandlers, registerGridController, publish } = useOrchestrationPublish();
+  const { registerHandlers, publish } = useOrchestrationPublish();
 
   const FACES_PER_PAGE = 48;
 
@@ -144,10 +144,6 @@ export default function PersonDetailPane({
     },
     [photoGridHostActions],
   );
-
-  useEffect(() => {
-    return registerGridController(PERSON_DETAIL_SESSION_KEY, libraryGrid);
-  }, [registerGridController, libraryGrid]);
 
   useEffect(() => {
     return registerHandlers({

@@ -1,12 +1,12 @@
 import type { PhotoRecord, PhotoChangeScope } from '../../../../src/shared/types';
 import type { PhotoIndex, HasEditsFn, GetMetadataFn, IndexChangeEntry } from '../../store';
-import type { PhotoCatalogRepository, LocationCounts } from '../interfaces/photoCatalogRepository';
+import type { PhotoCatalogRepository, LocationCounts, IterPhotoRecordsOptions } from '../interfaces/photoCatalogRepository';
 
 /** Adapts PhotoIndexSqlite (or any PhotoIndex) to PhotoCatalogRepository. */
 export class SqlitePhotoCatalogRepository implements PhotoCatalogRepository {
   constructor(private readonly index: PhotoIndex & {
     count?: () => number;
-    iterPhotoRecords?: (batchSize: number) => Iterable<PhotoRecord[]>;
+    iterPhotoRecords?: (batchSize: number, options?: IterPhotoRecordsOptions) => Iterable<PhotoRecord[]>;
   }) {}
 
   get(id: string) {
@@ -34,9 +34,9 @@ export class SqlitePhotoCatalogRepository implements PhotoCatalogRepository {
     return this.index.getIdsByLocation(locationId);
   }
 
-  *iterPhotoRecords(batchSize: number) {
+  *iterPhotoRecords(batchSize: number, options?: IterPhotoRecordsOptions) {
     if (typeof this.index.iterPhotoRecords === 'function') {
-      yield* this.index.iterPhotoRecords(batchSize);
+      yield* this.index.iterPhotoRecords(batchSize, options);
       return;
     }
     const BATCH = Math.max(1, batchSize);

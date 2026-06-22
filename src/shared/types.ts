@@ -188,6 +188,8 @@ export interface PhotoRecord {
   isLivePhoto?: boolean;
   livePhotoRole?: LivePhotoRole;
   livePhotoCompanionId?: string;
+  /** Indexed capture date (ms) — from catalog row when loaded from SQLite. */
+  effectiveDateTakenMs?: number;
 }
 
 export type SortMode = 'date-desc' | 'date-asc' | 'name' | 'rating-desc';

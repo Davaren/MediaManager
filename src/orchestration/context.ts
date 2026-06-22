@@ -11,7 +11,6 @@ import type {
   ReviewQueueReadyEvent,
   ScanProgress,
 } from '../shared/types';
-import type { LibraryGridController } from '../libraryGrid/useLibraryGrid';
 
 export interface OrchestrationHandlers {
   syncPhotos?: () => Promise<PhotosSyncResult | null>;
@@ -27,13 +26,10 @@ export interface OrchestrationHandlers {
   invalidateSettings?: () => void;
   bootstrapLibraryGrid?: () => void;
   bootstrapPersonDetailGrid?: () => void;
-  ensureGridPage?: (sessionKey: string, page: number) => void;
-  evictGridOutside?: (sessionKey: string, anchorIndex: number) => void;
   syncPreviewToSelection?: (sessionKey: string, photoId: string, flatIndex: number) => void;
   lookupSelectedPhotos?: (sessionKey: string, photoIds: string[]) => void;
   ensurePreviewPhotoAtIndex?: (sessionKey: string, photoId: string, flatIndex: number) => void;
   loadPreviewPanelData?: (sessionKey: string, photoId: string | null) => void;
-  prefetchPhotoThumbs?: (photoIds: string[]) => void;
   handlePreviewDetailsRequested?: (tab?: string, expanded?: boolean) => void;
   handlePhotoMetadataSaved?: (photoId: string) => void;
   handleEditorSaved?: (photoId: string) => void;
@@ -50,8 +46,6 @@ export interface OrchestrationHandlers {
 export interface OrchestrationContext {
   queryClient: QueryClient;
   findTask: (kind: BackgroundTaskKind, status?: BackgroundTaskStatus) => BackgroundTask | undefined;
-  getGridController: (sessionKey: string) => LibraryGridController | null;
-  registerGridController: (sessionKey: string, controller: LibraryGridController | null) => () => void;
   handlers: OrchestrationHandlers;
   isSourceScanRunning: () => boolean;
   setSourceScanRunning: (running: boolean) => void;
@@ -62,17 +56,10 @@ export function createOrchestrationContext(
   findTask: OrchestrationContext['findTask'],
 ): OrchestrationContext {
   let sourceScanRunning = false;
-  const gridControllers = new Map<string, LibraryGridController>();
 
   return {
     queryClient,
     findTask,
-    getGridController: (sessionKey) => gridControllers.get(sessionKey) ?? null,
-    registerGridController: (sessionKey, controller) => {
-      if (controller) gridControllers.set(sessionKey, controller);
-      else gridControllers.delete(sessionKey);
-      return () => gridControllers.delete(sessionKey);
-    },
     handlers: {},
     isSourceScanRunning: () => sourceScanRunning,
     setSourceScanRunning: (running) => {

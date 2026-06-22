@@ -29,7 +29,8 @@ export function useStartupBypassEnabled(key: StartupBypassKey): boolean {
 
 const LEGACY_SUBSCRIBER_MAP: Record<string, string> = {
   photoCatalogSync: 'photoCatalogSync',
-  libraryGridRefresh: 'libraryGridRefresh',
+  libraryGridRefresh: 'libraryGridDelta',
+  libraryGridDelta: 'libraryGridDelta',
   aiDataSync: 'aiDataSync',
   locationCounts: 'locationCounts',
   reviewStats: 'reviewStats',
@@ -41,7 +42,7 @@ const LEGACY_SUBSCRIBER_MAP: Record<string, string> = {
   gridBootstrap: 'gridBootstrap',
   gridWindowFetch: 'gridWindowFetch',
   gridEviction: 'gridEviction',
-  sourceScanBootstrap: 'sourceScanBootstrap',
+  sourceScanBootstrap: 'libraryGridBootstrapOnScan',
   gridSelection: 'selectionLookup',
   previewPanel: 'previewPanelLoads',
 };

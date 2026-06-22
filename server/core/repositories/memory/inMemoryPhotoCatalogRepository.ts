@@ -1,6 +1,7 @@
 import type { PhotoRecord, PhotoChangeScope } from '../../../../src/shared/types';
 import type { PhotoIndex, HasEditsFn, GetMetadataFn, IndexChangeEntry } from '../../store';
-import type { PhotoCatalogRepository, LocationCounts } from '../interfaces/photoCatalogRepository';
+import type { PhotoCatalogRepository, LocationCounts, IterPhotoRecordsOptions } from '../interfaces/photoCatalogRepository';
+import { sortPhotosForAnalyzeNewestFirst } from '../../library/photoRowCodec';
 
 /** Adapts PhotoIndex to PhotoCatalogRepository with scoped iteration instead of hot-path all(). */
 export class InMemoryPhotoCatalogRepository implements PhotoCatalogRepository {
@@ -34,13 +35,16 @@ export class InMemoryPhotoCatalogRepository implements PhotoCatalogRepository {
     return this.index.getIdsByLocation(locationId);
   }
 
-  *iterPhotoRecords(batchSize: number): Iterable<PhotoRecord[]> {
+  *iterPhotoRecords(batchSize: number, options?: IterPhotoRecordsOptions): Iterable<PhotoRecord[]> {
     const BATCH = Math.max(1, batchSize);
-    if ('iterPhotoRecords' in this.index && typeof (this.index as { iterPhotoRecords?: (n: number) => Iterable<PhotoRecord[]> }).iterPhotoRecords === 'function') {
-      yield* (this.index as { iterPhotoRecords: (n: number) => Iterable<PhotoRecord[]> }).iterPhotoRecords(BATCH);
+    if ('iterPhotoRecords' in this.index && typeof (this.index as { iterPhotoRecords?: (n: number, o?: IterPhotoRecordsOptions) => Iterable<PhotoRecord[]> }).iterPhotoRecords === 'function') {
+      yield* (this.index as { iterPhotoRecords: (n: number, o?: IterPhotoRecordsOptions) => Iterable<PhotoRecord[]> }).iterPhotoRecords(BATCH, options);
       return;
     }
-    const all = this.index.all();
+    let all = this.index.all();
+    if (options?.orderBy === 'date-desc') {
+      all = sortPhotosForAnalyzeNewestFirst(all);
+    }
     for (let i = 0; i < all.length; i += BATCH) {
       yield all.slice(i, i + BATCH);
     }

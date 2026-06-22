@@ -54,8 +54,7 @@ export class OrchestrationBus {
   private publishers = new Map<string, OrchestrationPublisher>();
   private subscribers: OrchestrationSubscriber[] = [];
   private debounceTimers = new Map<string, PendingDebounce>();
-  private coalescePending = new Map<string, OrchestrationEvent>();
-  private coalesceFrame: ReturnType<typeof requestAnimationFrame> | null = null;
+  private catalogSuppressed = false;
   private ctx: OrchestrationContext | null = null;
   private topicListeners = new Map<OrchestrationTopic, Set<(event: OrchestrationEvent) => void>>();
 
@@ -130,30 +129,7 @@ export class OrchestrationBus {
       return;
     }
 
-    if (this.shouldCoalesce(topic)) {
-      const key = `${topic}:${getSessionKey(event) ?? 'default'}`;
-      this.coalescePending.set(key, event);
-      this.scheduleCoalesceFlush();
-      return;
-    }
-
     this.dispatchEvent(event);
-  }
-
-  private shouldCoalesce(topic: OrchestrationTopic): boolean {
-    return topic === 'ui.gridViewportChanged' || topic === 'ui.gridItemsLoaded';
-  }
-
-  private scheduleCoalesceFlush(): void {
-    if (this.coalesceFrame !== null) return;
-    this.coalesceFrame = requestAnimationFrame(() => {
-      this.coalesceFrame = null;
-      const pending = [...this.coalescePending.values()];
-      this.coalescePending.clear();
-      for (const event of pending) {
-        this.dispatchEvent(event);
-      }
-    });
   }
 
   private dispatchEvent(event: OrchestrationEvent): void {
@@ -233,11 +209,6 @@ export class OrchestrationBus {
       clearTimeout(pending.timer);
     }
     this.debounceTimers.clear();
-    this.coalescePending.clear();
-    if (this.coalesceFrame !== null) {
-      cancelAnimationFrame(this.coalesceFrame);
-      this.coalesceFrame = null;
-    }
   }
 }
 
@@ -302,11 +273,18 @@ const topicDescriptions: Partial<Record<OrchestrationTopic, string>> = {
   'catalog.peopleMutated': 'People or face assignment changed',
   'ui.selectionChanged': 'Grid or list selection changed',
   'ui.previewFocusChanged': 'Preview pane focus changed',
-  'ui.gridViewportChanged': 'Grid scroll viewport changed',
   'ui.photoMetadataSaved': 'Photo metadata saved in editor',
   'ui.previewDetailsRequested': 'Preview details panel tab/expand',
   'ui.editorSaved': 'Photo editor save completed',
-  'ui.editorClosed': 'Photo editor session closed',
+  'task.scanProgress': 'Source scan progress',
+  'task.dupeProgress': 'Duplicate scan progress',
+  'task.organizeProgress': 'Organize task progress',
+  'task.aiProgress': 'AI task progress (BackgroundTasks UI)',
+  'task.repairProgress': 'Image repair progress',
+  'task.straightenProgress': 'Image straighten progress',
+  'task.metadataEmbedProgress': 'Metadata embed progress',
+  'task.phoneBackupExportProgress': 'Phone backup export progress',
+  'task.reviewAutoAssignProgress': 'Review auto-assign progress',
   'task.completed': 'Background task finished',
 };
 
@@ -321,14 +299,9 @@ const debugOrderByTopic: Partial<Record<OrchestrationTopic, number>> = {
   'catalog.peopleMutated': 8,
   'ui.selectionChanged': 20,
   'ui.previewFocusChanged': 21,
-  'ui.gridViewportChanged': 22,
-  'ui.gridItemsLoaded': 23,
-  'ui.lightboxFocusChanged': 24,
-  'ui.sourceScanCompleted': 25,
-  'ui.photoMetadataSaved': 26,
-  'ui.previewDetailsRequested': 27,
-  'ui.editorSaved': 28,
-  'ui.editorClosed': 29,
+  'ui.photoMetadataSaved': 22,
+  'ui.previewDetailsRequested': 23,
+  'ui.editorSaved': 24,
   'task.scanProgress': 40,
   'task.completed': 50,
 };

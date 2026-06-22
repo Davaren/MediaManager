@@ -35,7 +35,7 @@ import { formatProgressCount } from '../shared/progressLabel';
 import ProgressTrack from './ui/ProgressTrack';
 import { loadLayoutPrefs, PREVIEW_PANEL_MAX_WIDTH, PREVIEW_PANEL_MIN_WIDTH, updateLayoutPrefs } from '../shared/layoutPrefs';
 import type { ReviewPreviewSyncContext } from './reviewPreviewContext';
-import { arraysEqual } from './reviewNavigation';
+import { arraysEqual, mergeReviewDeltaIntoQueue } from './reviewNavigation';
 
 type ReviewTab = 'faces' | 'tags';
 type LoadMode = 'initial' | 'background' | 'hard';
@@ -337,16 +337,22 @@ export default function ReviewPanel({
   const applyReviewDelta = useCallback(
     (delta: ReviewDeltaEvent) => {
       skipExternalReloadUntilRef.current = Date.now() + EXTERNAL_RELOAD_SKIP_MS;
+      if (
+        delta.removedIds.length > 0 &&
+        delta.removedIds.every((id) => removedReviewClusterIdsRef.current.has(id))
+      ) {
+        return;
+      }
       for (const id of delta.removedIds) {
         removedReviewClusterIdsRef.current.add(id);
       }
-      setQueue((prev) => ({
-        faces: delta.faces,
-        tags: prev?.tags ?? [],
-        stats: delta.stats,
-        partial: false,
-      }));
-      onQueueUpdated?.(delta.badgeCount);
+      let badgeCount = delta.badgeCount;
+      setQueue((prev) => {
+        const next = mergeReviewDeltaIntoQueue(prev, delta);
+        badgeCount = reviewItemCount(next);
+        return next;
+      });
+      onQueueUpdated?.(badgeCount);
       setQueueBuilding(false);
       setClusterProgress(null);
       setLoading(false);
@@ -493,7 +499,7 @@ export default function ReviewPanel({
       setQueueBuilding(false);
       setClusterProgress(null);
 
-      if (current && !current.partial) {
+      if (current && current.faces.length > 0) {
         scheduleBackgroundSync();
         return;
       }
@@ -506,6 +512,7 @@ export default function ReviewPanel({
   const handleClusterProgressEvent = useCallback(
     (event: ClusterProgressEvent) => {
       if (likenessApplyInFlightRef.current) return;
+      if (Date.now() < skipExternalReloadUntilRef.current) return;
       setClusterProgress((prev) => mergeClusterProgress(prev, event.progress));
       setQueueBuilding(event.partial);
       let badgeCount = 0;

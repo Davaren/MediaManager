@@ -12,7 +12,7 @@ export function startIpcEventBridge(bus: OrchestrationBus): () => void {
     }) ?? (() => {}),
     api.onAiProgress((p) => {
       bus.publish('catalog.aiProgress', p, { publisherId: 'ipc.aiProgress' });
-      bus.publish('task.aiProgress', p, { publisherId: 'ipc.taskAiProgress' });
+      bus.publish('task.aiProgress', p, { publisherId: 'ipc.aiProgressTask' });
     }),
     api.onReviewQueueReady?.((p) => {
       bus.publish('catalog.reviewQueueReady', p, { publisherId: 'ipc.reviewQueueReady' });

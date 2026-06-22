@@ -1,7 +1,7 @@
 import { startTransition } from 'react';
-import { isSubscriberSkipped } from './bypass';
 import type { OrchestrationBus, OrchestrationPublisher, OrchestrationSubscriber } from './bus';
 import type { OrchestrationContext } from './context';
+import { registerInlineBypassSubscribers } from './inlineBypass';
 
 export const ORCHESTRATION_PUBLISHERS: OrchestrationPublisher[] = [
   {
@@ -61,34 +61,6 @@ export const ORCHESTRATION_PUBLISHERS: OrchestrationPublisher[] = [
     source: 'client',
   },
   {
-    id: 'client.gridViewportChanged',
-    label: 'Client grid viewport',
-    description: 'Grid scroll viewport changed',
-    topic: 'ui.gridViewportChanged',
-    source: 'client',
-  },
-  {
-    id: 'client.gridItemsLoaded',
-    label: 'Client grid items loaded',
-    description: 'Grid page items loaded',
-    topic: 'ui.gridItemsLoaded',
-    source: 'client',
-  },
-  {
-    id: 'client.lightboxFocusChanged',
-    label: 'Client lightbox focus',
-    description: 'Lightbox navigation',
-    topic: 'ui.lightboxFocusChanged',
-    source: 'client',
-  },
-  {
-    id: 'client.sourceScanCompleted',
-    label: 'Client source scan completed',
-    description: 'Source scan task finished',
-    topic: 'ui.sourceScanCompleted',
-    source: 'client',
-  },
-  {
     id: 'client.requestSync',
     label: 'Client request sync',
     description: 'Wizard or manual catalog sync request',
@@ -124,13 +96,6 @@ export const ORCHESTRATION_PUBLISHERS: OrchestrationPublisher[] = [
     source: 'client',
   },
   {
-    id: 'client.editorClosed',
-    label: 'Client editor closed',
-    description: 'Photo editor session closed',
-    topic: 'ui.editorClosed',
-    source: 'client',
-  },
-  {
     id: 'ipc.scanProgress',
     label: 'IPC scan:progress',
     description: 'Source scan progress',
@@ -152,7 +117,7 @@ export const ORCHESTRATION_PUBLISHERS: OrchestrationPublisher[] = [
     source: 'ipc',
   },
   {
-    id: 'ipc.taskAiProgress',
+    id: 'ipc.aiProgressTask',
     label: 'IPC ai:progress (task UI)',
     description: 'AI task progress for BackgroundTasks',
     topic: 'task.aiProgress',
@@ -202,6 +167,13 @@ export const ORCHESTRATION_PUBLISHERS: OrchestrationPublisher[] = [
   },
 ];
 
+const CATALOG_SYNC_ON_COMPLETE_KINDS = new Set([
+  'source-scan',
+  'dupe-scan',
+  'organize-apply',
+  'ai-analysis',
+]);
+
 export const ORCHESTRATION_SUBSCRIBERS: OrchestrationSubscriber[] = [
   {
     id: 'photoCatalogSync',
@@ -213,18 +185,6 @@ export const ORCHESTRATION_SUBSCRIBERS: OrchestrationSubscriber[] = [
     handle: (ctx, event) => {
       if (event.topic !== 'catalog.requestSync' && ctx.isSourceScanRunning()) return;
       void ctx.handlers.syncPhotos?.();
-    },
-  },
-  {
-    id: 'libraryGridRefresh',
-    label: 'Library grid refresh',
-    description: 'Apply catalog sync delta to grid store (via queueLibrarySyncDelta handler)',
-    topics: ['catalog.photosChanged', 'catalog.requestSync'],
-    debounceMs: 0,
-    debugOrder: 2,
-    enabled: () => false,
-    handle: () => {
-      /* Bypass checked in queueLibrarySyncDelta handler registration */
     },
   },
   {
@@ -359,38 +319,13 @@ export const ORCHESTRATION_SUBSCRIBERS: OrchestrationSubscriber[] = [
     },
   },
   {
-    id: 'gridWindowFetch',
-    label: 'Grid window fetch',
-    description: 'Lazy page fetch while scrolling',
-    topics: ['ui.gridViewportChanged'],
-    debugOrder: 12,
-    handle: (ctx, event) => {
-      const { sessionKey, pages } = event.payload;
-      for (const page of pages) {
-        ctx.handlers.ensureGridPage?.(sessionKey, page);
-      }
-    },
-  },
-  {
-    id: 'gridEviction',
-    label: 'Grid eviction',
-    description: 'Evict cells outside viewport window',
-    topics: ['ui.gridViewportChanged'],
-    debounceMs: 300,
-    debugOrder: 13,
-    handle: (ctx, event) => {
-      const { sessionKey, firstIndex, lastIndex } = event.payload;
-      ctx.handlers.evictGridOutside?.(sessionKey, firstIndex, lastIndex);
-    },
-  },
-  {
-    id: 'sourceScanBootstrap',
-    label: 'Source scan bootstrap',
-    description: 'Library grid bootstrap when source scan completes',
-    topics: ['ui.sourceScanCompleted', 'task.completed'],
+    id: 'libraryGridBootstrapOnScan',
+    label: 'Library grid bootstrap on scan',
+    description: 'Library grid bootstrap when a source scan task completes',
+    topics: ['task.completed'],
     debugOrder: 14,
     handle: (ctx, event) => {
-      if (event.topic === 'task.completed' && event.payload.kind !== 'source-scan') return;
+      if (event.payload.kind !== 'source-scan') return;
       startTransition(() => {
         ctx.handlers.bootstrapLibraryGrid?.();
       });
@@ -436,26 +371,6 @@ export const ORCHESTRATION_SUBSCRIBERS: OrchestrationSubscriber[] = [
     },
   },
   {
-    id: 'mediaPrefetch',
-    label: 'Media prefetch',
-    description: 'Prefetch thumbs for lightbox navigation',
-    topics: ['ui.lightboxFocusChanged'],
-    debugOrder: 18,
-    handle: (ctx, event) => {
-      ctx.handlers.prefetchPhotoThumbs?.(event.payload.photoIds);
-    },
-  },
-  {
-    id: 'thumbPrefetch',
-    label: 'Thumb prefetch',
-    description: 'Prefetch thumbs when grid items load',
-    topics: ['ui.gridItemsLoaded'],
-    debugOrder: 19,
-    handle: (ctx, event) => {
-      ctx.handlers.prefetchPhotoThumbs?.(event.payload.photoIds);
-    },
-  },
-  {
     id: 'previewDetailsUi',
     label: 'Preview details UI',
     description: 'Preview details tab/expand',
@@ -466,8 +381,8 @@ export const ORCHESTRATION_SUBSCRIBERS: OrchestrationSubscriber[] = [
     },
   },
   {
-    id: 'metadataSaveChain',
-    label: 'Metadata save chain',
+    id: 'metadataSavedRefresh',
+    label: 'Metadata saved refresh',
     description: 'Cache/preview update after metadata save',
     topics: ['ui.photoMetadataSaved'],
     debugOrder: 21,
@@ -486,8 +401,8 @@ export const ORCHESTRATION_SUBSCRIBERS: OrchestrationSubscriber[] = [
     },
   },
   {
-    id: 'peopleMutatedFollowup',
-    label: 'People mutated followup',
+    id: 'peopleMutatedHandler',
+    label: 'People mutated handler',
     description: 'Downstream updates after people mutation',
     topics: ['catalog.peopleMutated'],
     debugOrder: 23,
@@ -506,16 +421,14 @@ export const ORCHESTRATION_SUBSCRIBERS: OrchestrationSubscriber[] = [
     },
   },
   {
-    id: 'taskCompletedCatalog',
-    label: 'Task completed catalog',
-    description: 'Catalog sync when background tasks complete',
+    id: 'catalogSyncOnTaskComplete',
+    label: 'Catalog sync on task complete',
+    description: 'Catalog sync when catalog-mutating background tasks complete',
     topics: ['task.completed'],
     debugOrder: 31,
     handle: (ctx, event) => {
-      const { kind } = event.payload;
-      if (kind === 'source-scan' || kind === 'dupe-scan' || kind === 'organize' || kind === 'ai-analysis') {
-        void ctx.handlers.syncPhotos?.();
-      }
+      if (!CATALOG_SYNC_ON_COMPLETE_KINDS.has(event.payload.kind)) return;
+      void ctx.handlers.syncPhotos?.();
     },
   },
   {
@@ -551,6 +464,7 @@ export const ORCHESTRATION_SUBSCRIBERS: OrchestrationSubscriber[] = [
 ];
 
 export function registerAllOrchestration(bus: OrchestrationBus): () => void {
+  registerInlineBypassSubscribers();
   const unsubs: Array<() => void> = [];
   for (const publisher of ORCHESTRATION_PUBLISHERS) {
     unsubs.push(bus.registerPublisher(publisher));

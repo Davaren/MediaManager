@@ -83,27 +83,20 @@ describe('OrchestrationBus', () => {
     expect(syncPhotos).toHaveBeenCalledTimes(1);
   });
 
-  it('coalesces grid viewport events', async () => {
+  it('delivers task.completed to catalog sync subscriber', () => {
     const bus = createOrchestrationBus();
     const ctx = createOrchestrationContext(mockQueryClient(), () => undefined);
     bus.setContext(ctx);
     registerAllOrchestration(bus);
 
-    const ensureGridPage = vi.fn();
-    ctx.handlers.ensureGridPage = ensureGridPage;
+    const syncPhotos = vi.fn();
+    ctx.handlers.syncPhotos = syncPhotos;
 
     bus.publish(
-      'ui.gridViewportChanged',
-      { sessionKey: 'library', anchorIndex: 0, firstIndex: 0, lastIndex: 10, pages: [0] },
-      { publisherId: 'client.gridViewportChanged' },
+      'task.completed',
+      { kind: 'dupe-scan', taskId: 'task-1' },
+      { publisherId: 'internal.taskCompleted' },
     );
-    bus.publish(
-      'ui.gridViewportChanged',
-      { sessionKey: 'library', anchorIndex: 5, firstIndex: 0, lastIndex: 20, pages: [0, 1] },
-      { publisherId: 'client.gridViewportChanged' },
-    );
-
-    await new Promise((r) => setTimeout(r, 50));
-    expect(ensureGridPage.mock.calls.length).toBeLessThanOrEqual(3);
+    expect(syncPhotos).toHaveBeenCalledTimes(1);
   });
 });
