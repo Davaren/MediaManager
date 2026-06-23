@@ -1,7 +1,7 @@
 import { useCallback } from 'react';
 import type { ManagedLocation } from '../shared/types';
 import { locationDisplayName } from '../format';
-import Dialog from './ui/Dialog';
+import Dialog, { DialogFooter } from './ui/Dialog';
 
 interface Props {
   location: ManagedLocation;
@@ -42,7 +42,7 @@ export default function RemoveLocationDialog({
         Media Manager may have cached thumbnails, face detections, edits, captions, and other
         derived data for this source. Do you want to keep that data?
       </p>
-      <div className="editor-dialog-actions">
+      <DialogFooter>
         <button type="button" className="button-secondary" onClick={onClose}>
           Cancel
         </button>
@@ -52,7 +52,7 @@ export default function RemoveLocationDialog({
         <button type="button" className="button-primary" onClick={() => submit(true)}>
           Remove everything
         </button>
-      </div>
+      </DialogFooter>
     </Dialog>
   );
 }

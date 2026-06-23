@@ -13,11 +13,6 @@ export function libraryDbPath(): string {
   return userDataFile('library.db');
 }
 
-function isSqliteCorruptError(err: unknown): boolean {
-  const message = err instanceof Error ? err.message : String(err);
-  return /malformed|corrupt|not a database/i.test(message);
-}
-
 function integrityCheckOk(database: WritableDb): boolean {
   try {
     const rows = database.prepare('PRAGMA integrity_check').all() as Array<
@@ -70,8 +65,6 @@ export function scheduleLibraryDbMaintenance(): void {
     repairLibraryDbIndexesIfNeeded(db);
   });
 }
-
-export { isSqliteCorruptError };
 
 function migrateLibrarySchema(database: WritableDb): void {
   const cols = database

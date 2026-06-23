@@ -4,6 +4,7 @@ import { OrchestrationFindTaskBridge } from './orchestration/OrchestrationFindTa
 import { SourceScanOrchestrationBridge } from './orchestration/SourceScanOrchestrationBridge';
 import AppErrorBoundary from './components/AppErrorBoundary';
 import AppContent from './app/AppContent';
+import MigrationOverlay from './components/MigrationOverlay';
 
 export default function App() {
   return (
@@ -13,6 +14,7 @@ export default function App() {
           <OrchestrationFindTaskBridge />
           <SourceScanOrchestrationBridge />
           <AppContent />
+          <MigrationOverlay />
         </OrchestrationProvider>
       </BackgroundTasksProvider>
     </AppErrorBoundary>

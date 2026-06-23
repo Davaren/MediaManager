@@ -1,7 +1,7 @@
 import type { MediaManagerApi } from './shared/api.types';
 import type { DownloadPhotosResult, ReviewPreviewOptions, Settings, UnifiedReviewQueue } from './shared/types';
 import { IPC_EVENT_CHANNELS } from './shared/routes';
-import { createHttpApiMethods } from './shared/routeBinding';
+import { createEventApiMethods, createHttpApiMethods } from './shared/routeBinding';
 import { downloadBackupPhotosInBrowser } from './downloadBackup';
 import { editBaseUrl, mediaUrl } from './mediaUrls';
 import { isElectron } from './platform';
@@ -287,39 +287,39 @@ export function createHttpApi(): MediaManagerApi {
       const qs = baseUrl?.trim() ? `?baseUrl=${encodeURIComponent(baseUrl.trim())}` : '';
       return request<import('./shared/types').OllamaModelsResult>(`/ai/ollama-models${qs}`);
     },
-    runAssistantChat: (request) =>
+    runAssistantChat: (chatRequest) =>
       request<import('./shared/types').AssistantChatResponse>('/ai/assistant/chat', {
         method: 'POST',
-        body: JSON.stringify(request),
+        body: JSON.stringify(chatRequest),
       }),
-    confirmAssistantAction: (request) =>
+    confirmAssistantAction: (confirmRequest) =>
       request<import('./shared/types').AssistantConfirmResponse>('/ai/assistant/confirm', {
         method: 'POST',
-        body: JSON.stringify(request),
+        body: JSON.stringify(confirmRequest),
       }),
     synthesizeAssistantTts: (text: string) =>
       request<{ audioBase64: string; mimeType: string }>('/ai/assistant/tts', {
         method: 'POST',
         body: JSON.stringify({ text }),
       }),
-    createAssistantVoiceSession: (request?: import('./shared/types').AssistantVoiceSessionRequest) =>
+    createAssistantVoiceSession: (sessionRequest?: import('./shared/types').AssistantVoiceSessionRequest) =>
       request<import('./shared/types').AssistantVoiceSessionResponse>(
         '/ai/assistant/voice-session',
-        { method: 'POST', body: JSON.stringify(request ?? {}) },
+        { method: 'POST', body: JSON.stringify(sessionRequest ?? {}) },
       ),
     runAssistantVoiceTool: (payload: import('./shared/types').AssistantVoiceToolRequest) =>
       request<import('./shared/types').AssistantChatResponse>('/ai/assistant/voice-tool', {
         method: 'POST',
         body: JSON.stringify(payload),
       }),
-    saveAssistantGeneratedImage: async (request) => {
+    saveAssistantGeneratedImage: async (saveRequest) => {
       if (window.api?.saveAssistantGeneratedImage) {
-        return window.api.saveAssistantGeneratedImage(request);
+        return window.api.saveAssistantGeneratedImage(saveRequest);
       }
       const { downloadBase64File } = await import('./lib/downloadBase64File');
       const result = await request<import('./shared/types').SaveAssistantGeneratedImageResult>(
         '/ai/assistant/save-image',
-        { method: 'POST', body: JSON.stringify(request) },
+        { method: 'POST', body: JSON.stringify(saveRequest) },
       );
       if (result.ok && result.dataBase64 && result.filename) {
         downloadBase64File(result.dataBase64, result.filename, result.mimeType ?? 'image/png');
@@ -398,20 +398,7 @@ export function createHttpApi(): MediaManagerApi {
       return { base64, contentType: res.headers.get('content-type') ?? 'image/jpeg' };
     },
 
-    onScanProgress: (cb) => subscribeEvent('scan:progress', cb),
-    onDupeProgress: (cb) => subscribeEvent('dupes:progress', cb),
-    onOrganizeProgress: (cb) => subscribeEvent('organize:progress', cb),
-    onAiProgress: (cb) => subscribeEvent('ai:progress', cb),
-    onRepairProgress: (cb) => subscribeEvent('repair:progress', cb),
-    onStraightenProgress: (cb) => subscribeEvent('straighten:progress', cb),
-    onMetadataEmbedProgress: (cb) => subscribeEvent('metadata-embed:progress', cb),
-    onPhoneBackupExportProgress: (cb) => subscribeEvent('phone-backup-export:progress', cb),
-    onPhotosChanged: (cb) => subscribeEvent('photos:changed', () => cb()),
-    onSettingsChanged: (cb) => subscribeEvent('settings:changed', () => cb()),
-    onReviewQueueReady: (cb) => subscribeEvent('ai:reviewQueueReady', cb),
-    onReviewDelta: (cb) => subscribeEvent('ai:reviewDelta', cb),
-    onClusterProgress: (cb) => subscribeEvent('ai:clusterProgress', cb),
-    onAutoAssignProgress: (cb) => subscribeEvent('ai:autoAssignProgress', cb),
+    ...createEventApiMethods(subscribeEvent),
   };
 }
 

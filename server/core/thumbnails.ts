@@ -9,8 +9,80 @@ import { runFfmpeg } from './ffmpeg';
 import { getHeicDisplayPath, isHeicPath } from './heic';
 import { getUserDataDir } from './paths';
 import { decodeSemaphore, videoThumbSemaphore } from './semaphore';
+import { resizeThumbInWorker } from './thumbWorkerRunner';
 
 const THUMB_SIZE = 320;
+
+interface ThumbCacheMeta {
+  mtimeMs: number;
+  size: number;
+}
+
+function thumbMetaPath(out: string): string {
+  return `${out}.meta.json`;
+}
+
+function readThumbCacheMeta(out: string): ThumbCacheMeta | null {
+  try {
+    const raw = JSON.parse(fs.readFileSync(thumbMetaPath(out), 'utf8')) as ThumbCacheMeta;
+    if (typeof raw.mtimeMs === 'number' && typeof raw.size === 'number') return raw;
+  } catch {
+    /* missing or corrupt sidecar */
+  }
+  return null;
+}
+
+function writeThumbCacheMeta(out: string, sourcePath: string): void {
+  try {
+    const st = fs.statSync(sourcePath);
+    fs.writeFileSync(
+      thumbMetaPath(out),
+      JSON.stringify({ mtimeMs: st.mtimeMs, size: st.size } satisfies ThumbCacheMeta),
+    );
+  } catch {
+    /* source gone or unreadable */
+  }
+}
+
+/** True when a cached thumb still matches the on-disk source file. */
+function isThumbCacheValid(out: string, sourcePath: string): boolean {
+  try {
+    const st = fs.statSync(sourcePath);
+    const meta = readThumbCacheMeta(out);
+    if (meta) {
+      return meta.mtimeMs === st.mtimeMs && meta.size === st.size;
+    }
+    // Legacy cache entries without a sidecar: accept when thumb is at least as new as source.
+    return fs.statSync(out).mtimeMs >= st.mtimeMs;
+  } catch {
+    return false;
+  }
+}
+
+function invalidateThumbCache(out: string): void {
+  try {
+    fs.unlinkSync(out);
+  } catch {}
+  try {
+    fs.unlinkSync(thumbMetaPath(out));
+  } catch {}
+}
+
+async function encodeThumbnail(input: string | Buffer, out: string): Promise<void> {
+  if (typeof input === 'string') {
+    await resizeThumbInWorker({ inputPath: input, outPath: out, thumbSize: THUMB_SIZE });
+    return;
+  }
+  const tmp = `${out}.tmp-${process.pid}`;
+  await decodeSemaphore.acquire(() =>
+    sharp(input, { failOn: 'truncated', sequentialRead: true })
+      .rotate()
+      .resize(THUMB_SIZE, THUMB_SIZE, { fit: 'cover', position: 'attention' })
+      .webp({ quality: 78 })
+      .toFile(tmp),
+  );
+  fs.renameSync(tmp, out);
+}
 
 let thumbDir: string | null = null;
 
@@ -100,17 +172,19 @@ export async function getThumbnail(
   const out = thumbnailPath(id);
   const effectiveSource = overrideSource ?? sourcePath;
   if (fs.existsSync(out)) {
-    if (!overrideSource) return { path: out };
-    try {
-      fs.unlinkSync(out);
-    } catch {}
+    if (overrideSource) {
+      invalidateThumbCache(out);
+    } else if (isThumbCacheValid(out, effectiveSource)) {
+      return { path: out };
+    } else {
+      invalidateThumbCache(out);
+    }
   }
 
   const existing = inFlight.get(id);
   if (existing) return existing;
 
   const job = (async (): Promise<ThumbnailResult> => {
-    const tmp = `${out}.tmp-${process.pid}`;
     let frame: FrameExtraction | null = null;
     let audioArt: { framePath?: string; durationMs?: number } | null = null;
     let placeholderPath: string | null = null;
@@ -136,19 +210,11 @@ export async function getThumbnail(
           input = placeholderPath;
         }
       }
-      await decodeSemaphore.acquire(() =>
-        sharp(input, { failOn: 'truncated', sequentialRead: true })
-          .rotate()
-          .resize(THUMB_SIZE, THUMB_SIZE, { fit: 'cover', position: 'attention' })
-          .webp({ quality: 78 })
-          .toFile(tmp),
-      );
-      fs.renameSync(tmp, out);
+      await encodeThumbnail(input, out);
+      writeThumbCacheMeta(out, effectiveSource);
       return { path: out, durationMs: frame?.durationMs ?? probedDurationMs };
     } catch (err) {
-      try {
-        fs.unlinkSync(tmp);
-      } catch {}
+      invalidateThumbCache(out);
       throw err;
     } finally {
       if (audioArt?.framePath) {
@@ -175,14 +241,17 @@ export async function getThumbnail(
 }
 
 export function deleteThumbnail(id: string): void {
-  try {
-    fs.unlinkSync(thumbnailPath(id));
-  } catch {}
+  invalidateThumbCache(thumbnailPath(id));
 }
 
 /** Moves a cached thumbnail to a new id (used when a file is moved on disk). */
 export function rekeyThumbnail(oldId: string, newId: string): void {
+  const oldOut = thumbnailPath(oldId);
+  const newOut = thumbnailPath(newId);
   try {
-    fs.renameSync(thumbnailPath(oldId), thumbnailPath(newId));
+    fs.renameSync(oldOut, newOut);
+  } catch {}
+  try {
+    fs.renameSync(thumbMetaPath(oldOut), thumbMetaPath(newOut));
   } catch {}
 }

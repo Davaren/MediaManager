@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import Dialog from './ui/Dialog';
+import Dialog, { DialogFooter } from './ui/Dialog';
 
 interface Props {
   open: boolean;
@@ -25,7 +25,7 @@ export default function AddLocationDialog({ open, onClose, onAdd }: Props) {
           placeholder="Absolute path on the server"
         />
       </label>
-      <div className="dialog-actions">
+      <DialogFooter>
         <button type="button" className="button-secondary" onClick={onClose}>
           Cancel
         </button>
@@ -41,7 +41,7 @@ export default function AddLocationDialog({ open, onClose, onAdd }: Props) {
         >
           Add folder
         </button>
-      </div>
+      </DialogFooter>
     </Dialog>
   );
 }

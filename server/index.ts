@@ -279,10 +279,18 @@ export async function startServer(): Promise<http.Server> {
   bootTimedSync('server:library-store', () => initLibraryStore());
 
   const context = bootTimedSync('server:context', () => new MediaManagerContext());
-  bootMark('server:backup-unlock:start');
-  await context.autoUnlockSavedBackups();
-  bootMark('server:backup-unlock:done');
   const server = await bootTimed('server:http-listen', () => listenHttpApi(context));
+  // Defer backup auto-unlock so the HTTP API is available immediately; backups
+  // unlock in the background (matches Electron's deferred startup behavior).
+  bootMark('server:backup-unlock:start');
+  setImmediate(() => {
+    void context
+      .autoUnlockSavedBackups()
+      .then(() => bootMark('server:backup-unlock:done'))
+      .catch((err) => {
+        console.error('[PhotoManager] Backup auto-unlock failed:', err);
+      });
+  });
   bootSummary('server-start');
   return server;
 }

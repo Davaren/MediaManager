@@ -1,7 +1,8 @@
 import type { PhotoRecord, SceneTagScore } from '../../../src/shared/types';
 import type { AiSettings } from '../../../src/shared/types';
 import { detectFaces, type DetectedFace } from './faceAnalysis';
-import { classifySceneFromDecoded } from './sceneClassification';
+// sceneClassification pulls @huggingface/transformers; load it lazily so it
+// stays off the startup path (this module is reachable from boot via imageStraighten).
 import { getAnalysisStore, buildSuggestedTags } from './analysisStore';
 import { getFacesStore } from './facesStore';
 import { getFaceCropFromDecoded } from './faceCrop';
@@ -61,9 +62,11 @@ export async function persistPhotoAnalysis(input: PersistPhotoAnalysisInput): Pr
     faceRecords.map((face) => getFaceCropFromDecoded(face.id, decoded, face.box)),
   );
 
-  const sceneTags =
-    input.sceneTags ??
-    (classifyScene ? await classifySceneFromDecoded(decoded, ai.minSceneTagConfidence) : []);
+  let sceneTags = input.sceneTags ?? [];
+  if (!input.sceneTags && classifyScene) {
+    const { classifySceneFromDecoded } = await import('./sceneClassification');
+    sceneTags = await classifySceneFromDecoded(decoded, ai.minSceneTagConfidence);
+  }
   const suggestedFromScene = buildSuggestedTags(sceneTags, ai.minSceneTagConfidence);
   const suggestedTags = [...new Set([...suggestedFromScene, ...extraSuggestedTags])];
 

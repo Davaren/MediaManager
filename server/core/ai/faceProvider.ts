@@ -6,12 +6,6 @@ import {
   FACE_API_EMBEDDING_VERSION,
 } from '../../../src/shared/types';
 import type { DownloadProgressCallback } from './auraFaceDownload';
-import {
-  auraFaceDetectAndEmbed,
-  auraFaceDetectOnly,
-  ensureAuraFaceModels,
-  auraFaceEmbedRegion,
-} from './auraFaceBackend';
 import { isAuraFaceModelPresent, AURAFACE_MODELS } from './auraFaceDownload';
 import { isNsfwModelPresent } from './nsfwModelDownload';
 import {
@@ -28,17 +22,9 @@ import {
   faceApiEmbedRegion,
   isFaceApiReady,
 } from './faceApiBackend';
-import {
-  awsDetectAndEmbed,
-  ensureAwsReady,
-  checkAwsRekognitionStatus,
-} from './cloud/awsRekognitionProvider';
-import {
-  azureDetectAndEmbed,
-  ensureAzureReady,
-  checkAzureFaceStatus,
-} from './cloud/azureFaceProvider';
-import { decodeImageForAnalysis, decodedToJpegBytes, type DecodedImage } from './imageDecode';
+// onnxruntime (auraFaceBackend) and the cloud face SDKs (AWS/Azure) are imported
+// lazily inside the functions that use them so they stay off the startup path.
+import { decodeImageForAnalysis, type DecodedImage } from './imageDecode';
 import { decodeVideoPosterFrame } from './videoFrameDecode';
 import { normalizeAiSettings, isClipModelCached } from './aiSettingsMigration';
 
@@ -87,6 +73,7 @@ export async function ensureFaceModelsForTier(
     return;
   }
   if (settings.faceTier === 'enhanced') {
+    const { ensureAuraFaceModels } = await import('./auraFaceBackend');
     await ensureAuraFaceModels(onProgress, { embed });
     return;
   }
@@ -94,8 +81,10 @@ export async function ensureFaceModelsForTier(
     if (ctx?.persistSettings) await ctx.persistSettings(patch);
   };
   if (settings.cloudFaceProvider === 'azure-face') {
+    const { ensureAzureReady } = await import('./cloud/azureFaceProvider');
     await ensureAzureReady(settings, onProgress, async (id) => persist({ azurePersonGroupId: id }));
   } else {
+    const { ensureAwsReady } = await import('./cloud/awsRekognitionProvider');
     await ensureAwsReady(settings, onProgress, async (id) => persist({ awsRekognitionCollectionId: id }));
   }
 }
@@ -133,6 +122,7 @@ export async function detectFacesForTier(
   if (settings.faceTier === 'enhanced') {
     const image = decoded ?? (await decodeImageForAnalysis(filePath, photoId));
     if (!image) return [];
+    const { auraFaceDetectOnly, auraFaceDetectAndEmbed } = await import('./auraFaceBackend');
     if (!embed) {
       const faces = await auraFaceDetectOnly(image);
       return faces.map((f) => ({
@@ -154,8 +144,10 @@ export async function detectFacesForTier(
     if (ctx?.persistSettings) await ctx.persistSettings(patch);
   };
   if (settings.cloudFaceProvider === 'azure-face') {
+    const { azureDetectAndEmbed } = await import('./cloud/azureFaceProvider');
     return azureDetectAndEmbed(filePath, photoId, settings, async (id) => persist({ azurePersonGroupId: id }), decoded);
   }
+  const { awsDetectAndEmbed } = await import('./cloud/awsRekognitionProvider');
   return awsDetectAndEmbed(filePath, photoId, settings, async (id) =>
     persist({ awsRekognitionCollectionId: id }),
   );
@@ -179,6 +171,7 @@ export async function embedFaceRegionForTier(
         ? await decodeVideoPosterFrame(filePath)
         : await decodeImageForAnalysis(filePath, photoId);
     if (!decoded) throw new Error('Cannot decode image for face tagging.');
+    const { auraFaceEmbedRegion } = await import('./auraFaceBackend');
     const r = await auraFaceEmbedRegion(decoded, box);
     return { ...r, embeddingVersion: AURAFACE_EMBEDDING_VERSION };
   }
@@ -226,9 +219,11 @@ export async function checkCloudFaceStatus(ai: AiSettings): Promise<{
 }> {
   const settings = mergeAi(ai);
   if (settings.cloudFaceProvider === 'azure-face') {
+    const { checkAzureFaceStatus } = await import('./cloud/azureFaceProvider');
     const s = await checkAzureFaceStatus(settings);
     return { provider: 'azure-face', ...s };
   }
+  const { checkAwsRekognitionStatus } = await import('./cloud/awsRekognitionProvider');
   const s = await checkAwsRekognitionStatus(settings);
   return { provider: 'aws-rekognition', ...s };
 }

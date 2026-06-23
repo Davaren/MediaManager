@@ -132,6 +132,7 @@ export interface MediaManagerApi {
   ): Promise<Settings>;
   getCacheStats(): Promise<CacheStats>;
   clearCache(request: ClearCacheRequest): Promise<ClearCacheResult>;
+  getMigrationStatus(): Promise<{ migrating: boolean }>;
 
   addLocation(path?: string): Promise<Settings>;
   addBackupLocation(path?: string): Promise<Settings>;

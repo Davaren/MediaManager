@@ -18,6 +18,7 @@ import PreviewSheet from './PreviewSheet';
 import ResizeHandle from './ResizeHandle';
 import ToolbarOverflowButton from './ui/ToolbarOverflowButton';
 import { MenuItem } from './ui/Menu';
+import TabList, { type TabListItem } from './ui/TabList';
 
 const CLICK_DELAY_MS = 250;
 
@@ -840,29 +841,22 @@ export default function DupeReviewView({
         </div>
 
         {availableTabs.length > 1 && (
-          <div className="dupe-tabs" role="tablist" aria-label="Duplicate result type">
-            {availableTabs.map((tab) => {
-              const count =
-                tab === 'all'
-                  ? groups.length
-                  : tab === 'exact'
-                    ? exactCount
-                    : similarCount;
-              return (
-                <button
-                  key={tab}
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === tab}
-                  className={`dupe-tab${activeTab === tab ? ' active' : ''}`}
-                  onClick={() => setActiveTab(tab)}
-                >
-                  {dupeTabLabel(tab)}
-                  <span className="dupe-tab-count">{count}</span>
-                </button>
-              );
-            })}
-          </div>
+          <TabList
+            value={activeTab}
+            onChange={setActiveTab}
+            aria-label="Duplicate result type"
+            items={availableTabs.map(
+              (tab): TabListItem<DupeResultTab> => ({
+                value: tab,
+                label: dupeTabLabel(tab),
+                trailing: (
+                  <span className="app-tab-count dupe-tab-count">
+                    {tab === 'all' ? groups.length : tab === 'exact' ? exactCount : similarCount}
+                  </span>
+                ),
+              }),
+            )}
+          />
         )}
 
         <div className={`review-body library-body${compactLayout ? ' review-body--compact' : ''}`}>

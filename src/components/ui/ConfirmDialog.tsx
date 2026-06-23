@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import Dialog from './Dialog';
+import Dialog, { DialogFooter } from './Dialog';
 
 interface Props {
   open: boolean;
@@ -36,7 +36,7 @@ export default function ConfirmDialog({
   return (
     <Dialog open={open} onClose={onCancel} title={title} panelClassName="confirm-dialog">
       <p className="confirm-dialog-message">{message}</p>
-      <div className="editor-dialog-actions">
+      <DialogFooter>
         <button type="button" className="button-secondary" disabled={busy} onClick={onCancel}>
           {cancelLabel}
         </button>
@@ -48,7 +48,7 @@ export default function ConfirmDialog({
         >
           {busy ? 'Working…' : confirmLabel}
         </button>
-      </div>
+      </DialogFooter>
     </Dialog>
   );
 }

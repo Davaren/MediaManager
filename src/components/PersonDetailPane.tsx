@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
-import { isBackupPhoto } from '../backupPhotos';
+import { isBackupPhoto, isDownloadableBackupPhoto } from '../backupPhotos';
 import { toastError } from '../lib/globalFeedback';
 import FaceThumb from './FaceThumb';
 import LibraryToolbar from './LibraryToolbar';
@@ -39,13 +39,6 @@ import type { PersonViewerContext } from './PersonPhotoViewerContextMenu';
 type PersonPhotoPreviewHandlers = Omit<PreviewPaneHandlers, 'onNavigate' | 'onClose' | 'onOpenFullscreen'>;
 
 type DetailTab = 'photos' | 'faces';
-
-function isDownloadableBackupPhoto(
-  photo: PhotoSummary | undefined,
-  locations: ManagedLocation[],
-): boolean {
-  return isBackupPhoto(photo, locations);
-}
 
 interface Props {
   person: PersonWithStats;

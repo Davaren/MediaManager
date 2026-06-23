@@ -1,10 +1,10 @@
 import sharp from 'sharp';
 import type { AiSettings } from '../../src/shared/types';
 import { normalizeAiSettings } from './ai/aiSettingsMigration';
-import { auraFaceDetectScores } from './ai/auraFaceBackend';
 import { faceApiDetectScoresFromDecoded } from './ai/faceApiBackend';
 import type { DecodedImage } from './ai/imageDecode';
-import { uprightScoreFromDecoded } from './ai/sceneClassification';
+// Heavy native backends (onnxruntime via auraFaceBackend, transformers via
+// sceneClassification) are imported lazily so they stay off the startup path.
 
 export type StraightenDegrees = 0 | 90 | 180 | 270;
 export type OrientationMethod = 'face' | 'clip';
@@ -54,6 +54,7 @@ async function scoreFacesOnDecoded(
     return faceApiDetectScoresFromDecoded(decoded);
   }
   if (settings.faceTier === 'enhanced') {
+    const { auraFaceDetectScores } = await import('./ai/auraFaceBackend');
     return auraFaceDetectScores(decoded);
   }
   return { count: 0, score: 0, maxConfidence: 0 };
@@ -76,6 +77,7 @@ async function scoreRotation(
       faceCount: face.count,
     };
   }
+  const { uprightScoreFromDecoded } = await import('./ai/sceneClassification');
   const clipScore = await uprightScoreFromDecoded(rotated);
   return {
     degreesCw,

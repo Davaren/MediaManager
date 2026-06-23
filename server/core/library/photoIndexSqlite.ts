@@ -5,7 +5,7 @@ import type {
   PhotoSummary,
   PhotosSyncResult,
 } from '../../../src/shared/types';
-import type { HashStore } from '../hashStore';
+import type { HashStore, PhotoHashMeta } from '../hashStore';
 import { mediaKind } from '../scanner';
 import { toSummary } from '../photosQuery';
 import { getEditUpdatedAt } from '../edits';
@@ -25,6 +25,8 @@ type ChangeType = 'add' | 'update' | 'remove';
 
 const CATALOG_REVISION_KEY = 'catalog_revision';
 const BATCH_SIZE = 400;
+/** Auto-flush deferred hash-meta rows once this many are queued. */
+const HASH_META_BATCH = 100;
 
 export class PhotoIndexSqlite {
   readonly hashStore: HashStore;
@@ -38,6 +40,7 @@ export class PhotoIndexSqlite {
   private stmtUpsertPhoto: ReturnType<ReturnType<typeof getLibraryDb>['prepare']> | null = null;
   private stmtDeletePhoto: ReturnType<ReturnType<typeof getLibraryDb>['prepare']> | null = null;
   private stmtInsertChangelog: ReturnType<ReturnType<typeof getLibraryDb>['prepare']> | null = null;
+  private pendingHashMeta: PhotoHashMeta[] = [];
 
   constructor(hashStore: HashStore) {
     this.hashStore = hashStore;
@@ -212,7 +215,19 @@ export class PhotoIndexSqlite {
     return { total, byLocation };
   }
 
-  upsert(record: PhotoRecord, skipChangelog = false, changeHints?: PhotoChangeScope[]): void {
+  /** Flush hash meta rows queued during a scan batch via deferHashMetaSync. */
+  flushPendingHashMetaSync(): void {
+    if (this.pendingHashMeta.length === 0) return;
+    this.hashStore.syncMetaBatch(this.pendingHashMeta);
+    this.pendingHashMeta = [];
+  }
+
+  upsert(
+    record: PhotoRecord,
+    skipChangelog = false,
+    changeHints?: PhotoChangeScope[],
+    options?: { skipCatalogSync?: boolean; deferHashMetaSync?: boolean },
+  ): void {
     if (!record.kind) record.kind = mediaKind(record.ext);
     const existing = this.get(record.id);
     const metadataStore = this._metadataStore;
@@ -263,19 +278,27 @@ export class PhotoIndexSqlite {
 
       if (record.backupRef) upsertPhotoBackupRef(record.id, record.backupRef);
 
-      if (metadataStore) {
+      if (metadataStore && !options?.skipCatalogSync) {
         const { syncPhotoCatalogRow } = require('./queryIndex') as typeof import('./queryIndex');
         syncPhotoCatalogRow(record, metadataStore);
       }
     });
 
-    this.hashStore.syncMeta({
+    const hashMeta: PhotoHashMeta = {
       photoId: record.id,
       locationId: record.locationId,
       size: record.size,
       mtimeMs: record.mtimeMs,
       kind: record.kind,
-    });
+    };
+    if (options?.deferHashMetaSync) {
+      this.pendingHashMeta.push(hashMeta);
+      if (this.pendingHashMeta.length >= HASH_META_BATCH) {
+        this.flushPendingHashMetaSync();
+      }
+    } else {
+      this.hashStore.syncMeta(hashMeta);
+    }
 
     if (!skipChangelog) {
       const revision = this.bumpRevision();

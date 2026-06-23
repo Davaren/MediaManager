@@ -210,7 +210,7 @@ export async function scanAndroidBackup(
             }
           : {}),
       },
-    });
+    }, false, undefined, { deferHashMetaSync: true });
     getMetadataStore().ensureDefaultDateTaken(id, timestamps);
     processed++;
 
@@ -246,4 +246,5 @@ export async function scanAndroidBackup(
     },
     options,
   );
+  index.flushPendingHashMetaSync?.();
 }

@@ -179,10 +179,15 @@ export async function scanIosBackupWithAdapter(
               }
             : {}),
         },
+      }, false, undefined, {
+        skipCatalogSync: useSqliteCatalog(),
+        deferHashMetaSync: true,
       });
       getMetadataStore().ensureDefaultDateTaken(id, timestamps);
       processed++;
 
+      // The catalog row is synced (with iOS date/message hints) by syncScannedPhotoToLibrary
+      // below; skipping the inline sync above avoids rebuilding each entry's FTS row twice.
       if (useSqliteCatalog()) {
         const record = index.get(id);
         if (record) {
@@ -289,6 +294,7 @@ export async function scanIosBackupWithAdapter(
         },
       },
     );
+    index.flushPendingHashMetaSync?.();
   } finally {
     adapter.close();
   }

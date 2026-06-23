@@ -6,7 +6,7 @@ import { isBackupPhoto } from '../backupPhotos';
 import { folderName } from '../format';
 import { toErrorMessage } from '../lib/errors';
 import type { ManagedLocation, OrganizePlan, PhotoSummary } from '../shared/types';
-import Dialog from './ui/Dialog';
+import Dialog, { DialogFooter } from './ui/Dialog';
 
 interface Props {
   photos: PhotoSummary[];
@@ -180,7 +180,7 @@ export default function SendToFolderDialog({ photos, locations, onClose, onMoved
 
         {error && <p className="send-to-folder-error">{error}</p>}
 
-        <div className="editor-dialog-actions">
+        <DialogFooter>
           <button className="button-secondary" onClick={onClose}>
             Cancel
           </button>
@@ -192,7 +192,7 @@ export default function SendToFolderDialog({ photos, locations, onClose, onMoved
             {copyMode ? 'Copy' : 'Move'} {moveCount > 0 ? moveCount : photos.length} file
             {moveCount === 1 ? '' : 's'}
           </button>
-        </div>
+        </DialogFooter>
     </Dialog>
   );
 }

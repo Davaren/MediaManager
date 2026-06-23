@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react';
 import { useAsyncAction } from '../hooks/useAsyncAction';
-import Dialog from './ui/Dialog';
+import Dialog, { DialogFooter } from './ui/Dialog';
 
 interface Props {
   label?: string;
@@ -53,14 +53,14 @@ export default function BackupUnlockDialog({ label, defaultRemember = true, onUn
         Remember password on this device
       </label>
       {error && <p className="send-to-folder-error">{error}</p>}
-      <div className="editor-dialog-actions">
+      <DialogFooter>
         <button type="button" className="button-secondary" disabled={busy} onClick={onClose}>
           Cancel
         </button>
         <button type="button" className="button-primary" disabled={busy} onClick={() => void submit()}>
           {busy ? 'Unlocking…' : 'Unlock'}
         </button>
-      </div>
+      </DialogFooter>
     </Dialog>
   );
 }

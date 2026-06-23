@@ -36,6 +36,14 @@ export class SettingsStore {
     };
   }
 
+  /**
+   * Resolve a managed location by id without the AI-settings normalization that `get()`
+   * performs — used on the hot media/thumbnail serve path where only the location matters.
+   */
+  getLocation(id: string): Settings['locations'][number] | undefined {
+    return (this.data.locations ?? DEFAULT_SETTINGS.locations).find((l) => l.id === id);
+  }
+
   update(patch: Partial<Settings>): Settings {
     const nextPatch = { ...patch };
     if (nextPatch.ai) {
@@ -69,7 +77,14 @@ export interface PhotoIndex {
   getRevision(): number;
   get(id: string): PhotoRecord | undefined;
   getBatch?(ids: string[]): PhotoRecord[];
-  upsert(record: PhotoRecord, skipChangelog?: boolean, changeHints?: PhotoChangeScope[]): void;
+  upsert(
+    record: PhotoRecord,
+    skipChangelog?: boolean,
+    changeHints?: PhotoChangeScope[],
+    options?: { skipCatalogSync?: boolean; deferHashMetaSync?: boolean },
+  ): void;
+  /** Flush hash meta rows queued by upsert(..., { deferHashMetaSync: true }). */
+  flushPendingHashMetaSync?(): void;
   remove(id: string, changeHints?: PhotoChangeScope[]): void;
   removeByLocation(locationId: string): void;
   all(): PhotoRecord[];

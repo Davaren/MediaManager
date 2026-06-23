@@ -20,6 +20,7 @@ import {
   createDocumentFromImage,
   isBlankEditorPhoto,
 } from '../../editor/blankDocument';
+import { isGeneratedEditorPhoto, isStandaloneEditorPhoto } from '../../editor/generatedEditorPhoto';
 import { HistoryManager } from '../../editor/history';
 import { SelectionMask } from '../../editor/selection';
 import {
@@ -215,7 +216,7 @@ export function useEditorSession({
   }, []);
 
   const [documentName, setDocumentName] = useState(photo.name);
-  const [isStandaloneDoc, setIsStandaloneDoc] = useState(() => isBlankEditorPhoto(photo));
+  const [isStandaloneDoc, setIsStandaloneDoc] = useState(() => isStandaloneEditorPhoto(photo));
   const [loading, setLoading] = useState(true);
   const [docLoaded, setDocLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -406,10 +407,15 @@ export function useEditorSession({
     setDocLoaded(false);
     setError(null);
     setDocumentName(photo.name);
-    setIsStandaloneDoc(isBlankEditorPhoto(photo));
+    setIsStandaloneDoc(isStandaloneEditorPhoto(photo));
     try {
       if (isBlankEditorPhoto(photo)) {
         applyDocument(createBlankDocument(), 'New');
+        return;
+      }
+      if (isGeneratedEditorPhoto(photo)) {
+        const img = await loadImageFromUrl(photo.path);
+        applyDocument(createDocumentFromImage(img), photo.name);
         return;
       }
       const existing = await api.getEditProject(photo.id);

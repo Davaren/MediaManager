@@ -20,6 +20,7 @@ import {
 } from './library/backupCatalogSync';
 import { useSqliteCatalog } from './library/storePlan';
 import { resolvePathDateTakenMs } from './scanDate';
+import { readScanDimensions } from './scanDimensions';
 import { deleteThumbnail } from './thumbnails';
 import { deleteHeicCache } from './heic';
 import { deleteMotionCache } from './motionPhotoExtract';
@@ -150,6 +151,7 @@ export async function scanLocation(
   const maybeYield = createScanYielder();
   const pendingCatalog: PendingCatalogSync[] = [];
   const useCatalog = useSqliteCatalog();
+  const metadataStore = getMetadataStore();
 
   const emitProgress = () => {
     onProgress({
@@ -196,7 +198,6 @@ export async function scanLocation(
     }
 
     const timestamps = photoTimestampsFromStat(stat);
-    const metadataStore = getMetadataStore();
     const ext = path.extname(filePath).toLowerCase();
 
     const existing = index.get(id);
@@ -228,15 +229,25 @@ export async function scanLocation(
       metadataStore.applyScanDateTaken(id, dateMs, { authoritative: true });
     }
 
+    const kind = mediaKind(ext);
+    let width = embedded.width;
+    let height = embedded.height;
+    if ((!width || !height) && kind === 'photo') {
+      const dims = await readScanDimensions(filePath, ext, kind);
+      width = dims.width ?? width;
+      height = dims.height ?? height;
+    }
+
     const nextRecord = {
       id,
       path: filePath,
       locationId: location.id,
       name: path.basename(filePath),
       ext,
-      kind: mediaKind(ext),
+      kind,
       size: stat.size,
       ...timestamps,
+      ...(width && height ? { width, height } : {}),
     };
 
     if (existing) {
@@ -246,7 +257,12 @@ export async function scanLocation(
       deleteMotionCache(id);
     }
 
-    index.upsert(nextRecord, false, ['pixels']);
+    // When the catalog is on we defer the (expensive) catalog row + FTS rebuild to the
+    // batched post-scan flush below, so skip the inline sync to avoid doing it twice per file.
+    index.upsert(nextRecord, false, ['pixels'], {
+      skipCatalogSync: useCatalog,
+      deferHashMetaSync: true,
+    });
 
     if (!authoritative) {
       metadataStore.ensureDefaultDateTaken(id, timestamps);
@@ -289,6 +305,8 @@ export async function scanLocation(
   if (pendingCatalog.length > 0) {
     await flushScannedPhotosToLibrary(pendingCatalog);
   }
+
+  index.flushPendingHashMetaSync?.();
 
   await finishLocationScanWithLivePhotoLink(
     location,

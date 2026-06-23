@@ -23,3 +23,15 @@ export function isBackupPhoto(
   const loc = locations.find((l) => l.id === photo.locationId);
   return !!loc && isBackupLocationKind(loc.kind);
 }
+
+/**
+ * Whether a photo originates from a backup source and is therefore eligible for the
+ * "download from backup" action. Currently identical to {@link isBackupPhoto}; kept as a
+ * named alias so call sites read intent at the action layer.
+ */
+export function isDownloadableBackupPhoto(
+  photo: PhotoSummary | undefined,
+  locations: ManagedLocation[],
+): boolean {
+  return isBackupPhoto(photo, locations);
+}
