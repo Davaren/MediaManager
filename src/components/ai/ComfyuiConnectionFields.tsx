@@ -95,6 +95,55 @@ export default function ComfyuiConnectionFields({
         </span>
       </label>
 
+      {kind === 'image' && (
+        <>
+          <label className="metadata-field">
+            <span>IP-Adapter model (person likeness)</span>
+            <input
+              type="text"
+              value={comfy.ipAdapter ?? ''}
+              placeholder="e.g. ip-adapter-plus_sdxl_vit-h.safetensors"
+              disabled={disabled}
+              onChange={(e) => patchComfy({ ipAdapter: e.target.value })}
+              onBlur={(e) => patchComfy({ ipAdapter: e.target.value }, true)}
+            />
+            <span className="metadata-hint">
+              Requires ComfyUI_IPAdapter_plus. Used when generating with person reference portraits.
+            </span>
+          </label>
+
+          <label className="metadata-field">
+            <span>CLIP vision (IP-Adapter)</span>
+            <input
+              type="text"
+              value={comfy.clipVision ?? ''}
+              placeholder="e.g. CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors"
+              disabled={disabled}
+              onChange={(e) => patchComfy({ clipVision: e.target.value })}
+              onBlur={(e) => patchComfy({ clipVision: e.target.value }, true)}
+            />
+          </label>
+
+          <label className="metadata-field">
+            <span>IP-Adapter weight</span>
+            <input
+              type="number"
+              min={0}
+              max={1}
+              step={0.05}
+              value={comfy.ipAdapterWeight ?? 0.7}
+              disabled={disabled}
+              onChange={(e) =>
+                patchComfy({ ipAdapterWeight: Number(e.target.value) || undefined })
+              }
+              onBlur={(e) =>
+                patchComfy({ ipAdapterWeight: Number(e.target.value) || undefined }, true)
+              }
+            />
+          </label>
+        </>
+      )}
+
       {kind === 'video' && (
         <>
           <label className="metadata-field">
@@ -194,7 +243,7 @@ export default function ComfyuiConnectionFields({
             onBlur={() => onCommit(connection)}
           />
           <span className="metadata-hint">
-            Keys: prompt, negative, checkpoint, unet, clip, vae, latent, sampler, loadImage, videoCombine
+            Keys: prompt, negative, checkpoint, editLoadImage1–3, ipLoadImage1–4, ipAdapterApply1–4, clipVision, ipAdapterLoader
           </span>
         </label>
       )}

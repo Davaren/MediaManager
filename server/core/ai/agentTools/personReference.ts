@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import { isSoloAssignedPerson } from '../../../../src/shared/assignedPeopleCount';
-import type { PersonWithStats, PhotosQueryOptions } from '../../../../src/shared/types';
+import type { FaceRecord, PersonWithStats, PhotosQueryOptions } from '../../../../src/shared/types';
 import { parseAgentDateRangeArgs } from '../../../../src/shared/dateRangeQuery';
 import { resolvePersonNames } from '../../../../src/shared/assistantSearch';
 import { getFaceReferenceBuffer, upscalePortraitReferenceBuffer } from '../faceCrop';
@@ -98,23 +98,31 @@ function pickBestPersonReferencePhoto(
   args: PersonReferenceArgs,
   deps: LibraryAssistantDeps,
 ): { photoId: string; faceId: string } | null {
-  const representativeFaceId = getPeopleStore().get(personId)?.representativeFaceId;
-  const result = deps.queryPhotos(buildPersonPhotoQuery([personId], args));
-  const photos = result.sections.flatMap((section) => section.photos);
-
-  let best: { photoId: string; faceId: string; score: number } | null = null;
-  for (const photo of photos) {
-    const scored = scorePhotoForPersonReference(photo.id, personId, representativeFaceId);
-    if (!scored) continue;
-    if (!best || scored.score > best.score) {
-      best = { photoId: photo.id, faceId: scored.faceId, score: scored.score };
-    }
-  }
-
-  return best ? { photoId: best.photoId, faceId: best.faceId } : null;
+  const top = pickTopPersonReferencePhotos(personId, args, deps, 1);
+  return top[0] ?? null;
 }
 
-async function loadAvatarReferenceBase64(
+/** Top N diverse person reference photos by face/scene scoring. */
+export function pickTopPersonReferencePhotos(
+  personId: string,
+  args: PersonReferenceArgs,
+  deps: LibraryAssistantDeps,
+  limit = 3,
+): { photoId: string; faceId: string }[] {
+  const representativeFaceId = getPeopleStore().get(personId)?.representativeFaceId;
+  const result = deps.queryPhotos(buildPersonPhotoQuery([personId], args, Math.max(limit, 20)));
+  const photos = result.sections.flatMap((section) => section.photos);
+
+  const scored: { photoId: string; faceId: string; score: number }[] = [];
+  for (const photo of photos) {
+    const s = scorePhotoForPersonReference(photo.id, personId, representativeFaceId);
+    if (s) scored.push({ photoId: photo.id, faceId: s.faceId, score: s.score });
+  }
+  scored.sort((a, b) => b.score - a.score);
+  return scored.slice(0, limit).map(({ photoId, faceId }) => ({ photoId, faceId }));
+}
+
+export async function loadAvatarPortraitBase64(
   personId: string,
   avatarPathOverride?: string | null,
 ): Promise<string | undefined> {
@@ -129,6 +137,42 @@ async function loadAvatarReferenceBase64(
   } catch {
     return undefined;
   }
+}
+
+/** Full-frame upscaled avatar for edit-path slot 1 when no photos selected. */
+export async function loadAvatarFullFrameBase64(
+  personId: string,
+  avatarPathOverride?: string | null,
+): Promise<string | undefined> {
+  const path =
+    avatarPathOverride ??
+    (hasPersonAvatar(personId) ? personAvatarPath(personId) : null);
+  if (!path) return undefined;
+  try {
+    const buffer = await upscalePortraitReferenceBuffer(path);
+    if (buffer) return buffer.toString('base64');
+    return fs.readFileSync(path).toString('base64');
+  } catch {
+    return undefined;
+  }
+}
+
+async function loadAvatarReferenceBase64(
+  personId: string,
+  avatarPathOverride?: string | null,
+): Promise<string | undefined> {
+  return loadAvatarPortraitBase64(personId, avatarPathOverride);
+}
+
+export async function loadPhotoPortraitBase64(
+  photoId: string,
+  personId: string,
+  getPhotoFilePath: (id: string) => string | null,
+): Promise<string | undefined> {
+  const representativeFaceId = getPeopleStore().get(personId)?.representativeFaceId;
+  const scored = scorePhotoForPersonReference(photoId, personId, representativeFaceId);
+  if (!scored) return undefined;
+  return loadFaceReferenceBase64(photoId, scored.faceId, getPhotoFilePath);
 }
 
 async function loadFaceReferenceBase64(
@@ -265,13 +309,28 @@ export async function resolvePersonReference(
   };
 }
 
-export function enrichGenerationPrompt(personName: string, prompt: string): string {
+export function enrichGenerationPrompt(
+  personName: string,
+  prompt: string,
+  options?: { ipPortraitCount?: number },
+): string {
   const trimmed = prompt.trim();
-  const identityLead = personName
-    ? `Same person as the reference photo. Preserve ${personName}'s facial features, face shape, skin tone, and likeness exactly. `
-    : 'Same person as the reference photo. Preserve their facial features and likeness exactly. ';
+  const ipCount = options?.ipPortraitCount ?? 0;
+  const useShortLead = ipCount >= 2;
+
+  const identityLead = useShortLead
+    ? personName
+      ? `Portrait of ${personName}. `
+      : ''
+    : personName
+      ? `Same person as the reference photo. Preserve ${personName}'s facial features, face shape, skin tone, and likeness exactly. `
+      : 'Same person as the reference photo. Preserve their facial features and likeness exactly. ';
+
   if (!personName) return `${identityLead}${trimmed}`.trim();
   if (trimmed.toLowerCase().includes(personName.toLowerCase())) {
+    return `${identityLead}${trimmed}`.trim();
+  }
+  if (useShortLead) {
     return `${identityLead}${trimmed}`.trim();
   }
   return `${identityLead}Portrait of ${personName}. ${trimmed}`.trim();

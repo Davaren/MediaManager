@@ -1163,6 +1163,29 @@ button.assistant-bubble-reuse:disabled {
   margin: 0 0 0.35rem;
 }
 
+.assistant-block--pending-generation {
+  margin-top: 0.5rem;
+}
+
+.assistant-pending-generation-label {
+  margin: 0 0 0.35rem;
+  font-size: 0.9rem;
+}
+
+.assistant-pending-generation-progress {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--border-subtle, rgba(255, 255, 255, 0.12));
+  overflow: hidden;
+  margin-bottom: 0.25rem;
+}
+
+.assistant-pending-generation-progress-fill {
+  height: 100%;
+  background: var(--accent, #5b8def);
+  transition: width 0.3s ease;
+}
+
 .app-shell:has(.running-tasks-bar) .assistant-fab:not(.assistant-fab--positioned) {
   bottom: calc(72px + env(safe-area-inset-bottom, 0px));
 }

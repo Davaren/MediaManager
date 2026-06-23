@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { api } from '../api';
+import { generationPreviewUrl } from '../lib/generationPreviewUrl';
 import { toastError, toastSuccess } from '../lib/globalFeedback';
 import type { AssistantGeneratedMedia } from '../shared/types';
 
@@ -43,7 +44,13 @@ export default function AssistantGeneratedVideo({ media, onReusePrompt }: Props)
 
   return (
     <div className="ai-generated-video-bubble">
-      <video src={media.url} controls playsInline preload="metadata" aria-label={media.prompt} />
+      <video
+        src={generationPreviewUrl(media.url)}
+        controls
+        playsInline
+        preload="metadata"
+        aria-label={media.prompt}
+      />
       {media.prompt.trim() && onReusePrompt && (
         <button
           type="button"

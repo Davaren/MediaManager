@@ -236,6 +236,18 @@ export default function LibraryAssistantPanel({
     }
   }, [ttsAvailable]);
 
+  const handleGenerationComplete = useCallback(
+    (media: AssistantGeneratedMedia, jobId: string) => {
+      if (media.type === 'image') {
+        setSessionState((prev) => ({
+          ...prev,
+          lastGeneratedImage: { jobId, url: media.url, prompt: media.prompt },
+        }));
+      }
+    },
+    [],
+  );
+
   const sendMessage = async (text: string) => {
     const trimmed = text.trim();
     if (!trimmed || busy) return;
@@ -552,6 +564,7 @@ export default function LibraryAssistantPanel({
                           : undefined
                       }
                       onDismissPending={() => dismissPendingInMessage(i)}
+                      onGenerationComplete={handleGenerationComplete}
                       confirmBusy={confirmBusy}
                     />
                   )}

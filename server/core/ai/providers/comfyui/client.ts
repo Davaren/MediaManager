@@ -2,13 +2,15 @@ import { randomUUID } from 'crypto';
 import type { AiProviderConnection } from '../../../../../src/shared/aiProviders';
 import { resolveGenerationTimeoutMs } from '../../../../../src/shared/aiProviders';
 import type { AiSettings } from '../../../../../src/shared/types';
-import { buildComfyuiWorkflow, presetForGeneration } from './workflowBuilder';
+import { buildComfyuiWorkflow, presetForGeneration, hasMultiRefLayout } from './workflowBuilder';
 import {
   fetchComfyuiCheckpointNames,
   fetchComfyuiClipNames,
   fetchComfyuiClipVisionNames,
+  fetchComfyuiIpAdapterNames,
   fetchComfyuiUnetNames,
   fetchComfyuiVaeNames,
+  IP_ADAPTER_DEFAULT_MODELS,
   requireResolvedModel,
   resolveCheckpointName,
   resolveModelName,
@@ -135,6 +137,39 @@ async function uploadImage(
   return data.name;
 }
 
+function bufferDedupeKey(buf: Buffer): string {
+  return `${buf.length}:${buf.subarray(0, Math.min(32, buf.length)).toString('hex')}`;
+}
+
+async function uploadReferenceSlotBuffers(
+  baseUrl: string,
+  slots: (Buffer | undefined)[] | undefined,
+  prefix: string,
+): Promise<(string | undefined)[]> {
+  if (!slots?.length) return [];
+  const uploaded = new Map<string, string>();
+  const filenames: (string | undefined)[] = [];
+  for (let i = 0; i < slots.length; i++) {
+    const buffer = slots[i];
+    if (!buffer) {
+      filenames.push(undefined);
+      continue;
+    }
+    const key = bufferDedupeKey(buffer);
+    let name = uploaded.get(key);
+    if (!name) {
+      name = await uploadImage(baseUrl, buffer, `mm-${prefix}-${Date.now()}-${i}.jpg`);
+      uploaded.set(key, name);
+    }
+    filenames.push(name);
+  }
+  return filenames;
+}
+
+function countDefinedBuffers(buffers?: (Buffer | undefined)[]): number {
+  return buffers?.filter((b) => Boolean(b?.length)).length ?? 0;
+}
+
 async function queuePrompt(
   baseUrl: string,
   workflow: Record<string, unknown>,
@@ -258,6 +293,8 @@ export interface ComfyuiGenerateOptions {
   height?: number;
   seed?: number;
   referenceImageBuffer?: Buffer;
+  editReferenceBuffers?: (Buffer | undefined)[];
+  ipAdapterReferenceBuffers?: (Buffer | undefined)[];
   /** Person likeness reference — use lower img2img denoise to preserve identity. */
   personReference?: boolean;
   workflowPreset?: string;
@@ -271,7 +308,11 @@ export async function runComfyuiGeneration(
   options: ComfyuiGenerateOptions,
 ): Promise<ComfyuiGenerateResult> {
   const baseUrl = comfyBaseUrl(conn);
-  const hasReference = Boolean(options.referenceImageBuffer);
+  const editReferenceBuffers = options.editReferenceBuffers;
+  const ipAdapterReferenceBuffers = options.ipAdapterReferenceBuffers;
+  const hasIpRefs = countDefinedBuffers(ipAdapterReferenceBuffers) > 0;
+  const hasEditRefs = countDefinedBuffers(editReferenceBuffers) > 0;
+  const hasReference = Boolean(options.referenceImageBuffer) || hasEditRefs || hasIpRefs;
   const presetId = presetForGeneration(
     options.kind,
     hasReference,
@@ -334,6 +375,7 @@ export async function runComfyuiGeneration(
   let clipName: string | undefined;
   let vaeName: string | undefined;
   let clipVisionName: string | undefined;
+  let ipAdapterName: string | undefined;
 
   if (presetId === 'wan-video') {
     const [availableClips, availableVaes, availableClipVisions] = await Promise.all([
@@ -390,6 +432,46 @@ export async function runComfyuiGeneration(
     }
   }
 
+  if (options.kind === 'image' && hasIpRefs) {
+    const [availableClipVisions, availableIpAdapters] = await Promise.all([
+      fetchComfyuiClipVisionNames(baseUrl).catch(() => [] as string[]),
+      fetchComfyuiIpAdapterNames(baseUrl).catch(() => [] as string[]),
+    ]);
+
+    clipVisionName = requireResolvedModel(
+      resolveModelName({
+        preferred: conn.comfyui?.clipVision,
+        fallbackPreferred: IP_ADAPTER_DEFAULT_MODELS.clipVision,
+        available: availableClipVisions,
+        patterns: [/clip_vision/i, /vit-h/i],
+      }),
+      {
+        preferred: conn.comfyui?.clipVision,
+        fallbackPreferred: IP_ADAPTER_DEFAULT_MODELS.clipVision,
+        available: availableClipVisions,
+        role: 'CLIP vision (IP-Adapter)',
+      },
+    );
+
+    ipAdapterName = requireResolvedModel(
+      resolveModelName({
+        preferred: conn.comfyui?.ipAdapter,
+        fallbackPreferred: IP_ADAPTER_DEFAULT_MODELS.ipAdapter,
+        available: availableIpAdapters,
+        patterns: [/ip-adapter/i, /ip_adapter/i],
+      }),
+      {
+        preferred: conn.comfyui?.ipAdapter,
+        fallbackPreferred: IP_ADAPTER_DEFAULT_MODELS.ipAdapter,
+        available: availableIpAdapters,
+        role: 'IP-Adapter model',
+      },
+    );
+  }
+
+  const ipAdapterWeight = conn.comfyui?.ipAdapterWeight ?? 0.7;
+  const multiRefLikeness = hasIpRefs || countDefinedBuffers(editReferenceBuffers) > 1;
+
   const params: ComfyuiWorkflowParams = {
     prompt: options.prompt,
     negativePrompt: options.negativePrompt ?? conn.comfyui?.negativePrompt ?? '',
@@ -401,34 +483,53 @@ export async function runComfyuiGeneration(
     clipName,
     vaeName,
     clipVisionName,
+    ipAdapterName,
+    ipAdapterWeight,
     denoise:
-      hasReference &&
-      options.kind === 'image' &&
-      options.personReference &&
-      (presetId === 'sdxl-img2img' || presetId === 'flux-txt2img')
-        ? 0.42
+      multiRefLikeness && options.kind === 'image'
+        ? 1
         : hasReference &&
             options.kind === 'image' &&
+            options.personReference &&
             (presetId === 'sdxl-img2img' || presetId === 'flux-txt2img')
-          ? 0.65
+          ? 0.42
           : hasReference &&
               options.kind === 'image' &&
-              options.personReference &&
-              presetId === 'qwen-rapid-aio'
-            ? 0.72
-            : hasReference && options.kind === 'video' && presetId === 'wan-video'
-              ? options.personReference
-                ? 0.75
-                : 0.85
-              : undefined,
+              (presetId === 'sdxl-img2img' || presetId === 'flux-txt2img')
+            ? 0.65
+            : hasReference &&
+                options.kind === 'image' &&
+                options.personReference &&
+                presetId === 'qwen-rapid-aio'
+              ? 0.72
+              : hasReference && options.kind === 'video' && presetId === 'wan-video'
+                ? options.personReference
+                  ? 0.75
+                  : 0.85
+                : undefined,
   };
 
-  if (options.referenceImageBuffer) {
+  if (hasEditRefs || hasIpRefs) {
+    params.editInputImages = await uploadReferenceSlotBuffers(
+      baseUrl,
+      editReferenceBuffers,
+      'edit',
+    );
+    params.ipAdapterInputImages = await uploadReferenceSlotBuffers(
+      baseUrl,
+      ipAdapterReferenceBuffers,
+      'ip',
+    );
+  } else if (options.referenceImageBuffer) {
     params.inputImage = await uploadImage(
       baseUrl,
       options.referenceImageBuffer,
       `mm-ref-${Date.now()}.jpg`,
     );
+  }
+
+  if (!hasMultiRefLayout(params) && params.editInputImages?.length) {
+    params.inputImage = params.editInputImages.find(Boolean) ?? params.inputImage;
   }
 
   const workflow = buildComfyuiWorkflow(presetId, params, {

@@ -55,6 +55,12 @@ describe('personReference', () => {
     assert.match(enrichGenerationPrompt('Darren', 'walking on the beach'), /walking on the beach/);
   });
 
+  it('shortens prompt enrichment when multiple IP portraits are used', () => {
+    const out = enrichGenerationPrompt('Darren', 'walking on the beach', { ipPortraitCount: 2 });
+    assert.doesNotMatch(out, /Preserve Darren's facial features/i);
+    assert.match(out, /Darren/);
+  });
+
   it('resolves person to photo by year filter', async () => {
     const result = await resolvePersonReference(
       { personNames: ['Darren'], year: 2020, referenceSource: 'photo' },

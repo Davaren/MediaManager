@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { api } from '../api';
+import { generationPreviewUrl } from '../lib/generationPreviewUrl';
 import { toastError, toastSuccess } from '../lib/globalFeedback';
 import type { AssistantGeneratedMedia } from '../shared/types';
 
@@ -42,7 +43,7 @@ export default function AssistantGeneratedImage({ media, onReusePrompt }: Props)
 
   return (
     <div className="ai-generated-image-bubble">
-      <img src={media.url} alt={media.prompt} />
+      <img src={generationPreviewUrl(media.url)} alt={media.prompt} />
       {media.prompt.trim() && onReusePrompt && (
         <button
           type="button"

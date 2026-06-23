@@ -120,7 +120,7 @@ function applyQwenReferencePath(
   map: Record<string, string>,
   inputImage?: string,
 ): void {
-  const loadImageId = map.loadImage;
+  const loadImageId = map.loadImage ?? map.editLoadImage1;
   if (!loadImageId || !graph[loadImageId]) return;
 
   if (inputImage) {
@@ -133,6 +133,155 @@ function applyQwenReferencePath(
 
   removeNode(graph, loadImageId);
   clearNodeInput(graph, map.prompt, map.promptImage);
+}
+
+function countDefinedFilenames(images?: (string | undefined)[]): number {
+  return images?.filter((img) => Boolean(img?.length)).length ?? 0;
+}
+
+export function hasMultiRefLayout(params: ComfyuiWorkflowParams): boolean {
+  const editCount = countDefinedFilenames(params.editInputImages);
+  const ipCount = countDefinedFilenames(params.ipAdapterInputImages);
+  if (editCount > 1 || ipCount > 0) return true;
+  if (editCount === 1 && ipCount === 1) return true;
+  return false;
+}
+
+const EDIT_LOAD_KEYS = ['editLoadImage1', 'editLoadImage2', 'editLoadImage3'] as const;
+const EDIT_PROMPT_KEYS = ['image1', 'image2', 'image3'] as const;
+const IP_LOAD_KEYS = ['ipLoadImage1', 'ipLoadImage2', 'ipLoadImage3', 'ipLoadImage4'] as const;
+const IP_APPLY_KEYS = ['ipAdapterApply1', 'ipAdapterApply2', 'ipAdapterApply3', 'ipAdapterApply4'] as const;
+
+function stripMultiRefInfrastructure(
+  graph: WorkflowGraph,
+  map: Record<string, string>,
+  preset: ComfyuiPresetId | WanVideoVariant,
+): void {
+  if (preset === 'wan-video-i2v' || preset === 'wan-video-t2v' || preset === 'wan-video') {
+    return;
+  }
+  for (const key of [...EDIT_LOAD_KEYS.slice(1), ...IP_LOAD_KEYS, 'clipVision', 'ipAdapterLoader', ...IP_APPLY_KEYS]) {
+    removeNode(graph, map[key]);
+  }
+}
+
+function wireQwenEditImages(
+  graph: WorkflowGraph,
+  map: Record<string, string>,
+  editImages?: (string | undefined)[],
+): void {
+  const promptNodes = [map.prompt, map.negative].filter(Boolean);
+  for (let i = 0; i < 3; i++) {
+    const loadId = map[EDIT_LOAD_KEYS[i]];
+    const imageKey = EDIT_PROMPT_KEYS[i];
+    const filename = editImages?.[i];
+    if (filename && loadId && graph[loadId]) {
+      setNodeInput(graph, loadId, 'image', filename);
+      for (const promptId of promptNodes) {
+        setNodeInput(graph, promptId, imageKey, [loadId, 0]);
+      }
+    } else if (loadId) {
+      if (i === 0 && map.loadImage === loadId) {
+        clearNodeInput(graph, map.prompt, map.promptImage ?? 'image1');
+      }
+      removeNode(graph, loadId);
+      for (const promptId of promptNodes) {
+        clearNodeInput(graph, promptId, imageKey);
+      }
+    }
+  }
+}
+
+function resolveBaseModelNodeId(
+  graph: WorkflowGraph,
+  map: Record<string, string>,
+): string | undefined {
+  if (map.unet && graph[map.unet]) return map.unet;
+  if (map.checkpoint && graph[map.checkpoint]) return map.checkpoint;
+  return undefined;
+}
+
+function applyIpAdapterChain(
+  graph: WorkflowGraph,
+  map: Record<string, string>,
+  params: ComfyuiWorkflowParams,
+): void {
+  const baseModelId = resolveBaseModelNodeId(graph, map);
+  if (!baseModelId || !map.sampler) return;
+
+  const ipImages = params.ipAdapterInputImages ?? [];
+  const activeSlots = ipImages
+    .map((img, index) => (img ? index : -1))
+    .filter((index) => index >= 0);
+
+  if (activeSlots.length === 0) {
+    for (const key of [...IP_LOAD_KEYS, 'clipVision', 'ipAdapterLoader', ...IP_APPLY_KEYS]) {
+      removeNode(graph, map[key]);
+    }
+    setNodeInput(graph, map.sampler, 'model', [baseModelId, 0]);
+    return;
+  }
+
+  if (params.ipAdapterName && map.ipAdapterLoader && graph[map.ipAdapterLoader]) {
+    setNodeInput(graph, map.ipAdapterLoader, 'ipadapter_file', params.ipAdapterName);
+  }
+  if (params.clipVisionName && map.clipVision && graph[map.clipVision]) {
+    setNodeInput(graph, map.clipVision, 'clip_name', params.clipVisionName);
+  }
+
+  let modelSource: [string, number] = [baseModelId, 0];
+  for (let slot = 0; slot < 4; slot++) {
+    const filename = ipImages[slot];
+    const loadId = map[IP_LOAD_KEYS[slot]];
+    const applyId = map[IP_APPLY_KEYS[slot]];
+    if (!filename || !loadId || !applyId || !graph[applyId]) {
+      removeNode(graph, loadId);
+      removeNode(graph, applyId);
+      continue;
+    }
+    setNodeInput(graph, loadId, 'image', filename);
+    setNodeInput(graph, applyId, 'model', modelSource);
+    setNodeInput(graph, applyId, 'ipadapter', [map.ipAdapterLoader!, 0]);
+    setNodeInput(graph, applyId, 'clip_vision', [map.clipVision!, 0]);
+    setNodeInput(graph, applyId, 'image', [loadId, 0]);
+    if (params.ipAdapterWeight != null) {
+      setNodeInput(graph, applyId, 'weight', params.ipAdapterWeight);
+    }
+    modelSource = [applyId, 0];
+  }
+
+  setNodeInput(graph, map.sampler, 'model', modelSource);
+}
+
+function applyMultiReferencePath(
+  graph: WorkflowGraph,
+  map: Record<string, string>,
+  params: ComfyuiWorkflowParams,
+  preset: ComfyuiPresetId | WanVideoVariant,
+): void {
+  if (preset === 'wan-video-i2v' || preset === 'wan-video-t2v' || preset === 'wan-video') {
+    applyReferenceImageRouting(graph, map, params.inputImage, preset);
+    return;
+  }
+
+  if (preset === 'qwen-rapid-aio') {
+    wireQwenEditImages(graph, map, params.editInputImages);
+  } else if (map.vaeEncode && graph[map.vaeEncode]) {
+    removeNode(graph, map.vaeEncode);
+    removeNode(graph, map.loadImage);
+    for (const key of EDIT_LOAD_KEYS) {
+      removeNode(graph, map[key]);
+    }
+    if (map.latent && graph[map.latent]) {
+      setNodeInput(graph, map.sampler, 'latent_image', [map.latent, 0]);
+    }
+  }
+
+  applyIpAdapterChain(graph, map, params);
+
+  if (map.sampler && graph[map.sampler]?.class_type === 'KSampler') {
+    setNodeInput(graph, map.sampler, 'denoise', params.denoise ?? 1);
+  }
 }
 
 function applyReferenceImageRouting(
@@ -275,7 +424,12 @@ export function buildComfyuiWorkflow(
   }
 
   applyCheckpointParams(graph, map, params, preset);
-  applyReferenceImageRouting(graph, map, params.inputImage, preset);
+  if (hasMultiRefLayout(params)) {
+    applyMultiReferencePath(graph, map, params, preset);
+  } else {
+    stripMultiRefInfrastructure(graph, map, preset);
+    applyReferenceImageRouting(graph, map, params.inputImage, preset);
+  }
   ensureVideoCombineDefaults(graph);
 
   return graph;

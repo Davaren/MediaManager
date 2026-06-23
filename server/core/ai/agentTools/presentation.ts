@@ -138,6 +138,15 @@ export function buildBlocksFromResponse(
     blocks.push({ type: 'pending_action', action: response.pendingAction });
   }
 
+  if (response.pendingGeneration) {
+    blocks.push({
+      type: 'pending_generation',
+      jobId: response.pendingGeneration.jobId,
+      kind: response.pendingGeneration.kind,
+      prompt: response.pendingGeneration.prompt,
+    });
+  }
+
   if (response.generatedMedia) {
     const refPersonId = response.generatedMedia.referencePersonId;
     const refPersonName = response.generatedMedia.referencePersonName;

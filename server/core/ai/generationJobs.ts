@@ -14,6 +14,8 @@ import {
   generateVideoWithProvider,
 } from './providers/registry';
 import { runComfyuiGeneration, fetchComfyuiView } from './providers/comfyui/client';
+import { pickRemoteProviderReferenceBase64, enrichStartGenerationRequest, type GenerationReferenceJobDeps } from './generationReferenceResolve';
+import type { GenerationReferenceLayout } from './generationReferenceLayout';
 
 export interface GenerationJob {
   id: string;
@@ -44,6 +46,11 @@ function previewPath(jobId: string): string {
   return `/api/ai/generate/${jobId}/preview`;
 }
 
+function buffersFromBase64Slots(slots?: (string | undefined)[]): (Buffer | undefined)[] | undefined {
+  if (!slots?.length) return undefined;
+  return slots.map((b64) => (b64 ? Buffer.from(b64, 'base64') : undefined));
+}
+
 async function loadReferenceBuffer(
   request: StartGenerationRequest,
   getPhotoFilePath?: (id: string) => string | null,
@@ -60,11 +67,26 @@ async function loadReferenceBuffer(
   return b64 ? Buffer.from(b64, 'base64') : undefined;
 }
 
+function remoteReferenceBase64(request: StartGenerationRequest): string | undefined {
+  if (request.ipAdapterReferenceImagesBase64?.some(Boolean)) {
+    const layout: GenerationReferenceLayout = {
+      editImages: request.editReferenceImagesBase64 ?? [],
+      ipAdapterImages: request.ipAdapterReferenceImagesBase64 ?? [],
+    };
+    return pickRemoteProviderReferenceBase64(layout);
+  }
+  if (request.editReferenceImagesBase64?.some(Boolean)) {
+    return request.editReferenceImagesBase64.find(Boolean);
+  }
+  return request.referenceImageBase64;
+}
+
 async function runJob(
   jobId: string,
   request: StartGenerationRequest,
   ai: AiSettings,
   getPhotoFilePath?: (id: string) => string | null,
+  referenceDeps?: GenerationReferenceJobDeps,
 ): Promise<void> {
   const job = jobs.get(jobId);
   if (!job) return;
@@ -72,21 +94,38 @@ async function runJob(
   job.status = 'running';
 
   try {
-    const modality = request.kind === 'video' ? 'videoGeneration' : 'imageGeneration';
+    let effectiveRequest = request;
+    if (referenceDeps?.getPhotoFilePath) {
+      const enriched = await enrichStartGenerationRequest(request, referenceDeps);
+      if ('error' in enriched) {
+        job.status = 'failed';
+        job.error = enriched.error;
+        return;
+      }
+      effectiveRequest = enriched;
+    }
+
+    const modality = effectiveRequest.kind === 'video' ? 'videoGeneration' : 'imageGeneration';
     const conn = resolveModalityConnection(ai, modality);
 
     if (conn.kind === 'comfyui') {
-      const referenceImageBuffer = await loadReferenceBuffer(request, getPhotoFilePath);
+      const editReferenceBuffers = buffersFromBase64Slots(effectiveRequest.editReferenceImagesBase64);
+      const ipAdapterReferenceBuffers = buffersFromBase64Slots(
+        effectiveRequest.ipAdapterReferenceImagesBase64,
+      );
+      const referenceImageBuffer = await loadReferenceBuffer(effectiveRequest, getPhotoFilePath);
       const result = await runComfyuiGeneration(conn, ai, {
-        kind: request.kind,
-        prompt: request.prompt,
-        negativePrompt: request.negativePrompt,
-        width: request.width,
-        height: request.height,
-        seed: request.seed,
+        kind: effectiveRequest.kind,
+        prompt: effectiveRequest.prompt,
+        negativePrompt: effectiveRequest.negativePrompt,
+        width: effectiveRequest.width,
+        height: effectiveRequest.height,
+        seed: effectiveRequest.seed,
         referenceImageBuffer,
-        personReference: request.personReference,
-        workflowPreset: request.workflowPreset,
+        editReferenceBuffers,
+        ipAdapterReferenceBuffers,
+        personReference: effectiveRequest.personReference,
+        workflowPreset: effectiveRequest.workflowPreset,
         onProgress: (p) => {
           const j = jobs.get(jobId);
           if (j) j.progress = p;
@@ -100,17 +139,17 @@ async function runJob(
       return;
     }
 
-    let referenceBase64: string | undefined = request.referenceImageBase64;
-    if (!referenceBase64 && request.referencePhotoId && getPhotoFilePath) {
-      const buf = await loadReferenceBuffer(request, getPhotoFilePath);
+    let referenceBase64 = remoteReferenceBase64(effectiveRequest);
+    if (!referenceBase64 && effectiveRequest.referencePhotoId && getPhotoFilePath) {
+      const buf = await loadReferenceBuffer(effectiveRequest, getPhotoFilePath);
       referenceBase64 = buf?.toString('base64');
     }
 
     const genOptions = { referenceBase64 };
     const result =
-      request.kind === 'video'
-        ? await generateVideoWithProvider(request.prompt, ai, genOptions)
-        : await generateImageWithProvider(request.prompt, ai, genOptions);
+      effectiveRequest.kind === 'video'
+        ? await generateVideoWithProvider(effectiveRequest.prompt, ai, genOptions)
+        : await generateImageWithProvider(effectiveRequest.prompt, ai, genOptions);
 
     if (!result?.url) {
       job.status = 'failed';
@@ -132,6 +171,7 @@ export function startGenerationJob(
   request: StartGenerationRequest,
   settings: AiSettings,
   getPhotoFilePath?: (id: string) => string | null,
+  referenceDeps?: GenerationReferenceJobDeps,
 ): { jobId: string } {
   pruneOldJobs();
 
@@ -155,7 +195,7 @@ export function startGenerationJob(
     timeoutMs,
   });
 
-  void runJob(jobId, request, ai, getPhotoFilePath);
+  void runJob(jobId, request, ai, getPhotoFilePath, referenceDeps);
   return { jobId };
 }
 

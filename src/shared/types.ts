@@ -1516,8 +1516,16 @@ export interface StartGenerationRequest {
   height?: number;
   seed?: number;
   referencePhotoId?: string;
+  /** Multiple library photos for multi-reference layout (resolved server-side when edit/IP arrays omitted). */
+  referencePhotoIds?: string[];
+  /** Person scope for avatar + portrait crops when resolving referencePhotoIds. */
+  personId?: string;
   /** Face-specific reference image (base64 JPEG). Takes precedence over referencePhotoId. */
   referenceImageBase64?: string;
+  /** Edit path — Qwen image1–image3 (full-frame, max 3). */
+  editReferenceImagesBase64?: (string | undefined)[];
+  /** IP-Adapter path — portrait crops (max 4; avatar on slot 1 when person in scope). */
+  ipAdapterReferenceImagesBase64?: (string | undefined)[];
   /** Person likeness reference — lowers img2img denoise to preserve identity. */
   personReference?: boolean;
   workflowPreset?: string;

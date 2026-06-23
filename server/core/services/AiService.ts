@@ -187,8 +187,9 @@ export class AiService {
   startGeneration(
     request: import('../../../src/shared/types').StartGenerationRequest,
     getPhotoFilePath: (id: string) => string | null,
+    referenceDeps?: import('../generationReferenceResolve').GenerationReferenceJobDeps,
   ) {
-    return startGenerationJob(request, this.deps.settings.get().ai, getPhotoFilePath);
+    return startGenerationJob(request, this.deps.settings.get().ai, getPhotoFilePath, referenceDeps);
   }
 
   getGenerationStatus(jobId: string) {

@@ -8,6 +8,10 @@ import type {
   PersonWithStats,
 } from './types';
 import { DEFAULT_AGENT_PROMPT } from './types';
+import {
+  MAX_SELECTED_REFERENCE_PHOTOS,
+  MAX_SELECTED_REFERENCE_PHOTOS_WITH_AVATAR,
+} from './generationReference';
 
 const LLM_PEOPLE_CAP = 20;
 
@@ -21,6 +25,7 @@ const ASSISTANT_LLM_RULES = [
   'Activity phrases (smiling, playing) → search string; require AI captions.',
   'When the user asks how many without browsing, use queryLibrary mode count.',
   'For image/video creation use generateMedia with kind image or video.',
+  'generateMedia image: up to 6 selected library photos plus person avatar on IP-Adapter (or 7 photos without person/avatar). Full-frame photos use edit slots 1–3; portrait crops use IP slots 1–4 (avatar always on IP slot 1 when available). If too many photos are selected, ask the user to narrow selection.',
   'Use personNames from Known people only.',
   'When refining a prior search, keep prior filters from Assistant session.',
   'NSFW content = photos tagged nsfw. Use hideNsfw to exclude them or nsfwOnly to show only tagged items.',
@@ -91,6 +96,22 @@ export function buildContextSection(context: AssistantScreenContext): string {
   if (context.focusPhotoId) {
     const name = context.focusPhotoName ? ` "${context.focusPhotoName}"` : '';
     lines.push(`Focus photo:${name} (id: ${context.focusPhotoId})`);
+  }
+  if (context.selectedPhotoIds?.length) {
+    const count = context.selectedPhotoIds.length;
+    const maxPhotos = context.personId
+      ? MAX_SELECTED_REFERENCE_PHOTOS_WITH_AVATAR
+      : MAX_SELECTED_REFERENCE_PHOTOS;
+    const ids = context.selectedPhotoIds.slice(0, maxPhotos);
+    lines.push(`Selected photos (${count}): ${ids.join(', ')}`);
+    if (count > maxPhotos) {
+      lines.push(
+        `Note: generation supports at most ${maxPhotos} reference photos${context.personId ? ' when a person avatar is used' : ''}; ask user to refine selection.`,
+      );
+    }
+  }
+  if (context.personId && context.personName) {
+    lines.push(`People screen person: ${context.personName} (id: ${context.personId})`);
   }
   if (context.filters?.personName) {
     lines.push(`Person filter: ${context.filters.personName}`);

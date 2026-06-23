@@ -158,6 +158,24 @@ describe('routeAssistantIntent', () => {
     assert.deepEqual(routed.toolCall.args.personIds, ['p1']);
     assert.deepEqual(routed.toolCall.args.excludePersonIds, ['p3']);
   });
+
+  it('blocks image generation when too many photos selected for person context', () => {
+    const routed = routeAssistantIntent({
+      message: 'create a picture of Darren at the beach',
+      people: PEOPLE,
+      locations: [],
+      context: {
+        screen: 'library',
+        screenLabel: 'Library',
+        personId: 'p1',
+        personName: 'Darren',
+        selectedPhotoIds: ['a', 'b', 'c', 'd', 'e', 'f', 'g'],
+      },
+    });
+    assert.equal(routed.kind, 'session');
+    if (routed.kind !== 'session') return;
+    assert.match(routed.response.reply, /at most 6/);
+  });
 });
 
 describe('inferMediaKindFromMessage', () => {

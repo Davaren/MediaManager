@@ -13,9 +13,12 @@ import { getModalityProvider } from './ai/aiSettingsHelpers';
 import AssistantGeneratedImage from './AssistantGeneratedImage';
 import AssistantGeneratedVideo from './AssistantGeneratedVideo';
 import RecentPromptsCollapsible from './assistant/RecentPromptsCollapsible';
+import { generationPreviewUrl } from '../lib/generationPreviewUrl';
+import {
+  MAX_SELECTED_REFERENCE_PHOTOS,
+  MAX_SELECTED_REFERENCE_PHOTOS_WITH_AVATAR,
+} from '../shared/generationReference';
 import type { AssistantGeneratedMedia } from '../shared/types';
-
-const API_BASE = import.meta.env.VITE_API_BASE ?? '/api';
 
 const SIZE_PRESETS = [
   { label: '512 × 512', width: 512, height: 512 },
@@ -26,18 +29,10 @@ const SIZE_PRESETS = [
 interface Props {
   settings?: AiSettings;
   selectedPhotoIds?: string[];
+  personId?: string;
 }
 
-function generationPreviewUrl(previewPath: string): string {
-  if (previewPath.startsWith('http://') || previewPath.startsWith('https://')) {
-    return previewPath;
-  }
-  const base = API_BASE.replace(/\/$/, '');
-  const path = previewPath.startsWith('/') ? previewPath : `/${previewPath}`;
-  return `${base}${path}`;
-}
-
-export default function GeneratePanel({ settings, selectedPhotoIds }: Props) {
+export default function GeneratePanel({ settings, selectedPhotoIds, personId }: Props) {
   const [kind, setKind] = useState<GenerationKind>('image');
   const [promptHistory, setPromptHistory] = useState<string[]>([]);
   const [prompt, setPrompt] = useState('');
@@ -68,6 +63,18 @@ export default function GeneratePanel({ settings, selectedPhotoIds }: Props) {
     () => COMFYUI_WORKFLOW_PRESETS.filter((p) => p.modality === kind),
     [kind],
   );
+
+  const multiRefPhotoIds = useMemo(() => {
+    if (!selectedPhotoIds?.length || kind !== 'image') return undefined;
+    const max = personId ? MAX_SELECTED_REFERENCE_PHOTOS_WITH_AVATAR : MAX_SELECTED_REFERENCE_PHOTOS;
+    return selectedPhotoIds.slice(0, max);
+  }, [selectedPhotoIds, kind, personId]);
+
+  const selectionOverLimit = useMemo(() => {
+    if (!selectedPhotoIds?.length || kind !== 'image') return false;
+    const max = personId ? MAX_SELECTED_REFERENCE_PHOTOS_WITH_AVATAR : MAX_SELECTED_REFERENCE_PHOTOS;
+    return selectedPhotoIds.length > max;
+  }, [selectedPhotoIds, kind, personId]);
 
   useEffect(() => {
     const conn = provider?.comfyui;
@@ -153,6 +160,7 @@ export default function GeneratePanel({ settings, selectedPhotoIds }: Props) {
     setResult(null);
     rememberPrompt(trimmed);
     try {
+      const useMultiRef = multiRefPhotoIds && multiRefPhotoIds.length > 0;
       const { jobId } = await api.startGeneration({
         kind,
         prompt: trimmed,
@@ -160,7 +168,9 @@ export default function GeneratePanel({ settings, selectedPhotoIds }: Props) {
         width,
         height,
         seed: seed === '' ? undefined : Number(seed),
-        referencePhotoId: referencePhotoId.trim() || undefined,
+        referencePhotoId: useMultiRef ? undefined : referencePhotoId.trim() || undefined,
+        referencePhotoIds: useMultiRef ? multiRefPhotoIds : undefined,
+        personId: useMultiRef ? personId : undefined,
         workflowPreset: workflowPreset || undefined,
       });
       pollJob(jobId);
@@ -305,17 +315,40 @@ export default function GeneratePanel({ settings, selectedPhotoIds }: Props) {
           <input
             type="text"
             value={referencePhotoId}
-            disabled={running}
+            disabled={running || Boolean(multiRefPhotoIds?.length)}
             placeholder={selectedPhotoIds?.[0] ?? 'Photo id for img2img / i2v'}
             onChange={(e) => setReferencePhotoId(e.target.value)}
           />
-          {selectedPhotoIds && selectedPhotoIds.length > 1 && (
-            <span className="metadata-hint">Select a single photo in the library to use as reference.</span>
+          {multiRefPhotoIds && multiRefPhotoIds.length > 0 && (
+            <span className="metadata-hint">
+              Using {multiRefPhotoIds.length} selected photo
+              {multiRefPhotoIds.length === 1 ? '' : 's'} for multi-reference generation
+              {personId ? ' (person avatar + portrait crops)' : ''}.
+            </span>
+          )}
+          {selectionOverLimit && (
+            <span className="metadata-hint">
+              Too many photos selected — use at most{' '}
+              {personId ? MAX_SELECTED_REFERENCE_PHOTOS_WITH_AVATAR : MAX_SELECTED_REFERENCE_PHOTOS}{' '}
+              for generation.
+            </span>
+          )}
+          {!multiRefPhotoIds?.length && selectedPhotoIds && selectedPhotoIds.length > 1 && (
+            <span className="metadata-hint">
+              Select photos in the library (up to{' '}
+              {personId ? MAX_SELECTED_REFERENCE_PHOTOS_WITH_AVATAR : MAX_SELECTED_REFERENCE_PHOTOS}) to
+              use multi-reference generation, or enter a single id above.
+            </span>
           )}
         </label>
 
         <div className="wizard-actions">
-          <button type="button" className="button-primary" disabled={running} onClick={() => void generate()}>
+          <button
+            type="button"
+            className="button-primary"
+            disabled={running || selectionOverLimit}
+            onClick={() => void generate()}
+          >
             {running ? `Generating… ${progress > 0 ? `${progress}%` : ''}` : 'Generate'}
           </button>
         </div>

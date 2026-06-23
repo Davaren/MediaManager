@@ -184,13 +184,15 @@ export async function runSingleShotAssistantTurn(
           turn,
         };
         const direct = await runDirectAgentTool(loopOpts, toolCall);
+        const imageJobId =
+          direct.pendingGeneration?.jobId ?? direct.sessionState?.lastGeneratedImage?.jobId;
         if (
           toolCall.tool === 'generateMedia' &&
           toolCall.args.kind === 'image' &&
           shouldChainImageToVideo(userMessage) &&
-          direct.pendingGeneration?.jobId
+          imageJobId
         ) {
-          return autoChainGenerateVideo(direct.pendingGeneration.jobId, opts, direct.sessionState);
+          return autoChainGenerateVideo(imageJobId, opts, direct.sessionState);
         }
         return direct;
       },

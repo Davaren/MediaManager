@@ -429,7 +429,27 @@ export class MediaManagerContext {
   }
 
   startGeneration(request: import('../../src/shared/types').StartGenerationRequest) {
-    return this.aiService.startGeneration(request, (id) => this.getPhoto(id)?.path ?? null);
+    return this.aiService.startGeneration(
+      request,
+      (id) => this.getPhoto(id)?.path ?? null,
+      this.generationReferenceDeps(),
+    );
+  }
+
+  private generationReferenceDeps(): import('./ai/generationReferenceResolve').GenerationReferenceJobDeps {
+    return {
+      getPhotoFilePath: (id) => this.getPhoto(id)?.path ?? null,
+      listPeople: () => this.listPeople(),
+      getPersonAvatarPath: (personId) => {
+        const p = personAvatarPath(personId);
+        try {
+          return fs.existsSync(p) ? p : null;
+        } catch {
+          return null;
+        }
+      },
+      queryPhotos: (options) => this.queryService.queryPhotos(options),
+    };
   }
 
   getGenerationStatus(jobId: string) {

@@ -9,8 +9,9 @@ import { PendingActionBlock } from './blocks/PendingActionBlock';
 import { DisambiguationBlock } from './blocks/DisambiguationBlock';
 import { DidYouMeanBlock } from './blocks/DidYouMeanBlock';
 import { SimilarResultBlock } from './blocks/SimilarResultBlock';
+import { PendingGenerationBlock } from './blocks/PendingGenerationBlock';
 
-import type { PersonWithStats } from '../../shared/types';
+import type { PersonWithStats, AssistantGeneratedMedia } from '../../shared/types';
 
 interface Props {
   blocks?: AssistantMessageBlock[];
@@ -27,6 +28,7 @@ interface Props {
   onReusePrompt?: (prompt: string) => void;
   onConfirmPending?: () => void;
   onDismissPending?: () => void;
+  onGenerationComplete?: (media: AssistantGeneratedMedia, jobId: string) => void;
   confirmBusy?: boolean;
   disabled?: boolean;
 }
@@ -40,6 +42,7 @@ export default function AssistantMessageBlocks({
   onReusePrompt,
   onConfirmPending,
   onDismissPending,
+  onGenerationComplete,
   confirmBusy,
   disabled,
 }: Props) {
@@ -89,6 +92,15 @@ export default function AssistantMessageBlocks({
                 key={`media-${i}`}
                 block={block}
                 onReusePrompt={onReusePrompt}
+              />
+            );
+          case 'pending_generation':
+            return (
+              <PendingGenerationBlock
+                key={`gen-${block.jobId}`}
+                block={block}
+                onReusePrompt={onReusePrompt}
+                onComplete={(media) => onGenerationComplete?.(media, block.jobId)}
               />
             );
           case 'pending_action':

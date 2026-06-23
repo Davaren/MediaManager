@@ -45,6 +45,10 @@ export interface ComfyuiConnectionSettings {
   vae?: string;
   /** Wan i2v: CLIP vision (e.g. clip_vision_h.safetensors). */
   clipVision?: string;
+  /** SDXL / Flux IP-Adapter weights (e.g. ip-adapter-plus_sdxl_vit-h.safetensors). */
+  ipAdapter?: string;
+  /** IP-Adapter strength 0–1 (default 0.7). */
+  ipAdapterWeight?: number;
   customWorkflowPath?: string;
   negativePrompt?: string;
   nodeMapping?: Record<string, string>;
