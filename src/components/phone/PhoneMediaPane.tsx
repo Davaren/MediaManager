@@ -15,7 +15,7 @@ import { loadViewMode, saveViewMode, type LibraryViewMode } from '../../shared/v
 import { isSubscriberSkipped } from '../../orchestration/bypass';
 import { resolveSlideshowScope } from '../../shared/slideshow';
 import { useResize } from '../../hooks/useResize';
-import { useLibraryGrid, libraryGridLoadedScopeIds } from '../../libraryGrid/useLibraryGrid';
+import { useLibraryGrid, libraryGridLoadedScopeIds, libraryGridPhotoIdsInFlatRange } from '../../libraryGrid/useLibraryGrid';
 import WindowedMediaGrid from '../WindowedMediaGrid';
 import PreviewPane, { type PreviewPaneHandlers } from '../PreviewPane';
 import ResizeHandle from '../ResizeHandle';
@@ -153,6 +153,17 @@ export default function PhoneMediaPane({
     return map;
   }, [libraryGrid.getPhotoAt, libraryGrid.total, libraryGrid.loadedCount]);
 
+  const findPhotoFlatIndex = useCallback(
+    (photoId: string) => {
+      for (let i = 0; i < libraryGrid.total; i++) {
+        const cell = libraryGrid.getPhotoAt(i);
+        if (cell?.id === photoId) return i;
+      }
+      return -1;
+    },
+    [libraryGrid.getPhotoAt, libraryGrid.total, libraryGrid.loadedCount],
+  );
+
   const syncPreviewToSelection = useCallback(
     (photoId: string) => {
       if (isSubscriberSkipped('selectionPreviewSync')) return;
@@ -176,11 +187,14 @@ export default function PhoneMediaPane({
       }
 
       if (modifiers.shift && selectionAnchorId) {
-        const anchorIdx = visiblePhotoIds.indexOf(selectionAnchorId);
+        const anchorIdx = findPhotoFlatIndex(selectionAnchorId);
         if (anchorIdx >= 0) {
           const start = Math.min(anchorIdx, flatIndex);
           const end = Math.max(anchorIdx, flatIndex);
-          setSelectedIds(new Set(visiblePhotoIds.slice(start, end + 1)));
+          void libraryGrid.ensureLoadedIndex(end);
+          setSelectedIds(
+            new Set(libraryGridPhotoIdsInFlatRange(libraryGrid.getPhotoAt, start, end)),
+          );
         } else {
           setSelectedIds(new Set([photo.id]));
         }
@@ -205,7 +219,7 @@ export default function PhoneMediaPane({
       setSelectionAnchorId(photo.id);
       syncPreviewToSelection(photo.id);
     },
-    [selectionAnchorId, visiblePhotoIds, syncPreviewToSelection],
+    [selectionAnchorId, findPhotoFlatIndex, libraryGrid.getPhotoAt, libraryGrid.ensureLoadedIndex, syncPreviewToSelection],
   );
 
   const clearSelection = useCallback(() => {

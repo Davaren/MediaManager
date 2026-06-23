@@ -14,7 +14,7 @@ import { LIBRARY_SESSION_KEY } from '../orchestration/sessionKeys';
 import { isSubscriberSkipped } from '../orchestration/bypass';
 import { useToast } from '../context/Toast';
 import { useDeletePhotos } from '../hooks/useDeletePhotos';
-import { useLibraryGrid, libraryGridLoadedScopeIds } from '../libraryGrid/useLibraryGrid';
+import { useLibraryGrid, libraryGridLoadedScopeIds, libraryGridPhotoIdsInFlatRange } from '../libraryGrid/useLibraryGrid';
 import { useLibraryRefreshPolicy } from '../hooks/useLibraryRefreshPolicy';
 import { useLibraryGridRefreshGate } from '../hooks/useLibraryGridRefreshGate';
 import { prefetchMediaRange } from '../media/MediaPrefetch';
@@ -1471,11 +1471,16 @@ function AppContentInner() {
       }
 
       if (modifiers.shift && selectionAnchorId) {
-        const anchorIdx = visiblePhotoIds.indexOf(selectionAnchorId);
+        const anchorIdx = similarFilter
+          ? visiblePhotoIds.indexOf(selectionAnchorId)
+          : resolvePreviewFlatIndex(selectionAnchorId);
         if (anchorIdx >= 0) {
           const start = Math.min(anchorIdx, flatIndex);
           const end = Math.max(anchorIdx, flatIndex);
-          const nextIds = visiblePhotoIds.slice(start, end + 1);
+          const nextIds = similarFilter
+            ? visiblePhotoIds.slice(start, end + 1)
+            : libraryGridPhotoIdsInFlatRange(libraryGrid.getPhotoAt, start, end);
+          if (!similarFilter) void libraryGrid.ensureLoadedIndex(end);
           setSelectedIds(new Set(nextIds));
           setSelectionAnchorId(photo.id);
           publishSelection(nextIds, photo.id, flatIndex);
@@ -1503,7 +1508,7 @@ function AppContentInner() {
       setSelectionAnchorId(photo.id);
       publishSelection([photo.id], photo.id, flatIndex);
     },
-    [selectionAnchorId, visiblePhotoIds, publishSelection],
+    [selectionAnchorId, similarFilter, visiblePhotoIds, resolvePreviewFlatIndex, libraryGrid.getPhotoAt, libraryGrid.ensureLoadedIndex, publishSelection],
   );
 
   const clearSelection = useCallback(() => {

@@ -448,11 +448,33 @@ Video presets expect Wan-style checkpoints; adjust the checkpoint name in Settin
 
 1. In ComfyUI, build your graph and **Save (API Format)**.
 2. In Settings, set **Custom workflow path** to the exported JSON file (overrides the bundled preset).
-3. Optionally map logical keys (`prompt`, `negative`, `checkpoint`, `loadImage`, `videoCombine`) to node ids under **advanced node mapping**.
+3. Optionally map logical keys (`prompt`, `negative`, `checkpoint`, `loadImage`, `editLoadImage1`–`3`, `ipLoadImage1`–`4`, `ipAdapterApply1`–`4`, `videoCombine`) to node ids under **advanced node mapping**.
 
 #### Library Assistant
 
 Ask the assistant to “generate an image of …” or “animate this photo”. With a photo in focus, reference-based img2img / i2v presets are selected automatically when using ComfyUI.
+
+**Multi-reference image generation** (ComfyUI image presets: Qwen, Flux, SDXL):
+
+- Select up to **7** library photos, or **6 photos plus a person avatar** when generating for someone on the People screen.
+- The app sends two parallel reference paths:
+  - **Edit slots (1–3):** full-frame photos for scene/composition (Qwen `image1`–`image3`).
+  - **IP-Adapter slots (1–4):** portrait crops for likeness; the person avatar always uses IP slot 1 when available.
+- Requires **ComfyUI_IPAdapter_plus** (or equivalent) and IP-Adapter model files configured under Settings → AI → Image generation → IP-Adapter model.
+- **Best likeness:** use **1–3 solo portraits** where only the requested person’s face was detected. Group shots are used only when solo portraits are unavailable.
+- The thumbnail strip in the assistant shows edit references; **IP-Adapter portrait crops** (avatar + face crops) drive identity.
+- **Qwen person generation** defaults: IP-Adapter weight **0.85**, denoise **0.85** when portrait references are present. Override under Settings → AI → Image generation → IP-Adapter weight / Person likeness weight (Qwen).
+- Remote providers (xAI, OpenAI) use a single reference image only — the first portrait or edit frame from the layout.
+
+**AI Hub → Generate** uses the same multi-reference pipeline when you select photos in the library before opening Generate.
+
+#### Custom workflows (multi-reference)
+
+When using a **custom workflow path**, map logical keys to your node ids (advanced node mapping):
+
+`editLoadImage1`–`3`, `ipLoadImage1`–`4`, `ipAdapterLoader`, `ipAdapterApply1`–`4`, `clipVision`, `prompt`, `negative`, `checkpoint`, `sampler`, `latent`
+
+Bundled presets include these nodes for Qwen, Flux, and SDXL. Custom graphs must provide compatible node types for multi-reference jobs.
 
 ### Likeness tuning
 

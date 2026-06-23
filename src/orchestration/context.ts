@@ -37,6 +37,7 @@ export interface OrchestrationHandlers {
   applyReviewDelta?: (delta: ReviewDeltaEvent) => void;
   applyClusterProgress?: (event: ClusterProgressEvent) => void;
   applyReviewQueueReady?: (event: ReviewQueueReadyEvent) => void;
+  isReviewIncrementalActive?: () => boolean;
 }
 
 export interface OrchestrationContext {

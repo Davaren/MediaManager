@@ -1,11 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import {
-  arraysEqual,
-  mergeReviewDeltaIntoQueue,
-  resolveReviewIndex,
-  resolveTagReviewIndex,
-  shouldDeferAdvanceAfterAssign,
-} from './reviewNavigation';
+import { arraysEqual, resolveReviewIndex, resolveTagReviewIndex, shouldDeferAdvanceAfterAssign } from './reviewNavigation';
+import { mergeReviewDeltaIntoQueue } from '../reviewQueue/reviewQueueSync';
 
 describe('shouldDeferAdvanceAfterAssign', () => {
   const list = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
@@ -206,8 +201,8 @@ describe('mergeReviewDeltaIntoQueue', () => {
   });
 });
 
-describe('external reload skip window', () => {
-  it('blocks background sync scheduling while skip window is active', () => {
+describe('incremental review sync policy', () => {
+  it('blocks passive reload while skip window is active', () => {
     const skipUntil = Date.now() + 2500;
     const shouldSync = Date.now() >= skipUntil;
     expect(shouldSync).toBe(false);

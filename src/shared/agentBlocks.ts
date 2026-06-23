@@ -10,7 +10,13 @@ import type {
 export type AssistantMessageBlock =
   | { type: 'text'; content: string }
   | { type: 'tool_step'; tool: AgentToolId; label: string; summary: string }
-  | { type: 'photo_strip'; photos: PhotoSummary[]; total: number }
+  | {
+      type: 'photo_strip';
+      photos: PhotoSummary[];
+      total: number;
+      /** Person avatars used as generation references (shown before library photos). */
+      referenceAvatars?: { id: string; name: string }[];
+    }
   | {
       type: 'search_result';
       filters: Partial<PhotosQueryOptions>;
@@ -39,7 +45,15 @@ export type AssistantMessageBlock =
       referencePerson?: { id: string; name: string };
     }
   | { type: 'pending_action'; action: AssistantPendingAction }
-  | { type: 'pending_generation'; jobId: string; kind: 'image' | 'video'; prompt?: string }
+  | {
+      type: 'pending_generation';
+      jobId: string;
+      kind: 'image' | 'video';
+      prompt?: string;
+      subjectPersonName?: string;
+      referencePhotoIds?: string[];
+      referencePersonAvatar?: { id: string; name?: string };
+    }
   | { type: 'disambiguation'; data: AssistantDisambiguation }
   | { type: 'did_you_mean'; personNames: string[] };
 

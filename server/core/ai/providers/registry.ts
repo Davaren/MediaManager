@@ -7,6 +7,15 @@ import {
   resolveModalityConnection,
 } from '../aiModalitySettings';
 import {
+  type ChatProviderStatusOptions,
+  type ChatProviderStatusResult,
+  clearInflightChatProviderStatus,
+  getCachedChatProviderStatus,
+  getInflightChatProviderStatus,
+  setCachedChatProviderStatus,
+  setInflightChatProviderStatus,
+} from '../chatProviderStatusCache';
+import {
   checkAgentFunctionCallingStatus,
   checkAgentLlmStatus,
   checkCaptionLlmStatus,
@@ -21,6 +30,8 @@ import {
 } from '../remoteLlmClient';
 import { checkEmbeddedChatStatus, completeEmbeddedAgentWithTools } from '../embeddedLlm/complete';
 import { generateXaiImage, generateXaiVideo, synthesizeXaiSpeech, createXaiVoiceSession } from './xaiClient';
+
+export type { ChatProviderStatusOptions };
 
 export async function completeChatText(
   messages: AgentTextMessage[],
@@ -74,12 +85,16 @@ export async function completeChatWithTools(
   return completeAgentWithTools(messages, tools, chatAi, { resolved: true });
 }
 
-export async function checkChatProviderStatus(settings: AiSettings) {
+async function resolveChatProviderStatus(
+  settings: AiSettings,
+  options: ChatProviderStatusOptions = {},
+): Promise<ChatProviderStatusResult> {
+  const probeFunctionCalling = options.probeFunctionCalling !== false;
   const localSearchAvailable = isLibraryAssistantSearchEnabled(settings);
 
   if (!isAiCapabilityEnabled(settings, 'libraryAssistantChat')) {
     return {
-      provider: 'none' as const,
+      provider: 'none',
       available: localSearchAvailable,
       localSearchAvailable,
       llmAvailable: false,
@@ -89,7 +104,7 @@ export async function checkChatProviderStatus(settings: AiSettings) {
   const conn = resolveModalityConnection(settings, 'chat');
   if (!connectionKindEnabled(conn)) {
     return {
-      provider: 'remote' as const,
+      provider: 'remote',
       available: localSearchAvailable,
       localSearchAvailable,
       llmAvailable: false,
@@ -101,7 +116,7 @@ export async function checkChatProviderStatus(settings: AiSettings) {
     const chatModel = settings.aiModalityProviders?.chat?.provider?.model;
     const status = await checkEmbeddedChatStatus(false, chatModel);
     return {
-      provider: 'embedded' as const,
+      provider: 'embedded',
       available: localSearchAvailable || status.available,
       localSearchAvailable,
       llmAvailable: status.available,
@@ -114,7 +129,7 @@ export async function checkChatProviderStatus(settings: AiSettings) {
   const base = await checkAgentLlmStatus(chatAi, { resolved: true });
   if (!base.available) {
     return {
-      provider: 'remote' as const,
+      provider: 'remote',
       available: localSearchAvailable,
       localSearchAvailable,
       llmAvailable: false,
@@ -122,10 +137,21 @@ export async function checkChatProviderStatus(settings: AiSettings) {
       error: base.error,
     };
   }
+
+  if (!probeFunctionCalling) {
+    return {
+      provider: 'remote',
+      available: localSearchAvailable || base.available,
+      localSearchAvailable,
+      llmAvailable: base.available,
+      model: base.model,
+    };
+  }
+
   const fc = await checkAgentFunctionCallingStatus(chatAi, { resolved: true });
   if (!fc.available) {
     return {
-      provider: 'remote' as const,
+      provider: 'remote',
       available: localSearchAvailable,
       localSearchAvailable,
       llmAvailable: false,
@@ -134,12 +160,36 @@ export async function checkChatProviderStatus(settings: AiSettings) {
     };
   }
   return {
-    provider: 'remote' as const,
-    available: true,
+    provider: 'remote',
+    available: localSearchAvailable || true,
     localSearchAvailable,
     llmAvailable: true,
     model: fc.model ?? base.model,
   };
+}
+
+export async function checkChatProviderStatus(
+  settings: AiSettings,
+  options: ChatProviderStatusOptions = {},
+): Promise<ChatProviderStatusResult> {
+  const cached = getCachedChatProviderStatus(settings, options);
+  if (cached) return cached;
+
+  const inflight = getInflightChatProviderStatus(settings, options);
+  if (inflight) return inflight;
+
+  const promise = resolveChatProviderStatus(settings, options)
+    .then((result) => {
+      setCachedChatProviderStatus(settings, options, result);
+      clearInflightChatProviderStatus(settings, options);
+      return result;
+    })
+    .catch((err) => {
+      clearInflightChatProviderStatus(settings, options);
+      throw err;
+    });
+  setInflightChatProviderStatus(settings, options, promise);
+  return promise;
 }
 
 export {

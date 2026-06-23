@@ -110,6 +110,94 @@ describe('workflowBuilder', () => {
     const map = mergeNodeMapping('qwen-rapid-aio');
     assert.equal(graph[map.loadImage!]?.inputs.image, 'ref.jpg');
     assert.deepEqual(graph[map.prompt!]?.inputs.image1, [map.loadImage, 0]);
+    assert.equal(graph[map.ipAdapterApply1!], undefined);
+  });
+
+  it('wires multi-ref edit and IP paths into qwen-rapid-aio', () => {
+    const graph = buildComfyuiWorkflow('qwen-rapid-aio', {
+      prompt: 'portrait in paris',
+      negativePrompt: '',
+      seed: 2,
+      width: 1024,
+      height: 1024,
+      checkpoint: 'Qwen-Rapid-AIO-NSFW-v23.safetensors',
+      editInputImages: ['edit1.jpg', 'edit2.jpg', undefined],
+      ipAdapterInputImages: ['ip1.jpg', 'ip2.jpg', undefined, undefined],
+      ipAdapterName: 'ip-adapter-plus_sdxl_vit-h.safetensors',
+      ipAdapterWeight: 0.65,
+    });
+    const map = mergeNodeMapping('qwen-rapid-aio');
+    assert.equal(graph[map.editLoadImage1!]?.inputs.image, 'edit1.jpg');
+    assert.equal(graph[map.editLoadImage2!]?.inputs.image, 'edit2.jpg');
+    assert.deepEqual(graph[map.prompt!]?.inputs.image1, [map.editLoadImage1, 0]);
+    assert.deepEqual(graph[map.prompt!]?.inputs.image2, [map.editLoadImage2, 0]);
+    assert.deepEqual(graph[map.negative!]?.inputs.image1, [map.editLoadImage1, 0]);
+    assert.equal(graph[map.ipLoadImage1!]?.inputs.image, 'ip1.jpg');
+    assert.equal(graph[map.ipLoadImage2!]?.inputs.image, 'ip2.jpg');
+    assert.equal(graph[map.ipAdapterApply1!]?.inputs.weight, 0.65);
+    assert.equal(graph[map.ipAdapterApply2!]?.inputs.weight, 0.65 * 0.85);
+    assert.deepEqual(graph[map.sampler!]?.inputs.model, [map.ipAdapterApply2, 0]);
+    assert.equal(graph[map.sampler!]?.inputs.denoise, 1);
+  });
+
+  it('applies person-reference denoise on qwen multi-ref when passed in params', () => {
+    const graph = buildComfyuiWorkflow('qwen-rapid-aio', {
+      prompt: 'portrait in paris',
+      negativePrompt: '',
+      seed: 2,
+      width: 1024,
+      height: 1024,
+      checkpoint: 'Qwen-Rapid-AIO-NSFW-v23.safetensors',
+      editInputImages: ['edit1.jpg'],
+      ipAdapterInputImages: ['ip1.jpg', undefined, undefined, undefined],
+      ipAdapterName: 'ip-adapter-plus_sdxl_vit-h.safetensors',
+      ipAdapterWeight: 0.85,
+      denoise: 0.85,
+    });
+    const map = mergeNodeMapping('qwen-rapid-aio');
+    assert.equal(graph[map.sampler!]?.inputs.denoise, 0.85);
+    assert.equal(graph[map.ipAdapterApply1!]?.inputs.weight, 0.85);
+  });
+
+  it('wires multi-ref IP chain into flux-txt2img with empty latent', () => {
+    const graph = buildComfyuiWorkflow('flux-txt2img', {
+      prompt: 'portrait',
+      negativePrompt: '',
+      seed: 2,
+      width: 1024,
+      height: 1024,
+      checkpoint: 'flux1-dev.safetensors',
+      editInputImages: ['edit1.jpg', undefined, undefined],
+      ipAdapterInputImages: ['ip1.jpg', 'ip2.jpg', undefined, undefined],
+      ipAdapterName: 'ip-adapter-plus_sdxl_vit-h.safetensors',
+      ipAdapterWeight: 0.7,
+    });
+    const map = mergeNodeMapping('flux-txt2img');
+    assert.equal(graph[map.editLoadImage1!], undefined);
+    assert.equal(graph[map.ipLoadImage1!]?.inputs.image, 'ip1.jpg');
+    assert.equal(graph[map.ipLoadImage2!]?.inputs.image, 'ip2.jpg');
+    assert.deepEqual(graph[map.sampler!]?.inputs.model, [map.ipAdapterApply2, 0]);
+    assert.deepEqual(graph[map.sampler!]?.inputs.latent_image, [map.latent, 0]);
+    assert.equal(graph[map.sampler!]?.inputs.denoise, 1);
+  });
+
+  it('wires multi-ref IP chain into sdxl-img2img with empty latent', () => {
+    const graph = buildComfyuiWorkflow('sdxl-img2img', {
+      prompt: 'portrait',
+      negativePrompt: '',
+      seed: 2,
+      width: 1024,
+      height: 1024,
+      checkpoint: 'sd_xl_base_1.0.safetensors',
+      editInputImages: ['edit1.jpg', 'edit2.jpg', undefined],
+      ipAdapterInputImages: ['ip1.jpg', undefined, undefined, undefined],
+      ipAdapterName: 'ip-adapter-plus_sdxl_vit-h.safetensors',
+    });
+    const map = mergeNodeMapping('sdxl-img2img');
+    assert.equal(graph[map.vaeEncode!], undefined);
+    assert.equal(graph[map.ipLoadImage1!]?.inputs.image, 'ip1.jpg');
+    assert.deepEqual(graph[map.sampler!]?.inputs.latent_image, [map.latent, 0]);
+    assert.deepEqual(graph[map.sampler!]?.inputs.model, [map.ipAdapterApply1, 0]);
   });
 
   it('wires optional reference image into wan-video i2v', () => {

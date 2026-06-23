@@ -37,6 +37,17 @@ function photoSummaryFromId(deps: LibraryAssistantDeps, id: string, name?: strin
   return null;
 }
 
+function photoSummariesFromIds(deps: LibraryAssistantDeps, ids: string[]): PhotoSummary[] {
+  if (ids.length === 0) return [];
+  const result = deps.queryPhotos({ photoIds: ids, limit: ids.length });
+  const byId = new Map(
+    result.sections.flatMap((s) => s.photos).map((photo) => [photo.id, photo]),
+  );
+  return ids
+    .map((id) => byId.get(id) ?? photoSummaryFromId(deps, id))
+    .filter((photo): photo is PhotoSummary => photo != null);
+}
+
 export function buildBlocksFromResponse(
   response: AssistantChatResponse,
   toolId: AgentToolId | string | undefined,
@@ -62,7 +73,29 @@ export function buildBlocksFromResponse(
     });
   }
 
-  if (ctx.samplePhotos && ctx.samplePhotos.length > 0) {
+  const generationRefIds = response.pendingGeneration?.referencePhotoIds;
+  const generationAvatar = response.pendingGeneration?.referencePersonAvatar;
+  const generationAvatars = generationAvatar
+    ? [
+        {
+          id: generationAvatar.id,
+          name: generationAvatar.name ?? generationAvatar.id,
+        },
+      ]
+    : undefined;
+  if (generationRefIds?.length || generationAvatars?.length) {
+    const avatarSlots = generationAvatars?.length ?? 0;
+    const photoLimit = Math.max(0, PHOTO_STRIP_MAX - avatarSlots);
+    const stripPhotos = generationRefIds?.length
+      ? photoSummariesFromIds(ctx.deps, generationRefIds).slice(0, photoLimit)
+      : [];
+    blocks.push({
+      type: 'photo_strip',
+      photos: stripPhotos,
+      referenceAvatars: generationAvatars,
+      total: (generationRefIds?.length ?? 0) + avatarSlots,
+    });
+  } else if (ctx.samplePhotos && ctx.samplePhotos.length > 0) {
     blocks.push({
       type: 'photo_strip',
       photos: ctx.samplePhotos.slice(0, PHOTO_STRIP_MAX),
@@ -138,6 +171,18 @@ export function buildBlocksFromResponse(
     blocks.push({ type: 'pending_action', action: response.pendingAction });
   }
 
+  if (response.pendingGeneration) {
+    blocks.push({
+      type: 'pending_generation',
+      jobId: response.pendingGeneration.jobId,
+      kind: response.pendingGeneration.kind,
+      prompt: response.pendingGeneration.prompt,
+      subjectPersonName: response.pendingGeneration.subjectPersonName,
+      referencePhotoIds: response.pendingGeneration.referencePhotoIds,
+      referencePersonAvatar: response.pendingGeneration.referencePersonAvatar,
+    });
+  }
+
   if (response.generatedMedia) {
     const refPersonId = response.generatedMedia.referencePersonId;
     const refPersonName = response.generatedMedia.referencePersonName;
@@ -148,15 +193,6 @@ export function buildBlocksFromResponse(
         refPersonId && refPersonName
           ? { id: refPersonId, name: refPersonName }
           : undefined,
-    });
-  }
-
-  if (response.pendingGeneration) {
-    blocks.push({
-      type: 'pending_generation',
-      jobId: response.pendingGeneration.jobId,
-      kind: response.pendingGeneration.kind,
-      prompt: response.pendingGeneration.prompt,
     });
   }
 

@@ -7,7 +7,7 @@ import {
   resolveCaptioningConnection,
   resolveModalityConnection,
 } from './aiModalitySettings';
-import { checkCaptioningProviderStatus, checkChatProviderStatus } from './providers/registry';
+import { checkCaptioningProviderStatus, checkChatProviderStatus, type ChatProviderStatusOptions } from './providers/registry';
 import { checkComfyuiHealth } from './providers/comfyui/health';
 
 function entry(
@@ -21,7 +21,10 @@ function entry(
   return { enabled, provider, available, model, visionModel, error };
 }
 
-export async function buildAiCapabilityStatus(settings: AiSettings): Promise<AiCapabilityStatus> {
+export async function buildAiCapabilityStatus(
+  settings: AiSettings,
+  options: ChatProviderStatusOptions = {},
+): Promise<AiCapabilityStatus> {
   const ai = normalizeAiSettings(settings);
   const caps = mergeAiCapabilities(ai.aiCapabilities);
   const status: AiCapabilityStatus = {};
@@ -48,13 +51,13 @@ export async function buildAiCapabilityStatus(settings: AiSettings): Promise<AiC
 
   const chatConn = resolveModalityConnection(ai, 'chat');
   const chatStatus = caps.libraryAssistantChat
-    ? await checkChatProviderStatus(ai)
-    : { available: false, error: 'Disabled' };
+    ? await checkChatProviderStatus(ai, options)
+    : { available: false, llmAvailable: false, error: 'Disabled' };
 
   status.libraryAssistantChat = entry(
     caps.libraryAssistantChat,
     chatConn.kind,
-    chatStatus.available,
+    'llmAvailable' in chatStatus ? Boolean(chatStatus.llmAvailable) : chatStatus.available,
     'model' in chatStatus ? chatStatus.model : undefined,
     undefined,
     chatStatus.error,

@@ -617,8 +617,7 @@ export function createManifestHttpHandlers(): Record<string, HttpRouteHandler> {
     },
 
     deleteFace: ({ ctx, params, sendJson }) => {
-      ctx.deleteFace(params.faceId);
-      sendJson(200, { ok: true });
+      sendJson(200, ctx.deleteFace(params.faceId));
     },
 
     updateFaceBox: async ({ ctx, params, readJsonBody, sendJson }) => {
@@ -687,12 +686,14 @@ export function createManifestHttpHandlers(): Record<string, HttpRouteHandler> {
       sendJson(200, await ctx.getCaptionProviderStatus());
     },
 
-    getAgentProviderStatus: async ({ ctx, sendJson }) => {
-      sendJson(200, await ctx.getAgentProviderStatus());
+    getAgentProviderStatus: async ({ ctx, url, sendJson }) => {
+      const probeFunctionCalling = url.searchParams.get('probeFunctionCalling') !== 'false';
+      sendJson(200, await ctx.getAgentProviderStatus({ probeFunctionCalling }));
     },
 
-    getAiCapabilityStatus: async ({ ctx, sendJson }) => {
-      sendJson(200, await ctx.getAiCapabilityStatus());
+    getAiCapabilityStatus: async ({ ctx, url, sendJson }) => {
+      const probeFunctionCalling = url.searchParams.get('probeFunctionCalling') !== 'false';
+      sendJson(200, await ctx.getAiCapabilityStatus({ probeFunctionCalling }));
     },
 
     getOllamaModels: async ({ ctx, url, sendJson }) => {

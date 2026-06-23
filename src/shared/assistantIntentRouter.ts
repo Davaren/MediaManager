@@ -7,6 +7,11 @@ import type {
   PersonWithStats,
 } from './types';
 import {
+  MAX_SELECTED_REFERENCE_PHOTOS,
+  MAX_SELECTED_REFERENCE_PHOTOS_WITH_AVATAR,
+  tooManySelectedReply,
+} from './generationReference';
+import {
   isClearSessionIntent,
   isSearchIntent,
   isUndoIntent,
@@ -146,12 +151,24 @@ function buildGenerateMediaArgs(
     relativeDate: parsed.relativeDate,
   };
 
-  if (context?.focusPhotoId) args.referencePhotoId = context.focusPhotoId;
-  else if (context?.selectedPhotoIds?.length === 1) {
-    args.referencePhotoId = context.selectedPhotoIds[0];
+  if (context?.personId && !parsed.personNames?.length) {
+    args.personId = context.personId;
+  }
+
+  if (context?.selectedPhotoIds?.length) {
+    args.referencePhotoIds = context.selectedPhotoIds.slice(0, MAX_SELECTED_REFERENCE_PHOTOS);
+  } else if (context?.focusPhotoId) {
+    args.referencePhotoIds = [context.focusPhotoId];
   }
 
   return { tool: 'generateMedia', args };
+}
+
+function tooManySelectionResponse(count: number, max = MAX_SELECTED_REFERENCE_PHOTOS): AssistantRouteResult {
+  return {
+    kind: 'session',
+    response: { reply: tooManySelectedReply(count, max), toolUsed: 'generateMedia' },
+  };
 }
 
 export function suggestToolForLlm(message: string): AgentToolId {
@@ -174,6 +191,26 @@ export function routeAssistantIntent(input: RouteAssistantIntentInput): Assistan
 
   if (isUndoIntent(text) || isClearSessionIntent(text)) {
     return { kind: 'llm', suggestedTool: 'queryLibrary' };
+  }
+
+  if (
+    isImageGenerationIntent(text) &&
+    context?.personId &&
+    context.selectedPhotoIds &&
+    context.selectedPhotoIds.length > MAX_SELECTED_REFERENCE_PHOTOS_WITH_AVATAR
+  ) {
+    return tooManySelectionResponse(
+      context.selectedPhotoIds.length,
+      MAX_SELECTED_REFERENCE_PHOTOS_WITH_AVATAR,
+    );
+  }
+
+  if (
+    isImageGenerationIntent(text) &&
+    context?.selectedPhotoIds &&
+    context.selectedPhotoIds.length > MAX_SELECTED_REFERENCE_PHOTOS
+  ) {
+    return tooManySelectionResponse(context.selectedPhotoIds.length);
   }
 
   const gen = buildGenerateMediaArgs(text, people, context, session);

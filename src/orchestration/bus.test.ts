@@ -166,4 +166,70 @@ describe('OrchestrationBus', () => {
     await new Promise((r) => setTimeout(r, 250));
     expect(reloadFaceOverlay).toHaveBeenCalledWith('p1');
   });
+
+  it('reviewDelta does not invalidate review stats', async () => {
+    const bus = createOrchestrationBus();
+    const ctx = createOrchestrationContext(mockQueryClient(), () => undefined);
+    bus.setContext(ctx);
+    registerAllOrchestration(bus);
+
+    const invalidateReviewStats = vi.fn();
+    ctx.handlers.invalidateReviewStats = invalidateReviewStats;
+
+    bus.publish(
+      'catalog.reviewDelta',
+      {
+        faces: [],
+        removedIds: ['c1'],
+        stats: {
+          unassignedFaces: 1,
+          suggestedMatches: 0,
+          pendingTags: 0,
+          placeholderCount: 0,
+        },
+        badgeCount: 1,
+        faceReviewCount: 1,
+        tagReviewCount: 0,
+      },
+      { publisherId: 'ipc.reviewDelta' },
+    );
+    await new Promise((r) => setTimeout(r, 600));
+    expect(invalidateReviewStats).not.toHaveBeenCalled();
+  });
+
+  it('peopleMutated without photoId does not reload face overlay', async () => {
+    const bus = createOrchestrationBus();
+    const ctx = createOrchestrationContext(mockQueryClient(), () => undefined);
+    bus.setContext(ctx);
+    registerAllOrchestration(bus);
+
+    const reloadFaceOverlay = vi.fn();
+    ctx.handlers.reloadFaceOverlay = reloadFaceOverlay;
+
+    bus.publish(
+      'catalog.peopleMutated',
+      { reason: 'face-assigned', scope: 'people-list' },
+      { publisherId: 'client.peopleMutated' },
+    );
+    await new Promise((r) => setTimeout(r, 250));
+    expect(reloadFaceOverlay).not.toHaveBeenCalled();
+  });
+
+  it('requestSync review scope does not reload review queue (delta-only sync)', async () => {
+    const bus = createOrchestrationBus();
+    const ctx = createOrchestrationContext(mockQueryClient(), () => undefined);
+    bus.setContext(ctx);
+    registerAllOrchestration(bus);
+
+    const reloadReviewQueue = vi.fn();
+    ctx.handlers.reloadReviewQueue = reloadReviewQueue;
+
+    bus.publish(
+      'catalog.requestSync',
+      { reason: 'review-auto-assign-complete', scope: 'review' },
+      { publisherId: 'client.requestSync' },
+    );
+    await new Promise((r) => setTimeout(r, 250));
+    expect(reloadReviewQueue).not.toHaveBeenCalled();
+  });
 });

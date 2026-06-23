@@ -50,6 +50,14 @@ import {
   resolvePersonReference,
   type PersonReferenceArgs,
 } from './personReference';
+import {
+  countDefinedSlots,
+  type GenerationReferenceLayout,
+} from '../generationReferenceLayout';
+import {
+  pickRemoteProviderReferenceBase64,
+  resolveGenerationReferenceLayout,
+} from '../generationReferenceResolve';
 import { personAvatarPath } from '../personAvatar';
 import * as fs from 'fs';
 
@@ -112,7 +120,12 @@ function locationLabels(ids: string[], locations: ManagedLocation[]): string {
 interface GenerationReference {
   photoId?: string;
   referenceImageBase64?: string;
+  editReferenceImagesBase64?: (string | undefined)[];
+  ipAdapterReferenceImagesBase64?: (string | undefined)[];
   personReference?: boolean;
+  subject?: string;
+  subjectPersonName?: string;
+  personId?: string;
 }
 
 async function runAssistantGeneration(
@@ -126,8 +139,13 @@ async function runAssistantGeneration(
     {
       kind,
       prompt,
+      subject: ref?.subject,
+      subjectPersonName: ref?.subjectPersonName,
+      personId: ref?.personId,
       referencePhotoId: ref?.photoId,
       referenceImageBase64: ref?.referenceImageBase64,
+      editReferenceImagesBase64: ref?.editReferenceImagesBase64,
+      ipAdapterReferenceImagesBase64: ref?.ipAdapterReferenceImagesBase64,
       personReference: ref?.personReference,
     },
     ai,
@@ -151,13 +169,19 @@ async function resolveGenerationReference(
   deps: LibraryAssistantDeps,
   session?: AssistantSessionState,
   context?: AssistantScreenContext,
+  kind: 'image' | 'video' = 'image',
 ): Promise<
   | {
       refId?: string;
       referenceImageBase64?: string;
+      layout?: GenerationReferenceLayout;
       personId?: string;
       personName?: string;
       fromGeneratedImage?: boolean;
+      ipPortraitCount?: number;
+      personReference?: boolean;
+      autoPicked?: boolean;
+      droppedPhotoIds?: string[];
       error?: string;
     }
 > {
@@ -172,15 +196,40 @@ async function resolveGenerationReference(
     return { referenceImageBase64: preview.buffer.toString('base64'), fromGeneratedImage: true };
   }
 
+  const getAvatar = deps.getPersonAvatarPath ?? defaultGetPersonAvatarPath;
+
   const hasPerson =
     typeof args.personId === 'string' ||
-    (Array.isArray(args.personNames) && args.personNames.length > 0);
+    (Array.isArray(args.personNames) && args.personNames.length > 0) ||
+    Boolean(context?.personId);
 
-  const getAvatar = deps.getPersonAvatarPath ?? defaultGetPersonAvatarPath;
+  const hasPhotoSelection =
+    (Array.isArray(args.referencePhotoIds) && args.referencePhotoIds.length > 0) ||
+    typeof args.referencePhotoId === 'string' ||
+    (context?.selectedPhotoIds?.length ?? 0) > 0 ||
+    Boolean(context?.focusPhotoId);
+
+  if (kind === 'image' && deps.getPhotoFilePath && (hasPerson || hasPhotoSelection)) {
+    const resolved = await resolveGenerationReferenceLayout(args, people, deps, getAvatar, context);
+    if ('error' in resolved) return { error: resolved.error };
+    const { layout, autoPicked, droppedPhotoIds } = resolved;
+    const ipPortraitCount = countDefinedSlots(layout.ipAdapterImages);
+    return {
+      layout,
+      refId: layout.referencePhotoIds?.[0],
+      referenceImageBase64: pickRemoteProviderReferenceBase64(layout),
+      personId: layout.personId,
+      personName: layout.personName,
+      ipPortraitCount,
+      personReference: ipPortraitCount > 0 && Boolean(layout.personId),
+      autoPicked,
+      droppedPhotoIds,
+    };
+  }
 
   if (hasPerson) {
     const personArgs: PersonReferenceArgs = {
-      personId: typeof args.personId === 'string' ? args.personId : undefined,
+      personId: typeof args.personId === 'string' ? args.personId : context?.personId,
       personNames: Array.isArray(args.personNames)
         ? args.personNames.filter((n): n is string => typeof n === 'string')
         : undefined,
@@ -210,6 +259,41 @@ async function resolveGenerationReference(
 
   const refId = resolveReferencePhotoId(args, session, context);
   return { refId: refId || undefined };
+}
+
+function collectGenerationReferencePresentation(ref: {
+  refId?: string;
+  layout?: {
+    referencePhotoIds?: string[];
+    usesPersonAvatar?: boolean;
+    personId?: string;
+    personName?: string;
+  };
+  personId?: string;
+  personName?: string;
+  fromGeneratedImage?: boolean;
+}): {
+  referencePhotoIds?: string[];
+  referencePersonAvatar?: { id: string; name?: string };
+} {
+  if (ref.fromGeneratedImage) return {};
+  const fromLayout = ref.layout?.referencePhotoIds?.filter((id) => id.trim().length > 0);
+  const referencePhotoIds = fromLayout?.length
+    ? fromLayout
+    : ref.refId?.trim()
+      ? [ref.refId.trim()]
+      : undefined;
+  const avatarPersonId = ref.layout?.usesPersonAvatar
+    ? ref.layout.personId ?? ref.personId
+    : undefined;
+  const referencePersonAvatar = avatarPersonId
+    ? {
+        id: avatarPersonId,
+        name: ref.layout?.personName ?? ref.personName,
+      }
+    : undefined;
+  if (!referencePhotoIds?.length && !referencePersonAvatar) return {};
+  return { referencePhotoIds, referencePersonAvatar };
 }
 
 function withPresentationBlocks(
@@ -791,13 +875,28 @@ async function executeToolInner(
         deps,
         session,
         context,
+        kind,
       );
       if (ref.error) {
         return { reply: ref.error, toolUsed: 'generateMedia' };
       }
+      if (ref.layout) {
+        const editSlotCount = countDefinedSlots(ref.layout.editImages);
+        const ipSlotCount = countDefinedSlots(ref.layout.ipAdapterImages);
+        if (editSlotCount > 0 || ipSlotCount > 0) {
+          console.log('[generation-reference]', {
+            personId: ref.layout.personId,
+            editSlotCount,
+            ipSlotCount,
+            photoIds: ref.layout.referencePhotoIds,
+            autoPicked: ref.autoPicked,
+            droppedPhotoIds: ref.droppedPhotoIds,
+          });
+        }
+      }
       const refId = ref.refId ?? resolveReferencePhotoId(toolCall.args, session, context);
-      const referenceImageBase64 = ref.referenceImageBase64;
-      if (!referenceImageBase64 && refId && deps.getPhotoFilePath) {
+      let referenceImageBase64 = ref.referenceImageBase64;
+      if (!referenceImageBase64 && !ref.layout && refId && deps.getPhotoFilePath) {
         const filePath = deps.getPhotoFilePath(refId);
         if (filePath) {
           const loaded = await imagePathToBase64Jpeg(filePath, refId);
@@ -807,47 +906,58 @@ async function executeToolInner(
               toolUsed: 'generateMedia',
             };
           }
+          referenceImageBase64 = loaded;
         }
       }
       const finalPrompt = ref.personName
-        ? enrichGenerationPrompt(ref.personName, prompt)
+        ? enrichGenerationPrompt(ref.personName, prompt, {
+            ipPortraitCount: ref.ipPortraitCount,
+            preserveStrongIdentity: Boolean(ref.personReference),
+          })
         : prompt;
       const result = await runAssistantGeneration(kind, finalPrompt, ai, deps, {
         photoId: refId || undefined,
         referenceImageBase64,
-        personReference: Boolean(ref.personId && referenceImageBase64 && kind === 'image'),
+        editReferenceImagesBase64: ref.layout?.editImages,
+        ipAdapterReferenceImagesBase64: ref.layout?.ipAdapterImages,
+        personReference: Boolean(
+          ref.personReference ?? (ref.personId && referenceImageBase64 && kind === 'image'),
+        ),
+        subject: prompt,
+        subjectPersonName: ref.personName,
+        personId: ref.personId,
       });
       if ('error' in result) {
         return { reply: result.error, toolUsed: 'generateMedia' };
       }
+      const previewUrl = `/api/ai/generate/${result.jobId}/preview`;
       const reply =
         kind === 'video'
-          ? `Generating video… (${prompt})`
-          : `Generating image… (${prompt})`;
+          ? `Generating your video (${prompt})…`
+          : `Generating your image (${prompt})…`;
       const nextSession =
         kind === 'image'
           ? {
               ...session,
               lastGeneratedImage: {
                 jobId: result.jobId,
-                url: '',
+                url: previewUrl,
                 prompt,
               },
             }
           : session;
+      const referencePresentation = collectGenerationReferencePresentation(ref);
       return {
         reply,
         toolUsed: 'generateMedia',
-        pendingGeneration: { jobId: result.jobId, kind, prompt },
+        pendingGeneration: {
+          jobId: result.jobId,
+          kind,
+          prompt,
+          subjectPersonName: ref.personName,
+          ...referencePresentation,
+        },
         sessionState: nextSession,
-        blocks: [
-          {
-            type: 'pending_generation',
-            jobId: result.jobId,
-            kind,
-            prompt,
-          },
-        ],
       };
     }
 

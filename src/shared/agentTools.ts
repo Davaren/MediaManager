@@ -48,7 +48,7 @@ export const AGENT_TOOL_CATALOG: AgentToolDefinition[] = [
   {
     id: 'generateMedia',
     label: 'Generate media',
-    description: 'Create an image or short video from a prompt, optionally from a library photo.',
+    description: 'Create an image or short video from a prompt. Image generation supports up to 6 library photos plus a person avatar (or 7 photos without avatar) for multi-reference likeness.',
     category: 'library',
     risk: 'read',
     defaultEnabled: true,

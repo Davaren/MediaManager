@@ -117,7 +117,11 @@ export default function AiHubPanel({
           onResumeConsumed={onResumeConsumed}
         />
       ) : activeTab === 'generate' ? (
-        <GeneratePanel settings={settings} selectedPhotoIds={selectedPhotoIds} />
+        <GeneratePanel
+          settings={settings}
+          selectedPhotoIds={selectedPhotoIds}
+          personId={selectedPersonId ?? undefined}
+        />
       ) : (
         <ReviewPanel
           settings={{ ...DEFAULT_AI_SETTINGS, ...settings }}

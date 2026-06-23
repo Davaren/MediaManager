@@ -1289,6 +1289,18 @@ export interface ReviewDeltaEvent {
   badgeCount: number;
   faceReviewCount: number;
   tagReviewCount: number;
+  tagPatches?: TagReviewGroup[];
+  removedTagIds?: string[];
+}
+
+export interface AcceptTagsBatchResult {
+  updated: number;
+  reviewDelta?: ReviewDeltaEvent;
+}
+
+export interface DismissTagsBatchResult {
+  updated: number;
+  reviewDelta?: ReviewDeltaEvent;
 }
 
 export interface AcceptTagsBatchPayload {
@@ -1445,6 +1457,11 @@ export interface AgentProviderStatus {
   llmAvailable?: boolean;
 }
 
+/** Options for assistant/chat status checks (Settings uses full probe by default). */
+export interface AiStatusProbeOptions {
+  probeFunctionCalling?: boolean;
+}
+
 export interface OllamaInstalledModel {
   name: string;
   capabilities: string[];
@@ -1489,6 +1506,7 @@ export type AssistantGeneratedMedia =
 export interface SaveAssistantGeneratedImageRequest {
   url: string;
   prompt?: string;
+  subjectPersonName?: string;
   /** When omitted, inferred from download Content-Type. */
   kind?: 'image' | 'video';
 }
@@ -1516,10 +1534,22 @@ export interface StartGenerationRequest {
   height?: number;
   seed?: number;
   referencePhotoId?: string;
+  /** Multiple library photos for multi-reference layout (resolved server-side when edit/IP arrays omitted). */
+  referencePhotoIds?: string[];
+  /** Person scope for avatar + portrait crops when resolving referencePhotoIds. */
+  personId?: string;
   /** Face-specific reference image (base64 JPEG). Takes precedence over referencePhotoId. */
   referenceImageBase64?: string;
+  /** Edit path — Qwen image1–image3 (full-frame, max 3). */
+  editReferenceImagesBase64?: (string | undefined)[];
+  /** IP-Adapter path — portrait crops (max 4; avatar on slot 1 when person in scope). */
+  ipAdapterReferenceImagesBase64?: (string | undefined)[];
   /** Person likeness reference — lowers img2img denoise to preserve identity. */
   personReference?: boolean;
+  /** User-facing scene/subject for display and filenames (without identity-enrichment prefix). */
+  subject?: string;
+  /** Person name when generation is scoped to a library person. */
+  subjectPersonName?: string;
   workflowPreset?: string;
 }
 
@@ -1533,8 +1563,15 @@ export interface GenerationStatusResult {
   progress?: number;
   previewUrl?: string;
   prompt?: string;
+  subject?: string;
+  subjectPersonName?: string;
+  subjectPersonId?: string;
   kind?: GenerationKind;
   error?: string;
+  /** IP-Adapter portrait slots used for likeness (person-scoped jobs). */
+  referenceIpSlotCount?: number;
+  /** Hint when likeness references are sparse or suboptimal. */
+  referenceNotice?: string;
 }
 
 export interface AssistantChatMessage {
@@ -1672,7 +1709,16 @@ export interface AssistantChatResponse {
   activeFiltersSummary?: string[];
   countOnly?: boolean;
   generatedMedia?: AssistantGeneratedMedia;
-  pendingGeneration?: { jobId: string; kind: 'image' | 'video'; prompt?: string };
+  pendingGeneration?: {
+    jobId: string;
+    kind: 'image' | 'video';
+    prompt?: string;
+    subjectPersonName?: string;
+    /** Library photos used as generation references (shown in assistant photo strip). */
+    referencePhotoIds?: string[];
+    /** Person avatar used as a generation reference (shown first in the photo strip). */
+    referencePersonAvatar?: { id: string; name?: string };
+  };
 }
 
 export interface AssistantConfirmRequest {

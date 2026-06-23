@@ -10,11 +10,15 @@ import type {
 } from '../shared/types';
 import { COMFYUI_WORKFLOW_PRESETS } from '../shared/aiProviders';
 import { getModalityProvider } from './ai/aiSettingsHelpers';
-import { generationPreviewUrl } from '../lib/generationPreviewUrl';
-import GenerationProgress from './GenerationProgress';
 import AssistantGeneratedImage from './AssistantGeneratedImage';
 import AssistantGeneratedVideo from './AssistantGeneratedVideo';
 import RecentPromptsCollapsible from './assistant/RecentPromptsCollapsible';
+import { PhotoStripBlock } from './assistant/blocks/PhotoStripBlock';
+import { generationPreviewUrl } from '../lib/generationPreviewUrl';
+import {
+  MAX_SELECTED_REFERENCE_PHOTOS,
+  MAX_SELECTED_REFERENCE_PHOTOS_WITH_AVATAR,
+} from '../shared/generationReference';
 import type { AssistantGeneratedMedia } from '../shared/types';
 
 const SIZE_PRESETS = [
@@ -26,9 +30,10 @@ const SIZE_PRESETS = [
 interface Props {
   settings?: AiSettings;
   selectedPhotoIds?: string[];
+  personId?: string;
 }
 
-export default function GeneratePanel({ settings, selectedPhotoIds }: Props) {
+export default function GeneratePanel({ settings, selectedPhotoIds, personId }: Props) {
   const [kind, setKind] = useState<GenerationKind>('image');
   const [promptHistory, setPromptHistory] = useState<string[]>([]);
   const [prompt, setPrompt] = useState('');
@@ -46,7 +51,7 @@ export default function GeneratePanel({ settings, selectedPhotoIds }: Props) {
 
   useEffect(() => {
     if (bypassStartupAiStatus()) return;
-    void api.getAiCapabilityStatus().then(setCapabilityStatus).catch(() => {});
+    void api.getAiCapabilityStatus({ probeFunctionCalling: false }).then(setCapabilityStatus).catch(() => {});
   }, []);
 
   const modalityKey = kind === 'video' ? 'videoGeneration' : 'imageGeneration';
@@ -59,6 +64,24 @@ export default function GeneratePanel({ settings, selectedPhotoIds }: Props) {
     () => COMFYUI_WORKFLOW_PRESETS.filter((p) => p.modality === kind),
     [kind],
   );
+
+  const multiRefPhotoIds = useMemo(() => {
+    if (!selectedPhotoIds?.length || kind !== 'image') return undefined;
+    const max = personId ? MAX_SELECTED_REFERENCE_PHOTOS_WITH_AVATAR : MAX_SELECTED_REFERENCE_PHOTOS;
+    return selectedPhotoIds.slice(0, max);
+  }, [selectedPhotoIds, kind, personId]);
+
+  const selectionOverLimit = useMemo(() => {
+    if (!selectedPhotoIds?.length || kind !== 'image') return false;
+    const max = personId ? MAX_SELECTED_REFERENCE_PHOTOS_WITH_AVATAR : MAX_SELECTED_REFERENCE_PHOTOS;
+    return selectedPhotoIds.length > max;
+  }, [selectedPhotoIds, kind, personId]);
+
+  const referencePhotoIds = useMemo(() => {
+    if (multiRefPhotoIds?.length) return multiRefPhotoIds;
+    const single = referencePhotoId.trim();
+    return single ? [single] : undefined;
+  }, [multiRefPhotoIds, referencePhotoId]);
 
   useEffect(() => {
     const conn = provider?.comfyui;
@@ -103,34 +126,35 @@ export default function GeneratePanel({ settings, selectedPhotoIds }: Props) {
   const pollJob = useCallback(
     (jobId: string) => {
       stopPolling();
-
-      const pollOnce = async () => {
-        try {
-          const status: GenerationStatusResult = await api.getGenerationStatus(jobId);
-          setProgress(status.progress ?? 0);
-          if (status.status === 'done' && status.previewUrl) {
+      pollRef.current = setInterval(() => {
+        void (async () => {
+          try {
+            const status: GenerationStatusResult = await api.getGenerationStatus(jobId);
+            setProgress(status.progress ?? 0);
+            if (status.status === 'done' && status.previewUrl) {
+              stopPolling();
+              setRunning(false);
+              const subject = status.subject ?? prompt;
+              setResult({
+                type: kind,
+                url: generationPreviewUrl(status.previewUrl),
+                prompt: subject,
+                referencePersonId: status.subjectPersonId,
+                referencePersonName: status.subjectPersonName,
+                referencePhotoId: referencePhotoId || undefined,
+              });
+            } else if (status.status === 'failed') {
+              stopPolling();
+              setRunning(false);
+              toastError(status.error ?? 'Generation failed');
+            }
+          } catch (err) {
             stopPolling();
             setRunning(false);
-            setResult({
-              type: kind,
-              url: generationPreviewUrl(status.previewUrl),
-              prompt: status.prompt ?? prompt,
-              referencePhotoId: referencePhotoId || undefined,
-            });
-          } else if (status.status === 'failed') {
-            stopPolling();
-            setRunning(false);
-            toastError(status.error ?? 'Generation failed');
+            toastError(err instanceof Error ? err.message : String(err));
           }
-        } catch (err) {
-          stopPolling();
-          setRunning(false);
-          toastError(err instanceof Error ? err.message : String(err));
-        }
-      };
-
-      void pollOnce();
-      pollRef.current = setInterval(() => void pollOnce(), 2_000);
+        })();
+      }, 2_000);
     },
     [kind, prompt, referencePhotoId, stopPolling],
   );
@@ -146,14 +170,18 @@ export default function GeneratePanel({ settings, selectedPhotoIds }: Props) {
     setResult(null);
     rememberPrompt(trimmed);
     try {
+      const useMultiRef = multiRefPhotoIds && multiRefPhotoIds.length > 0;
       const { jobId } = await api.startGeneration({
         kind,
         prompt: trimmed,
+        subject: trimmed,
         negativePrompt: negativePrompt.trim() || undefined,
         width,
         height,
         seed: seed === '' ? undefined : Number(seed),
-        referencePhotoId: referencePhotoId.trim() || undefined,
+        referencePhotoId: useMultiRef ? undefined : referencePhotoId.trim() || undefined,
+        referencePhotoIds: useMultiRef ? multiRefPhotoIds : undefined,
+        personId: personId || undefined,
         workflowPreset: workflowPreset || undefined,
       });
       pollJob(jobId);
@@ -298,27 +326,65 @@ export default function GeneratePanel({ settings, selectedPhotoIds }: Props) {
           <input
             type="text"
             value={referencePhotoId}
-            disabled={running}
+            disabled={running || Boolean(multiRefPhotoIds?.length)}
             placeholder={selectedPhotoIds?.[0] ?? 'Photo id for img2img / i2v'}
             onChange={(e) => setReferencePhotoId(e.target.value)}
           />
-          {selectedPhotoIds && selectedPhotoIds.length > 1 && (
-            <span className="metadata-hint">Select a single photo in the library to use as reference.</span>
+          {multiRefPhotoIds && multiRefPhotoIds.length > 0 && (
+            <span className="metadata-hint">
+              Using {multiRefPhotoIds.length} selected photo
+              {multiRefPhotoIds.length === 1 ? '' : 's'} for multi-reference generation
+              {personId ? ' (person avatar + portrait crops)' : ''}.
+            </span>
+          )}
+          {selectionOverLimit && (
+            <span className="metadata-hint">
+              Too many photos selected — use at most{' '}
+              {personId ? MAX_SELECTED_REFERENCE_PHOTOS_WITH_AVATAR : MAX_SELECTED_REFERENCE_PHOTOS}{' '}
+              for generation.
+            </span>
+          )}
+          {!multiRefPhotoIds?.length && selectedPhotoIds && selectedPhotoIds.length > 1 && (
+            <span className="metadata-hint">
+              Select photos in the library (up to{' '}
+              {personId ? MAX_SELECTED_REFERENCE_PHOTOS_WITH_AVATAR : MAX_SELECTED_REFERENCE_PHOTOS}) to
+              use multi-reference generation, or enter a single id above.
+            </span>
           )}
         </label>
 
         <div className="wizard-actions">
-          <button type="button" className="button-primary" disabled={running} onClick={() => void generate()}>
-            {running ? 'Generating…' : 'Generate'}
+          <button
+            type="button"
+            className="button-primary"
+            disabled={running || selectionOverLimit}
+            onClick={() => void generate()}
+          >
+            {running ? `Generating… ${progress > 0 ? `${progress}%` : ''}` : 'Generate'}
           </button>
         </div>
-
-        {running && (
-          <div className="generate-panel-progress">
-            <GenerationProgress kind={kind} progress={progress} />
-          </div>
-        )}
       </div>
+
+      {(running || result) &&
+        kind === 'image' &&
+        (referencePhotoIds?.length || personId) && (
+        <PhotoStripBlock
+          block={{
+            type: 'photo_strip',
+            referenceAvatars: personId ? [{ id: personId, name: personId }] : undefined,
+            photos: (referencePhotoIds ?? []).map((id) => ({
+              id,
+              name: id,
+              ext: '',
+              kind: 'photo' as const,
+              size: 0,
+              mtimeMs: 0,
+              locationId: '',
+            })),
+            total: (referencePhotoIds?.length ?? 0) + (personId ? 1 : 0),
+          }}
+        />
+      )}
 
       {result && (
         <div className="generate-panel-result">

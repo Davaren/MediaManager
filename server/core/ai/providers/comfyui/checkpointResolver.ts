@@ -142,6 +142,10 @@ export function extractClipVisionNamesFromObjectInfo(objectInfo: unknown): strin
   return extractComboNamesFromObjectInfo(objectInfo, 'CLIPVisionLoader', 'clip_name');
 }
 
+export function extractIpAdapterNamesFromObjectInfo(objectInfo: unknown): string[] {
+  return extractComboNamesFromObjectInfo(objectInfo, 'IPAdapterModelLoader', 'ipadapter_file');
+}
+
 async function fetchObjectInfo(baseUrl: string, nodeClass: string): Promise<unknown> {
   const root = baseUrl.replace(/\/$/, '');
   const res = await fetch(`${root}/object_info/${nodeClass}`, {
@@ -176,6 +180,11 @@ export async function fetchComfyuiVaeNames(baseUrl: string): Promise<string[]> {
 export async function fetchComfyuiClipVisionNames(baseUrl: string): Promise<string[]> {
   const data = await fetchObjectInfo(baseUrl, 'CLIPVisionLoader');
   return extractClipVisionNamesFromObjectInfo(data);
+}
+
+export async function fetchComfyuiIpAdapterNames(baseUrl: string): Promise<string[]> {
+  const data = await fetchObjectInfo(baseUrl, 'IPAdapterModelLoader');
+  return extractIpAdapterNamesFromObjectInfo(data);
 }
 
 export function requireResolvedCheckpoint(
@@ -223,4 +232,10 @@ export const WAN_DEFAULT_MODELS = {
   clip: 'umt5_xxl_fp8_e4m3fn_scaled.safetensors',
   vae: 'wan_2.1_vae.safetensors',
   clipVision: 'clip_vision_h.safetensors',
+} as const;
+
+/** Default SDXL IP-Adapter Plus weights for image likeness. */
+export const IP_ADAPTER_DEFAULT_MODELS = {
+  ipAdapter: 'ip-adapter-plus_sdxl_vit-h.safetensors',
+  clipVision: 'CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors',
 } as const;

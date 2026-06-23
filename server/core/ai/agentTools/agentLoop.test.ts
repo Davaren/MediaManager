@@ -81,7 +81,7 @@ describe('agentLoop', () => {
   it('builds chain payload after generateMedia image', () => {
     const message =
       'create a picture of Darren at the beach and turn it into a video of him surfing';
-    const payload = buildGenerationChainToolPayload(
+    const pendingPayload = buildGenerationChainToolPayload(
       'generateMedia',
       {
         reply: 'Generating image.',
@@ -89,7 +89,17 @@ describe('agentLoop', () => {
       },
       message,
     );
-    assert.equal(payload?.referenceGeneratedImage, true);
+    assert.equal(pendingPayload?.referenceGeneratedImage, true);
+
+    const completedPayload = buildGenerationChainToolPayload(
+      'generateMedia',
+      {
+        reply: 'Generated your image.',
+        generatedMedia: { type: 'image', url: '/api/ai/generate/abc/preview', prompt: 'beach' },
+      },
+      message,
+    );
+    assert.equal(completedPayload?.referenceGeneratedImage, true);
   });
 
   it('detects animate last generated image', () => {

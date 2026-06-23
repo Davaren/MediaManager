@@ -15,7 +15,16 @@ export interface ComfyuiWorkflowParams {
   vaeName?: string;
   /** Wan i2v: CLIP vision model filename. */
   clipVisionName?: string;
+  /** SDXL / Flux IP-Adapter weights filename. */
+  ipAdapterName?: string;
+  /** IP-Adapter strength 0–1. */
+  ipAdapterWeight?: number;
+  /** Legacy single reference (ComfyUI uploaded filename). */
   inputImage?: string;
+  /** Edit path uploaded filenames (image1–image3). */
+  editInputImages?: (string | undefined)[];
+  /** IP-Adapter uploaded filenames (slots 1–4). */
+  ipAdapterInputImages?: (string | undefined)[];
   denoise?: number;
 }
 

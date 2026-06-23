@@ -284,6 +284,25 @@ function findMentionedPersonName(message: string, people: PersonWithStats[]): st
   return mentioned[0].name;
 }
 
+function findPersonInGenerationSubject(
+  subject: string,
+  people: PersonWithStats[],
+): { personName: string; matchedSpan: string } | undefined {
+  const fullName = findMentionedPersonName(subject, people);
+  if (fullName) return { personName: fullName, matchedSpan: fullName };
+
+  const tokens = subject.trim().split(/\s+/).filter(Boolean);
+  for (let len = Math.min(tokens.length, 4); len >= 1; len--) {
+    const candidate = tokens.slice(0, len).join(' ');
+    const resolution = resolvePersonNames([candidate], people);
+    if (resolution.ids.length !== 1 || resolution.ambiguous.length > 0) continue;
+    const person = people.find((p) => p.id === resolution.ids[0]);
+    if (person) return { personName: person.name, matchedSpan: candidate };
+  }
+
+  return undefined;
+}
+
 /** Parse person, date filter, and scene prompt from generation requests. */
 export function parseGenerationRequestMessage(
   message: string,
@@ -306,12 +325,13 @@ export function parseGenerationRequestMessage(
 
   const withoutPrefix = stripGenerationPrefix(text);
   const { year, month, relativeDate, remainder } = extractGenerationDateFilter(withoutPrefix);
-  const personName = findMentionedPersonName(withoutPrefix, people);
-  if (!personName) return { year, month, relativeDate };
+  const personMatch = findPersonInGenerationSubject(remainder, people);
+  if (!personMatch) return { year, month, relativeDate };
 
-  const generationPrompt = removePersonNameFromText(remainder, personName) || undefined;
+  const generationPrompt =
+    removePersonNameFromText(remainder, personMatch.matchedSpan) || undefined;
   return {
-    personNames: [personName],
+    personNames: [personMatch.personName],
     year,
     month,
     relativeDate,

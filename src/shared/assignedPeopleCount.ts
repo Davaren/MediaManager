@@ -20,3 +20,11 @@ export function isSoloAssignedPerson(faces: FacePersonRef[], personId: string): 
   if (!faces.some((f) => f.personId === personId)) return false;
   return !faces.some((f) => f.personId && f.personId !== personId);
 }
+
+/** True when exactly one face was detected and it belongs to personId. */
+export function isOnlyDetectedFaceForPerson(
+  faces: FacePersonRef[],
+  personId: string,
+): boolean {
+  return faces.length === 1 && faces[0]?.personId === personId;
+}

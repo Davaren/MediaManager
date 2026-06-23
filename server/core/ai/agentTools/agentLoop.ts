@@ -74,7 +74,7 @@ export function shouldEndLoopAfterTool(
     const kind = response?.pendingGeneration?.kind ?? response?.generatedMedia?.type;
     if (kind === 'video') return true;
     if (kind === 'image' && !shouldChainImageToVideo(userMessage)) return true;
-    return Boolean(response?.pendingGeneration);
+    return Boolean(response?.pendingGeneration) || Boolean(response?.generatedMedia);
   }
   return false;
 }
@@ -100,7 +100,7 @@ export function buildGenerationChainToolPayload(
   if (
     toolId !== 'generateMedia' ||
     !shouldChainImageToVideo(userMessage) ||
-    response.pendingGeneration?.kind !== 'image'
+    (response.pendingGeneration?.kind !== 'image' && response.generatedMedia?.type !== 'image')
   ) {
     return undefined;
   }

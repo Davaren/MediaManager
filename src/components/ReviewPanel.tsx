@@ -5,6 +5,7 @@ import { usePeopleQuery } from '../hooks/useDataQueries';
 import { usePhotoLookup } from '../hooks/usePhotoLookup';
 import { useResize } from '../hooks/useResize';
 import { useViewport } from '../hooks/useViewport';
+import { useReviewQueueSyncPolicy } from '../hooks/useReviewQueueSyncPolicy';
 import { confirmAsync, toastSuccess } from '../lib/globalFeedback';
 import { isCompactLayout } from '../platform';
 import FaceReviewCard, { type FaceReviewFilter } from './FaceReviewCard';
@@ -22,10 +23,7 @@ import type {
   AutoAssignProgressPhase,
   AutoAssignPreset,
   ClusterProgress,
-  ClusterProgressEvent,
   FaceReviewItem,
-  ReviewDeltaEvent,
-  ReviewQueueReadyEvent,
   ReviewQueueStats,
   UnifiedReviewQueue,
 } from '../shared/types';
@@ -35,13 +33,20 @@ import { formatProgressCount } from '../shared/progressLabel';
 import ProgressTrack from './ui/ProgressTrack';
 import { loadLayoutPrefs, PREVIEW_PANEL_MAX_WIDTH, PREVIEW_PANEL_MIN_WIDTH, updateLayoutPrefs } from '../shared/layoutPrefs';
 import type { ReviewPreviewSyncContext } from './reviewPreviewContext';
-import { arraysEqual, mergeReviewDeltaIntoQueue } from './reviewNavigation';
+import { arraysEqual, createFaceReviewNavSnapshot, type FaceReviewNavSnapshot } from './reviewNavigation';
 
 type ReviewTab = 'faces' | 'tags';
-type LoadMode = 'initial' | 'background' | 'hard';
 
-const EXTERNAL_RELOAD_SKIP_MS = 2500;
-const BACKGROUND_SYNC_DEBOUNCE_MS = 400;
+function autoAssignProgressLabel(phase: AutoAssignProgressPhase): string {
+  switch (phase) {
+    case 'scanning':
+      return 'Scanning faces…';
+    case 'assigning':
+      return 'Assigning faces…';
+    case 'clustering':
+      return 'Clustering faces…';
+  }
+}
 
 type ReviewPhotoPreviewHandlers = Omit<PreviewPaneHandlers, 'onNavigate' | 'onClose' | 'onOpenFullscreen'>;
 
@@ -59,45 +64,12 @@ interface Props {
   initialStats?: ReviewQueueStats;
 }
 
-function reviewItemCount(queue: Pick<UnifiedReviewQueue, 'faces' | 'tags'>): number {
-  return queue.faces.length + queue.tags.length;
-}
-
-function autoAssignProgressLabel(phase: AutoAssignProgressPhase): string {
-  switch (phase) {
-    case 'scanning':
-      return 'Scanning faces…';
-    case 'assigning':
-      return 'Assigning faces…';
-    case 'clustering':
-      return 'Clustering faces…';
-  }
-}
-
 function mergeClusterProgress(
   prev: ClusterProgress | null,
   next: ClusterProgress,
 ): ClusterProgress {
   if (prev && prev.total === next.total && next.done < prev.done) return prev;
   return next;
-}
-
-function mergeFaceItems(
-  existing: FaceReviewItem[],
-  incoming: FaceReviewItem[],
-  removedIds: ReadonlySet<string>,
-): FaceReviewItem[] {
-  const kept = existing.filter((item) => !removedIds.has(item.id));
-  if (incoming.length === 0) return kept;
-
-  const byId = new Map(kept.map((item) => [item.id, item]));
-  const order = kept.map((item) => item.id);
-  for (const item of incoming) {
-    if (removedIds.has(item.id)) continue;
-    if (!byId.has(item.id)) order.push(item.id);
-    byId.set(item.id, item);
-  }
-  return order.map((id) => byId.get(id)!);
 }
 
 export default function ReviewPanel({
@@ -160,17 +132,53 @@ export default function ReviewPanel({
   const autoAssignPreviewRequestRef = useRef(0);
   const hasAutoAssignPreviewRef = useRef(false);
   const [clearing, setClearing] = useState(false);
-  const skipExternalReloadUntilRef = useRef(0);
-  const backgroundSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const previewPhotoIdRef = useRef<string | null>(null);
   const previewContextRef = useRef<ReviewPreviewSyncContext>(null);
-  const removedReviewClusterIdsRef = useRef(new Set<string>());
+  const previewClusterIdRef = useRef<string | null>(null);
   const likenessApplyInFlightRef = useRef(false);
   const queueRef = useRef<UnifiedReviewQueue | null>(null);
   const prevTabRef = useRef<ReviewTab>(tab);
+  const pendingAssignClusterIdRef = useRef<string | null>(null);
+  const initialLoadDoneRef = useRef(false);
+  const hasLoadedQueueRef = useRef(false);
+  const lastFaceItemsRef = useRef<FaceReviewItem[]>([]);
+  const faceReviewNavRef = useRef<FaceReviewNavSnapshot>(createFaceReviewNavSnapshot());
+  const loadFnRef = useRef<(mode: 'initial' | 'refresh') => Promise<void>>(async () => {});
+
+  const syncPolicy = useReviewQueueSyncPolicy({
+    getQueue: () => queueRef.current,
+    setQueue,
+    onBadgeChange: (count) => onQueueUpdated?.(count),
+    setQueueBuilding,
+    setClusterProgress,
+    setLoading,
+    initialStats,
+    likenessApplyInFlightRef,
+  });
+
+  const {
+    applyReviewDeltaEvent,
+    applyTagReviewChange,
+    applyClusterProgress,
+    applyQueueReady,
+    applyOptimisticFaceRemoval,
+    applyFullQueue,
+    load,
+    isIncrementalSessionActive,
+    clearTombstones,
+    extendSkipWindow,
+  } = syncPolicy;
+
+  loadFnRef.current = load;
 
   useEffect(() => {
     queueRef.current = queue;
+    if (queue) {
+      hasLoadedQueueRef.current = true;
+      if (queue.faces.length > 0) {
+        lastFaceItemsRef.current = queue.faces;
+      }
+    }
   }, [queue]);
 
   const autoAssignOptions = useMemo<AutoAssignPassOptions>(
@@ -241,9 +249,10 @@ export default function ReviewPanel({
   const openPreview = useCallback(
     (
       photoId: string,
-      opts?: { highlightFaceIds?: string[]; scopePhotoIds?: string[] },
+      opts?: { highlightFaceIds?: string[]; scopePhotoIds?: string[]; clusterId?: string },
     ) => {
       previewPhotoIdRef.current = photoId;
+      previewClusterIdRef.current = opts?.clusterId ?? null;
       setPreviewPhotoId(photoId);
       setPreviewHighlightFaceIds(opts?.highlightFaceIds);
       setPreviewNavPhotoIds(opts?.scopePhotoIds?.length ? opts.scopePhotoIds : [photoId]);
@@ -251,19 +260,31 @@ export default function ReviewPanel({
     [],
   );
 
+  const handleFaceReviewNavChange = useCallback((snapshot: FaceReviewNavSnapshot) => {
+    faceReviewNavRef.current = snapshot;
+  }, []);
+
   const syncPreviewToReviewContext = useCallback(
     (context: ReviewPreviewSyncContext) => {
       if (!previewPhotoIdRef.current) return;
       if (!context || context.photoIds.length === 0) {
-        clearPreview();
-        previewContextRef.current = null;
+        if (!isIncrementalSessionActive() && !pendingAssignClusterIdRef.current) {
+          clearPreview();
+          previewContextRef.current = null;
+        }
         return;
       }
       const { photoIds, highlightFaceIds } = context;
       const prev = previewContextRef.current;
       const currentId = previewPhotoIdRef.current;
+      const prevPhotoIndex =
+        currentId && prev?.photoIds ? prev.photoIds.indexOf(currentId) : -1;
       const nextPhotoId =
-        currentId && photoIds.includes(currentId) ? currentId : photoIds[0];
+        currentId && photoIds.includes(currentId)
+          ? currentId
+          : prevPhotoIndex >= 0
+            ? (photoIds[Math.min(prevPhotoIndex, photoIds.length - 1)] ?? photoIds[0])
+            : photoIds[0];
       const photoIdsChanged = !arraysEqual(prev?.photoIds, photoIds);
       const highlightsChanged = !arraysEqual(prev?.highlightFaceIds, highlightFaceIds);
       const photoChanged = nextPhotoId !== currentId;
@@ -280,11 +301,11 @@ export default function ReviewPanel({
       if (highlightsChanged) {
         setPreviewHighlightFaceIds(highlightFaceIds);
       }
-      if (photoIdsChanged) {
+      if (photoIdsChanged && !arraysEqual(prev?.photoIds, photoIds)) {
         setPreviewNavPhotoIds(photoIds);
       }
     },
-    [clearPreview],
+    [clearPreview, isIncrementalSessionActive],
   );
 
   const previewNavIds =
@@ -331,248 +352,30 @@ export default function ReviewPanel({
     }
   }, [tab]);
 
-  const applyReviewDelta = useCallback(
-    (delta: ReviewDeltaEvent) => {
-      skipExternalReloadUntilRef.current = Date.now() + EXTERNAL_RELOAD_SKIP_MS;
-      if (
-        delta.removedIds.length > 0 &&
-        delta.removedIds.every((id) => removedReviewClusterIdsRef.current.has(id))
-      ) {
-        return;
-      }
-      for (const id of delta.removedIds) {
-        removedReviewClusterIdsRef.current.add(id);
-      }
-      let badgeCount = delta.badgeCount;
-      setQueue((prev) => {
-        const next = mergeReviewDeltaIntoQueue(prev, delta);
-        badgeCount = reviewItemCount(next);
-        return next;
-      });
-      onQueueUpdated?.(badgeCount);
-      setQueueBuilding(false);
-      setClusterProgress(null);
-      setLoading(false);
-    },
-    [onQueueUpdated],
-  );
-
-  const applyQueueUpdate = useCallback(
-    (next: UnifiedReviewQueue, building: boolean) => {
-      setQueue((prev) => {
-        if (!prev) return next;
-        return {
-          ...next,
-          faces: mergeFaceItems(prev.faces, next.faces, removedReviewClusterIdsRef.current),
-        };
-      });
-      setQueueBuilding(building);
-      onQueueUpdated?.(reviewItemCount(next));
-    },
-    [onQueueUpdated],
-  );
-
-  const load = useCallback(async (mode: LoadMode = 'background') => {
-    const hasQueue = queueRef.current !== null;
-    const effectiveMode = mode === 'background' && !hasQueue ? 'initial' : mode;
-
-    setLoadError(null);
-
-    if (effectiveMode === 'initial') {
-      setLoading(true);
-      setQueueBuilding(true);
-      removedReviewClusterIdsRef.current.clear();
-    } else if (effectiveMode === 'hard') {
-      setQueueBuilding(true);
-      setClusterProgress(null);
-      removedReviewClusterIdsRef.current.clear();
-    }
-
-    try {
-      const statsPromise =
-        effectiveMode === 'initial' && initialStats
-          ? Promise.resolve(initialStats)
-          : api.getReviewQueueStats();
-      const queuePromise = api.getFaceReviewQueue();
-      const [stats, reviewQueue] = await Promise.all([statsPromise, queuePromise]);
-
-      if (effectiveMode !== 'background') {
-        setQueueBuilding(!stats.queueReady);
-      }
-      if (
-        effectiveMode !== 'background' &&
-        stats.facesProcessed !== undefined &&
-        stats.facesTotal !== undefined
-      ) {
-        setClusterProgress((prev) =>
-          mergeClusterProgress(prev, {
-            phase: 'clustering',
-            done: stats.facesProcessed!,
-            total: stats.facesTotal!,
-            clustersReady: stats.clustersReady ?? 0,
-          }),
-        );
-      }
-
-      applyQueueUpdate(reviewQueue, !!reviewQueue.partial);
-      if (!reviewQueue.partial) {
-        setClusterProgress(null);
-        if (effectiveMode === 'background') {
-          setQueueBuilding(false);
-        }
-      }
-    } catch (err) {
-      setLoadError(err instanceof Error ? err.message : String(err));
-    } finally {
-      if (effectiveMode === 'initial') {
-        setLoading(false);
-      }
-    }
-  }, [applyQueueUpdate, initialStats]);
-
-  const scheduleBackgroundSync = useCallback(() => {
-    if (Date.now() < skipExternalReloadUntilRef.current) return;
-    if (backgroundSyncTimerRef.current) clearTimeout(backgroundSyncTimerRef.current);
-    backgroundSyncTimerRef.current = setTimeout(() => {
-      backgroundSyncTimerRef.current = null;
-      if (Date.now() < skipExternalReloadUntilRef.current) return;
-      void load('background');
-    }, BACKGROUND_SYNC_DEBOUNCE_MS);
-  }, [load]);
-
-  const applyTagReviewChange = useCallback(
-    (tag: string, affectedPhotoIds?: string[]) => {
-      skipExternalReloadUntilRef.current = Date.now() + EXTERNAL_RELOAD_SKIP_MS;
-      let badgeCount = 0;
-      setQueue((prev) => {
-        if (!prev) return prev;
-        const tags = prev.tags
-          .map((g) => {
-            if (g.tag !== tag) return g;
-            const photoIds = affectedPhotoIds
-              ? g.photoIds.filter((id) => !affectedPhotoIds.includes(id))
-              : [];
-            return { ...g, photoIds, photoCount: photoIds.length };
-          })
-          .filter((g) => g.photoCount > 0);
-        const pendingTags = tags.reduce((sum, g) => sum + g.photoCount, 0);
-        const next: UnifiedReviewQueue = {
-          ...prev,
-          tags,
-          stats: { ...prev.stats, pendingTags },
-        };
-        badgeCount = reviewItemCount(next);
-        return next;
-      });
-      onQueueUpdated?.(badgeCount);
-    },
-    [onQueueUpdated],
-  );
-
-  const applyReviewQueueReady = useCallback(
-    (payload: ReviewQueueReadyEvent) => {
-      if (likenessApplyInFlightRef.current) return;
-
-      if (Date.now() < skipExternalReloadUntilRef.current) {
-        setQueueBuilding(false);
-        setClusterProgress(null);
-        setQueue((prev) => {
-          if (!prev) return prev;
-          return {
-            ...prev,
-            stats: {
-              ...prev.stats,
-              unassignedFaces: payload.unassignedFaces,
-              pendingTags: payload.pendingTags,
-              placeholderCount: payload.placeholderCount,
-            },
-          };
-        });
-        onQueueUpdated?.(payload.badgeCount);
-        return;
-      }
-
-      const current = queueRef.current;
-      setQueueBuilding(false);
-      setClusterProgress(null);
-
-      if (current && current.faces.length > 0) {
-        scheduleBackgroundSync();
-        return;
-      }
-
-      void load('hard');
-    },
-    [load, onQueueUpdated, scheduleBackgroundSync],
-  );
-
-  const handleClusterProgressEvent = useCallback(
-    (event: ClusterProgressEvent) => {
-      if (likenessApplyInFlightRef.current) return;
-      if (Date.now() < skipExternalReloadUntilRef.current) return;
-      setClusterProgress((prev) => mergeClusterProgress(prev, event.progress));
-      setQueueBuilding(event.partial);
-      let badgeCount = 0;
-      setQueue((prev) => {
-        const base: UnifiedReviewQueue = prev ?? {
-          faces: [],
-          tags: event.tags,
-          stats: {
-            unassignedFaces: event.progress.total,
-            suggestedMatches: 0,
-            pendingTags: event.tags.reduce((sum, g) => sum + g.photoCount, 0),
-            placeholderCount: 0,
-          },
-          partial: event.partial,
-        };
-        const faces = mergeFaceItems(base.faces, event.items, removedReviewClusterIdsRef.current);
-        const suggestedMatches = faces.filter((f) => f.kind === 'suggested_match').length;
-        const next: UnifiedReviewQueue = {
-          faces,
-          tags: event.tags,
-          stats: {
-            ...base.stats,
-            suggestedMatches,
-            pendingTags: event.tags.reduce((sum, g) => sum + g.photoCount, 0),
-          },
-          partial: event.partial,
-        };
-        badgeCount = reviewItemCount(next);
-        return next;
-      });
-      onQueueUpdated?.(badgeCount);
-      setLoading(false);
-    },
-    [onQueueUpdated],
-  );
-
   useEffect(() => {
-    void load('initial');
-  }, [load]);
+    if (initialLoadDoneRef.current) return;
+    initialLoadDoneRef.current = true;
+    void loadFnRef.current('initial').catch((err) => {
+      setLoadError(err instanceof Error ? err.message : String(err));
+    });
+  }, []);
 
   useEffect(() => {
     return registerHandlers({
-      reloadReviewQueue: scheduleBackgroundSync,
-      applyReviewDelta,
-      applyClusterProgress: handleClusterProgressEvent,
-      applyReviewQueueReady,
+      applyReviewDelta: applyReviewDeltaEvent,
+      applyClusterProgress,
+      applyReviewQueueReady: applyQueueReady,
       handleReviewAutoAssignProgress,
+      isReviewIncrementalActive: isIncrementalSessionActive,
     });
   }, [
     registerHandlers,
-    scheduleBackgroundSync,
-    applyReviewDelta,
-    handleClusterProgressEvent,
-    applyReviewQueueReady,
+    applyReviewDeltaEvent,
+    applyClusterProgress,
+    applyQueueReady,
     handleReviewAutoAssignProgress,
+    isIncrementalSessionActive,
   ]);
-
-  useEffect(
-    () => () => {
-      if (backgroundSyncTimerRef.current) clearTimeout(backgroundSyncTimerRef.current);
-    },
-    [],
-  );
 
   const handleChanged = () => {
     publish(
@@ -594,7 +397,7 @@ export default function ReviewPanel({
     try {
       await api.clearAllPlaceholders();
       handleChanged();
-      await load('hard');
+      await load('refresh');
     } catch (err) {
       setClearError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -603,13 +406,13 @@ export default function ReviewPanel({
   };
 
   const applySettings = async (patch: Partial<AiSettings>) => {
-    skipExternalReloadUntilRef.current = Date.now() + 5000;
+    extendSkipWindow();
     likenessApplyInFlightRef.current = true;
     try {
       const updated = await api.updateAiSettings(patch);
       onSettingsUpdated?.({ ...DEFAULT_AI_SETTINGS, ...updated.ai });
       const reviewQueue = await api.getFaceReviewQueue();
-      applyQueueUpdate(reviewQueue, !!reviewQueue.partial);
+      applyFullQueue(reviewQueue, 'refresh');
       setTuningBaseline({
         stats: reviewQueue.stats,
         faceGroups: reviewQueue.faces.length,
@@ -626,21 +429,14 @@ export default function ReviewPanel({
   const refreshQueue = useCallback(async () => {
     setRefreshing(true);
     setLoadError(null);
-    setQueueBuilding(true);
-    setClusterProgress(null);
-    removedReviewClusterIdsRef.current.clear();
-    skipExternalReloadUntilRef.current = Date.now() + 2000;
+    extendSkipWindow();
     try {
-      const reviewQueue = await api.refreshFaceReviewQueue();
-      applyQueueUpdate(reviewQueue, !!reviewQueue.partial);
-      if (showTuning) {
+      await load('refresh');
+      if (showTuning && queueRef.current) {
         setTuningBaseline({
-          stats: reviewQueue.stats,
-          faceGroups: reviewQueue.faces.length,
+          stats: queueRef.current.stats,
+          faceGroups: queueRef.current.faces.length,
         });
-      }
-      if (!reviewQueue.partial) {
-        setClusterProgress(null);
       }
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : String(err));
@@ -648,7 +444,7 @@ export default function ReviewPanel({
       setRefreshing(false);
       setLoading(false);
     }
-  }, [applyQueueUpdate, showTuning]);
+  }, [extendSkipWindow, load, showTuning]);
 
   const runAutoAssign = useCallback(async () => {
     if (!queue || queue.stats.unassignedFaces === 0) return;
@@ -669,11 +465,11 @@ export default function ReviewPanel({
       done: 0,
       total: queue.stats.unassignedFaces,
     });
-    removedReviewClusterIdsRef.current.clear();
-    skipExternalReloadUntilRef.current = Date.now() + 5000;
+    clearTombstones();
+    extendSkipWindow();
     try {
       const result = await api.runAutoAssignPass(autoAssignOptions);
-      applyQueueUpdate(result.queue, !!result.queue.partial);
+      applyFullQueue(result.queue, 'refresh');
       if (showTuning) {
         setTuningBaseline({
           stats: result.queue.stats,
@@ -685,13 +481,8 @@ export default function ReviewPanel({
         setQueueBuilding(false);
       }
       publish(
-        'catalog.requestSync',
-        { reason: 'review-auto-assign-complete', scope: 'review' },
-        'client.requestSync',
-      );
-      publish(
         'catalog.peopleMutated',
-        { reason: 'review-auto-assign-complete', scope: 'people' },
+        { reason: 'review-auto-assign-complete', scope: 'people-list' },
         'client.peopleMutated',
       );
       toastSuccess(`Assigned ${result.assigned} of ${result.scanned} unassigned faces`);
@@ -706,11 +497,13 @@ export default function ReviewPanel({
       setLoading(false);
     }
   }, [
-    applyQueueUpdate,
+    applyFullQueue,
     autoAssignValues.faceAutoAssignMinMargin,
     autoAssignValues.faceAutoAssignMinScore,
     autoAssignOptions,
     autoAssignPreview,
+    clearTombstones,
+    extendSkipWindow,
     publish,
     queue,
     showTuning,
@@ -728,8 +521,16 @@ export default function ReviewPanel({
 
   const closeTuning = () => {
     setShowTuning(false);
-    void load('hard');
   };
+
+  const incrementalReviewSession =
+    isIncrementalSessionActive() || pendingAssignClusterIdRef.current != null;
+  const faceReviewItems =
+    queue && queue.faces.length > 0
+      ? queue.faces
+      : incrementalReviewSession && lastFaceItemsRef.current.length > 0
+        ? lastFaceItemsRef.current
+        : (queue?.faces ?? []);
 
   const pendingTotal = (queue?.faces.length ?? 0) + (queue?.tags.length ?? 0);
   const reviewProgressActive =
@@ -753,6 +554,10 @@ export default function ReviewPanel({
     reviewProgressCounts.done > 0 &&
     (reviewProgressCounts.total ?? 0) > 0;
   const progressIndeterminate = reviewProgressActive && !progressDeterminate;
+  const hideClusterProgressUi =
+    incrementalReviewSession ||
+    (hasLoadedQueueRef.current && faceReviewItems.length > 0 && !refreshing && !loading);
+  const showClusterProgressUi = reviewProgressActive && !hideClusterProgressUi;
 
   if (loadError && !queue) {
     return (
@@ -767,7 +572,7 @@ export default function ReviewPanel({
     );
   }
 
-  if (loading && !queue) {
+  if (loading && !queue && !hasLoadedQueueRef.current) {
     return (
       <div className="review-panel loading">
         Loading review queue…
@@ -793,7 +598,7 @@ export default function ReviewPanel({
 
   return (
     <div
-      className={`review-layout${previewPhoto ? ' review-layout--preview-open' : ''}${tuningOpen ? ' review-layout--tuning-open' : ''}${embedded ? ' review-layout--embedded' : ''}`}
+      className={`review-layout${previewPhotoId ? ' review-layout--preview-open' : ''}${tuningOpen ? ' review-layout--tuning-open' : ''}${embedded ? ' review-layout--embedded' : ''}`}
     >
       <div className={`review-panel${embedded ? ' review-panel--embedded' : ''}`}>
       {clearError && (
@@ -943,30 +748,42 @@ export default function ReviewPanel({
             aria-label="Face review filter"
             className="face-review-filters"
           />
-          {queue && queue.faces.length > 0 ? (
+          {faceReviewItems.length > 0 ? (
             <FaceReviewCard
-              items={queue.faces}
+              items={faceReviewItems}
               people={people}
               filter={faceFilter}
+              navSnapshot={faceReviewNavRef.current}
+              onNavSnapshotChange={handleFaceReviewNavChange}
+              preservePreviewContext={incrementalReviewSession}
+              onAssignInteractionStart={extendSkipWindow}
               onAssigned={(reviewDelta, opts) => {
+                pendingAssignClusterIdRef.current = null;
                 if (reviewDelta) {
-                  applyReviewDelta(reviewDelta);
-                } else {
-                  scheduleBackgroundSync();
+                  applyReviewDeltaEvent(reviewDelta);
                 }
                 if (opts?.refreshPeople !== false) {
                   publish(
                     'catalog.peopleMutated',
-                    { reason: 'face-assigned', scope: 'people' },
+                    {
+                      reason: 'face-assigned',
+                      scope: 'people-list',
+                      photoId: previewPhotoIdRef.current ?? undefined,
+                    },
                     'client.peopleMutated',
                   );
                 }
+              }}
+              onAssignStarted={(clusterId) => {
+                pendingAssignClusterIdRef.current = clusterId;
+                extendSkipWindow();
+                applyOptimisticFaceRemoval(clusterId);
               }}
               onOpenPhoto={onOpenPhoto}
               onPreviewPhoto={photoPreviewHandlers ? openPreview : undefined}
               onReviewContextChange={syncPreviewToReviewContext}
             />
-          ) : queueBuilding ? (
+          ) : queueBuilding && faceReviewItems.length === 0 ? (
             <p className="review-panel-hint">Waiting for the first face groups…</p>
           ) : null}
         </>
@@ -974,13 +791,12 @@ export default function ReviewPanel({
         queue && (
           <TagReviewCard
             groups={queue.tags}
-            onChanged={(tag, affectedPhotoIds) => {
-              applyTagReviewChange(tag, affectedPhotoIds);
-              publish(
-                'catalog.peopleMutated',
-                { reason: 'tag-review-changed', scope: 'people' },
-                'client.peopleMutated',
-              );
+            onChanged={(tag, affectedPhotoIds, result) => {
+              if (result?.reviewDelta) {
+                applyReviewDeltaEvent(result.reviewDelta);
+              } else {
+                applyTagReviewChange(tag, affectedPhotoIds);
+              }
             }}
             onOpenPhoto={onOpenPhoto}
             onPreviewPhoto={photoPreviewHandlers ? openPreview : undefined}
@@ -989,7 +805,7 @@ export default function ReviewPanel({
         )
       )}
 
-      {reviewProgressActive && (
+      {showClusterProgressUi && (
         <div className="review-cluster-progress-slot" role="status" aria-live="polite">
           <div className="review-cluster-progress">
             <p className="review-cluster-progress-label">

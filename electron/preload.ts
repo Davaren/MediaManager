@@ -72,12 +72,12 @@ const api: MediaManagerApi = {
   cancelImageStraighten: () => invoke('images:straightenCancel').then(() => undefined),
   straightenPhoto: (photoId) => invoke('photos:straighten', photoId),
   restoreStraightenBackup: (photoId) => invoke('photos:straightenRestore', photoId),
-  deleteFace: (faceId) => invoke('ai:deleteFace', faceId).then(() => undefined),
+  deleteFace: (faceId) => invoke('ai:deleteFace', faceId),
   deletePerson: (personId) => invoke('ai:deletePerson', personId).then(() => undefined),
-  getAgentProviderStatus: () =>
-    invoke('ai:agentProviderStatus') as Promise<AgentProviderStatus>,
-  getAiCapabilityStatus: () =>
-    invoke('ai:capabilityStatus') as Promise<import('./shared/types').AiCapabilityStatus>,
+  getAgentProviderStatus: (options?: import('./shared/types').AiStatusProbeOptions) =>
+    invoke('ai:agentProviderStatus', options) as Promise<AgentProviderStatus>,
+  getAiCapabilityStatus: (options?: import('./shared/types').AiStatusProbeOptions) =>
+    invoke('ai:capabilityStatus', options) as Promise<import('./shared/types').AiCapabilityStatus>,
   getOllamaModels: (baseUrl?: string) =>
     invoke('ai:ollamaModels', baseUrl) as Promise<import('./shared/types').OllamaModelsResult>,
   runAssistantChat: (request: AssistantChatRequest) =>

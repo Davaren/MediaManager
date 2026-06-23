@@ -77,6 +77,7 @@ export const generateMediaArgsSchema = z.object({
   personNames: z.array(z.string()).optional(),
   referenceSource: referenceSourceSchema,
   referencePhotoId: z.string().optional(),
+  referencePhotoIds: z.array(z.string()).max(7).optional(),
   referenceGeneratedImage: z.boolean().optional(),
   referencePick: referencePickSchema,
   year: z.number().optional(),

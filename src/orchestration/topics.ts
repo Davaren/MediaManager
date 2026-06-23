@@ -10,6 +10,7 @@ import type {
 export type CatalogSyncScope =
   | 'full'
   | 'people'
+  | 'people-list'
   | 'review'
   | 'metadata';
 
