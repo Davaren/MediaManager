@@ -131,12 +131,6 @@ CREATE TABLE IF NOT EXISTS people (
   avatar_crop_w          REAL,
   avatar_crop_h          REAL
 );
-
-CREATE TABLE IF NOT EXISTS photo_hashes (
-  photo_id  TEXT PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,
-  sha256    TEXT,
-  dhash     INTEGER
-);
 `;
 
 export const LIBRARY_INDEXES_SQL = `
@@ -146,6 +140,8 @@ CREATE INDEX IF NOT EXISTS idx_photos_name ON photos(name COLLATE NOCASE);
 CREATE INDEX IF NOT EXISTS idx_photos_gps ON photos(gps_latitude, gps_longitude)
   WHERE gps_latitude IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_photos_place ON photos(place_id) WHERE place_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_photos_needs_geocode ON photos(id)
+  WHERE gps_latitude IS NOT NULL AND gps_longitude IS NOT NULL AND place_id IS NULL;
 CREATE INDEX IF NOT EXISTS idx_photos_location_date ON photos(location_id, effective_date_taken_ms DESC);
 CREATE INDEX IF NOT EXISTS idx_photos_location_kind ON photos(location_id, kind);
 CREATE INDEX IF NOT EXISTS idx_photos_assigned_count ON photos(assigned_people_count) WHERE assigned_people_count > 0;
@@ -169,8 +165,6 @@ CREATE INDEX IF NOT EXISTS idx_faces_unassigned ON faces(review_skipped, person_
   WHERE person_id IS NULL AND review_skipped = 0;
 CREATE INDEX IF NOT EXISTS idx_faces_unassigned_version ON faces(review_skipped, person_id, embedding_version)
   WHERE person_id IS NULL AND review_skipped = 0;
-CREATE INDEX IF NOT EXISTS idx_hashes_sha256 ON photo_hashes(sha256) WHERE sha256 IS NOT NULL;
-CREATE INDEX IF NOT EXISTS idx_hashes_dhash_bucket ON photo_hashes((dhash >> 52)) WHERE dhash IS NOT NULL;
 `;
 
 export const LIBRARY_SCHEMA_SQL = LIBRARY_TABLES_SQL + LIBRARY_INDEXES_SQL;

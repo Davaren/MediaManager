@@ -1,49 +1,34 @@
 import { useState } from 'react';
-import { api } from '../api';
-import { toastError, toastSuccess } from '../lib/globalFeedback';
 import type { AssistantGeneratedMedia } from '../shared/types';
+import GeneratedMediaLightbox from './GeneratedMediaLightbox';
+import GeneratedMediaThumbToolbar from './GeneratedMediaThumbToolbar';
 
 interface Props {
   media: Extract<AssistantGeneratedMedia, { type: 'video' }>;
   onReusePrompt?: (prompt: string) => void;
 }
 
-function formatSavedPath(filePath: string): string {
-  const parts = filePath.replace(/\\/g, '/').split('/');
-  return parts.length > 2 ? `…/${parts.slice(-2).join('/')}` : filePath;
-}
-
 export default function AssistantGeneratedVideo({ media, onReusePrompt }: Props) {
-  const [saving, setSaving] = useState(false);
-
-  const save = async () => {
-    setSaving(true);
-    try {
-      const result = await api.saveAssistantGeneratedImage({
-        url: media.url,
-        prompt: media.prompt,
-        kind: 'video',
-      });
-      if (result.canceled) return;
-      if (!result.ok) {
-        toastError(result.error ?? 'Could not save video');
-        return;
-      }
-      if (result.path) {
-        toastSuccess(`Saved to ${formatSavedPath(result.path)}`);
-      } else {
-        toastSuccess(`Saved ${result.filename ?? 'video'}`);
-      }
-    } catch (err) {
-      toastError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSaving(false);
-    }
-  };
+  const [previewOpen, setPreviewOpen] = useState(false);
 
   return (
     <div className="ai-generated-video-bubble">
-      <video src={media.url} controls playsInline preload="metadata" aria-label={media.prompt} />
+      <GeneratedMediaThumbToolbar
+        url={media.url}
+        prompt={media.prompt}
+        kind="video"
+        thumbnail={
+          <video src={media.url} playsInline preload="metadata" aria-label={media.prompt} />
+        }
+        onPreview={() => setPreviewOpen(true)}
+      />
+      <GeneratedMediaLightbox
+        open={previewOpen}
+        onClose={() => setPreviewOpen(false)}
+        url={media.url}
+        kind="video"
+        prompt={media.prompt}
+      />
       {media.prompt.trim() && onReusePrompt && (
         <button
           type="button"
@@ -53,16 +38,6 @@ export default function AssistantGeneratedVideo({ media, onReusePrompt }: Props)
           Reuse prompt: {media.prompt}
         </button>
       )}
-      <div className="ai-generated-video-actions">
-        <button
-          type="button"
-          className="button-secondary ai-generated-video-save"
-          disabled={saving}
-          onClick={() => void save()}
-        >
-          {saving ? 'Saving…' : 'Save video'}
-        </button>
-      </div>
     </div>
   );
 }

@@ -10,12 +10,12 @@ import type {
 } from '../shared/types';
 import { COMFYUI_WORKFLOW_PRESETS } from '../shared/aiProviders';
 import { getModalityProvider } from './ai/aiSettingsHelpers';
+import { generationPreviewUrl } from '../lib/generationPreviewUrl';
+import GenerationProgress from './GenerationProgress';
 import AssistantGeneratedImage from './AssistantGeneratedImage';
 import AssistantGeneratedVideo from './AssistantGeneratedVideo';
 import RecentPromptsCollapsible from './assistant/RecentPromptsCollapsible';
 import type { AssistantGeneratedMedia } from '../shared/types';
-
-const API_BASE = import.meta.env.VITE_API_BASE ?? '/api';
 
 const SIZE_PRESETS = [
   { label: '512 × 512', width: 512, height: 512 },
@@ -26,15 +26,6 @@ const SIZE_PRESETS = [
 interface Props {
   settings?: AiSettings;
   selectedPhotoIds?: string[];
-}
-
-function generationPreviewUrl(previewPath: string): string {
-  if (previewPath.startsWith('http://') || previewPath.startsWith('https://')) {
-    return previewPath;
-  }
-  const base = API_BASE.replace(/\/$/, '');
-  const path = previewPath.startsWith('/') ? previewPath : `/${previewPath}`;
-  return `${base}${path}`;
 }
 
 export default function GeneratePanel({ settings, selectedPhotoIds }: Props) {
@@ -112,32 +103,34 @@ export default function GeneratePanel({ settings, selectedPhotoIds }: Props) {
   const pollJob = useCallback(
     (jobId: string) => {
       stopPolling();
-      pollRef.current = setInterval(() => {
-        void (async () => {
-          try {
-            const status: GenerationStatusResult = await api.getGenerationStatus(jobId);
-            setProgress(status.progress ?? 0);
-            if (status.status === 'done' && status.previewUrl) {
-              stopPolling();
-              setRunning(false);
-              setResult({
-                type: kind,
-                url: generationPreviewUrl(status.previewUrl),
-                prompt: status.prompt ?? prompt,
-                referencePhotoId: referencePhotoId || undefined,
-              });
-            } else if (status.status === 'failed') {
-              stopPolling();
-              setRunning(false);
-              toastError(status.error ?? 'Generation failed');
-            }
-          } catch (err) {
+
+      const pollOnce = async () => {
+        try {
+          const status: GenerationStatusResult = await api.getGenerationStatus(jobId);
+          setProgress(status.progress ?? 0);
+          if (status.status === 'done' && status.previewUrl) {
             stopPolling();
             setRunning(false);
-            toastError(err instanceof Error ? err.message : String(err));
+            setResult({
+              type: kind,
+              url: generationPreviewUrl(status.previewUrl),
+              prompt: status.prompt ?? prompt,
+              referencePhotoId: referencePhotoId || undefined,
+            });
+          } else if (status.status === 'failed') {
+            stopPolling();
+            setRunning(false);
+            toastError(status.error ?? 'Generation failed');
           }
-        })();
-      }, 2_000);
+        } catch (err) {
+          stopPolling();
+          setRunning(false);
+          toastError(err instanceof Error ? err.message : String(err));
+        }
+      };
+
+      void pollOnce();
+      pollRef.current = setInterval(() => void pollOnce(), 2_000);
     },
     [kind, prompt, referencePhotoId, stopPolling],
   );
@@ -316,9 +309,15 @@ export default function GeneratePanel({ settings, selectedPhotoIds }: Props) {
 
         <div className="wizard-actions">
           <button type="button" className="button-primary" disabled={running} onClick={() => void generate()}>
-            {running ? `Generating… ${progress > 0 ? `${progress}%` : ''}` : 'Generate'}
+            {running ? 'Generating…' : 'Generate'}
           </button>
         </div>
+
+        {running && (
+          <div className="generate-panel-progress">
+            <GenerationProgress kind={kind} progress={progress} />
+          </div>
+        )}
       </div>
 
       {result && (

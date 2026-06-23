@@ -1,5 +1,6 @@
 import type { IpcMain } from 'electron';
-import type { ApiRouteDefinition, ApiRouteName } from './routes';
+import type { MediaManagerApi } from './api.types';
+import type { ApiRouteDefinition, ApiRouteName, IPC_EVENT_CHANNELS } from './routes';
 import {
   API_ROUTE_MANIFEST,
   getManifestClientRoutes,
@@ -9,6 +10,53 @@ import {
 type IpcInvoke = (channel: string, ...args: unknown[]) => Promise<unknown>;
 
 type HttpRequest = <T>(path: string, init?: RequestInit) => Promise<T>;
+
+type EventChannel = (typeof IPC_EVENT_CHANNELS)[number];
+
+type SubscribeEvent = <T>(channel: EventChannel, callback: (payload: T) => void) => () => void;
+
+/** The event-listener subset of the client API, shared by every transport. */
+export type ApiEventMethods = Pick<
+  MediaManagerApi,
+  | 'onScanProgress'
+  | 'onDupeProgress'
+  | 'onOrganizeProgress'
+  | 'onAiProgress'
+  | 'onRepairProgress'
+  | 'onStraightenProgress'
+  | 'onMetadataEmbedProgress'
+  | 'onPhoneBackupExportProgress'
+  | 'onPhotosChanged'
+  | 'onSettingsChanged'
+  | 'onReviewQueueReady'
+  | 'onReviewDelta'
+  | 'onClusterProgress'
+  | 'onAutoAssignProgress'
+>;
+
+/**
+ * Builds the API's `on*` event subscriptions from a transport-specific `subscribeEvent`.
+ * Keeps the method→channel mapping in one place so IPC (preload) and SSE (HTTP) clients
+ * cannot drift apart.
+ */
+export function createEventApiMethods(subscribeEvent: SubscribeEvent): ApiEventMethods {
+  return {
+    onScanProgress: (cb) => subscribeEvent('scan:progress', cb),
+    onDupeProgress: (cb) => subscribeEvent('dupes:progress', cb),
+    onOrganizeProgress: (cb) => subscribeEvent('organize:progress', cb),
+    onAiProgress: (cb) => subscribeEvent('ai:progress', cb),
+    onRepairProgress: (cb) => subscribeEvent('repair:progress', cb),
+    onStraightenProgress: (cb) => subscribeEvent('straighten:progress', cb),
+    onMetadataEmbedProgress: (cb) => subscribeEvent('metadata-embed:progress', cb),
+    onPhoneBackupExportProgress: (cb) => subscribeEvent('phone-backup-export:progress', cb),
+    onPhotosChanged: (cb) => subscribeEvent('photos:changed', () => cb()),
+    onSettingsChanged: (cb) => subscribeEvent('settings:changed', () => cb()),
+    onReviewQueueReady: (cb) => subscribeEvent('ai:reviewQueueReady', cb),
+    onReviewDelta: (cb) => subscribeEvent('ai:reviewDelta', cb),
+    onClusterProgress: (cb) => subscribeEvent('ai:clusterProgress', cb),
+    onAutoAssignProgress: (cb) => subscribeEvent('ai:autoAssignProgress', cb),
+  };
+}
 
 /** Substitute `:param` placeholders in an HTTP path using positional argument values. */
 export function buildHttpPath(template: string, args: unknown[]): string {

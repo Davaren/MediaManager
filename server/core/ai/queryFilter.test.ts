@@ -131,4 +131,66 @@ describe('queryFilter search', () => {
       ['a'],
     );
   });
+
+  it('filters by suggested tags resolved via the batched analysis lookup', () => {
+    getAnalysisStore().upsert({
+      photoId: 'bt1',
+      sceneTags: [],
+      suggestedTags: ['birthday'],
+      faceIds: [],
+      analyzedAt: 0,
+      status: 'done',
+    });
+    getAnalysisStore().upsert({
+      photoId: 'bt2',
+      sceneTags: [],
+      suggestedTags: ['wedding'],
+      faceIds: [],
+      analyzedAt: 0,
+      status: 'done',
+    });
+    const photos = [makePhoto({ id: 'bt1' }), makePhoto({ id: 'bt2' })];
+    const result = applyAiFilters(photos, { tags: ['birthday'] });
+    assert.deepEqual(
+      result.map((p) => p.id),
+      ['bt1'],
+    );
+  });
+});
+
+describe('AnalysisStoreSqlite.getSuggestedTagsMany', () => {
+  it('batches the same suggested tags that per-photo get() returns', () => {
+    const store = getAnalysisStore();
+    store.upsert({
+      photoId: 'm1',
+      sceneTags: [{ tag: 'outdoor', score: 0.99 }],
+      suggestedTags: ['picnic'],
+      faceIds: [],
+      analyzedAt: 0,
+      status: 'done',
+    });
+    store.upsert({
+      photoId: 'm2',
+      sceneTags: [],
+      suggestedTags: ['concert'],
+      faceIds: [],
+      analyzedAt: 0,
+      status: 'done',
+    });
+
+    const batched = store.getSuggestedTagsMany(['m1', 'm2', 'missing']);
+    assert.deepEqual(
+      [...(batched.get('m1') ?? [])].sort(),
+      [...(store.get('m1')?.suggestedTags ?? [])].sort(),
+    );
+    assert.deepEqual(
+      [...(batched.get('m2') ?? [])].sort(),
+      [...(store.get('m2')?.suggestedTags ?? [])].sort(),
+    );
+    assert.equal(batched.has('missing'), false);
+  });
+
+  it('returns an empty map for an empty id list', () => {
+    assert.equal(getAnalysisStore().getSuggestedTagsMany([]).size, 0);
+  });
 });

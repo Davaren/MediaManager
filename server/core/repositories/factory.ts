@@ -1,7 +1,6 @@
 import type { PhotoIndex } from '../store';
 import type { MetadataStoreSqlite } from '../library/metadataStoreSqlite';
 import type { PlannerBuildDeps } from '../query/queryPlanner';
-import { useSqliteCatalog } from '../library/storePlan';
 import type { PhotoCatalogRepository } from './interfaces/photoCatalogRepository';
 import type { MetadataRepository } from './interfaces/metadataRepository';
 import type { PhotoQueryRepository } from './interfaces/photoQueryRepository';
@@ -14,13 +13,6 @@ import {
   SqliteTagReviewRepository,
   SqliteFacesStatsRepository,
 } from './sqlite';
-import {
-  InMemoryPhotoCatalogRepository,
-  InMemoryMetadataRepository,
-  InMemoryPhotoQueryRepository,
-  InMemoryTagReviewRepository,
-  InMemoryFacesStatsRepository,
-} from './memory';
 
 export interface Repositories {
   catalog: PhotoCatalogRepository;
@@ -41,25 +33,13 @@ let sharedRepositories: Repositories | null = null;
 export function createRepositories(input: RepositoryFactoryInput): Repositories {
   const { index, metadataStore, getPlannerDeps } = input;
 
-  if (useSqliteCatalog()) {
-    const metadata = new SqliteMetadataRepository(metadataStore);
-    return {
-      catalog: new SqlitePhotoCatalogRepository(index),
-      metadata,
-      photoQuery: new SqlitePhotoQueryRepository(getPlannerDeps, index, metadata),
-      tagReview: new SqliteTagReviewRepository(),
-      facesStats: new SqliteFacesStatsRepository(),
-    };
-  }
-
-  const catalog = new InMemoryPhotoCatalogRepository(index);
-  const metadata = new InMemoryMetadataRepository({}, catalog, metadataStore);
+  const metadata = new SqliteMetadataRepository(metadataStore);
   return {
-    catalog,
+    catalog: new SqlitePhotoCatalogRepository(index),
     metadata,
-    photoQuery: new InMemoryPhotoQueryRepository(getPlannerDeps, index, metadata),
-    tagReview: new InMemoryTagReviewRepository(),
-    facesStats: new InMemoryFacesStatsRepository(),
+    photoQuery: new SqlitePhotoQueryRepository(getPlannerDeps, index, metadata),
+    tagReview: new SqliteTagReviewRepository(),
+    facesStats: new SqliteFacesStatsRepository(),
   };
 }
 

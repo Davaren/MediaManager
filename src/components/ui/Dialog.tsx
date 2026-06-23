@@ -48,3 +48,21 @@ export default function Dialog({
     document.body,
   );
 }
+
+interface DialogFooterProps {
+  className?: string;
+  children: ReactNode;
+}
+
+/**
+ * Standard right-aligned dialog action row. Emits both `dialog-actions` and the
+ * legacy `editor-dialog-actions` alias so the footer styles consistently no
+ * matter which stylesheet bundle is loaded.
+ */
+export function DialogFooter({ className, children }: DialogFooterProps) {
+  return (
+    <div className={['dialog-actions', 'editor-dialog-actions', className].filter(Boolean).join(' ')}>
+      {children}
+    </div>
+  );
+}

@@ -1097,6 +1097,51 @@ button.assistant-bubble-reuse:disabled {
   margin-top: 0.5rem;
 }
 
+.assistant-block--pending-generation {
+  margin-top: 10px;
+}
+
+.generation-progress-status {
+  margin: 0 0 6px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.generation-progress-track {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--border-subtle);
+  overflow: hidden;
+}
+
+.generation-progress-bar {
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.3s ease;
+}
+
+.generation-progress-bar--indeterminate {
+  width: 35%;
+  animation: generation-progress-slide 1.2s ease-in-out infinite alternate;
+}
+
+@keyframes generation-progress-slide {
+  from {
+    transform: translateX(0);
+    opacity: 0.55;
+  }
+  to {
+    transform: translateX(185%);
+    opacity: 1;
+  }
+}
+
+.assistant-generation-error {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: var(--danger);
+}
+
 .assistant-block--photo-strip {
   display: flex;
   flex-wrap: wrap;

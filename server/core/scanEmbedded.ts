@@ -6,6 +6,26 @@ import { isValidGpsCoordinate, normalizeGps } from './geo/geoUtils';
 export interface ScanEmbeddedHints {
   exifDateMs?: number;
   exifGps?: { latitude: number; longitude: number };
+  width?: number;
+  height?: number;
+}
+
+function positiveInt(value: unknown): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return undefined;
+  return Math.round(value);
+}
+
+function pickDimensions(data: Record<string, unknown>): { width?: number; height?: number } {
+  const width =
+    positiveInt(data.ExifImageWidth) ??
+    positiveInt(data.ImageWidth) ??
+    positiveInt(data.PixelXDimension);
+  const height =
+    positiveInt(data.ExifImageHeight) ??
+    positiveInt(data.ImageHeight) ??
+    positiveInt(data.PixelYDimension);
+  if (width && height) return { width, height };
+  return {};
 }
 
 function dateToMs(value: unknown): number | undefined {
@@ -36,7 +56,19 @@ export async function readScanEmbeddedHints(
 
   try {
     const data = (await exifr.parse(filePath, {
-      pick: ['DateTimeOriginal', 'CreateDate', 'ModifyDate', 'latitude', 'longitude'],
+      pick: [
+        'DateTimeOriginal',
+        'CreateDate',
+        'ModifyDate',
+        'latitude',
+        'longitude',
+        'ImageWidth',
+        'ImageHeight',
+        'ExifImageWidth',
+        'ExifImageHeight',
+        'PixelXDimension',
+        'PixelYDimension',
+      ],
       reviveValues: true,
     })) as Record<string, unknown> | undefined;
     if (!data) return {};
@@ -56,6 +88,10 @@ export async function readScanEmbeddedHints(
         hints.exifGps = gps;
       }
     }
+
+    const dims = pickDimensions(data);
+    if (dims.width) hints.width = dims.width;
+    if (dims.height) hints.height = dims.height;
 
     return hints;
   } catch {

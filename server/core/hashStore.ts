@@ -12,6 +12,7 @@ import type {
 import { dhashHexToInt, dhashIntToHex } from '../../src/shared/dhashCodec';
 import { userDataFile } from './paths';
 import { openWritableDatabase, type WritableDb, type WritableStatement } from './sqlite/writableDb';
+import { isSqliteCorruptError } from './sqlite/sqliteErrors';
 
 export type { HashEntry } from '../../src/shared/hashStore.types';
 
@@ -32,11 +33,6 @@ CREATE INDEX IF NOT EXISTS idx_location ON photo_hashes(location_id);
 `;
 
 const HASH_FLUSH_INTERVAL = 25;
-
-function isSqliteCorruptError(err: unknown): boolean {
-  const message = err instanceof Error ? err.message : String(err);
-  return /malformed|corrupt|not a database/i.test(message);
-}
 
 function rowToEntry(row: Record<string, unknown> | undefined): HashEntry | undefined {
   if (!row) return undefined;

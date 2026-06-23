@@ -1,3 +1,4 @@
+import * as fs from 'fs';
 import type { PhotoAnalysis, PhotoAnalysisStatus, SceneTagScore, Settings } from '../../../src/shared/types';
 import { DEFAULT_AI_SETTINGS } from '../../../src/shared/types';
 import { rebuildAiSummaryForPhoto } from '../ai/aiSummaryCompute';
@@ -13,13 +14,57 @@ import { getLibraryDb, scheduleLibraryFlush, flushLibraryDb } from './libraryDb'
 import { ensurePhotoRow } from './ensurePhotoRow';
 import { rebuildPhotoSearch } from './queryIndex';
 
+// SQLite host-variable cap is 999; stay well under it for batched IN (...) queries.
+const SQL_IN_CHUNK = 500;
+
+let minSceneTagConfidenceCache: { mtimeMs: number; value: number } | null = null;
+
+/**
+ * Reading + parsing settings.json on every analysis lookup was a per-photo hot spot.
+ * Cache the derived value keyed on the file's mtime so it refreshes when settings change
+ * but otherwise costs only a cheap stat().
+ */
 function loadMinSceneTagConfidence(): number {
-  const settings = readJson<Settings>(userDataFile('settings.json'), {
+  const file = userDataFile('settings.json');
+  let mtimeMs = 0;
+  try {
+    mtimeMs = fs.statSync(file).mtimeMs;
+  } catch {
+    mtimeMs = 0;
+  }
+  if (minSceneTagConfidenceCache && minSceneTagConfidenceCache.mtimeMs === mtimeMs) {
+    return minSceneTagConfidenceCache.value;
+  }
+  const settings = readJson<Settings>(file, {
     theme: 'system',
     locations: [],
     ai: DEFAULT_AI_SETTINGS,
   });
-  return normalizeAiSettings(settings.ai).minSceneTagConfidence;
+  const value = normalizeAiSettings(settings.ai).minSceneTagConfidence;
+  minSceneTagConfidenceCache = { mtimeMs, value };
+  return value;
+}
+
+function* chunk<T>(items: T[], size: number): Generator<T[]> {
+  for (let i = 0; i < items.length; i += size) {
+    yield items.slice(i, i + size);
+  }
+}
+
+/** Compose the suggested-tag list the same way single- and batch-row reads do. */
+function composeSuggestedTags(
+  sceneTags: SceneTagScore[],
+  llmTags: string[],
+  minConf: number,
+  isNsfwRaw: unknown,
+  nsfwDismissed: boolean,
+): string[] {
+  const suggestedFromScene = buildSuggestedTags(sceneTags, minConf);
+  return mergeNsfwSuggestedTag(
+    [...new Set([...suggestedFromScene, ...llmTags])],
+    isNsfwRaw ? true : isNsfwRaw === 0 ? false : undefined,
+    nsfwDismissed,
+  );
 }
 
 function faceIdsForPhoto(photoId: string): string[] {
@@ -49,13 +94,8 @@ function rowToAnalysis(photoId: string): PhotoAnalysis | null {
   const llmTags = llmRows.map((r) => String(r.tag));
 
   const minConf = loadMinSceneTagConfidence();
-  const suggestedFromScene = buildSuggestedTags(sceneTags, minConf);
   const nsfwDismissed = !!row.nsfw_dismissed;
-  const suggestedTags = mergeNsfwSuggestedTag(
-    [...new Set([...suggestedFromScene, ...llmTags])],
-    row.is_nsfw ? true : row.is_nsfw === 0 ? false : undefined,
-    nsfwDismissed,
-  );
+  const suggestedTags = composeSuggestedTags(sceneTags, llmTags, minConf, row.is_nsfw, nsfwDismissed);
 
   return {
     photoId,
@@ -84,6 +124,75 @@ export class AnalysisStoreSqlite {
       .prepare('SELECT photo_id FROM photo_analysis')
       .all() as Array<{ photo_id: string }>;
     return rows.map((r) => rowToAnalysis(String(r.photo_id))).filter(Boolean) as PhotoAnalysis[];
+  }
+
+  /**
+   * Batch-resolve suggested tags for many photos with a fixed number of queries
+   * (instead of one full `get()` per photo). Used by the AI grid-filter path.
+   * Only photos with an analysis row appear in the result; callers default to [].
+   */
+  getSuggestedTagsMany(photoIds: string[]): Map<string, string[]> {
+    const result = new Map<string, string[]>();
+    if (photoIds.length === 0) return result;
+
+    const db = getLibraryDb();
+    const minConf = loadMinSceneTagConfidence();
+    const unique = [...new Set(photoIds)];
+
+    const nsfwById = new Map<string, { isNsfw: unknown; dismissed: boolean }>();
+    const sceneById = new Map<string, SceneTagScore[]>();
+    const llmById = new Map<string, string[]>();
+
+    for (const ids of chunk(unique, SQL_IN_CHUNK)) {
+      const placeholders = ids.map(() => '?').join(',');
+
+      const analysisRows = db
+        .prepare(
+          `SELECT photo_id, is_nsfw, nsfw_dismissed FROM photo_analysis WHERE photo_id IN (${placeholders})`,
+        )
+        .all(...ids) as Array<{ photo_id: string; is_nsfw: unknown; nsfw_dismissed: unknown }>;
+      for (const r of analysisRows) {
+        nsfwById.set(String(r.photo_id), { isNsfw: r.is_nsfw, dismissed: !!r.nsfw_dismissed });
+      }
+
+      const sceneRows = db
+        .prepare(
+          `SELECT photo_id, tag, score FROM scene_tag_scores WHERE photo_id IN (${placeholders})`,
+        )
+        .all(...ids) as Array<{ photo_id: string; tag: string; score: number }>;
+      for (const r of sceneRows) {
+        const key = String(r.photo_id);
+        const list = sceneById.get(key) ?? [];
+        list.push({ tag: String(r.tag), score: Number(r.score) });
+        sceneById.set(key, list);
+      }
+
+      const llmRows = db
+        .prepare(
+          `SELECT photo_id, tag FROM photo_tags WHERE kind = 'llm' AND photo_id IN (${placeholders})`,
+        )
+        .all(...ids) as Array<{ photo_id: string; tag: string }>;
+      for (const r of llmRows) {
+        const key = String(r.photo_id);
+        const list = llmById.get(key) ?? [];
+        list.push(String(r.tag));
+        llmById.set(key, list);
+      }
+    }
+
+    for (const [photoId, nsfw] of nsfwById) {
+      result.set(
+        photoId,
+        composeSuggestedTags(
+          sceneById.get(photoId) ?? [],
+          llmById.get(photoId) ?? [],
+          minConf,
+          nsfw.isNsfw,
+          nsfw.dismissed,
+        ),
+      );
+    }
+    return result;
   }
 
   upsert(analysis: PhotoAnalysis, options?: { skipSummaryRebuild?: boolean }): PhotoAnalysis {

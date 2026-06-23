@@ -21,6 +21,7 @@ import { enrichSummary } from '../ai/queryFilter';
 import { toSummary } from '../photosQuery';
 import { normalizePathForCompare } from '../pathNormalize';
 import { scanLocation, formatScanFolder } from '../scanner';
+import { whenCatalogReady } from '../library/init';
 import { yieldEventLoop } from '../asyncUtils';
 import { runGeocodeJob } from '../geo/geocodeJob';
 import { invalidateQuerySnapshots } from '../querySnapshot';
@@ -184,6 +185,9 @@ export class ScanService {
   }
 
   async autoUnlockSavedBackups(): Promise<Settings> {
+    // Backup unlock enqueues scans that write to the catalog; wait for any
+    // in-progress first-run migration so the two don't interleave.
+    await whenCatalogReady();
     const current = this.deps.settings.get();
     let locations = current.locations;
     let changed = false;

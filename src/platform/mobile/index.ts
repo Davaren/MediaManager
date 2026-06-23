@@ -582,6 +582,7 @@ export function createMobileApi(): MediaManagerApi {
       totalBytes: 0,
     }),
     clearCache: async () => ({ cleared: [], clearedGroups: [], freedBytes: 0 }),
+    getMigrationStatus: async () => ({ migrating: false }),
 
     hasEdits: async (photoId) => hasMobileEdits(photoId) || !!getMobileStoreSync().editFlags[photoId],
     getEditProject: async (photoId) => getMobileEditProject(photoId),

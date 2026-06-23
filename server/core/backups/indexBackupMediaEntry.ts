@@ -29,23 +29,29 @@ export function indexBackupMediaEntry(index: PhotoIndex, input: BackupMediaUpser
 
   if (existing) index.hashStore.clearHashesForPhoto(input.id);
 
-  index.upsert({
-    id: input.id,
-    path: input.blobPath,
-    locationId: input.locationId,
-    name: input.name,
-    ext: input.ext,
-    kind: mediaKind(input.ext),
-    size: input.size,
-    mtimeMs: input.mtimeMs,
-    birthtimeMs: input.birthtimeMs,
-    backupRef: input.backupRef,
-    ...(input.backupSource ? { backupSource: input.backupSource } : {}),
-  });
+  const useCatalog = useSqliteCatalog();
+  index.upsert(
+    {
+      id: input.id,
+      path: input.blobPath,
+      locationId: input.locationId,
+      name: input.name,
+      ext: input.ext,
+      kind: mediaKind(input.ext),
+      size: input.size,
+      mtimeMs: input.mtimeMs,
+      birthtimeMs: input.birthtimeMs,
+      backupRef: input.backupRef,
+      ...(input.backupSource ? { backupSource: input.backupSource } : {}),
+    },
+    false,
+    undefined,
+    { skipCatalogSync: useCatalog, deferHashMetaSync: true },
+  );
 
   getMetadataStore().ensureDefaultDateTaken(input.id, { mtimeMs: input.mtimeMs });
 
-  if (useSqliteCatalog()) {
+  if (useCatalog) {
     const record = index.get(input.id);
     if (record) {
       void syncScannedPhotoToLibrary(record, {

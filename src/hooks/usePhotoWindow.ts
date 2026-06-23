@@ -136,15 +136,23 @@ export function usePhotoWindow(
 
   const sortedIdsRef = useRef(sortedIds);
   const loadedRangesRef = useRef(loadedRanges);
+  const totalRef = useRef(total);
   const inFlightRef = useRef<Promise<void> | null>(null);
   const fetchGenRef = useRef(0);
+  const loadedFilterKeyRef = useRef<string | null>(null);
+  const loadSnapshotRef = useRef<(options?: { preserveScroll?: boolean }) => Promise<void>>(
+    async () => {},
+  );
 
   sortedIdsRef.current = sortedIds;
   loadedRangesRef.current = loadedRanges;
+  totalRef.current = total;
 
   const loadSnapshot = useCallback(async (options?: { preserveScroll?: boolean }) => {
     const gen = ++fetchGenRef.current;
-    setLoading(true);
+    if (!options?.preserveScroll) {
+      setLoading(true);
+    }
     setError(null);
     try {
       const snapshot = await api.queryPhotosSnapshot(baseOptions);
@@ -152,6 +160,7 @@ export function usePhotoWindow(
       setSortedIds(snapshot.sortedIds ?? []);
       setTotal(snapshot.total);
       setSectionBoundaries(snapshot.sectionBoundaries);
+      loadedFilterKeyRef.current = filterKey;
       if (options?.preserveScroll) {
         setSparse((prev) => {
           const ids = snapshot.sortedIds ?? [];
@@ -172,14 +181,22 @@ export function usePhotoWindow(
       if (gen !== fetchGenRef.current) return;
       setError(e instanceof Error ? e.message : String(e));
     } finally {
-      if (gen === fetchGenRef.current) setLoading(false);
+      if (gen === fetchGenRef.current && !options?.preserveScroll) setLoading(false);
     }
   }, [baseOptions, filterKey]);
 
+  loadSnapshotRef.current = loadSnapshot;
+
   useEffect(() => {
     if (!queryEnabled) return;
-    void loadSnapshot();
-  }, [queryEnabled, filterKey, loadSnapshot]);
+    if (
+      loadedFilterKeyRef.current === filterKey &&
+      (sortedIdsRef.current.length > 0 || totalRef.current > 0)
+    ) {
+      return;
+    }
+    void loadSnapshotRef.current();
+  }, [queryEnabled, filterKey]);
 
   const listLength = sortedIds.length > 0 ? sortedIds.length : total;
 

@@ -33,7 +33,7 @@ import { DEFAULT_SHELL_SETTINGS } from './shellSettings';
 import { markLibraryDataReady } from './bootMetrics';
 import { bypassStartupLocations, bypassStartupLibraryPhotos, bypassStartupPeople } from '../shared/startupBypass';
 import { loadEditorFeatureStyles } from '../styles/loadStyles';
-import { isBackupLocation, isBackupPhoto } from '../backupPhotos';
+import { isBackupLocation, isBackupPhoto, isDownloadableBackupPhoto } from '../backupPhotos';
 import { locationDisplayName } from '../format';
 import { createBlankEditorPhoto } from '../editor/blankDocument';
 import type {
@@ -53,7 +53,7 @@ import { describeExportTitle } from '../shared/describeExportTitle';
 import { effectiveMediaKind } from '../shared/mediaKind';
 import { loadLayoutPrefs, PREVIEW_PANEL_MAX_WIDTH, PREVIEW_PANEL_MIN_WIDTH, requestPreviewDetails, updateLayoutPrefs } from '../shared/layoutPrefs';
 import { resolveSlideshowScope } from '../shared/slideshow';
-import type { PhotoGridHostActions } from '../shared/photoGridActions';
+import { usePhotoActionHandlers } from './usePhotoActionHandlers';
 import { useGlobalFeedbackBridge } from '../hooks/useGlobalFeedbackBridge';
 import { confirmAsync } from '../lib/globalFeedback';
 import { useViewport } from '../hooks/useViewport';
@@ -69,6 +69,10 @@ import {
   toggleAssistantOverlay,
   unregisterAssistantOverlay,
 } from '../navigation/assistantOverlayRef';
+import {
+  registerEditorOverlay,
+  unregisterEditorOverlay,
+} from '../navigation/editorOverlayRef';
 import { shouldIgnoreAppShortcuts } from '../keyboard';
 import { isMobileFirstLevelNavigation } from '../navigation/isMobileFirstLevelNavigation';
 import { toolTitle } from '../app/nav/descriptions';
@@ -101,13 +105,6 @@ const AddLocationDialog = lazy(() => import('../components/AddLocationDialog'));
 const RemoveLocationDialog = lazy(() => import('../components/RemoveLocationDialog'));
 const LocationContextMenu = lazy(() => import('../components/LocationContextMenu'));
 const EditedPhotosPicker = lazy(() => import('../components/EditedPhotosPicker'));
-
-function isDownloadableBackupPhoto(
-  photo: PhotoSummary | undefined,
-  locations: import('../shared/types').ManagedLocation[],
-): boolean {
-  return isBackupPhoto(photo, locations);
-}
 
 export default function AppContent() {
   return (
@@ -330,6 +327,15 @@ function AppContentInner() {
     });
     return () => unregisterAssistantOverlay();
   }, [openAssistant, setAssistantOpen, toggleAssistant]);
+
+  useEffect(() => {
+    registerEditorOverlay({
+      openPhoto: (photo) => {
+        setEditorPhoto(photo);
+      },
+    });
+    return () => unregisterEditorOverlay();
+  }, [setEditorPhoto]);
 
   useEffect(() => {
     if (!libraryAssistantAccessible && assistantOpen) {
@@ -1508,57 +1514,10 @@ function AppContentInner() {
     [resolvePhotoById, openEditor],
   );
 
-  const personPhotoPreviewHandlers = useMemo(
-    () => ({
-      onEdit: openEditor,
-      onShowSimilar: showSimilar,
-      onMetadataSaved: undefined,
-      onFacesChanged: () => {},
-      onViewInMessages: openMessageFromPhoto,
-      onRescanLocation: (id: string) => void api.rescanLocation(id),
-      onDownload: (ids: string[]) => void downloadBackupPhotos(ids),
-      onAiAnalyze: (id: string) => analyzePhotos([id]),
-      onSendToFolder: openSendToFolder,
-      onDelete: deleteSelectedPhotos,
-      onRepair: repairPhoto,
-      onStraighten: (ids: string[]) => straightenPhotos(ids),
-      onFilterPersonByName: filterByPersonName,
-      onFilterSceneTag: filterBySceneTag,
-      onExport: exportToEditor,
-    }),
-    [
+  const { downloadBackup, analyzeSingle, straightenIds, personPhotoPreviewHandlers, photoGridHostActions } =
+    usePhotoActionHandlers({
       openEditor,
-      showSimilar,
-      openMessageFromPhoto,
-      downloadBackupPhotos,
-      analyzePhotos,
-      openSendToFolder,
-      deleteSelectedPhotos,
-      repairPhoto,
-      straightenPhotos,
-      filterByPersonName,
-      filterBySceneTag,
       exportToEditor,
-    ],
-  );
-
-  const photoGridHostActions = useMemo(
-    (): PhotoGridHostActions => ({
-      onEdit: openEditor,
-      onShowSimilar: showSimilar,
-      onSendToFolder: openSendToFolder,
-      onAiAnalyze: analyzePhotos,
-      onRepair: repairPhoto,
-      onStraighten: straightenPhotos,
-      onRestoreStraighten: restoreStraightenPhoto,
-      onDeleteSelected: deleteSelectedPhotos,
-      onSlideshow: (scopeIds, startAtId) => startSlideshowFullscreen(startAtId, scopeIds),
-      onViewInMessages: openMessageFromPhoto,
-      onDownloadBackup: (ids) => void downloadBackupPhotos(ids),
-      onExport: exportToEditor,
-    }),
-    [
-      openEditor,
       showSimilar,
       openSendToFolder,
       analyzePhotos,
@@ -1566,12 +1525,12 @@ function AppContentInner() {
       straightenPhotos,
       restoreStraightenPhoto,
       deleteSelectedPhotos,
-      startSlideshowFullscreen,
-      openMessageFromPhoto,
       downloadBackupPhotos,
-      exportToEditor,
-    ],
-  );
+      openMessageFromPhoto,
+      filterByPersonName,
+      filterBySceneTag,
+      startSlideshowFullscreen,
+    });
 
   const handleAddLocation = useCallback(
     (path?: string) => {
@@ -1806,7 +1765,7 @@ function AppContentInner() {
           selectedReadOnly={selectedReadOnly}
           selectedHasDeletable={selectedHasDeletable}
           onSendToFolder={openSendToFolder}
-          onDownloadBackup={(ids) => void downloadBackupPhotos(ids)}
+          onDownloadBackup={downloadBackup}
           onExportSelected={
             selectedIds.size > 0 ? () => void exportPhotosHandler([...selectedIds]) : undefined
           }
@@ -1923,7 +1882,7 @@ function AppContentInner() {
       selectedReadOnly,
       selectedHasDeletable,
       openSendToFolder,
-      downloadBackupPhotos,
+      downloadBackup,
       deleteSelectedPhotos,
       clearSelection,
       visibleTotal,
@@ -2066,7 +2025,7 @@ function AppContentInner() {
                     onShowSimilar={showSimilar}
                     similarLoading={similarLoading}
                     onAiAnalyze={analyzePhotos}
-                    onDownload={(ids) => void downloadBackupPhotos(ids)}
+                    onDownload={downloadBackup}
                     onViewInMessages={openMessageFromPhoto}
                     onOpenLightbox={setLightboxPhotoId}
                   />
@@ -2185,7 +2144,7 @@ function AppContentInner() {
               similarLoading,
               onSendToFolder: openSendToFolder,
               onAiAnalyze: analyzePhotos,
-              onDownloadBackup: (ids) => void downloadBackupPhotos(ids),
+              onDownloadBackup: downloadBackup,
               onViewInMessages: openMessageFromPhoto,
               onFacesChanged: () => {},
             }}
@@ -2233,7 +2192,7 @@ function AppContentInner() {
       showSimilar,
       similarLoading,
       analyzePhotos,
-      downloadBackupPhotos,
+      downloadBackup,
       openMessageFromPhoto,
       applyAssistantFilters,
       theme,
@@ -2287,12 +2246,12 @@ function AppContentInner() {
               onFacesChanged: () => {},
               onViewInMessages: openMessageFromPhoto,
               onRescanLocation: (id) => void api.rescanLocation(id),
-              onDownload: (ids) => void downloadBackupPhotos(ids),
-              onAiAnalyze: (id) => analyzePhotos([id]),
+              onDownload: downloadBackup,
+              onAiAnalyze: analyzeSingle,
               onSendToFolder: openSendToFolder,
               onDelete: deleteSelectedPhotos,
               onRepair: repairPhoto,
-              onStraighten: (ids: string[]) => straightenPhotos(ids),
+              onStraighten: straightenIds,
               onMetadataSaved: () => {},
               onFilterPersonByName: filterByPersonName,
               onFilterSceneTag: filterBySceneTag,

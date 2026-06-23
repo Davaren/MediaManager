@@ -2,6 +2,7 @@ import { BackgroundTasksProvider } from './context/BackgroundTasks';
 import { PhotoChangeCoordinatorProvider } from './context/PhotoChangeCoordinator';
 import AppErrorBoundary from './components/AppErrorBoundary';
 import AppContent from './app/AppContent';
+import MigrationOverlay from './components/MigrationOverlay';
 
 export default function App() {
   return (
@@ -9,6 +10,7 @@ export default function App() {
       <BackgroundTasksProvider>
         <PhotoChangeCoordinatorProvider>
           <AppContent />
+          <MigrationOverlay />
         </PhotoChangeCoordinatorProvider>
       </BackgroundTasksProvider>
     </AppErrorBoundary>

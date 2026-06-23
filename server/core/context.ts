@@ -87,6 +87,7 @@ import { rotatePhoto as rotatePhotoCore } from './rotatePhoto';
 import { getMetadataStore } from './metadata';
 import { HashStore } from './hashStore';
 import { createPhotoIndex } from './catalogStores';
+import { whenCatalogReady, isCatalogMigrating } from './library/init';
 import { initRepositories } from './repositories';
 import { SettingsStore } from './store';
 import {
@@ -197,9 +198,29 @@ export class MediaManagerContext {
     this.scanService.setStartAnalysis((opts) => this.aiService.startAnalysis(opts));
 
     setImmediate(() => this.runStartupMaintenance());
+
+    // When the one-time catalog migration runs in the background, refresh the UI
+    // once it finishes so the (initially empty) library populates.
+    if (isCatalogMigrating()) {
+      void whenCatalogReady().then(() => {
+        this.queryService.invalidateCaches();
+        this.emit('photos:changed', null);
+      });
+    }
+  }
+
+  /** Reports whether the first-run catalog migration is still running in the background. */
+  getMigrationStatus(): { migrating: boolean } {
+    return { migrating: isCatalogMigrating() };
   }
 
   private runStartupMaintenance(): void {
+    // Catalog-dependent maintenance must not run against a half-migrated (or empty)
+    // catalog, so wait for the background migration to finish first.
+    void whenCatalogReady().then(() => this.runStartupMaintenanceTasks());
+  }
+
+  private runStartupMaintenanceTasks(): void {
     const { repositories } = this.deps;
 
     if (!bypassStartupMetadata()) {

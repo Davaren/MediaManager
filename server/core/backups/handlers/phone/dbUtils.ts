@@ -33,4 +33,36 @@ export function coreDataDateToMs(raw: number | null | undefined): number | undef
   return sharedCoreDataDateToMs(raw);
 }
 
+// SQLite caps host variables at 999; stay well under it for batched IN (...) queries.
+const SQL_IN_CHUNK = 500;
+
+/**
+ * Fetch child rows for many parent ids in chunked `IN (...)` queries and group them
+ * by a key column, replacing per-parent N+1 lookups with a fixed number of queries.
+ * `buildSql` receives the `?,?,…` placeholder string for the current chunk.
+ */
+export function fetchGroupedByKey<R extends Record<string, unknown>>(
+  db: PhoneDb,
+  ids: ReadonlyArray<number | string>,
+  buildSql: (placeholders: string) => string,
+  keyColumn: keyof R & string,
+  chunkSize = SQL_IN_CHUNK,
+): Map<number | string, R[]> {
+  const grouped = new Map<number | string, R[]>();
+  if (ids.length === 0) return grouped;
+  const unique = [...new Set(ids)];
+  for (let i = 0; i < unique.length; i += chunkSize) {
+    const slice = unique.slice(i, i + chunkSize);
+    const placeholders = slice.map(() => '?').join(',');
+    const rows = db.prepare(buildSql(placeholders)).all(...slice) as R[];
+    for (const row of rows) {
+      const key = row[keyColumn] as number | string;
+      const list = grouped.get(key);
+      if (list) list.push(row);
+      else grouped.set(key, [row]);
+    }
+  }
+  return grouped;
+}
+
 export { iosAssetDateToMs } from '../../../../../src/shared/photoDate';

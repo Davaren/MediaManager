@@ -59,6 +59,7 @@ export const API_ROUTE_MANIFEST: readonly ApiRouteDefinition[] = [
   { name: 'updateGeneralSettings', httpMethod: 'PATCH', httpPath: '/settings/general', ipcChannel: 'settings:updateGeneral' },
   { name: 'getCacheStats', httpMethod: 'GET', httpPath: '/settings/cache', ipcChannel: 'cache:stats' },
   { name: 'clearCache', httpMethod: 'POST', httpPath: '/settings/cache/clear', ipcChannel: 'cache:clear' },
+  { name: 'getMigrationStatus', httpMethod: 'GET', httpPath: '/migration/status', ipcChannel: 'migration:status' },
 
   // Locations
   { name: 'addLocation', httpMethod: 'POST', httpPath: '/locations', ipcChannel: 'locations:add', ipcCustom: true, clientCustom: true },

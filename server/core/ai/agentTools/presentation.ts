@@ -151,6 +151,15 @@ export function buildBlocksFromResponse(
     });
   }
 
+  if (response.pendingGeneration) {
+    blocks.push({
+      type: 'pending_generation',
+      jobId: response.pendingGeneration.jobId,
+      kind: response.pendingGeneration.kind,
+      prompt: response.pendingGeneration.prompt,
+    });
+  }
+
   return blocks;
 }
 

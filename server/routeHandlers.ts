@@ -93,6 +93,10 @@ export function createManifestHttpHandlers(): Record<string, HttpRouteHandler> {
       sendJson(200, await ctx.clearCache(body));
     },
 
+    getMigrationStatus: ({ ctx, sendJson }) => {
+      sendJson(200, ctx.getMigrationStatus());
+    },
+
     unlockLocation: async ({ ctx, params, readJsonBody, sendJson }) => {
       const body = await readJsonBody<{ password: string; rememberPassword?: boolean }>();
       sendClientSettings(

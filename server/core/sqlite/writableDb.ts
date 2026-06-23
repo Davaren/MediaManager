@@ -1,7 +1,16 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import type Database from 'better-sqlite3';
-import initSqlJs, { type Database as SqlJsDatabase, type Statement as SqlJsStatement } from 'sql.js';
+import { type Database as SqlJsDatabase, type Statement as SqlJsStatement } from 'sql.js';
+import {
+  ensureSqliteBackend,
+  getSqlJsModule,
+  resolveUseSqlJs,
+  sqliteUsesSqlJs,
+  tryBetterSqlite,
+} from './sqliteBackend';
+
+export { sqliteUsesSqlJs } from './sqliteBackend';
 
 export interface WritableStatement {
   run(...params: unknown[]): { changes: number };
@@ -17,45 +26,10 @@ export interface WritableDb {
   close(): void;
 }
 
-let sqlJsModule: Awaited<ReturnType<typeof initSqlJs>> | null = null;
-let useSqlJs: boolean | null = null;
-
-function tryBetterSqlite(): typeof Database | null {
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    return require('better-sqlite3') as typeof Database;
-  } catch {
-    return null;
-  }
-}
-
-function canUseBetterSqlite(): boolean {
-  const BetterSqlite = tryBetterSqlite();
-  if (!BetterSqlite) return false;
-  try {
-    const probe = new BetterSqlite(':memory:');
-    probe.close();
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 export async function initWritableSqliteBackend(): Promise<void> {
-  if (useSqlJs !== null) return;
-  useSqlJs = !canUseBetterSqlite();
-  if (useSqlJs) {
-    console.warn(
-      '[PhotoManager] better-sqlite3 unavailable — using sql.js (in-memory WASM). Large libraries may be slow or run out of memory. Run: npx electron-rebuild -f -w better-sqlite3',
-    );
-    sqlJsModule = await initSqlJs({
-      locateFile: (file) => require.resolve(`sql.js/dist/${file}`),
-    });
-  }
-}
-
-export function sqliteUsesSqlJs(): boolean {
-  return useSqlJs === true;
+  await ensureSqliteBackend(
+    '[PhotoManager] better-sqlite3 unavailable — using sql.js (in-memory WASM). Large libraries may be slow or run out of memory. Run: npx electron-rebuild -f -w better-sqlite3',
+  );
 }
 
 class BetterSqliteWritableStatement implements WritableStatement {
@@ -152,6 +126,7 @@ class SqlJsWritableDb implements WritableDb {
   private transactionDepth = 0;
 
   constructor(filePath: string) {
+    const sqlJsModule = getSqlJsModule();
     if (!sqlJsModule) throw new Error('sql.js backend not initialized');
     this.filePath = filePath;
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
@@ -204,11 +179,8 @@ class SqlJsWritableDb implements WritableDb {
 }
 
 export function openWritableDatabase(filePath: string): WritableDb {
-  if (useSqlJs === null) {
-    useSqlJs = !canUseBetterSqlite();
-  }
-  if (useSqlJs) {
-    if (!sqlJsModule) {
+  if (resolveUseSqlJs()) {
+    if (!getSqlJsModule()) {
       throw new Error('sql.js backend not initialized — call initWritableSqliteBackend() first');
     }
     return new SqlJsWritableDb(filePath);
@@ -221,7 +193,7 @@ export function openWritableDatabase(filePath: string): WritableDb {
       /* fall through to sql.js if native load fails */
     }
   }
-  if (!sqlJsModule) {
+  if (!getSqlJsModule()) {
     throw new Error('No SQLite backend available');
   }
   return new SqlJsWritableDb(filePath);

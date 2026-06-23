@@ -49,11 +49,17 @@ export function photoMatchesSearch(photo: PhotoSummary, query: string): boolean 
 export function applyAiFilters(photos: PhotoSummary[], options: PhotosQueryOptions): PhotoSummary[] {
   const analysisStore = getAnalysisStore();
   const facesStore = getFacesStore();
+  // extraTagsForPhoto is only consulted when a tag/NSFW filter is active. Resolve the
+  // whole window's suggested tags in one batched query on first use instead of one
+  // full analysis read per photo, but skip the work entirely when no tag filter runs.
+  let suggestedTagsById: Map<string, string[]> | null = null;
   return applyPhotoAiFilters(photos, options, {
     photoIdsByPerson: (personId) => facesStore.getPhotoIdsByPerson(personId),
     extraTagsForPhoto: (photoId) => {
-      const analysis = analysisStore.get(photoId);
-      return analysis?.suggestedTags ?? [];
+      if (!suggestedTagsById) {
+        suggestedTagsById = analysisStore.getSuggestedTagsMany(photos.map((p) => p.id));
+      }
+      return suggestedTagsById.get(photoId) ?? [];
     },
   });
 }

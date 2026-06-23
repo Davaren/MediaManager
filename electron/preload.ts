@@ -15,7 +15,7 @@ import type {
   Settings,
 } from '../src/shared/types';
 import { IPC_EVENT_CHANNELS } from '../src/shared/routes';
-import { createIpcApiMethods } from '../src/shared/routeBinding';
+import { createEventApiMethods, createIpcApiMethods } from '../src/shared/routeBinding';
 
 function subscribe<T>(channel: string, callback: (payload: T) => void): () => void {
   const listener = (_event: Electron.IpcRendererEvent, payload: T) => callback(payload);
@@ -92,20 +92,7 @@ const api: MediaManagerApi = {
   runAssistantVoiceTool: (payload: import('./shared/types').AssistantVoiceToolRequest) =>
     invoke('ai:assistantVoiceTool', payload) as Promise<AssistantChatResponse>,
 
-  onScanProgress: (cb) => subscribeEvent('scan:progress', cb),
-  onDupeProgress: (cb) => subscribeEvent('dupes:progress', cb),
-  onOrganizeProgress: (cb) => subscribeEvent('organize:progress', cb),
-  onAiProgress: (cb) => subscribeEvent('ai:progress', cb),
-  onRepairProgress: (cb) => subscribeEvent('repair:progress', cb),
-  onStraightenProgress: (cb) => subscribeEvent('straighten:progress', cb),
-  onMetadataEmbedProgress: (cb) => subscribeEvent('metadata-embed:progress', cb),
-  onPhoneBackupExportProgress: (cb) => subscribeEvent('phone-backup-export:progress', cb),
-  onPhotosChanged: (cb) => subscribeEvent('photos:changed', () => cb()),
-  onSettingsChanged: (cb) => subscribeEvent('settings:changed', () => cb()),
-  onReviewQueueReady: (cb) => subscribeEvent('ai:reviewQueueReady', cb),
-  onReviewDelta: (cb) => subscribeEvent('ai:reviewDelta', cb),
-  onClusterProgress: (cb) => subscribeEvent('ai:clusterProgress', cb),
-  onAutoAssignProgress: (cb) => subscribeEvent('ai:autoAssignProgress', cb),
+  ...createEventApiMethods(subscribeEvent),
 };
 
 export type Api = MediaManagerApi;

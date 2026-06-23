@@ -97,7 +97,7 @@ export class MediaService {
     }
 
     if (geometryChanged && photo) {
-      const location = this.deps.settings.get().locations.find((l) => l.id === photo.locationId);
+      const location = this.deps.settings.getLocation(photo.locationId);
       void resolvePhotoDiskPath(photo, location)
         .then((diskPath) =>
           refreshFacesForPhoto(
@@ -153,7 +153,7 @@ export class MediaService {
     }
 
     if (hadEdits && photo) {
-      const location = this.deps.settings.get().locations.find((l) => l.id === photo.locationId);
+      const location = this.deps.settings.getLocation(photo.locationId);
       void resolvePhotoDiskPath(photo, location)
         .then((diskPath) =>
           refreshFacesForPhoto(
@@ -211,7 +211,7 @@ export class MediaService {
         ],
         { emit: false, flush: false },
       );
-      const location = settings.get().locations.find((l) => l.id === photo.locationId);
+      const location = settings.getLocation(photo.locationId);
       void resolvePhotoDiskPath(photo, location)
         .then((diskPath) =>
           refreshFacesForPhoto(
@@ -237,7 +237,7 @@ export class MediaService {
         });
     } else {
       const newId = photoId(result.path);
-      const location = settings.get().locations.find((l) => l.id === photo.locationId);
+      const location = settings.getLocation(photo.locationId);
       if (location) {
         const stat = fs.statSync(result.path);
         index.upsert({
@@ -264,7 +264,7 @@ export class MediaService {
     const { index, settings } = this.deps;
     const photo = index.get(id);
     if (!photo) return null;
-    const location = settings.get().locations.find((l) => l.id === photo.locationId);
+    const location = settings.getLocation(photo.locationId);
     try {
       const diskPath = await resolvePhotoDiskPath(photo, location);
       const override = renderPath(id);
@@ -301,7 +301,7 @@ export class MediaService {
     const { index, settings } = this.deps;
     const photo = index.get(id);
     if (!photo) return null;
-    const location = settings.get().locations.find((l) => l.id === photo.locationId);
+    const location = settings.getLocation(photo.locationId);
     const override = renderPath(id);
     try {
       const diskPath = override ?? (await resolvePhotoDiskPath(photo, location));
@@ -326,7 +326,7 @@ export class MediaService {
     const { index, settings } = this.deps;
     const photo = index.get(id);
     if (!photo) return null;
-    const location = settings.get().locations.find((l) => l.id === photo.locationId);
+    const location = settings.getLocation(photo.locationId);
     try {
       const diskPath = await resolvePhotoDiskPath(photo, location);
       const buf = await loadBaseImage(diskPath);
@@ -360,7 +360,7 @@ export class MediaService {
     if (!meta) return null;
     const photo = this.deps.index.get(meta.photoId);
     if (!photo || (photo.kind !== 'photo' && photo.kind !== 'video')) return null;
-    const location = this.deps.settings.get().locations.find((l) => l.id === photo.locationId);
+    const location = this.deps.settings.getLocation(photo.locationId);
     try {
       const diskPath = await resolvePhotoDiskPath(photo, location);
       const sourcePath = resolveEffectivePhotoPath(meta.photoId, diskPath);

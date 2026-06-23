@@ -3,6 +3,7 @@ import { useViewport } from '../hooks/useViewport';
 import { isCompactLayout } from '../platform';
 import AppToolbar from './AppToolbar';
 import SegmentedControl from './ui/SegmentedControl';
+import TabList, { type TabListItem } from './ui/TabList';
 import { useBackgroundTaskState } from '../context/BackgroundTasks';
 import type { AiHubTab } from './AiHubPanel';
 
@@ -57,6 +58,22 @@ export default function AiHubShell({
       ),
   }));
 
+  const hubTabItems: TabListItem<AiHubTab>[] = HUB_TABS.map((tab) => ({
+    value: tab,
+    label: AI_HUB_TAB_LABELS[tab],
+    trailing:
+      tab === 'review' && reviewBadgeCount > 0 ? (
+        <span className="app-tab-count dupe-tab-count">{reviewBadgeCount}</span>
+      ) : tab === 'analyze' && analysisRunning ? (
+        <span
+          className="app-tab-count dupe-tab-count dupe-tab-count--running"
+          aria-label="Analysis running"
+        >
+          ⟳
+        </span>
+      ) : undefined,
+  }));
+
   const hubTabs = compact ? (
     <SegmentedControl
       value={activeTab}
@@ -66,28 +83,13 @@ export default function AiHubShell({
       className="ai-hub-segmented"
     />
   ) : (
-    <div className="ai-hub-tabs dupe-tabs" role="tablist" aria-label="AI hub sections">
-      {HUB_TABS.map((tab) => (
-        <button
-          key={tab}
-          type="button"
-          role="tab"
-          aria-selected={activeTab === tab}
-          className={`dupe-tab${activeTab === tab ? ' active' : ''}`}
-          onClick={() => onTabChange(tab)}
-        >
-          {AI_HUB_TAB_LABELS[tab]}
-          {tab === 'review' && reviewBadgeCount > 0 && (
-            <span className="dupe-tab-count">{reviewBadgeCount}</span>
-          )}
-          {tab === 'analyze' && analysisRunning && (
-            <span className="dupe-tab-count dupe-tab-count--running" aria-label="Analysis running">
-              ⟳
-            </span>
-          )}
-        </button>
-      ))}
-    </div>
+    <TabList
+      value={activeTab}
+      items={hubTabItems}
+      onChange={onTabChange}
+      aria-label="AI hub sections"
+      className="ai-hub-tabs"
+    />
   );
 
   return (

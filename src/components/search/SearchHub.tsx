@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../api';
+import { FilterChip } from '../ui/FilterChip';
 import type { GeoPlaceSummary, ManagedLocation, PersonWithStats } from '../../shared/types';
 import {
   parseLibrarySearchInput,
@@ -192,14 +193,9 @@ export function SearchHub({
         {chips.length > 0 ? (
           <div className="search-hub-chips">
             {chips.map((chip) => (
-              <button
-                key={chip.key}
-                type="button"
-                className="filter-chip"
-                onClick={() => removeChip(chip.key)}
-              >
+              <FilterChip key={chip.key} onClick={() => removeChip(chip.key)}>
                 {chip.label} ×
-              </button>
+              </FilterChip>
             ))}
           </div>
         ) : null}

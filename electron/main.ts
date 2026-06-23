@@ -398,6 +398,7 @@ function createIpcHandlerMap(): Record<string, (...args: unknown[]) => unknown> 
       ),
     'cache:stats': () => ctx!.getCacheStats(),
     'cache:clear': (request) => ctx!.clearCache(request as ClearCacheRequest),
+    'migration:status': () => ctx!.getMigrationStatus(),
     'locations:unlock': (id, password, rememberPassword) =>
       ctx!
         .unlockLocation(id as string, password as string, (rememberPassword as boolean) ?? false)
@@ -774,8 +775,7 @@ function registerIpc(): void {
 
 async function bootstrapBackend(): Promise<void> {
   console.log('[PhotoManager] Initializing SQLite backends…');
-  await initReadonlySqliteBackend();
-  await initWritableSqliteBackend();
+  await Promise.all([initReadonlySqliteBackend(), initWritableSqliteBackend()]);
 
   console.log('[PhotoManager] Opening library store…');
   initLibraryStore();

@@ -11,7 +11,7 @@ import type {
   PhoneMessagesResult,
   PhoneNote,
 } from '../../../../../src/shared/types';
-import { tableExists, columnExists, type PhoneDb } from '../dbUtils';
+import { tableExists, columnExists, fetchGroupedByKey, type PhoneDb } from '../dbUtils';
 import { pickSchemaHandler, type PhoneSchemaHandler } from '../types';
 
 function isBugleDb(db: PhoneDb): boolean {
@@ -325,15 +325,31 @@ function readMmsMessages(db: PhoneDb, query: PhoneMessagesQuery): PhoneMessagesR
 
     const hasMore = rows.length > limit;
     const slice = hasMore ? rows.slice(0, limit) : rows;
+    const messageIds = slice.map((r) => r.id);
+
+    // Batch the per-message addr/part lookups into one chunked query each.
+    const addrByMessage = hasAddr
+      ? fetchGroupedByKey<{ msg_id: number; address: string }>(
+          db,
+          messageIds,
+          (placeholders) =>
+            `SELECT msg_id, address FROM addr WHERE type IN (137, 151) AND msg_id IN (${placeholders})`,
+          'msg_id',
+        )
+      : new Map<number | string, { msg_id: number; address: string }[]>();
+
+    const partsByMessage = hasPart
+      ? fetchGroupedByKey<{ mid: number; attachment_id: number; mime_type?: string; filename?: string }>(
+          db,
+          messageIds,
+          (placeholders) =>
+            `SELECT mid, _id AS attachment_id, ct AS mime_type, _data AS filename FROM part WHERE mid IN (${placeholders})`,
+          'mid',
+        )
+      : new Map<number | string, { mid: number; attachment_id: number; mime_type?: string; filename?: string }[]>();
 
     const messages: PhoneMessage[] = slice.map((r) => {
-      let handle: string | undefined;
-      if (hasAddr) {
-        const addr = db
-          .prepare('SELECT address FROM addr WHERE msg_id = ? AND type IN (137, 151) LIMIT 1')
-          .get(r.id) as { address: string } | undefined;
-        handle = addr?.address;
-      }
+      const handle = hasAddr ? addrByMessage.get(r.id)?.[0]?.address : undefined;
       const msg: PhoneMessage = {
         id: r.id,
         chatId: r.chat_id,
@@ -342,17 +358,13 @@ function readMmsMessages(db: PhoneDb, query: PhoneMessagesQuery): PhoneMessagesR
         isFromMe: r.msg_box === 1,
         handle,
       };
-      if (hasPart) {
-        const parts = db
-          .prepare('SELECT _id AS attachment_id, ct AS mime_type, _data AS filename FROM part WHERE mid = ?')
-          .all(r.id) as { attachment_id: number; mime_type?: string; filename?: string }[];
-        if (parts.length > 0) {
-          msg.attachments = parts.map((p) => ({
-            attachmentId: p.attachment_id,
-            fileName: p.filename,
-            mimeType: p.mime_type,
-          }));
-        }
+      const parts = partsByMessage.get(r.id);
+      if (parts && parts.length > 0) {
+        msg.attachments = parts.map((p) => ({
+          attachmentId: p.attachment_id,
+          fileName: p.filename,
+          mimeType: p.mime_type,
+        }));
       }
       return msg;
     });

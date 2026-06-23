@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { intersectSets, unionSets } from './filterIndex';
+import { intersectSets, unionSets } from './setOps';
 
-describe('filterIndex set helpers', () => {
+describe('setOps helpers', () => {
   it('intersects sets by smallest first', () => {
     const result = intersectSets([new Set(['a', 'b', 'c']), new Set(['b', 'c']), new Set(['c', 'd'])]);
     assert.deepEqual([...result], ['c']);

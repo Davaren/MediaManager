@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
+import { ensurePendingGenerationBlocks, hasPendingGenerationBlock } from '../lib/ensurePendingGenerationBlocks';
 import { supportsLibraryAssistant } from '../platform';
 import { bypassStartupAiStatus } from '../shared/startupBypass';
 import { useSettingsQuery } from '../hooks/useSettingsQuery';
@@ -262,7 +263,7 @@ export default function LibraryAssistantPanel({
         role: 'assistant',
         content: response.reply,
         generatedMedia: response.generatedMedia,
-        blocks: response.blocks,
+        blocks: ensurePendingGenerationBlocks(response),
       };
       setMessages([...nextMessages, assistantMsg]);
       if (response.sessionState) setSessionState(response.sessionState);
@@ -358,7 +359,7 @@ export default function LibraryAssistantPanel({
           {
             role: 'assistant',
             content: result.reply,
-            blocks: result.blocks,
+            blocks: ensurePendingGenerationBlocks(result),
             generatedMedia: result.generatedMedia,
           },
         ]);
@@ -499,6 +500,7 @@ export default function LibraryAssistantPanel({
               const textBlock = msg.blocks?.find((b) => b.type === 'text');
               const displayText =
                 textBlock?.type === 'text' ? textBlock.content : msg.content;
+              const showPendingGeneration = hasPendingGenerationBlock(msg.blocks);
 
               return (
               <div
@@ -522,7 +524,7 @@ export default function LibraryAssistantPanel({
                     >
                       {displayText}
                     </button>
-                  ) : (
+                  ) : showPendingGeneration ? null : (
                     displayText
                   )}
                   {!msg.blocks?.length && msg.generatedMedia?.type === 'image' && (

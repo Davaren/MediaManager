@@ -1060,12 +1060,6 @@ export class AiService {
     };
   }
 
-  warmReviewQueueOnStartup(): void {
-    setImmediate(() => {
-      void this.getFaceReviewQueue().catch(() => undefined);
-    });
-  }
-
   async getFaceReviewQueue(preview?: ReviewPreviewOptions): Promise<UnifiedReviewQueue> {
     const ai = { ...DEFAULT_AI_SETTINGS, ...this.deps.settings.get().ai };
     const normalizedAi = normalizeAiSettings(ai);

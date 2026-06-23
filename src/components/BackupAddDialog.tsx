@@ -3,7 +3,7 @@ import { api } from '../api';
 import { useAsyncAction } from '../hooks/useAsyncAction';
 import { toErrorMessage } from '../lib/errors';
 import PathPickerField from './ui/PathPickerField';
-import Dialog from './ui/Dialog';
+import Dialog, { DialogFooter } from './ui/Dialog';
 
 interface Props {
   onClose: () => void;
@@ -56,14 +56,14 @@ export default function BackupAddDialog({ onClose, onAdded }: Props) {
         browseDisabled={busy}
       />
       {displayError && <p className="send-to-folder-error">{displayError}</p>}
-      <div className="editor-dialog-actions">
+      <DialogFooter>
         <button type="button" className="button-secondary" disabled={busy} onClick={onClose}>
           Cancel
         </button>
         <button type="button" className="button-primary" disabled={busy} onClick={() => void submit()}>
           {busy ? 'Adding…' : 'Add backup'}
         </button>
-      </div>
+      </DialogFooter>
     </Dialog>
   );
 }

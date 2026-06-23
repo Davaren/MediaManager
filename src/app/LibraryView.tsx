@@ -7,10 +7,11 @@ import LibraryToolbar from '../components/LibraryToolbar';
 import ResizeHandle from '../components/ResizeHandle';
 import ViewLoading from '../components/ViewLoading';
 import { ToolbarGroup } from '../components/ui/Toolbar';
+import { FilterChip } from '../components/ui/FilterChip';
 import { useViewport } from '../hooks/useViewport';
 import { isCompactLayout, supportsImageStraighten } from '../platform';
 import { api } from '../api';
-import { isBackupPhoto } from '../backupPhotos';
+import { isBackupPhoto, isDownloadableBackupPhoto } from '../backupPhotos';
 import { isRepairablePhoto } from '../shared/imageRepair';
 import type { PreviewContextMenuScope } from '../shared/contextMenuScope';
 import { locationDisplayName } from '../format';
@@ -29,13 +30,6 @@ import type {
   SortMode,
 } from '../shared/types';
 import type { LibraryViewMode } from '../shared/viewMode';
-
-function isDownloadableBackupPhoto(
-  photo: PhotoSummary | undefined,
-  locations: ManagedLocation[],
-): boolean {
-  return isBackupPhoto(photo, locations);
-}
 
 export interface LibraryViewProps {
   locations: ManagedLocation[];
@@ -357,10 +351,8 @@ function LibraryView({
     if (librarySearchState) {
       for (const chip of searchQuerySummary(librarySearchState, peopleForChipLabels)) {
         chips.push(
-          <button
+          <FilterChip
             key={chip.key}
-            type="button"
-            className="filter-chip"
             onClick={() => {
               if (chip.clear === 'search') onSearchQueryChange('');
               else if (chip.clear === 'personIds') onClearPersonFilters();
@@ -375,34 +367,33 @@ function LibraryView({
             }}
           >
             {chip.label} ×
-          </button>,
+          </FilterChip>,
         );
       }
     }
     if (personFilters.length > 1) {
       chips.push(
-        <button
+        <FilterChip
           key="person-match"
-          type="button"
-          className="filter-chip filter-chip--toggle"
+          variant="toggle"
           onClick={() => onPersonMatchChange(personMatch === 'all' ? 'any' : 'all')}
         >
           {personMatch === 'all' ? 'All people' : 'Any people'}
-        </button>,
+        </FilterChip>,
       );
     }
     if (similarFilter) {
       chips.push(
-        <button key="similar" type="button" className="filter-chip" onClick={onClearSimilarFilter}>
+        <FilterChip key="similar" onClick={onClearSimilarFilter}>
           Similar ×
-        </button>,
+        </FilterChip>,
       );
     }
     if (chips.length > 0 && onClearAllFilters) {
       chips.push(
-        <button key="clear-all" type="button" className="filter-chip filter-chip--clear" onClick={onClearAllFilters}>
+        <FilterChip key="clear-all" variant="clear" onClick={onClearAllFilters}>
           Clear all
-        </button>,
+        </FilterChip>,
       );
     }
     return chips.length > 0 ? chips : null;

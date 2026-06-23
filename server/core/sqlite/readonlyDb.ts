@@ -1,44 +1,19 @@
 import * as fs from 'fs';
 import type Database from 'better-sqlite3';
-import initSqlJs, { type Database as SqlJsDatabase, type Statement as SqlJsStatement } from 'sql.js';
+import { type Database as SqlJsDatabase, type Statement as SqlJsStatement } from 'sql.js';
+import {
+  ensureSqliteBackend,
+  getSqlJsModule,
+  resolveUseSqlJs,
+  tryBetterSqlite,
+} from './sqliteBackend';
 
 export type ReadonlyDb = Pick<Database.Database, 'prepare' | 'close'>;
 
-let sqlJsModule: Awaited<ReturnType<typeof initSqlJs>> | null = null;
-let useSqlJs: boolean | null = null;
-
-function tryBetterSqlite(): typeof Database | null {
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    return require('better-sqlite3') as typeof Database;
-  } catch {
-    return null;
-  }
-}
-
-function canUseBetterSqlite(): boolean {
-  const BetterSqlite = tryBetterSqlite();
-  if (!BetterSqlite) return false;
-  try {
-    const probe = new BetterSqlite(':memory:');
-    probe.close();
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 export async function initReadonlySqliteBackend(): Promise<void> {
-  if (useSqlJs !== null) return;
-  useSqlJs = !canUseBetterSqlite();
-  if (useSqlJs) {
-    console.warn(
-      '[PhotoManager] better-sqlite3 unavailable for readonly DB — using sql.js. Run: npx electron-rebuild -f -w better-sqlite3',
-    );
-    sqlJsModule = await initSqlJs({
-      locateFile: (file) => require.resolve(`sql.js/dist/${file}`),
-    });
-  }
+  await ensureSqliteBackend(
+    '[PhotoManager] better-sqlite3 unavailable for readonly DB — using sql.js. Run: npx electron-rebuild -f -w better-sqlite3',
+  );
 }
 
 class SqlJsPreparedStatement {
@@ -63,6 +38,7 @@ class SqlJsReadonlyDb implements ReadonlyDb {
   private readonly db: SqlJsDatabase;
 
   constructor(source: string | Buffer) {
+    const sqlJsModule = getSqlJsModule();
     if (!sqlJsModule) throw new Error('sql.js backend not initialized');
     const bytes = typeof source === 'string' ? fs.readFileSync(source) : source;
     this.db = new sqlJsModule.Database(bytes);
@@ -78,11 +54,8 @@ class SqlJsReadonlyDb implements ReadonlyDb {
 }
 
 function openReadonlyDb(source: string | Buffer): ReadonlyDb {
-  if (useSqlJs === null) {
-    useSqlJs = !canUseBetterSqlite();
-  }
-  if (useSqlJs) {
-    if (!sqlJsModule) {
+  if (resolveUseSqlJs()) {
+    if (!getSqlJsModule()) {
       throw new Error('sql.js backend not initialized — call initReadonlySqliteBackend() first');
     }
     return new SqlJsReadonlyDb(source);

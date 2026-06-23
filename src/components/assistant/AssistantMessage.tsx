@@ -5,6 +5,7 @@ import { PhotoStripBlock } from './blocks/PhotoStripBlock';
 import { SearchResultBlock } from './blocks/SearchResultBlock';
 import { PersonListBlock } from './blocks/PersonListBlock';
 import { GeneratedMediaBlock } from './blocks/GeneratedMediaBlock';
+import { PendingGenerationBlock } from './blocks/PendingGenerationBlock';
 import { PendingActionBlock } from './blocks/PendingActionBlock';
 import { DisambiguationBlock } from './blocks/DisambiguationBlock';
 import { DidYouMeanBlock } from './blocks/DidYouMeanBlock';
@@ -88,6 +89,16 @@ export default function AssistantMessageBlocks({
               <GeneratedMediaBlock
                 key={`media-${i}`}
                 block={block}
+                onReusePrompt={onReusePrompt}
+              />
+            );
+          case 'pending_generation':
+            return (
+              <PendingGenerationBlock
+                key={`gen-${block.jobId}`}
+                jobId={block.jobId}
+                kind={block.kind}
+                prompt={block.prompt}
                 onReusePrompt={onReusePrompt}
               />
             );

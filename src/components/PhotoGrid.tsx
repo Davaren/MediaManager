@@ -292,6 +292,9 @@ function PhotoGrid({
   });
   const scheduleVisibleRangeUpdateRef = useRef<() => void>(() => {});
   const scheduleScrubberUpdateRef = useRef<(top: number) => void>(() => {});
+  const scrollToSyncRef = useRef<(top: number, silent?: boolean) => void>(() => {});
+  const scrollAnchorFlatRef = useRef(0);
+  const appliedResetScrollKeyRef = useRef(resetScrollKey);
   const loadMoreRequestedRef = useRef(false);
 
   const syncScrubberScrollTop = useCallback((top: number) => {
@@ -328,14 +331,30 @@ function PhotoGrid({
     el.scrollTop = clamped;
     scrollTopRef.current = clamped;
     lastVisibleRowsRef.current = { first: -1, last: -1 };
+    if (layoutParamsRef.current) {
+      scrollAnchorFlatRef.current = gridFlatIndexAtScrollTop(
+        layoutParamsRef.current,
+        clamped,
+        sectionChunksRef.current,
+      );
+    }
     if (!silent) syncScrubberScrollTop(clamped);
     scheduleVisibleRangeUpdateRef.current();
   }, [syncScrubberScrollTop]);
+
+  scrollToSyncRef.current = scrollToSync;
 
   const handleScroll = useCallback(() => {
     const el = viewportRef.current;
     if (!el) return;
     scrollTopRef.current = el.scrollTop;
+    if (layoutParamsRef.current) {
+      scrollAnchorFlatRef.current = gridFlatIndexAtScrollTop(
+        layoutParamsRef.current,
+        el.scrollTop,
+        sectionChunksRef.current,
+      );
+    }
     if (!scrubbing) {
       scheduleScrubberUpdateRef.current(el.scrollTop);
       if (hasMore && onLoadMore && !loadingMore && !loadMoreRequestedRef.current) {
@@ -550,7 +569,10 @@ function PhotoGrid({
     [getContextMenuPhoto, isDeletablePhoto],
   );
 
-  const useLazySectionLayout = !!(sectionBoundaries && effectiveTotal > 0);
+  // Windowed libraries (groupBy none) have no section boundaries but still need
+  // totalCount-based layout so eviction/loading does not collapse scroll height.
+  const useLazySectionLayout =
+    effectiveTotal > 0 && (!!onEnsureRange || (sectionBoundaries?.length ?? 0) > 0);
 
   const layoutParams = useMemo((): GridLayoutParams | null => {
     if (!useLazySectionLayout) return null;
@@ -665,8 +687,11 @@ function PhotoGrid({
   }, [layoutParams, sectionChunks, visibleRowRange]);
 
   useEffect(() => {
-    scrollToSync(0);
-  }, [resetScrollKey, scrollToSync]);
+    if (appliedResetScrollKeyRef.current === resetScrollKey) return;
+    appliedResetScrollKeyRef.current = resetScrollKey;
+    scrollAnchorFlatRef.current = 0;
+    scrollToSyncRef.current(0);
+  }, [resetScrollKey]);
 
   rowsRef.current = rows;
   sectionOffsetsRef.current = sectionOffsets;
@@ -820,16 +845,31 @@ function PhotoGrid({
 
   scheduleVisibleRangeUpdateRef.current = scheduleVisibleRangeUpdate;
 
-  /** Keep viewport position when new pages append below the fold. */
+  /** Recover scroll only when the browser drops scrollTop — never pull down from a valid position. */
   useLayoutEffect(() => {
     const el = viewportRef.current;
-    if (!el || pendingScrollIndexRef.current !== null) return;
-    const saved = scrollTopRef.current;
-    if (saved > 0 && el.scrollTop < saved - 2) {
-      el.scrollTop = saved;
-      scheduleVisibleRangeUpdate();
+    if (!el || pendingScrollIndexRef.current !== null || scrubbing) return;
+
+    const savedTop = scrollTopRef.current;
+    if (savedTop <= 48 || el.scrollTop >= savedTop - 48) return;
+
+    if (layoutParams) {
+      const flatIndex =
+        scrollAnchorFlatRef.current > 0
+          ? scrollAnchorFlatRef.current
+          : gridFlatIndexAtScrollTop(layoutParams, savedTop, sectionChunksRef.current);
+      const y = resolveYForFlatIndex(flatIndex);
+      if (y !== null) {
+        el.scrollTop = y;
+        scrollTopRef.current = y;
+        scheduleVisibleRangeUpdate();
+      }
+      return;
     }
-  }, [sections, rows, scheduleVisibleRangeUpdate]);
+
+    el.scrollTop = savedTop;
+    scheduleVisibleRangeUpdate();
+  }, [sections, layoutParams, resolveYForFlatIndex, scheduleVisibleRangeUpdate, scrubbing]);
 
   useLayoutEffect(() => {
     scheduleVisibleRangeUpdate();
@@ -1098,7 +1138,7 @@ function PhotoGrid({
               </div>
             );
           }
-          const baseFlat = sectionBoundaries?.length
+          const baseFlat = layoutParams
             ? row.startIndex
             : sectionOffsets[row.sectionIndex]! + row.startIndex;
           const photos: PhotoSummary[] = [];
@@ -1124,7 +1164,7 @@ function PhotoGrid({
               renderDetailsRow(photo, flatIndices[col]!, row.y, thumbPriority),
             );
           }
-          if (photos.length < row.count && sectionBoundaries?.length) {
+          if (photos.length < row.count && layoutParams) {
             const cells = [];
             for (let col = 0; col < row.count; col++) {
               const flatIndex = baseFlat + col;

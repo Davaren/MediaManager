@@ -15,7 +15,7 @@ import type {
 import { iosMessageDateToMs } from '../../../ios/smsDb';
 import { readLegacyMessageAttachments } from '../../../ios/legacyAttachments';
 import { likePattern, resolveIosMessageText } from '../../../ios/messageText';
-import { columnExists, coreDataDateToMs, filterBySearch, tableExists } from '../dbUtils';
+import { columnExists, coreDataDateToMs, fetchGroupedByKey, filterBySearch, tableExists } from '../dbUtils';
 import { iosContactHasAvatar } from '../../../phone/contactAvatar';
 import { pickSchemaHandler, type PhoneSchemaHandler } from '../types';
 
@@ -86,6 +86,7 @@ function readLegacyIosChats(db: ReadonlyDb, search?: string): PhoneChatSummary[]
       const imRows = db
         .prepare(
           `SELECT DISTINCT c.ROWID AS id,
+                  c.chat_identifier AS chat_identifier,
                   COALESCE(c.chat_identifier, c.room_name, 'Unknown') AS title,
                   (SELECT MAX(m.date) FROM message m WHERE m.madrid_handle = c.chat_identifier) AS last_date
            FROM madrid_chat c
@@ -95,19 +96,21 @@ function readLegacyIosChats(db: ReadonlyDb, search?: string): PhoneChatSummary[]
            ) OR COALESCE(c.chat_identifier, c.room_name, '') LIKE ?
            ORDER BY last_date IS NULL, last_date DESC`,
         )
-        .all(...bind, titleLike) as { id: number; title: string; last_date?: number }[];
+        .all(...bind, titleLike) as {
+        id: number;
+        chat_identifier?: string;
+        title: string;
+        last_date?: number;
+      }[];
       for (const r of imRows) {
-        const chat = db
-          .prepare('SELECT chat_identifier FROM madrid_chat WHERE ROWID = ?')
-          .get(r.id) as { chat_identifier?: string } | undefined;
-        const previewRow = chat?.chat_identifier
+        const previewRow = r.chat_identifier
           ? (db
               .prepare(
                 `SELECT text, ${hasAttributedBody ? 'attributedBody' : 'NULL AS attributedBody'}
                  FROM message WHERE madrid_handle = ? AND ${match}
                  ORDER BY date DESC LIMIT 1`,
               )
-              .get(chat.chat_identifier, ...bind) as { text?: string; attributedBody?: unknown } | undefined)
+              .get(r.chat_identifier, ...bind) as { text?: string; attributedBody?: unknown } | undefined)
           : undefined;
         chats.push({
           id: -r.id,
@@ -432,15 +435,33 @@ function readModernIosMessages(db: ReadonlyDb, query: PhoneMessagesQuery): Phone
     const hasMore = rows.length > limit;
     const slice = hasMore ? rows.slice(0, limit) : rows;
 
-    let attSql: string | undefined;
+    // Resolve attachments for the whole page in one chunked query instead of one per message.
+    type IosAttachmentRow = {
+      message_id: number;
+      attachment_id: number;
+      transfer_name?: string;
+      mime_type?: string;
+      filename?: string;
+    };
+    let attachmentsByMessage = new Map<number | string, IosAttachmentRow[]>();
     if (hasAttachment) {
-      attSql = `SELECT a.ROWID AS attachment_id`;
-      attSql += hasTransferName ? `, a.transfer_name` : `, NULL AS transfer_name`;
-      attSql += hasAttachmentMimeType ? `, a.mime_type` : `, NULL AS mime_type`;
-      attSql += hasAttachmentFilename ? `, a.filename` : `, NULL AS filename`;
-      attSql += ` FROM attachment a
-                  JOIN message_attachment_join maj ON maj.attachment_id = a.ROWID
-                  WHERE maj.message_id = ?`;
+      const attachmentMessageIds = slice
+        .filter((r) => !hasCacheAttachmentsCol || r.cache_has_attachments === 1)
+        .map((r) => r.id);
+      const attCols =
+        `${hasTransferName ? 'a.transfer_name' : 'NULL AS transfer_name'}, ` +
+        `${hasAttachmentMimeType ? 'a.mime_type' : 'NULL AS mime_type'}, ` +
+        `${hasAttachmentFilename ? 'a.filename' : 'NULL AS filename'}`;
+      attachmentsByMessage = fetchGroupedByKey<IosAttachmentRow>(
+        db,
+        attachmentMessageIds,
+        (placeholders) =>
+          `SELECT maj.message_id AS message_id, a.ROWID AS attachment_id, ${attCols}
+           FROM attachment a
+           JOIN message_attachment_join maj ON maj.attachment_id = a.ROWID
+           WHERE maj.message_id IN (${placeholders})`,
+        'message_id',
+      );
     }
 
     const messages: PhoneMessage[] = slice.map((r) => {
@@ -452,18 +473,14 @@ function readModernIosMessages(db: ReadonlyDb, query: PhoneMessagesQuery): Phone
         isFromMe: r.is_from_me === 1,
         handle: r.handle ?? undefined,
       };
-      if (hasAttachment && attSql && (!hasCacheAttachmentsCol || r.cache_has_attachments === 1)) {
-        const attRows = db
-          .prepare(attSql)
-          .all(r.id) as { attachment_id: number; transfer_name?: string; mime_type?: string; filename?: string }[];
-        if (attRows.length > 0) {
-          msg.attachments = attRows.map((a) => ({
-            attachmentId: a.attachment_id,
-            fileName: a.transfer_name ?? a.filename?.split(/[/\\]/).pop(),
-            mimeType: a.mime_type,
-            storagePath: a.filename ?? undefined,
-          }));
-        }
+      const attRows = attachmentsByMessage.get(r.id);
+      if (attRows && attRows.length > 0) {
+        msg.attachments = attRows.map((a) => ({
+          attachmentId: a.attachment_id,
+          fileName: a.transfer_name ?? a.filename?.split(/[/\\]/).pop(),
+          mimeType: a.mime_type,
+          storagePath: a.filename ?? undefined,
+        }));
       }
       return msg;
     });

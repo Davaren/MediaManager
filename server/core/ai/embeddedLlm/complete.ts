@@ -6,7 +6,8 @@ import { resolveModalityConnection } from '../aiModalitySettings';
 import type { OpenAiFunctionToolDef, AgentConversationMessage, AgentToolCall, AgentCompletionOutcome } from '../remoteLlmClient';
 import type { OpenAiFunctionTool } from '../../../../src/shared/agentToolsRegistry';
 import { isEmbeddedChatReady } from './download';
-import { ensureEmbeddedGenerator } from './gemma';
+// './gemma' pulls @huggingface/transformers (and onnxruntime-node); import it
+// lazily so it stays off the startup path and only loads for in-process inference.
 import { resolveDesktopEmbeddedProfile } from './download';
 import {
   completeEmbeddedGemmaInWorker,
@@ -38,6 +39,7 @@ export async function checkEmbeddedChatStatus(
     if (isEmbeddedLlmWorkerAvailable()) {
       await loadEmbeddedGemmaInWorker(profile);
     } else {
+      const { ensureEmbeddedGenerator } = await import('./gemma');
       await ensureEmbeddedGenerator(profile);
     }
     return { available: true, model: profile.label };
@@ -82,6 +84,7 @@ export async function completeEmbeddedAgentWithTools(
       );
     }
 
+    const { ensureEmbeddedGenerator } = await import('./gemma');
     const generator = await ensureEmbeddedGenerator({ ...profile, modelId });
     const pipelineMessages = toPipelineChatMessages(messages);
 

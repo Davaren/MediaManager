@@ -291,6 +291,8 @@
   flex-wrap: wrap;
 }
 
+/* `app-tab*` are the canonical names; `dupe-tab*` are kept as aliases. */
+.app-tabs,
 .dupe-tabs {
   display: flex;
   gap: 2px;
@@ -299,6 +301,7 @@
   background: var(--surface);
 }
 
+.app-tab,
 .dupe-tab {
   display: inline-flex;
   align-items: center;
@@ -314,15 +317,18 @@
   margin-bottom: -1px;
 }
 
+.app-tab:hover,
 .dupe-tab:hover {
   color: var(--text);
 }
 
+.app-tab.active,
 .dupe-tab.active {
   color: var(--text);
   border-bottom-color: var(--accent);
 }
 
+.app-tab-count,
 .dupe-tab-count {
   font-size: 11px;
   font-weight: 600;
@@ -332,11 +338,13 @@
   border-radius: 999px;
 }
 
+.app-tab.active .app-tab-count,
 .dupe-tab.active .dupe-tab-count {
   color: var(--accent);
   background: var(--accent-soft);
 }
 
+.app-tab-count--running,
 .dupe-tab-count--running {
   color: var(--accent);
   animation: nav-badge-spin 1.2s linear infinite;
