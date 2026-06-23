@@ -23,6 +23,7 @@ import {
 import type { AssistantTurnContext } from '../../../../src/shared/assistantRunner';
 import { runSingleShotAssistant } from '../../../../src/shared/assistantRunner';
 import type { RoutedToolCall } from '../../../../src/shared/assistantIntentRouter';
+import { waitForGenerationJob } from '../generationJobs';
 import { completeChatWithTools } from '../providers/registry';
 import type { AgentCompletionOutcome, AgentConversationMessage } from '../remoteLlmClient';
 
@@ -121,6 +122,15 @@ async function autoChainGenerateVideo(
   opts: SingleShotTurnOptions,
   session: AssistantSessionState | undefined,
 ): Promise<AssistantChatResponse> {
+  const finished = await waitForGenerationJob(imageJobId);
+  if (!finished || finished.status === 'failed') {
+    return {
+      reply: finished?.error ?? 'Image generation failed before video could start.',
+      toolUsed: 'generateMedia',
+      sessionState: session,
+    };
+  }
+  const previewUrl = finished.previewUrl ?? `/api/ai/generate/${imageJobId}/preview`;
   const motionPrompt =
     extractVideoMotionPrompt(opts.userMessage) ??
     'natural motion bringing the scene to life';
@@ -139,7 +149,7 @@ async function autoChainGenerateVideo(
       ...session,
       lastGeneratedImage: {
         jobId: imageJobId,
-        url: '',
+        url: previewUrl,
         prompt: opts.userMessage,
       },
     },

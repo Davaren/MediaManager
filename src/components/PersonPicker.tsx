@@ -20,6 +20,8 @@ interface Props {
   autoFocus?: boolean;
   disabled?: boolean;
   label?: string;
+  /** Called when the user focuses or edits the search field. */
+  onInteractionStart?: () => void;
 }
 
 function normalizeName(value: string): string {
@@ -39,6 +41,7 @@ export default function PersonPicker({
   autoFocus,
   disabled,
   label = 'Assign to',
+  onInteractionStart,
 }: Props) {
   const listId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -159,10 +162,14 @@ export default function PersonPicker({
           aria-autocomplete="list"
           onChange={(e) => {
             queryDirtyRef.current = true;
+            onInteractionStart?.();
             setQuery(e.target.value);
             setOpen(true);
           }}
-          onFocus={() => setOpen(true)}
+          onFocus={() => {
+            onInteractionStart?.();
+            setOpen(true);
+          }}
           onBlur={() => {
             window.setTimeout(() => setOpen(false), 120);
           }}

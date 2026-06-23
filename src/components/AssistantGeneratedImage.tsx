@@ -1,49 +1,35 @@
 import { useState } from 'react';
-import { api } from '../api';
 import { generationPreviewUrl } from '../lib/generationPreviewUrl';
-import { toastError, toastSuccess } from '../lib/globalFeedback';
 import type { AssistantGeneratedMedia } from '../shared/types';
+import GeneratedMediaLightbox from './GeneratedMediaLightbox';
+import GeneratedMediaThumbToolbar from './GeneratedMediaThumbToolbar';
 
 interface Props {
   media: AssistantGeneratedMedia;
   onReusePrompt?: (prompt: string) => void;
 }
 
-function formatSavedPath(filePath: string): string {
-  const parts = filePath.replace(/\\/g, '/').split('/');
-  return parts.length > 2 ? `…/${parts.slice(-2).join('/')}` : filePath;
-}
-
 export default function AssistantGeneratedImage({ media, onReusePrompt }: Props) {
-  const [saving, setSaving] = useState(false);
-
-  const save = async () => {
-    setSaving(true);
-    try {
-      const result = await api.saveAssistantGeneratedImage({
-        url: media.url,
-        prompt: media.prompt,
-      });
-      if (result.canceled) return;
-      if (!result.ok) {
-        toastError(result.error ?? 'Could not save image');
-        return;
-      }
-      if (result.path) {
-        toastSuccess(`Saved to ${formatSavedPath(result.path)}`);
-      } else {
-        toastSuccess(`Saved ${result.filename ?? 'image'}`);
-      }
-    } catch (err) {
-      toastError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSaving(false);
-    }
-  };
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const previewSrc = generationPreviewUrl(media.url);
 
   return (
     <div className="ai-generated-image-bubble">
-      <img src={generationPreviewUrl(media.url)} alt={media.prompt} />
+      <GeneratedMediaThumbToolbar
+        url={media.url}
+        prompt={media.prompt}
+        subjectPersonName={media.referencePersonName}
+        kind="image"
+        thumbnail={<img src={previewSrc} alt={media.prompt} />}
+        onPreview={() => setPreviewOpen(true)}
+      />
+      <GeneratedMediaLightbox
+        open={previewOpen}
+        onClose={() => setPreviewOpen(false)}
+        url={previewSrc}
+        kind="image"
+        prompt={media.prompt}
+      />
       {media.prompt.trim() && onReusePrompt && (
         <button
           type="button"
@@ -53,16 +39,6 @@ export default function AssistantGeneratedImage({ media, onReusePrompt }: Props)
           Reuse prompt: {media.prompt}
         </button>
       )}
-      <div className="ai-generated-image-actions">
-        <button
-          type="button"
-          className="button-secondary ai-generated-image-save"
-          disabled={saving}
-          onClick={() => void save()}
-        >
-          {saving ? 'Saving…' : 'Save image'}
-        </button>
-      </div>
     </div>
   );
 }

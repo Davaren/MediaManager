@@ -7,6 +7,7 @@ import { IconDownload, IconEdit, IconMaximize } from './viewer/ViewerIcons';
 interface Props {
   url: string;
   prompt?: string;
+  subjectPersonName?: string;
   kind: 'image' | 'video';
   thumbnail: ReactNode;
   onPreview: () => void;
@@ -15,6 +16,7 @@ interface Props {
 export default function GeneratedMediaThumbToolbar({
   url,
   prompt,
+  subjectPersonName,
   kind,
   thumbnail,
   onPreview,
@@ -24,14 +26,14 @@ export default function GeneratedMediaThumbToolbar({
   const download = async () => {
     setDownloading(true);
     try {
-      await downloadGeneratedMedia({ url, prompt, kind });
+      await downloadGeneratedMedia({ url, prompt, subjectPersonName, kind });
     } finally {
       setDownloading(false);
     }
   };
 
   const edit = () => {
-    openPhotoInEditor(createGeneratedEditorPhoto(url, prompt));
+    openPhotoInEditor(createGeneratedEditorPhoto(url, prompt, subjectPersonName));
   };
 
   return (

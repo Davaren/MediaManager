@@ -231,6 +231,34 @@ describe('reviewQueueIncremental', () => {
     assert.ok(!result.items.some((item) => item.faceIds.includes('f3')));
   });
 
+  it('preserves cluster order after removing a middle cluster', () => {
+    const faces = new Map<string, FaceRecord>([
+      ['f1', makeFace('f1', [1, 0, 0])],
+      ['f2', makeFace('f2', [0, 1, 0])],
+      ['f3', makeFace('f3', [0, 0, 1])],
+    ]);
+    const items = [
+      makeReviewItem('cluster-a', ['f1'], 'f1'),
+      makeReviewItem('cluster-b', ['f2'], 'f2'),
+      makeReviewItem('cluster-c', ['f3'], 'f3'),
+    ];
+
+    const result = patchReviewItemsAfterAssignment(
+      items,
+      new Set(['f2']),
+      (id) => faces.get(id),
+      [],
+      MATCH_OPTIONS,
+      (faceIds, preferredId) => [preferredId ?? faceIds[0]],
+    );
+
+    assert.deepEqual(result.removedIds, ['cluster-b']);
+    assert.deepEqual(
+      result.items.map((item) => item.id),
+      ['cluster-a', 'cluster-c'],
+    );
+  });
+
   it('uses unassigned face count passed to recomputeReviewStats', () => {
     const stats = recomputeReviewStats(1, [], [], 0);
     assert.equal(stats.unassignedFaces, 1);

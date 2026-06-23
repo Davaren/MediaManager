@@ -385,12 +385,15 @@ function clientSettings(settings: Settings): Settings {
 async function saveAssistantGeneratedImage(body: {
   url: string;
   prompt?: string;
+  subjectPersonName?: string;
   kind?: 'image' | 'video';
 }): Promise<SaveAssistantGeneratedImageResult> {
   try {
     const kind = body.kind ?? 'image';
     const { buffer, ext } = await downloadGeneratedImageBuffer(body.url, kind);
-    const defaultPath = suggestGeneratedMediaFilename(body.prompt, ext, kind);
+    const defaultPath = suggestGeneratedMediaFilename(body.prompt, ext, kind, {
+      personName: body.subjectPersonName,
+    });
     const result = await dialog.showSaveDialog(mainWindow!, {
       title: kind === 'video' ? 'Save generated video' : 'Save generated image',
       defaultPath,
@@ -575,9 +578,8 @@ function createIpcHandlerMap(): Record<string, (...args: unknown[]) => unknown> 
       ctx!.includeFacesInReview(payload as import('../src/shared/types').IncludeFacesInReviewPayload),
     'ai:getFaceMatchSuggestions': (faceId) => ctx!.getFaceMatchSuggestions(faceId as string),
     'ai:createManualFace': (photoId, box) => ctx!.createManualFace(photoId as string, box as FaceBox),
-    'ai:deleteFace': (faceId) => {
-      ctx!.deleteFace(faceId as string);
-    },
+    'ai:deleteFace': (faceId) =>
+      ctx!.deleteFace(faceId as string),
     'ai:updateFaceBox': (faceId, box) => ctx!.updateFaceBox(faceId as string, box as FaceBox),
     'ai:reviewClusters': (preview) =>
       ctx!.getFaceReviewQueue(
@@ -601,8 +603,10 @@ function createIpcHandlerMap(): Record<string, (...args: unknown[]) => unknown> 
     'ai:clearNsfwFlag': (payload) =>
       ctx!.clearNsfwFlag(payload as import('../src/shared/types').ClearNsfwFlagPayload),
     'ai:captionProviderStatus': () => ctx!.getCaptionProviderStatus(),
-    'ai:agentProviderStatus': () => ctx!.getAgentProviderStatus(),
-    'ai:capabilityStatus': () => ctx!.getAiCapabilityStatus(),
+    'ai:agentProviderStatus': (options?: import('../src/shared/types').AiStatusProbeOptions) =>
+      ctx!.getAgentProviderStatus(options),
+    'ai:capabilityStatus': (options?: import('../src/shared/types').AiStatusProbeOptions) =>
+      ctx!.getAiCapabilityStatus(options),
     'ai:ollamaModels': (baseUrl) => ctx!.getOllamaModels(baseUrl as string | undefined),
     'ai:assistantChat': (request) => ctx!.runAssistantChat(request as import('../src/shared/types').AssistantChatRequest),
     'ai:assistantConfirm': (request) => ctx!.confirmAssistantAction(request as import('../src/shared/types').AssistantConfirmRequest),
@@ -615,7 +619,12 @@ function createIpcHandlerMap(): Record<string, (...args: unknown[]) => unknown> 
     'ai:assistantVoiceTool': (payload) =>
       ctx!.runAssistantVoiceTool(payload as import('../src/shared/types').AssistantVoiceToolRequest),
     'ai:assistantSaveImage': (payload) =>
-      saveAssistantGeneratedImage(payload as { url: string; prompt?: string }),
+      saveAssistantGeneratedImage(payload as {
+        url: string;
+        prompt?: string;
+        subjectPersonName?: string;
+        kind?: 'image' | 'video';
+      }),
     'ai:startGeneration': (payload) =>
       ctx!.startGeneration(payload as import('../src/shared/types').StartGenerationRequest),
     'ai:getGenerationStatus': (jobId) => ctx!.getGenerationStatus(jobId as string),

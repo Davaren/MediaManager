@@ -17,6 +17,7 @@ import type {
 } from '../shared/types';
 import type { AssistantMessageBlock } from '../shared/agentBlocks';
 import { scopeLocationIdsFromContext } from '../shared/assistantContext';
+import { agentProviderStatusFromCapabilities } from '../shared/assistantProviderStatus';
 import AssistantGeneratedImage from './AssistantGeneratedImage';
 import AssistantGeneratedVideo from './AssistantGeneratedVideo';
 import AssistantMessageBlocks from './assistant/AssistantMessage';
@@ -198,7 +199,7 @@ export default function LibraryAssistantPanel({
   const refreshStatus = useCallback(() => {
     if (!supportsLibraryAssistant()) return;
     if (bypassStartupAiStatus()) return;
-    if (typeof api.getAgentProviderStatus !== 'function') {
+    if (typeof api.getAiCapabilityStatus !== 'function') {
       setAgentStatus({
         provider: 'none',
         available: false,
@@ -206,13 +207,20 @@ export default function LibraryAssistantPanel({
       });
       return;
     }
-    void api.getAgentProviderStatus().then(setAgentStatus);
-    if (typeof api.getAiCapabilityStatus === 'function') {
-      void api.getAiCapabilityStatus().then((status) => {
+    void api
+      .getAiCapabilityStatus({ probeFunctionCalling: false })
+      .then((status) => {
+        setAgentStatus(agentProviderStatusFromCapabilities(status));
         setTtsAvailable(Boolean(status.tts?.enabled && status.tts.available));
         setVoiceAvailable(Boolean(status.voiceRealtime?.enabled && status.voiceRealtime.available));
+      })
+      .catch(() => {
+        setAgentStatus({
+          provider: 'none',
+          available: false,
+          error: 'Could not load assistant status.',
+        });
       });
-    }
     void api.getSettings().then((s) => {
       setAssistantAutoSpeak(s.ai?.assistantAutoSpeak === true);
     });

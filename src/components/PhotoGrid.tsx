@@ -565,10 +565,11 @@ function PhotoGrid({
     [getContextMenuPhoto, isDeletablePhoto],
   );
 
-  // Windowed libraries (groupBy none) have no section boundaries but still need
-  // totalCount-based layout so eviction/loading does not collapse scroll height.
+  // Windowed libraries pass empty sections and rely on totalCount + getPhotoAt.
+  // They still need totalCount-based layout even when groupBy is none (no boundaries).
   const useLazySectionLayout =
-    effectiveTotal > 0 && (!!onEnsureRange || (sectionBoundaries?.length ?? 0) > 0);
+    effectiveTotal > 0 &&
+    (sections.length === 0 || !!onEnsureRange || (sectionBoundaries?.length ?? 0) > 0);
   const layoutSections = useLazySectionLayout ? EMPTY_SECTIONS : sections;
 
   const layoutParams = useMemo((): GridLayoutParams | null => {

@@ -1,6 +1,7 @@
 import type {
   AcceptTagsPayload,
   AcceptTagsBatchPayload,
+  AcceptTagsBatchResult,
   AnalyzeOptions,
   AnalyzeResult,
   AiProgress,
@@ -35,6 +36,7 @@ import type {
   IncludeFacesInReviewResult,
   PersonMatchCandidate,
   DismissTagsBatchPayload,
+  DismissTagsBatchResult,
   ClearNsfwFlagPayload,
   ClearPlaceholdersResult,
   AutoAssignPassOptions,
@@ -156,14 +158,14 @@ export class AiService {
     return checkCaptionProviderStatus(ai);
   }
 
-  getAgentProviderStatus() {
+  getAgentProviderStatus(options?: import('../ai/providers/registry').ChatProviderStatusOptions) {
     const ai = normalizeAiSettings(this.deps.settings.get().ai);
-    return checkChatProviderStatus(ai);
+    return checkChatProviderStatus(ai, options);
   }
 
-  getAiCapabilityStatus() {
+  getAiCapabilityStatus(options?: import('../ai/providers/registry').ChatProviderStatusOptions) {
     const ai = normalizeAiSettings(this.deps.settings.get().ai);
-    return buildAiCapabilityStatus(ai);
+    return buildAiCapabilityStatus(ai, options);
   }
 
   getOllamaModels(baseUrl?: string) {
@@ -1480,7 +1482,7 @@ export class AiService {
     return groups;
   }
 
-  acceptSuggestedTagsBatch(payload: AcceptTagsBatchPayload): { updated: number } {
+  acceptSuggestedTagsBatch(payload: AcceptTagsBatchPayload): AcceptTagsBatchResult {
     const groups = this.getTagReviewGroups();
     const group = groups.find((g) => g.tag === payload.tag);
     if (!group) return { updated: 0 };
@@ -1494,11 +1496,14 @@ export class AiService {
       this.acceptSuggestedTags({ photoId, tags: [payload.tag] });
       updated++;
     }
-    this.tagReviewCache = null;
-    return { updated };
+    const reviewDelta = this.buildTagReviewDelta(payload.tag, group, payload.photoIds);
+    if (reviewDelta) {
+      this.deps.emit('ai:reviewDelta', reviewDelta);
+    }
+    return { updated, ...(reviewDelta ? { reviewDelta } : {}) };
   }
 
-  dismissSuggestedTagsBatch(payload: DismissTagsBatchPayload): { updated: number } {
+  dismissSuggestedTagsBatch(payload: DismissTagsBatchPayload): DismissTagsBatchResult {
     if (payload.tag.toLowerCase() === NSFW_SUGGESTED_TAG) {
       const groups = this.getTagReviewGroups();
       const group = groups.find((g) => g.tag === payload.tag);
@@ -1528,9 +1533,13 @@ export class AiService {
       analysisStore.upsert({ ...analysis, suggestedTags: nextTags });
       updated++;
     }
-    this.invalidateFaceReviewCache();
+    this.tagReviewCache = null;
     this.deps.emit('photos:changed', null);
-    return { updated };
+    const reviewDelta = this.buildTagReviewDelta(payload.tag, group, payload.photoIds);
+    if (reviewDelta) {
+      this.deps.emit('ai:reviewDelta', reviewDelta);
+    }
+    return { updated, ...(reviewDelta ? { reviewDelta } : {}) };
   }
 
   clearNsfwFlag(payload: ClearNsfwFlagPayload): { updated: number } {
@@ -1634,7 +1643,7 @@ export class AiService {
     return face;
   }
 
-  deleteFace(faceId: string): void {
+  deleteFace(faceId: string): { reviewDelta?: ReviewDeltaEvent } {
     const { emit } = this.deps;
     const facesStore = getFacesStore();
     const face = facesStore.get(faceId);
@@ -1645,8 +1654,13 @@ export class AiService {
 
     this.updateAnalysisAfterFaceDeletes([faceId], new Set([face.photoId]));
     this.scan.refreshPhotosInIndex([face.photoId]);
-    this.invalidateFaceReviewCache();
+
+    const reviewDelta = this.patchReviewQueueRemovingFaces([faceId], {
+      spawnSingletons: false,
+      scheduleRebuild: 'never',
+    });
     emit('photos:changed', null);
+    return { ...(reviewDelta ? { reviewDelta } : {}) };
   }
 
   private updateAnalysisAfterFaceDeletes(deletedFaceIds: string[], photoIds: Set<string>): void {
@@ -1737,8 +1751,58 @@ export class AiService {
     const currentTags = existing.tags ?? [];
     const merged = [...new Set([...currentTags, ...payload.tags.map((t) => t.trim()).filter(Boolean)])];
     const result = this.scan.updatePhotoMetadata(payload.photoId, { tags: merged });
-    this.invalidateFaceReviewCache();
+    this.tagReviewCache = null;
     return result;
+  }
+
+  private buildTagReviewDelta(
+    tag: string,
+    beforeGroup: TagReviewGroup,
+    affectedPhotoIds?: string[],
+  ): ReviewDeltaEvent | null {
+    const tags = this.getTagReviewGroups(true);
+    const faceItems = this.getReviewItemsForPatch() ?? [];
+    const placeholderCount = countPlaceholders();
+    const prevUnassigned =
+      this.faceReviewCache?.stats.unassignedFaces ??
+      this.countReviewEligibleFaces(
+        this.getReviewFacesLoadOptions(normalizeAiSettings(this.deps.settings.get().ai)),
+      );
+
+    let tagPatches: TagReviewGroup[] | undefined;
+    let removedTagIds: string[] | undefined;
+
+    if (!affectedPhotoIds || affectedPhotoIds.length === 0) {
+      removedTagIds = [tag];
+    } else {
+      const remaining = beforeGroup.photoIds.filter((id) => !affectedPhotoIds.includes(id));
+      if (remaining.length === 0) {
+        removedTagIds = [tag];
+      } else {
+        tagPatches = [
+          {
+            ...beforeGroup,
+            photoIds: remaining,
+            photoCount: remaining.length,
+          },
+        ];
+      }
+    }
+
+    const stats = recomputeReviewStats(prevUnassigned, faceItems, tags, placeholderCount);
+    const faceReviewCount = faceItems.length;
+    const tagReviewCount = tags.length;
+
+    return {
+      faces: [],
+      removedIds: [],
+      stats,
+      badgeCount: faceReviewCount + tagReviewCount,
+      faceReviewCount,
+      tagReviewCount,
+      ...(tagPatches ? { tagPatches } : {}),
+      ...(removedTagIds ? { removedTagIds } : {}),
+    };
   }
 
   reconcileFacePersonAssignmentsOnStartup(): void {
@@ -1843,7 +1907,7 @@ export class AiService {
 
     return this.patchReviewQueueRemovingFaces(assignedFaceIds, {
       spawnSingletons: false,
-      scheduleRebuild: 'on-partial',
+      scheduleRebuild: 'never',
       personId: options.personId,
     });
   }
@@ -1964,6 +2028,11 @@ export class AiService {
       this.reviewBuildGeneration++;
     }
 
+    if (options.scheduleRebuild === 'never' && this.reviewRebuildDebounceTimer) {
+      clearTimeout(this.reviewRebuildDebounceTimer);
+      this.reviewRebuildDebounceTimer = null;
+    }
+
     for (const faceId of removedFaceIds) {
       this.faceIndexedCache.delete(faceId);
     }
@@ -1982,9 +2051,8 @@ export class AiService {
     const scheduleMode = options.scheduleRebuild ?? 'on-partial';
     if (scheduleMode === 'debounced') {
       this.scheduleDebouncedReviewQueueRebuild();
-    } else if (scheduleMode === 'on-partial' && patch.partialStructuralChange) {
-      this.scheduleDebouncedReviewQueueRebuild();
     }
+    // Successful incremental patch: client owns queue order; no debounced rebuild on assign.
 
     return delta;
   }

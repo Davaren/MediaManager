@@ -266,16 +266,12 @@ export const ORCHESTRATION_SUBSCRIBERS: OrchestrationSubscriber[] = [
     id: 'reviewStats',
     label: 'Review stats',
     description: 'Invalidate review badge stats',
-    topics: ['catalog.photosChanged', 'catalog.reviewQueueReady', 'catalog.reviewDelta', 'catalog.clusterProgress', 'catalog.requestSync', 'catalog.peopleMutated'],
+    topics: ['catalog.photosChanged', 'catalog.requestSync'],
     debounceMs: 500,
     debugOrder: 5,
     handle: (ctx, event) => {
       if (event.topic === 'catalog.requestSync') {
         const scope = requestSyncScope(event);
-        if (!syncScopeAllows(scope, ['full', 'people', 'review'])) return;
-      }
-      if (event.topic === 'catalog.peopleMutated') {
-        const scope = peopleMutatedScope(event.payload);
         if (!syncScopeAllows(scope, ['full', 'people', 'review'])) return;
       }
       ctx.handlers.invalidateReviewStats?.();
@@ -291,11 +287,11 @@ export const ORCHESTRATION_SUBSCRIBERS: OrchestrationSubscriber[] = [
     handle: (ctx, event) => {
       if (event.topic === 'catalog.requestSync') {
         const scope = requestSyncScope(event);
-        if (!syncScopeAllows(scope, ['full', 'people', 'review'])) return;
+        if (!syncScopeAllows(scope, ['full', 'people', 'review', 'people-list'])) return;
       }
       if (event.topic === 'catalog.peopleMutated') {
         const scope = peopleMutatedScope(event.payload);
-        if (!syncScopeAllows(scope, ['full', 'people', 'review'])) return;
+        if (!syncScopeAllows(scope, ['full', 'people', 'review', 'people-list'])) return;
       }
       ctx.handlers.invalidatePeopleQuery?.();
     },
@@ -314,22 +310,17 @@ export const ORCHESTRATION_SUBSCRIBERS: OrchestrationSubscriber[] = [
         ctx.handlers.bootstrapPersonDetailGrid?.();
         return;
       }
-      const scope = peopleMutatedScope(event.payload);
-      if (!syncScopeAllows(scope, ['full', 'people'])) return;
-      ctx.handlers.bootstrapPersonDetailGrid?.(event.payload.personId);
-    },
-  },
-  {
-    id: 'reviewQueue',
-    label: 'Review queue',
-    description: 'Reload review queue on scoped catalog sync request',
-    topics: ['catalog.requestSync'],
-    debounceMs: 200,
-    debugOrder: 8,
-    handle: (ctx, event) => {
-      const scope = requestSyncScope(event);
-      if (!syncScopeAllows(scope, ['full', 'review'])) return;
-      ctx.handlers.reloadReviewQueue?.();
+      if (event.topic === 'catalog.peopleMutated') {
+        const scope = peopleMutatedScope(event.payload);
+        if (!syncScopeAllows(scope, ['full', 'people'])) return;
+        if (
+          event.payload.reason === 'face-assigned' ||
+          event.payload.reason === 'tag-review-changed'
+        ) {
+          return;
+        }
+        ctx.handlers.bootstrapPersonDetailGrid?.(event.payload.personId);
+      }
     },
   },
   {
@@ -341,6 +332,7 @@ export const ORCHESTRATION_SUBSCRIBERS: OrchestrationSubscriber[] = [
     debugOrder: 9,
     handle: (ctx, event) => {
       if (event.topic === 'catalog.peopleMutated') {
+        if (!event.payload.photoId) return;
         ctx.handlers.reloadFaceOverlay?.(event.payload.photoId);
         return;
       }

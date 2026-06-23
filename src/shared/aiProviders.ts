@@ -47,8 +47,10 @@ export interface ComfyuiConnectionSettings {
   clipVision?: string;
   /** SDXL / Flux IP-Adapter weights (e.g. ip-adapter-plus_sdxl_vit-h.safetensors). */
   ipAdapter?: string;
-  /** IP-Adapter strength 0–1 (default 0.7). */
+  /** IP-Adapter strength 0–1 (default 0.7). Overrides personIpAdapterWeight when set. */
   ipAdapterWeight?: number;
+  /** IP-Adapter strength for person likeness on Qwen when ipAdapterWeight is unset (default 0.85). */
+  personIpAdapterWeight?: number;
   customWorkflowPath?: string;
   negativePrompt?: string;
   nodeMapping?: Record<string, string>;

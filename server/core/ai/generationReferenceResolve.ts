@@ -17,15 +17,17 @@ import {
 } from './generationReferenceLayout';
 import type { LibraryAssistantDeps } from './agentTools/execute';
 import {
+  ensurePersonAvatarForGeneration,
   loadAvatarFullFrameBase64,
   loadAvatarPortraitBase64,
   loadPhotoPortraitBase64,
   pickTopPersonReferencePhotos,
+  rankReferencePhotoIdsForPerson,
   type PersonReferenceArgs,
 } from './agentTools/personReference';
 
 export type GenerationReferenceResolveResult =
-  | { layout: GenerationReferenceLayout; autoPicked: boolean }
+  | { layout: GenerationReferenceLayout; autoPicked: boolean; droppedPhotoIds?: string[] }
   | { error: string };
 
 function resolvePhotoIdList(
@@ -114,6 +116,7 @@ export async function resolveGenerationReferenceLayout(
 
   const personInScope = Boolean(personId);
   let autoPicked = false;
+  let droppedPhotoIds: string[] = [];
 
   const personArgs: PersonReferenceArgs = {
     personId,
@@ -126,6 +129,10 @@ export async function resolveGenerationReferenceLayout(
     relativeDate: typeof args.relativeDate === 'string' ? args.relativeDate : undefined,
     search: typeof args.search === 'string' ? args.search : undefined,
   };
+
+  if (personId) {
+    await ensurePersonAvatarForGeneration(personId);
+  }
 
   const avatarPath = personId ? getPersonAvatarPath(personId) : null;
 
@@ -140,6 +147,19 @@ export async function resolveGenerationReferenceLayout(
   const maxPhotos = maxSelectedReferencePhotos({ personInScope, avatarAvailable });
   const guard = countGuardPhotoIds(photoIds, maxPhotos);
   if ('error' in guard) return guard;
+
+  if (personId && photoIds.length > 0) {
+    const ranked = rankReferencePhotoIdsForPerson(photoIds, personId, maxPhotos);
+    droppedPhotoIds = ranked.dropped;
+    if (ranked.photoIds.length === 0) {
+      return {
+        error: personName
+          ? `No usable face references for ${personName} in selected photos.`
+          : 'No usable face references in selected photos.',
+      };
+    }
+    photoIds = ranked.photoIds;
+  }
 
   if (photoIds.length === 0 && personId) {
     const picked = pickTopPersonReferencePhotos(personId, personArgs, deps, maxPhotos);
@@ -190,7 +210,11 @@ export async function resolveGenerationReferenceLayout(
     };
   }
 
-  return { layout, autoPicked };
+  return {
+    layout,
+    autoPicked,
+    droppedPhotoIds: droppedPhotoIds.length > 0 ? droppedPhotoIds : undefined,
+  };
 }
 
 export function pickRemoteProviderReferenceBase64(

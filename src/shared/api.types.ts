@@ -1,7 +1,9 @@
 import type {
   AcceptTagsPayload,
   AcceptTagsBatchPayload,
+  AcceptTagsBatchResult,
   DismissTagsBatchPayload,
+  DismissTagsBatchResult,
   ClearNsfwFlagPayload,
   ClearPlaceholdersResult,
   AutoAssignPassOptions,
@@ -256,7 +258,7 @@ export interface MediaManagerApi {
   includeFacesInReview(payload: IncludeFacesInReviewPayload): Promise<IncludeFacesInReviewResult>;
   getFaceMatchSuggestions(faceId: string): Promise<PersonMatchCandidate[]>;
   createManualFace(photoId: string, box: FaceBox): Promise<FaceRecord>;
-  deleteFace(faceId: string): Promise<void>;
+  deleteFace(faceId: string): Promise<{ reviewDelta?: ReviewDeltaEvent }>;
   updateFaceBox(faceId: string, box: FaceBox): Promise<FaceRecord>;
   getFaceReviewQueue(preview?: ReviewPreviewOptions): Promise<UnifiedReviewQueue>;
   refreshFaceReviewQueue(): Promise<UnifiedReviewQueue>;
@@ -264,12 +266,12 @@ export interface MediaManagerApi {
   runAutoAssignPass(options?: AutoAssignPassOptions): Promise<AutoAssignPassResult>;
   getReviewQueueStats(): Promise<ReviewQueueStats>;
   acceptSuggestedTags(payload: AcceptTagsPayload): Promise<PhotoMetadata>;
-  acceptSuggestedTagsBatch(payload: AcceptTagsBatchPayload): Promise<{ updated: number }>;
-  dismissSuggestedTagsBatch(payload: DismissTagsBatchPayload): Promise<{ updated: number }>;
+  acceptSuggestedTagsBatch(payload: AcceptTagsBatchPayload): Promise<AcceptTagsBatchResult>;
+  dismissSuggestedTagsBatch(payload: DismissTagsBatchPayload): Promise<DismissTagsBatchResult>;
   clearNsfwFlag(payload: ClearNsfwFlagPayload): Promise<{ updated: number }>;
   getCaptionProviderStatus(): Promise<CaptionProviderStatus>;
-  getAgentProviderStatus(): Promise<AgentProviderStatus>;
-  getAiCapabilityStatus(): Promise<import('./types').AiCapabilityStatus>;
+  getAgentProviderStatus(options?: import('./types').AiStatusProbeOptions): Promise<AgentProviderStatus>;
+  getAiCapabilityStatus(options?: import('./types').AiStatusProbeOptions): Promise<import('./types').AiCapabilityStatus>;
   getOllamaModels(baseUrl?: string): Promise<import('./types').OllamaModelsResult>;
   runAssistantChat(request: AssistantChatRequest): Promise<AssistantChatResponse>;
   confirmAssistantAction(request: AssistantConfirmRequest): Promise<AssistantConfirmResponse>;

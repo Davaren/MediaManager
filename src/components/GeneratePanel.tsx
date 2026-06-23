@@ -13,6 +13,7 @@ import { getModalityProvider } from './ai/aiSettingsHelpers';
 import AssistantGeneratedImage from './AssistantGeneratedImage';
 import AssistantGeneratedVideo from './AssistantGeneratedVideo';
 import RecentPromptsCollapsible from './assistant/RecentPromptsCollapsible';
+import { PhotoStripBlock } from './assistant/blocks/PhotoStripBlock';
 import { generationPreviewUrl } from '../lib/generationPreviewUrl';
 import {
   MAX_SELECTED_REFERENCE_PHOTOS,
@@ -50,7 +51,7 @@ export default function GeneratePanel({ settings, selectedPhotoIds, personId }: 
 
   useEffect(() => {
     if (bypassStartupAiStatus()) return;
-    void api.getAiCapabilityStatus().then(setCapabilityStatus).catch(() => {});
+    void api.getAiCapabilityStatus({ probeFunctionCalling: false }).then(setCapabilityStatus).catch(() => {});
   }, []);
 
   const modalityKey = kind === 'video' ? 'videoGeneration' : 'imageGeneration';
@@ -75,6 +76,12 @@ export default function GeneratePanel({ settings, selectedPhotoIds, personId }: 
     const max = personId ? MAX_SELECTED_REFERENCE_PHOTOS_WITH_AVATAR : MAX_SELECTED_REFERENCE_PHOTOS;
     return selectedPhotoIds.length > max;
   }, [selectedPhotoIds, kind, personId]);
+
+  const referencePhotoIds = useMemo(() => {
+    if (multiRefPhotoIds?.length) return multiRefPhotoIds;
+    const single = referencePhotoId.trim();
+    return single ? [single] : undefined;
+  }, [multiRefPhotoIds, referencePhotoId]);
 
   useEffect(() => {
     const conn = provider?.comfyui;
@@ -127,10 +134,13 @@ export default function GeneratePanel({ settings, selectedPhotoIds, personId }: 
             if (status.status === 'done' && status.previewUrl) {
               stopPolling();
               setRunning(false);
+              const subject = status.subject ?? prompt;
               setResult({
                 type: kind,
                 url: generationPreviewUrl(status.previewUrl),
-                prompt: status.prompt ?? prompt,
+                prompt: subject,
+                referencePersonId: status.subjectPersonId,
+                referencePersonName: status.subjectPersonName,
                 referencePhotoId: referencePhotoId || undefined,
               });
             } else if (status.status === 'failed') {
@@ -164,13 +174,14 @@ export default function GeneratePanel({ settings, selectedPhotoIds, personId }: 
       const { jobId } = await api.startGeneration({
         kind,
         prompt: trimmed,
+        subject: trimmed,
         negativePrompt: negativePrompt.trim() || undefined,
         width,
         height,
         seed: seed === '' ? undefined : Number(seed),
         referencePhotoId: useMultiRef ? undefined : referencePhotoId.trim() || undefined,
         referencePhotoIds: useMultiRef ? multiRefPhotoIds : undefined,
-        personId: useMultiRef ? personId : undefined,
+        personId: personId || undefined,
         workflowPreset: workflowPreset || undefined,
       });
       pollJob(jobId);
@@ -353,6 +364,27 @@ export default function GeneratePanel({ settings, selectedPhotoIds, personId }: 
           </button>
         </div>
       </div>
+
+      {(running || result) &&
+        kind === 'image' &&
+        (referencePhotoIds?.length || personId) && (
+        <PhotoStripBlock
+          block={{
+            type: 'photo_strip',
+            referenceAvatars: personId ? [{ id: personId, name: personId }] : undefined,
+            photos: (referencePhotoIds ?? []).map((id) => ({
+              id,
+              name: id,
+              ext: '',
+              kind: 'photo' as const,
+              size: 0,
+              mtimeMs: 0,
+              locationId: '',
+            })),
+            total: (referencePhotoIds?.length ?? 0) + (personId ? 1 : 0),
+          }}
+        />
+      )}
 
       {result && (
         <div className="generate-panel-result">

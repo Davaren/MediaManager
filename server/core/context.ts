@@ -347,12 +347,12 @@ export class MediaManagerContext {
     return this.aiService.getCaptionProviderStatus();
   }
 
-  getAgentProviderStatus() {
-    return this.aiService.getAgentProviderStatus();
+  getAgentProviderStatus(options?: import('./ai/providers/registry').ChatProviderStatusOptions) {
+    return this.aiService.getAgentProviderStatus(options);
   }
 
-  getAiCapabilityStatus() {
-    return this.aiService.getAiCapabilityStatus();
+  getAiCapabilityStatus(options?: import('./ai/providers/registry').ChatProviderStatusOptions) {
+    return this.aiService.getAiCapabilityStatus(options);
   }
 
   getOllamaModels(baseUrl?: string) {
@@ -434,7 +434,9 @@ export class MediaManagerContext {
         mime = downloaded.mime;
         ext = downloaded.ext;
       }
-      const filename = suggestGeneratedMediaFilename(request.prompt, ext, kind);
+      const filename = suggestGeneratedMediaFilename(request.prompt, ext, kind, {
+        personName: request.subjectPersonName,
+      });
       return {
         ok: true,
         filename,
@@ -450,8 +452,18 @@ export class MediaManagerContext {
   }
 
   startGeneration(request: import('../../src/shared/types').StartGenerationRequest) {
+    let req = request;
+    if (!req.subject?.trim()) {
+      req = { ...req, subject: req.prompt };
+    }
+    if (req.personId && !req.subjectPersonName) {
+      const person = this.listPeople().find((p) => p.id === req.personId);
+      if (person) {
+        req = { ...req, subjectPersonName: person.name };
+      }
+    }
     return this.aiService.startGeneration(
-      request,
+      req,
       (id) => this.getPhoto(id)?.path ?? null,
       this.generationReferenceDeps(),
     );
@@ -928,8 +940,8 @@ export class MediaManagerContext {
     return this.aiService.createManualFace(photoId, box);
   }
 
-  deleteFace(faceId: string): void {
-    this.aiService.deleteFace(faceId);
+  deleteFace(faceId: string) {
+    return this.aiService.deleteFace(faceId);
   }
 
   async updateFaceBox(faceId: string, box: FaceBox): Promise<FaceRecord> {

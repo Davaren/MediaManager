@@ -279,10 +279,18 @@ export function createHttpApi(): MediaManagerApi {
     cancelImageStraighten: () =>
       request('/images/straighten/cancel', { method: 'POST', body: '{}' }).then(() => undefined),
     cancelAnalysis: () => request('/ai/cancel', { method: 'POST', body: '{}' }).then(() => undefined),
-    getAgentProviderStatus: () =>
-      request<import('./shared/types').AgentProviderStatus>('/ai/agent-provider-status'),
-    getAiCapabilityStatus: () =>
-      request<import('./shared/types').AiCapabilityStatus>('/ai/capability-status'),
+    getAgentProviderStatus: (options?: import('./shared/types').AiStatusProbeOptions) => {
+      const qs =
+        options?.probeFunctionCalling === false ? '?probeFunctionCalling=false' : '';
+      return request<import('./shared/types').AgentProviderStatus>(
+        `/ai/agent-provider-status${qs}`,
+      );
+    },
+    getAiCapabilityStatus: (options?: import('./shared/types').AiStatusProbeOptions) => {
+      const qs =
+        options?.probeFunctionCalling === false ? '?probeFunctionCalling=false' : '';
+      return request<import('./shared/types').AiCapabilityStatus>(`/ai/capability-status${qs}`);
+    },
     getOllamaModels: (baseUrl?: string) => {
       const qs = baseUrl?.trim() ? `?baseUrl=${encodeURIComponent(baseUrl.trim())}` : '';
       return request<import('./shared/types').OllamaModelsResult>(`/ai/ollama-models${qs}`);
@@ -330,7 +338,10 @@ export function createHttpApi(): MediaManagerApi {
     deletePerson: (personId) =>
       request(`/ai/people/${encodeURIComponent(personId)}`, { method: 'DELETE' }).then(() => undefined),
     deleteFace: (faceId) =>
-      request(`/ai/faces/${encodeURIComponent(faceId)}`, { method: 'DELETE' }).then(() => undefined),
+      request<{ reviewDelta?: import('./shared/types').ReviewDeltaEvent }>(
+        `/ai/faces/${encodeURIComponent(faceId)}`,
+        { method: 'DELETE' },
+      ),
     getFaceReviewQueue: (preview?: ReviewPreviewOptions) => {
       const params = new URLSearchParams();
       if (preview?.clusterThreshold !== undefined) {

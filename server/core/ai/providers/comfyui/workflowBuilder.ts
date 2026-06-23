@@ -151,6 +151,8 @@ const EDIT_LOAD_KEYS = ['editLoadImage1', 'editLoadImage2', 'editLoadImage3'] as
 const EDIT_PROMPT_KEYS = ['image1', 'image2', 'image3'] as const;
 const IP_LOAD_KEYS = ['ipLoadImage1', 'ipLoadImage2', 'ipLoadImage3', 'ipLoadImage4'] as const;
 const IP_APPLY_KEYS = ['ipAdapterApply1', 'ipAdapterApply2', 'ipAdapterApply3', 'ipAdapterApply4'] as const;
+/** Photo portrait IP slots use a fraction of the avatar slot weight. */
+const IP_ADAPTER_PHOTO_WEIGHT_FACTOR = 0.85;
 
 function stripMultiRefInfrastructure(
   graph: WorkflowGraph,
@@ -245,7 +247,11 @@ function applyIpAdapterChain(
     setNodeInput(graph, applyId, 'clip_vision', [map.clipVision!, 0]);
     setNodeInput(graph, applyId, 'image', [loadId, 0]);
     if (params.ipAdapterWeight != null) {
-      setNodeInput(graph, applyId, 'weight', params.ipAdapterWeight);
+      const slotWeight =
+        slot === 0
+          ? params.ipAdapterWeight
+          : params.ipAdapterWeight * IP_ADAPTER_PHOTO_WEIGHT_FACTOR;
+      setNodeInput(graph, applyId, 'weight', slotWeight);
     }
     modelSource = [applyId, 0];
   }

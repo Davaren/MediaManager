@@ -16,12 +16,16 @@ import {
 import { runComfyuiGeneration, fetchComfyuiView } from './providers/comfyui/client';
 import { pickRemoteProviderReferenceBase64, enrichStartGenerationRequest, type GenerationReferenceJobDeps } from './generationReferenceResolve';
 import type { GenerationReferenceLayout } from './generationReferenceLayout';
+import { countDefinedSlots } from './generationReferenceLayout';
 
 export interface GenerationJob {
   id: string;
   status: GenerationJobStatus;
   kind: GenerationKind;
   prompt: string;
+  subject: string;
+  subjectPersonName?: string;
+  subjectPersonId?: string;
   progress: number;
   previewUrl?: string;
   comfyViewUrl?: string;
@@ -29,6 +33,8 @@ export interface GenerationJob {
   error?: string;
   createdAt: number;
   timeoutMs: number;
+  referenceIpSlotCount?: number;
+  referenceNotice?: string;
 }
 
 const jobs = new Map<string, GenerationJob>();
@@ -81,6 +87,27 @@ function remoteReferenceBase64(request: StartGenerationRequest): string | undefi
   return request.referenceImageBase64;
 }
 
+function referenceNoticeForPersonJob(
+  personReference: boolean | undefined,
+  ipSlotCount: number,
+): string | undefined {
+  if (!personReference) return undefined;
+  if (ipSlotCount <= 1) {
+    return 'Only one likeness reference — results may vary. Solo portraits work best.';
+  }
+  return `Using ${ipSlotCount} likeness references.`;
+}
+
+function applyReferenceObservability(
+  job: GenerationJob,
+  request: StartGenerationRequest,
+): void {
+  if (!request.personReference) return;
+  const ipSlotCount = countDefinedSlots(request.ipAdapterReferenceImagesBase64);
+  job.referenceIpSlotCount = ipSlotCount;
+  job.referenceNotice = referenceNoticeForPersonJob(request.personReference, ipSlotCount);
+}
+
 async function runJob(
   jobId: string,
   request: StartGenerationRequest,
@@ -104,6 +131,8 @@ async function runJob(
       }
       effectiveRequest = enriched;
     }
+
+    applyReferenceObservability(job, effectiveRequest);
 
     const modality = effectiveRequest.kind === 'video' ? 'videoGeneration' : 'imageGeneration';
     const conn = resolveModalityConnection(ai, modality);
@@ -190,6 +219,9 @@ export function startGenerationJob(
     status: 'queued',
     kind: request.kind,
     prompt: request.prompt,
+    subject: request.subject?.trim() || request.prompt,
+    subjectPersonName: request.subjectPersonName,
+    subjectPersonId: request.personId,
     progress: 0,
     createdAt: Date.now(),
     timeoutMs,
@@ -212,8 +244,13 @@ export function getGenerationJobStatus(jobId: string) {
     progress: job.progress,
     previewUrl: job.previewUrl,
     prompt: job.prompt,
+    subject: job.subject,
+    subjectPersonName: job.subjectPersonName,
+    subjectPersonId: job.subjectPersonId,
     kind: job.kind,
     error: job.error,
+    referenceIpSlotCount: job.referenceIpSlotCount,
+    referenceNotice: job.referenceNotice,
   };
 }
 

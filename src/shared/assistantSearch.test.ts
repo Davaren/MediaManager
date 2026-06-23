@@ -22,6 +22,7 @@ const PEOPLE: PersonWithStats[] = [
   { id: 'p2', name: 'Daren', photoCount: 2, faceCount: 2, createdAt: 0 },
   { id: 'p3', name: 'Sarah', photoCount: 10, faceCount: 8, createdAt: 0 },
   { id: 'p4', name: 'Tammara', photoCount: 25, faceCount: 20, createdAt: 0 },
+  { id: 'p5', name: 'Bethany Gatlin', photoCount: 30, faceCount: 25, createdAt: 0 },
 ];
 
 describe('parseRelativeDateRange', () => {
@@ -238,6 +239,15 @@ describe('extractPersonNamesFromGenerationMessage', () => {
       extractPersonNamesFromGenerationMessage('make Sarah look like a watercolor painting', PEOPLE),
     ).toEqual(['Sarah']);
   });
+
+  it('resolves first name when library person has a full name', () => {
+    expect(
+      extractPersonNamesFromGenerationMessage(
+        'create an image of bethany running cross country',
+        PEOPLE,
+      ),
+    ).toEqual(['Bethany Gatlin']);
+  });
 });
 
 describe('parseGenerationRequestMessage', () => {
@@ -269,6 +279,15 @@ describe('parseGenerationRequestMessage', () => {
       year: 2002,
       month: 3,
       generationPrompt: 'at the park',
+    });
+  });
+
+  it('resolves first-name-only prompts and keeps scene text as generation prompt', () => {
+    expect(
+      parseGenerationRequestMessage('create an image of bethany running cross country', PEOPLE),
+    ).toEqual({
+      personNames: ['Bethany Gatlin'],
+      generationPrompt: 'running cross country',
     });
   });
 });

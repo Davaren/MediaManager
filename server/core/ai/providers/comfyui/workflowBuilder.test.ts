@@ -135,8 +135,28 @@ describe('workflowBuilder', () => {
     assert.equal(graph[map.ipLoadImage1!]?.inputs.image, 'ip1.jpg');
     assert.equal(graph[map.ipLoadImage2!]?.inputs.image, 'ip2.jpg');
     assert.equal(graph[map.ipAdapterApply1!]?.inputs.weight, 0.65);
+    assert.equal(graph[map.ipAdapterApply2!]?.inputs.weight, 0.65 * 0.85);
     assert.deepEqual(graph[map.sampler!]?.inputs.model, [map.ipAdapterApply2, 0]);
     assert.equal(graph[map.sampler!]?.inputs.denoise, 1);
+  });
+
+  it('applies person-reference denoise on qwen multi-ref when passed in params', () => {
+    const graph = buildComfyuiWorkflow('qwen-rapid-aio', {
+      prompt: 'portrait in paris',
+      negativePrompt: '',
+      seed: 2,
+      width: 1024,
+      height: 1024,
+      checkpoint: 'Qwen-Rapid-AIO-NSFW-v23.safetensors',
+      editInputImages: ['edit1.jpg'],
+      ipAdapterInputImages: ['ip1.jpg', undefined, undefined, undefined],
+      ipAdapterName: 'ip-adapter-plus_sdxl_vit-h.safetensors',
+      ipAdapterWeight: 0.85,
+      denoise: 0.85,
+    });
+    const map = mergeNodeMapping('qwen-rapid-aio');
+    assert.equal(graph[map.sampler!]?.inputs.denoise, 0.85);
+    assert.equal(graph[map.ipAdapterApply1!]?.inputs.weight, 0.85);
   });
 
   it('wires multi-ref IP chain into flux-txt2img with empty latent', () => {

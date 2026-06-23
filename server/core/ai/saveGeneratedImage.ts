@@ -15,13 +15,34 @@ export function extensionFromMime(mime: string, kind?: 'image' | 'video'): strin
   return 'png';
 }
 
+export interface GeneratedMediaFilenameOptions {
+  /** Person name when generation is scoped to a library person. */
+  personName?: string;
+}
+
+function filenameLabelFromSubject(
+  subject: string | undefined,
+  kind: 'image' | 'video',
+  options?: GeneratedMediaFilenameOptions,
+): string {
+  const defaultName = kind === 'video' ? 'generated video' : 'generated image';
+  const person = options?.personName?.trim();
+  const scene = subject?.trim();
+  if (person && scene) {
+    if (scene.toLowerCase().includes(person.toLowerCase())) return scene;
+    return `${person} ${scene}`;
+  }
+  return person || scene || defaultName;
+}
+
 export function suggestGeneratedMediaFilename(
-  prompt: string | undefined,
+  subject: string | undefined,
   ext: string,
   kind: 'image' | 'video' = 'image',
+  options?: GeneratedMediaFilenameOptions,
 ): string {
   const defaultName = kind === 'video' ? 'generated-video' : 'generated-image';
-  const cleaned = (prompt ?? defaultName)
+  const cleaned = filenameLabelFromSubject(subject, kind, options)
     .slice(0, 80)
     .replace(/[<>:"/\\|?*\x00-\x1f]/g, '')
     .trim()
@@ -36,8 +57,12 @@ export function suggestGeneratedMediaFilename(
   return `${base}.${safeExt}`;
 }
 
-export function suggestGeneratedImageFilename(prompt: string | undefined, ext: string): string {
-  return suggestGeneratedMediaFilename(prompt, ext, 'image');
+export function suggestGeneratedImageFilename(
+  subject: string | undefined,
+  ext: string,
+  options?: GeneratedMediaFilenameOptions,
+): string {
+  return suggestGeneratedMediaFilename(subject, ext, 'image', options);
 }
 
 export function assertDownloadableImageUrl(url: string): URL {

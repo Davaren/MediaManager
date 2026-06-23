@@ -4,14 +4,18 @@ import { confirmAsync } from '../lib/globalFeedback';
 import { usePhotoCellTap } from '../hooks/usePhotoCellTap';
 import { thumbUrl } from '../mediaUrls';
 import { resolveTagReviewIndex } from './reviewNavigation';
-import type { TagReviewGroup } from '../shared/types';
+import type { AcceptTagsBatchResult, DismissTagsBatchResult, TagReviewGroup } from '../shared/types';
 import type { ReviewPreviewSyncContext } from './reviewPreviewContext';
 
 const PHOTOS_PER_PAGE = 24;
 
 interface Props {
   groups: TagReviewGroup[];
-  onChanged: (tag: string, affectedPhotoIds?: string[]) => void;
+  onChanged: (
+    tag: string,
+    affectedPhotoIds?: string[],
+    result?: AcceptTagsBatchResult | DismissTagsBatchResult,
+  ) => void;
   onOpenPhoto?: (photoId: string, opts?: { scopePhotoIds?: string[] }) => void;
   onPreviewPhoto?: (photoId: string, opts?: { scopePhotoIds?: string[] }) => void;
   onReviewContextChange?: (context: ReviewPreviewSyncContext) => void;
@@ -101,9 +105,9 @@ export default function TagReviewCard({
     const tag = current.tag;
     setSaving(true);
     try {
-      await api.acceptSuggestedTagsBatch({ tag });
+      const result = await api.acceptSuggestedTagsBatch({ tag });
       advanceAfterAction(tag);
-      onChanged(tag);
+      onChanged(tag, undefined, result);
     } finally {
       setSaving(false);
     }
@@ -115,9 +119,11 @@ export default function TagReviewCard({
     const photoIds = [...selected];
     setSaving(true);
     try {
-      await api.acceptSuggestedTagsBatch({ tag, photoIds });
-      advanceAfterAction(tag);
-      onChanged(tag, photoIds);
+      const result = await api.acceptSuggestedTagsBatch({ tag, photoIds });
+      if (photoIds.length >= current.photoCount) {
+        advanceAfterAction(tag);
+      }
+      onChanged(tag, photoIds, result);
     } finally {
       setSaving(false);
     }
@@ -133,9 +139,12 @@ export default function TagReviewCard({
     const tag = current.tag;
     setSaving(true);
     try {
-      await api.dismissSuggestedTagsBatch({ tag, photoIds });
-      advanceAfterAction(tag);
-      onChanged(tag, photoIds);
+      const result = await api.dismissSuggestedTagsBatch({ tag, photoIds });
+      const clearsGroup = !photoIds || photoIds.length >= current.photoCount;
+      if (clearsGroup) {
+        advanceAfterAction(tag);
+      }
+      onChanged(tag, photoIds, result);
     } finally {
       setSaving(false);
     }

@@ -55,10 +55,19 @@ describe('personReference', () => {
     assert.match(enrichGenerationPrompt('Darren', 'walking on the beach'), /walking on the beach/);
   });
 
-  it('shortens prompt enrichment when multiple IP portraits are used', () => {
+  it('shortens prompt enrichment when multiple IP portraits are used without preserveStrongIdentity', () => {
     const out = enrichGenerationPrompt('Darren', 'walking on the beach', { ipPortraitCount: 2 });
     assert.doesNotMatch(out, /Preserve Darren's facial features/i);
     assert.match(out, /Darren/);
+  });
+
+  it('keeps full identity lead for personReference jobs with multiple IP portraits', () => {
+    const out = enrichGenerationPrompt('Darren', 'walking on the beach', {
+      ipPortraitCount: 3,
+      preserveStrongIdentity: true,
+    });
+    assert.match(out, /Preserve Darren's facial features/i);
+    assert.match(out, /walking on the beach/);
   });
 
   it('resolves person to photo by year filter', async () => {

@@ -145,7 +145,7 @@ export function patchReviewItemsAfterAssignment(
   }
 
   return {
-    items: nextItems.sort((a, b) => b.faceIds.length - a.faceIds.length),
+    items: nextItems,
     removedIds,
     partialStructuralChange,
   };

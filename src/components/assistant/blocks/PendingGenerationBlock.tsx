@@ -19,6 +19,7 @@ export function PendingGenerationBlock({
 }) {
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [referenceNotice, setReferenceNotice] = useState<string | null>(null);
   const [media, setMedia] = useState<AssistantGeneratedMedia | null>(null);
   const completedRef = useRef(false);
 
@@ -31,12 +32,17 @@ export function PendingGenerationBlock({
         const status = await api.getGenerationStatus(block.jobId);
         if (cancelled) return;
         setProgress(status.progress ?? 0);
+        if (status.referenceNotice) setReferenceNotice(status.referenceNotice);
         if (status.status === 'done' && status.previewUrl) {
           if (timer) clearInterval(timer);
+          const subject = status.subject ?? block.prompt ?? status.prompt ?? '';
+          const subjectPersonName = status.subjectPersonName ?? block.subjectPersonName;
           const result: AssistantGeneratedMedia = {
             type: block.kind,
             url: generationPreviewUrl(status.previewUrl),
-            prompt: status.prompt ?? block.prompt ?? '',
+            prompt: subject,
+            referencePersonId: status.subjectPersonId,
+            referencePersonName: subjectPersonName,
           };
           setMedia(result);
           if (!completedRef.current) {
@@ -61,7 +67,7 @@ export function PendingGenerationBlock({
       cancelled = true;
       if (timer) clearInterval(timer);
     };
-  }, [block.jobId, block.kind, block.prompt, onComplete]);
+  }, [block.jobId, block.kind, block.prompt, block.subjectPersonName, onComplete]);
 
   if (media) {
     return (
@@ -92,6 +98,7 @@ export function PendingGenerationBlock({
         />
       </div>
       <span className="metadata-hint">{progress > 0 ? `${progress}%` : 'Starting…'}</span>
+      {referenceNotice && <span className="metadata-hint">{referenceNotice}</span>}
     </div>
   );
 }

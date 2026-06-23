@@ -78,6 +78,20 @@ export function libraryGridLoadedScopeIds(
   return ids;
 }
 
+/** Photo ids for a flat index range (only loaded cells are included). */
+export function libraryGridPhotoIdsInFlatRange(
+  getCell: (index: number) => PhotoSummary | undefined,
+  start: number,
+  end: number,
+): string[] {
+  const ids: string[] = [];
+  for (let i = start; i <= end; i++) {
+    const cell = getCell(i);
+    if (cell) ids.push(cell.id);
+  }
+  return ids;
+}
+
 export function libraryGridScopeIdsFromCells(
   cells: Map<number, PhotoSummary>,
 ): string[] {

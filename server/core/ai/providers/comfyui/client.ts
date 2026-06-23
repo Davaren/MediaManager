@@ -285,6 +285,59 @@ async function pollHistory(
   throw new Error(`ComfyUI generation timed out after ${Math.round(timeoutMs / 1000)}s`);
 }
 
+const DEFAULT_IP_ADAPTER_WEIGHT = 0.7;
+const QWEN_PERSON_IP_ADAPTER_WEIGHT = 0.85;
+export const QWEN_PERSON_REFERENCE_DENOISE = 0.85;
+
+function resolveIpAdapterWeight(
+  comfy: AiProviderConnection['comfyui'],
+  personReference: boolean | undefined,
+  presetId: ComfyuiPresetId,
+): number {
+  if (comfy?.ipAdapterWeight != null) return comfy.ipAdapterWeight;
+  if (personReference && presetId === 'qwen-rapid-aio') {
+    return comfy?.personIpAdapterWeight ?? QWEN_PERSON_IP_ADAPTER_WEIGHT;
+  }
+  return DEFAULT_IP_ADAPTER_WEIGHT;
+}
+
+function resolveImageDenoise(options: {
+  kind: 'image' | 'video';
+  presetId: ComfyuiPresetId;
+  personReference?: boolean;
+  hasIpRefs: boolean;
+  hasReference: boolean;
+  multiRefLikeness: boolean;
+}): number | undefined {
+  const { kind, presetId, personReference, hasIpRefs, hasReference, multiRefLikeness } = options;
+  if (kind === 'video') {
+    if (hasReference && presetId === 'wan-video') {
+      return personReference ? 0.75 : 0.85;
+    }
+    return undefined;
+  }
+  if (personReference && presetId === 'qwen-rapid-aio' && hasIpRefs) {
+    return QWEN_PERSON_REFERENCE_DENOISE;
+  }
+  if (multiRefLikeness) {
+    return 1;
+  }
+  if (
+    hasReference &&
+    personReference &&
+    (presetId === 'sdxl-img2img' || presetId === 'flux-txt2img')
+  ) {
+    return 0.42;
+  }
+  if (hasReference && (presetId === 'sdxl-img2img' || presetId === 'flux-txt2img')) {
+    return 0.65;
+  }
+  if (hasReference && personReference && presetId === 'qwen-rapid-aio') {
+    return 0.72;
+  }
+  return undefined;
+}
+
 export interface ComfyuiGenerateOptions {
   kind: 'image' | 'video';
   prompt: string;
@@ -469,7 +522,11 @@ export async function runComfyuiGeneration(
     );
   }
 
-  const ipAdapterWeight = conn.comfyui?.ipAdapterWeight ?? 0.7;
+  const ipAdapterWeight = resolveIpAdapterWeight(
+    conn.comfyui,
+    options.personReference,
+    presetId,
+  );
   const multiRefLikeness = hasIpRefs || countDefinedBuffers(editReferenceBuffers) > 1;
 
   const params: ComfyuiWorkflowParams = {
@@ -485,28 +542,14 @@ export async function runComfyuiGeneration(
     clipVisionName,
     ipAdapterName,
     ipAdapterWeight,
-    denoise:
-      multiRefLikeness && options.kind === 'image'
-        ? 1
-        : hasReference &&
-            options.kind === 'image' &&
-            options.personReference &&
-            (presetId === 'sdxl-img2img' || presetId === 'flux-txt2img')
-          ? 0.42
-          : hasReference &&
-              options.kind === 'image' &&
-              (presetId === 'sdxl-img2img' || presetId === 'flux-txt2img')
-            ? 0.65
-            : hasReference &&
-                options.kind === 'image' &&
-                options.personReference &&
-                presetId === 'qwen-rapid-aio'
-              ? 0.72
-              : hasReference && options.kind === 'video' && presetId === 'wan-video'
-                ? options.personReference
-                  ? 0.75
-                  : 0.85
-                : undefined,
+    denoise: resolveImageDenoise({
+      kind: options.kind,
+      presetId,
+      personReference: options.personReference,
+      hasIpRefs,
+      hasReference,
+      multiRefLikeness,
+    }),
   };
 
   if (hasEditRefs || hasIpRefs) {

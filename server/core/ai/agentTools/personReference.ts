@@ -1,12 +1,15 @@
 import * as fs from 'fs';
-import { isSoloAssignedPerson } from '../../../../src/shared/assignedPeopleCount';
+import {
+  isOnlyDetectedFaceForPerson,
+  isSoloAssignedPerson,
+} from '../../../../src/shared/assignedPeopleCount';
 import type { FaceRecord, PersonWithStats, PhotosQueryOptions } from '../../../../src/shared/types';
 import { parseAgentDateRangeArgs } from '../../../../src/shared/dateRangeQuery';
 import { resolvePersonNames } from '../../../../src/shared/assistantSearch';
 import { getFaceReferenceBuffer, upscalePortraitReferenceBuffer } from '../faceCrop';
 import { getFacesStore } from '../facesStore';
 import { getPeopleStore } from '../peopleStore';
-import { hasPersonAvatar, personAvatarPath } from '../personAvatar';
+import { generatePersonAvatar, hasPersonAvatar, personAvatarPath } from '../personAvatar';
 import type { LibraryAssistantDeps } from './execute';
 
 export interface PersonReferenceResult {
@@ -81,16 +84,49 @@ function scorePhotoForPersonReference(
     (face) => face.personId && face.personId !== personId,
   ).length;
   const soloAssigned = isSoloAssignedPerson(faces, personId);
+  const soloDetectedFace = isOnlyDetectedFaceForPerson(faces, personId);
+  const unassignedFaceCount = faces.filter((face) => !face.personId).length;
   const face = pickBestPersonFace(personFaces);
 
   let score = 0;
-  if (soloAssigned) score += 100;
-  score -= otherNamedFaces * 40;
+  if (soloDetectedFace) score += 200;
+  else if (soloAssigned) score += 40;
+  score -= otherNamedFaces * 80;
+  score -= unassignedFaceCount * 60;
   if (face.id === representativeFaceId) score += 80;
   score += face.box.w * face.box.h * 20;
   score += face.confidence ?? 0;
 
   return { faceId: face.id, score };
+}
+
+/** Rank and filter library photo ids for person-scoped generation references. */
+export function rankReferencePhotoIdsForPerson(
+  photoIds: string[],
+  personId: string,
+  maxCount: number,
+): { photoIds: string[]; dropped: string[] } {
+  const representativeFaceId = getPeopleStore().get(personId)?.representativeFaceId;
+  const scored: { photoId: string; score: number }[] = [];
+  const dropped: string[] = [];
+  for (const photoId of photoIds) {
+    const result = scorePhotoForPersonReference(photoId, personId, representativeFaceId);
+    if (result) scored.push({ photoId, score: result.score });
+    else dropped.push(photoId);
+  }
+  scored.sort((a, b) => b.score - a.score);
+  return {
+    photoIds: scored.slice(0, maxCount).map((entry) => entry.photoId),
+    dropped,
+  };
+}
+
+/** Ensure a person avatar exists before generation when a representative face is known. */
+export async function ensurePersonAvatarForGeneration(personId: string): Promise<void> {
+  if (hasPersonAvatar(personId)) return;
+  const representativeFaceId = getPeopleStore().get(personId)?.representativeFaceId;
+  if (!representativeFaceId) return;
+  await generatePersonAvatar(personId, representativeFaceId);
 }
 
 function pickBestPersonReferencePhoto(
@@ -312,11 +348,11 @@ export async function resolvePersonReference(
 export function enrichGenerationPrompt(
   personName: string,
   prompt: string,
-  options?: { ipPortraitCount?: number },
+  options?: { ipPortraitCount?: number; preserveStrongIdentity?: boolean },
 ): string {
   const trimmed = prompt.trim();
   const ipCount = options?.ipPortraitCount ?? 0;
-  const useShortLead = ipCount >= 2;
+  const useShortLead = !options?.preserveStrongIdentity && ipCount >= 2;
 
   const identityLead = useShortLead
     ? personName

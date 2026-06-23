@@ -26,6 +26,8 @@ export interface GenerationReferenceLayout {
   referencePhotoIds?: string[];
   personId?: string;
   personName?: string;
+  /** Person avatar crop was sent as a generation reference. */
+  usesPersonAvatar?: boolean;
 }
 
 export type LayoutGenerationReferencesInput = {
@@ -123,12 +125,18 @@ export function layoutGenerationReferences(
     );
   }
 
+  const usesPersonAvatar =
+    photoCount === 0
+      ? hasAvatarPortrait || hasAvatarFullFrame
+      : Boolean(input.personInScope && hasAvatarPortrait);
+
   return {
     editImages,
     ipAdapterImages,
     referencePhotoIds: photoCount > 0 ? [...input.photoIds] : undefined,
     personId: input.personId,
     personName: input.personName,
+    usesPersonAvatar: usesPersonAvatar || undefined,
   };
 }
 

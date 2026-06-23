@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { confirmAsync, toastError } from '../lib/globalFeedback';
 import FaceThumb from './FaceThumb';
 import PersonPicker from './PersonPicker';
 import ReviewPhotoStrip from './ReviewPhotoStrip';
-import { resolveReviewIndex, shouldDeferAdvanceAfterAssign } from './reviewNavigation';
+import { resolveReviewIndex, shouldDeferAdvanceAfterAssign, type FaceReviewNavSnapshot } from './reviewNavigation';
 import { prefetchReviewItemImages } from './reviewImagePrefetch';
 import type { FaceReviewItem, PersonWithStats, ReviewDeltaEvent } from '../shared/types';
 import type { ReviewPreviewSyncContext } from './reviewPreviewContext';
@@ -12,11 +12,20 @@ import { LOW_CLUSTER_COHESION_THRESHOLD } from '../shared/types';
 
 export type FaceReviewFilter = 'all' | 'unassigned' | 'suggested' | 'uncertain';
 
+export type { FaceReviewNavSnapshot };
+
 interface Props {
   items: FaceReviewItem[];
   people: PersonWithStats[];
   filter: FaceReviewFilter;
+  /** Persisted navigation state (survives parent remounts during queue sync). */
+  navSnapshot?: FaceReviewNavSnapshot;
+  onNavSnapshotChange?: (snapshot: FaceReviewNavSnapshot) => void;
+  /** When true, do not emit null review context (keeps preview open during assign). */
+  preservePreviewContext?: boolean;
+  onAssignInteractionStart?: () => void;
   onAssigned: (reviewDelta?: ReviewDeltaEvent, opts?: { refreshPeople?: boolean }) => void;
+  onAssignStarted?: (clusterId: string) => void;
   onOpenPhoto?: (photoId: string, opts?: { highlightFaceIds?: string[]; scopePhotoIds?: string[] }) => void;
   onPreviewPhoto?: (photoId: string, opts?: { highlightFaceIds?: string[]; scopePhotoIds?: string[] }) => void;
   onReviewContextChange?: (context: ReviewPreviewSyncContext) => void;
@@ -26,7 +35,12 @@ export default function FaceReviewCard({
   items,
   people,
   filter,
+  navSnapshot,
+  onNavSnapshotChange,
+  preservePreviewContext = false,
+  onAssignInteractionStart,
   onAssigned,
+  onAssignStarted,
   onOpenPhoto,
   onPreviewPhoto,
   onReviewContextChange,
@@ -46,22 +60,31 @@ export default function FaceReviewCard({
     }
   }, [items, filter]);
 
-  const [index, setIndex] = useState(0);
+  const [index, setIndex] = useState(() => navSnapshot?.preferredIndex ?? 0);
   const [saving, setSaving] = useState(false);
   const [pickerPeople, setPickerPeople] = useState(people);
-  const advanceAfterAssignIdRef = useRef<string | null>(null);
-  const currentIdRef = useRef<string | null>(null);
+  const advanceAfterAssignIdRef = useRef<string | null>(navSnapshot?.advanceAfterAssignId ?? null);
+  const currentIdRef = useRef<string | null>(navSnapshot?.trackedClusterId ?? null);
   const prevFilterRef = useRef(filter);
-  const indexRef = useRef(0);
+  const indexRef = useRef(navSnapshot?.preferredIndex ?? 0);
 
   const queue = filtered;
+
+  const publishNavSnapshot = useCallback(() => {
+    onNavSnapshotChange?.({
+      trackedClusterId: currentIdRef.current,
+      preferredIndex: indexRef.current,
+      advanceAfterAssignId: advanceAfterAssignIdRef.current,
+    });
+  }, [onNavSnapshotChange]);
 
   const selectIndex = useCallback((nextIndex: number, list: FaceReviewItem[] = queue) => {
     const clamped = Math.max(0, Math.min(nextIndex, Math.max(0, list.length - 1)));
     currentIdRef.current = list[clamped]?.id ?? null;
     indexRef.current = clamped;
     setIndex(clamped);
-  }, [queue]);
+    publishNavSnapshot();
+  }, [queue, publishNavSnapshot]);
 
   const queueKey = useMemo(() => queue.map((item) => item.id).join('\0'), [queue]);
 
@@ -69,7 +92,7 @@ export default function FaceReviewCard({
     setPickerPeople(people);
   }, [people]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const filterChanged = prevFilterRef.current !== filter;
     prevFilterRef.current = filter;
 
@@ -89,35 +112,42 @@ export default function FaceReviewCard({
     });
 
     currentIdRef.current = resolved.trackedId;
-    indexRef.current = resolved.index;
-    setIndex(resolved.index);
-  }, [queueKey, filter]);
+    if (resolved.index !== indexRef.current) {
+      indexRef.current = resolved.index;
+      setIndex(resolved.index);
+    }
+    publishNavSnapshot();
+  }, [queueKey, filter, publishNavSnapshot]);
 
-  const current = queue[index] ?? null;
+  const safeIndex =
+    queue.length === 0 ? 0 : Math.min(Math.max(0, index), queue.length - 1);
+  const current = queue[safeIndex] ?? null;
 
   useEffect(() => {
     if (!current) return;
     prefetchReviewItemImages(current, 'critical');
-    const next = queue[index + 1];
+    const next = queue[safeIndex + 1];
     if (next) prefetchReviewItemImages(next, 'prefetch');
-    const ahead = queue[index + 2];
+    const ahead = queue[safeIndex + 2];
     if (ahead) prefetchReviewItemImages(ahead, 'prefetch');
-  }, [current, index, queue]);
+  }, [current, safeIndex, queue]);
 
   useEffect(() => {
     if (!current) {
-      onReviewContextChange?.(null);
+      if (!preservePreviewContext) {
+        onReviewContextChange?.(null);
+      }
       return;
     }
     onReviewContextChange?.({
       photoIds: current.photoIds,
       highlightFaceIds: current.faceIds,
     });
-  }, [current, onReviewContextChange]);
+  }, [current, onReviewContextChange, preservePreviewContext]);
 
   const goFirst = useCallback(() => selectIndex(0), [selectIndex]);
-  const goPrev = useCallback(() => selectIndex(index - 1), [index, selectIndex]);
-  const goNext = useCallback(() => selectIndex(index + 1), [index, selectIndex]);
+  const goPrev = useCallback(() => selectIndex(safeIndex - 1), [safeIndex, selectIndex]);
+  const goNext = useCallback(() => selectIndex(safeIndex + 1), [safeIndex, selectIndex]);
   const goLast = useCallback(
     () => selectIndex(queue.length - 1),
     [queue.length, selectIndex],
@@ -125,18 +155,21 @@ export default function FaceReviewCard({
 
   const advanceAfterAssign = (itemId: string) => {
     advanceAfterAssignIdRef.current = itemId;
+    publishNavSnapshot();
   };
 
   const assignToPerson = async (personId: string) => {
     if (!current || saving) return;
     const itemId = current.id;
+    advanceAfterAssign(itemId);
+    onAssignStarted?.(itemId);
     setSaving(true);
     try {
       const result = await api.assignFacesBatch({ faceIds: current.faceIds, personId });
-      advanceAfterAssign(itemId);
       onAssigned(result.reviewDelta, { refreshPeople: false });
     } catch (err) {
       advanceAfterAssignIdRef.current = null;
+      publishNavSnapshot();
       toastError(err instanceof Error ? err.message : String(err));
     } finally {
       setSaving(false);
@@ -148,16 +181,18 @@ export default function FaceReviewCard({
     const trimmed = name.trim();
     if (!trimmed) return;
     const itemId = current.id;
+    advanceAfterAssign(itemId);
+    onAssignStarted?.(itemId);
     setSaving(true);
     try {
       const result = await api.assignFacesBatch({
         faceIds: current.faceIds,
         createPersonName: trimmed,
       });
-      advanceAfterAssign(itemId);
       onAssigned(result.reviewDelta);
     } catch (err) {
       advanceAfterAssignIdRef.current = null;
+      publishNavSnapshot();
       toastError(err instanceof Error ? err.message : String(err));
     } finally {
       setSaving(false);
@@ -171,14 +206,16 @@ export default function FaceReviewCard({
     try {
       if (current.faceIds.length <= 1) {
         advanceAfterAssign(itemId);
-        await api.deleteFace(faceId);
-        onAssigned();
+        onAssignStarted?.(itemId);
+        const result = await api.deleteFace(faceId);
+        onAssigned(result.reviewDelta, { refreshPeople: false });
       } else {
         const result = await api.excludeFacesFromReviewCluster({ faceIds: [faceId] });
         onAssigned(result.reviewDelta);
       }
     } catch (err) {
       advanceAfterAssignIdRef.current = null;
+      publishNavSnapshot();
       toastError(err instanceof Error ? err.message : String(err));
     } finally {
       setSaving(false);
@@ -188,13 +225,15 @@ export default function FaceReviewCard({
   const skipFaces = async (faceIds: string[]) => {
     if (!current || saving || faceIds.length === 0) return;
     const itemId = current.id;
+    advanceAfterAssign(itemId);
+    onAssignStarted?.(itemId);
     setSaving(true);
     try {
       const result = await api.skipFacesFromReview({ faceIds });
-      advanceAfterAssign(itemId);
       onAssigned(result.reviewDelta, { refreshPeople: false });
     } catch (err) {
       advanceAfterAssignIdRef.current = null;
+      publishNavSnapshot();
       toastError(err instanceof Error ? err.message : String(err));
     } finally {
       setSaving(false);
@@ -217,13 +256,15 @@ export default function FaceReviewCard({
       return;
     }
     const itemId = current.id;
+    advanceAfterAssign(itemId);
+    onAssignStarted?.(itemId);
     setSaving(true);
     try {
       const result = await api.deleteFacesBatch({ faceIds: current.faceIds });
-      advanceAfterAssign(itemId);
       onAssigned(result.reviewDelta, { refreshPeople: false });
     } catch (err) {
       advanceAfterAssignIdRef.current = null;
+      publishNavSnapshot();
       toastError(err instanceof Error ? err.message : String(err));
     } finally {
       setSaving(false);
@@ -275,7 +316,7 @@ export default function FaceReviewCard({
     );
   }
 
-  const progress = ((index + 1) / queue.length) * 100;
+  const progress = ((safeIndex + 1) / queue.length) * 100;
   const topMatch = current.topMatches[0];
   const thumbFaceIds =
     current.sampleFaceIds.length > 0 ? current.sampleFaceIds : current.faceIds;
@@ -291,7 +332,7 @@ export default function FaceReviewCard({
       <div className="face-review-progress-wrap">
         <div className="face-review-progress-header">
           <span className="face-review-progress-label">
-            {index + 1} of {queue.length}
+            {safeIndex + 1} of {queue.length}
           </span>
           <span
             className={`face-review-kind-badge${
@@ -360,7 +401,7 @@ export default function FaceReviewCard({
         <button
           type="button"
           className="face-review-nav-btn"
-          disabled={saving || index === 0}
+          disabled={saving || safeIndex === 0}
           onClick={goFirst}
           aria-label="First"
           title="First (Home)"
@@ -370,7 +411,7 @@ export default function FaceReviewCard({
         <button
           type="button"
           className="face-review-nav-btn"
-          disabled={saving || index === 0}
+          disabled={saving || safeIndex === 0}
           onClick={goPrev}
           aria-label="Previous"
           title="Previous (← or P)"
@@ -378,12 +419,12 @@ export default function FaceReviewCard({
           ‹
         </button>
         <span className="face-review-nav-position">
-          {index + 1} / {queue.length}
+          {safeIndex + 1} / {queue.length}
         </span>
         <button
           type="button"
           className="face-review-nav-btn"
-          disabled={saving || index >= queue.length - 1}
+          disabled={saving || safeIndex >= queue.length - 1}
           onClick={goNext}
           aria-label="Next"
           title="Next (→ or N)"
@@ -393,7 +434,7 @@ export default function FaceReviewCard({
         <button
           type="button"
           className="face-review-nav-btn"
-          disabled={saving || index >= queue.length - 1}
+          disabled={saving || safeIndex >= queue.length - 1}
           onClick={goLast}
           aria-label="Last"
           title="Last (End)"
@@ -426,6 +467,7 @@ export default function FaceReviewCard({
           initialQuery=""
           autoFocus={!topMatch?.certain}
           disabled={saving}
+          onInteractionStart={onAssignInteractionStart}
           onSelect={(person) => void assignToPerson(person.id)}
           onCreateNew={(name) => void nameAsNew(name)}
         />

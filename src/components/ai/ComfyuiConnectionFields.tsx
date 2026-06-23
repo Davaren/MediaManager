@@ -140,6 +140,31 @@ export default function ComfyuiConnectionFields({
                 patchComfy({ ipAdapterWeight: Number(e.target.value) || undefined }, true)
               }
             />
+            <span className="metadata-hint">
+              Applies to all generations when set. Leave empty to use 0.85 for person likeness on
+              Qwen and 0.7 otherwise.
+            </span>
+          </label>
+
+          <label className="metadata-field">
+            <span>Person likeness weight (Qwen)</span>
+            <input
+              type="number"
+              min={0}
+              max={1}
+              step={0.05}
+              value={comfy.personIpAdapterWeight ?? 0.85}
+              disabled={disabled}
+              onChange={(e) =>
+                patchComfy({ personIpAdapterWeight: Number(e.target.value) || undefined })
+              }
+              onBlur={(e) =>
+                patchComfy({ personIpAdapterWeight: Number(e.target.value) || undefined }, true)
+              }
+            />
+            <span className="metadata-hint">
+              Used for person-scoped Qwen jobs when IP-Adapter weight above is unset (default 0.85).
+            </span>
           </label>
         </>
       )}

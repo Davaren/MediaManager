@@ -11,6 +11,7 @@ export interface PhotoCellTapAction {
 
 export function usePhotoCellTap(touchPrimary: boolean) {
   const clickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingSingleRef = useRef<(() => void) | null>(null);
   const lastTapRef = useRef<{ key: string; time: number } | null>(null);
 
   const clearClickTimer = useCallback(() => {
@@ -18,6 +19,17 @@ export function usePhotoCellTap(touchPrimary: boolean) {
       clearTimeout(clickTimerRef.current);
       clickTimerRef.current = null;
     }
+    pendingSingleRef.current = null;
+  }, []);
+
+  const flushPendingSingle = useCallback(() => {
+    if (clickTimerRef.current) {
+      clearTimeout(clickTimerRef.current);
+      clickTimerRef.current = null;
+    }
+    const pending = pendingSingleRef.current;
+    pendingSingleRef.current = null;
+    pending?.();
   }, []);
 
   const cancelPendingTap = useCallback(() => {
@@ -35,6 +47,9 @@ export function usePhotoCellTap(touchPrimary: boolean) {
       const shift = e.shiftKey;
 
       if (ctrl || shift) {
+        // Commit any pending single-select before toggling/ranging so ctrl+click
+        // right after a plain click does not get overwritten by the delayed timer.
+        flushPendingSingle();
         action.onModifierSelect?.();
         return;
       }
@@ -60,12 +75,14 @@ export function usePhotoCellTap(touchPrimary: boolean) {
       }
 
       clearClickTimer();
+      pendingSingleRef.current = action.onSingle;
       clickTimerRef.current = setTimeout(() => {
+        pendingSingleRef.current = null;
         action.onSingle();
         clickTimerRef.current = null;
       }, CLICK_DELAY_MS);
     },
-    [touchPrimary, clearClickTimer],
+    [touchPrimary, clearClickTimer, flushPendingSingle],
   );
 
   const handleDoubleClick = useCallback(
