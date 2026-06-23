@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { api } from '../../api';
-import { bumpPhotoMediaCacheVersion, mediaDisplayUrl, photoMediaCacheVersion } from '../../mediaUrls';
+import { bumpPhotoMediaCacheVersion, mediaDisplayUrl, mediaMotionUrl, mediaUrl, photoMediaCacheVersion } from '../../mediaUrls';
 import { evictPhotoMediaCaches } from '../../media/evictPhotoMedia';
 import { confirmAsync, toastError, toastSuccess, toastInfo } from '../../lib/globalFeedback';
 import { useImageZoomPan } from '../../hooks/useImageZoomPan';
@@ -12,6 +12,7 @@ import {
   type PhotoViewerKeyboardHandlers,
 } from '../../hooks/usePhotoViewerKeyboard';
 import { loadLayoutPrefs, updateLayoutPrefs, type PreviewDetailsTab } from '../../shared/layoutPrefs';
+import { photoDisplayRevision } from '../../shared/photoDisplayRevision';
 import { isRepairablePhoto } from '../../shared/imageRepair';
 import { effectiveMediaKind, isFaceAnalyzableMedia, isPlayableMedia } from '../../shared/mediaKind';
 import { supportsImageStraighten } from '../../platform';
@@ -23,9 +24,7 @@ import PhotoActionBar from '../PhotoActionBar';
 import PhotoInfoPanel from './PhotoInfoPanel';
 import PhotoViewerHeader from './PhotoViewerHeader';
 
-function photoDisplayRevision(photo: PhotoSummary): string {
-  return `${photo.mtimeMs ?? ''}:${photo.editUpdatedAt ?? ''}:${photo.hasEdits ? 1 : 0}:${photo.width ?? ''}:${photo.height ?? ''}`;
-}
+export { photoDisplayRevision } from '../../shared/photoDisplayRevision';
 
 export interface PhotoViewerShellCallbacks {
   onEdit: (photo: PhotoSummary) => void;
@@ -54,6 +53,8 @@ export interface UsePhotoViewerShellOptions {
   trackEdits?: boolean;
   /** When true, reset zoom/pan on photo change (preview pane). */
   resetViewOnPhotoChange?: boolean;
+  /** Skip preview-only API loads (path, edits, straighten backup). */
+  deferSideEffectLoads?: boolean;
   /** Extra condition that disables zoom/pan (e.g. slideshow). */
   zoomPanBlocked?: boolean;
   /** Persist and toggle face-box visibility (lightbox). */
@@ -113,6 +114,8 @@ export interface PhotoViewerShellState {
   resolveMediaUrl: (photoId: string, overrideSrc?: string | null) => string;
   mediaVersion: number;
   mediaCacheKey: number;
+  isLivePhoto: boolean;
+  motionVideoSrc: string | null;
 }
 
 export function usePhotoViewerShell({
@@ -121,6 +124,7 @@ export function usePhotoViewerShell({
   highlightFaceIds,
   trackEdits = false,
   resetViewOnPhotoChange = false,
+  deferSideEffectLoads = false,
   zoomPanBlocked = false,
   faceBoxPreference,
   keyboard,
@@ -206,6 +210,12 @@ export function usePhotoViewerShell({
     !!photo && canRotate && supportsImageStraighten() && isRepairablePhoto(photo);
   const edited = !!(photo && (trackEdits ? hasEdits || photo.hasEdits : photo.hasEdits));
   const displayPhoto = photo ? (trackEdits ? { ...photo, hasEdits: edited } : photo) : ({} as PhotoSummary);
+  const isLivePhoto = !!(photo?.isLivePhoto);
+  const motionVideoSrc = useMemo(() => {
+    if (!photo?.isLivePhoto || zoomPanBlocked) return null;
+    if (photo.livePhotoCompanionId) return mediaUrl(photo.livePhotoCompanionId);
+    return mediaMotionUrl(photo.id);
+  }, [photo, zoomPanBlocked]);
 
   const { isAnalyzing, markAnalyzing } = usePhotoAnalysisProgress(
     canAnalyze && photo ? photo.id : undefined,
@@ -285,15 +295,15 @@ export function usePhotoViewerShell({
   );
 
   useEffect(() => {
-    if (!photo || !canStraighten) {
+    if (deferSideEffectLoads || !photo || !canStraighten) {
       setStraightenBackupAvailable(false);
       return;
     }
     void api.hasStraightenBackup(photo.id).then(setStraightenBackupAvailable);
-  }, [photo?.id, photo?.mtimeMs, canStraighten]);
+  }, [photo?.id, photo?.mtimeMs, canStraighten, deferSideEffectLoads]);
 
   useEffect(() => {
-    if (!photo) {
+    if (deferSideEffectLoads || !photo) {
       setHasEdits(false);
       return;
     }
@@ -302,15 +312,15 @@ export function usePhotoViewerShell({
     } else {
       setHasEdits(false);
     }
-  }, [photo?.id, isPhoto, trackEdits, photo]);
+  }, [photo?.id, isPhoto, trackEdits, photo, deferSideEffectLoads]);
 
   useEffect(() => {
-    if (!photo) {
+    if (deferSideEffectLoads || !photo) {
       setPhotoPath(null);
       return;
     }
     void api.getPhoto(photo.id).then((full) => setPhotoPath(full?.path ?? null));
-  }, [photo?.id]);
+  }, [photo?.id, deferSideEffectLoads]);
 
   useEffect(() => {
     if (!photo) return;
@@ -499,6 +509,8 @@ export function usePhotoViewerShell({
     resolveMediaUrl,
     mediaVersion,
     mediaCacheKey: photo ? photoMediaCacheVersion(photo, mediaVersion) : 0,
+    isLivePhoto,
+    motionVideoSrc,
   };
 }
 
@@ -583,6 +595,7 @@ interface PhotoViewerShellFaceOverlayProps {
   highlightFaceIds?: string[];
   hidden?: boolean;
   showBoxes?: boolean;
+  skipInitialLoad?: boolean;
 }
 
 export function PhotoViewerShellFaceOverlay({
@@ -591,6 +604,7 @@ export function PhotoViewerShellFaceOverlay({
   highlightFaceIds,
   hidden,
   showBoxes,
+  skipInitialLoad,
 }: PhotoViewerShellFaceOverlayProps) {
   if (hidden || shell.showOriginal || !shell.photo) return null;
 
@@ -603,6 +617,7 @@ export function PhotoViewerShellFaceOverlay({
       onNamed={callbacks.onFacesChanged}
       highlightFaceIds={highlightFaceIds}
       showBoxes={showBoxes}
+      skipInitialLoad={skipInitialLoad}
     />
   );
 }

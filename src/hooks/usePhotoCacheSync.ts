@@ -2,7 +2,7 @@ import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { startTransition, useCallback, useEffect, useRef } from 'react';
 import { api } from '../api';
 import { useBackgroundTaskActions } from '../context/BackgroundTasks';
-import { usePhotoChangeEffect } from '../context/PhotoChangeCoordinator';
+import { useOrchestrationPublish } from '../orchestration/OrchestrationProvider';
 import type { PhotosSyncResult } from '../shared/types';
 import {
   applyAiPatchesToCache,
@@ -77,6 +77,7 @@ function applySyncDeltaDeferred(
 export function usePhotoCacheSync(onDelta?: (delta: PhotosSyncResult) => void) {
   const queryClient = useQueryClient();
   const { findTask } = useBackgroundTaskActions();
+  const { registerHandlers } = useOrchestrationPublish();
   const revisionRef = useRef(0);
   const aiRevisionRef = useRef(0);
   const syncRequestRef = useRef(0);
@@ -152,24 +153,20 @@ export function usePhotoCacheSync(onDelta?: (delta: PhotosSyncResult) => void) {
     })();
   }, [syncAiData, queryClient]);
 
-  const scheduleSync = useCallback(() => {
-    if (findTask('source-scan', 'running')) return;
-    void syncPhotos();
-  }, [findTask, syncPhotos]);
-
-  usePhotoChangeEffect(scheduleSync, 150);
-
   useEffect(() => {
-    const unsubAi = api.onAiProgress((p) => {
-      if (p.phase === 'photo-done') scheduleSyncAiData();
-      else if (p.phase === 'done') flushSyncAiData();
+    return registerHandlers({
+      syncPhotos,
+      scheduleSyncAiData,
+      flushSyncAiData,
     });
+  }, [registerHandlers, syncPhotos, scheduleSyncAiData, flushSyncAiData]);
 
-    return () => {
-      unsubAi();
+  useEffect(
+    () => () => {
       if (syncAiDataTimerRef.current) clearTimeout(syncAiDataTimerRef.current);
-    };
-  }, [scheduleSyncAiData, flushSyncAiData]);
+    },
+    [],
+  );
 
   return { syncPhotos, syncAiData, scheduleSyncAiData, flushSyncAiData };
 }

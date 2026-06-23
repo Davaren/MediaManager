@@ -40,10 +40,11 @@ import { sanitizeFaceDetections } from './faceBox';
 import { decodePhotoForFacePipeline, resolveDecodeInput, type DecodedImage } from './imageDecode';
 import { opportunisticDhashFromResolvedInput } from '../photoContentHash';
 import type { HashStore } from '../hashStore';
-import { getPerformanceLimits } from './hardwareProfile';
+import { getPerformanceLimits, getResourceSnapshot, memoryPressureScale } from './hardwareProfile';
 import { analysisStoreSemaphore, applySemaphoreLimits, captionSemaphore } from '../semaphore';
 import { resetDhashWorkerPool } from '../dhashWorkerRunner';
-import { runPool } from '../workPool';
+import { runOrderedPipeline } from '../../../src/shared/orderedPipeline';
+import { sortPhotosForAnalyzeNewestFirst } from '../library/photoRowCodec';
 import { yieldEventLoop } from '../asyncUtils';
 import { rebuildAiSummaryForPhoto } from './aiSummaryCompute';
 import { detectNsfwFromDecoded, ensureDedicatedNsfwModel, type NsfwDetectionResult } from './nsfwDetection';
@@ -58,18 +59,55 @@ import {
 } from './videoFrameDecode';
 
 const MAX_FILE_BYTES = 80 * 1024 * 1024;
-/** Max photos whose compute results are held in memory before persisting. */
-const ANALYZE_STORE_BATCH_SIZE = 50;
+/** Flush AI stores every N stored photos to bound memory. */
+const ANALYZE_FLUSH_BATCH_SIZE = 20;
 
 /** Parallel photo analysis with face + scene + NSFW ONNX stacks can crash native runtimes on Windows. */
-function effectiveAnalyzeConcurrency(
+export function effectiveAnalyzeConcurrency(
   steps: AnalysisSteps,
   ai: ReturnType<typeof normalizeAiSettings>,
   requested: number,
+  resourceSnap?: ReturnType<typeof getResourceSnapshot>,
 ): number {
   const heavyNative =
     (steps.faceDetection || steps.faceEmbeddings) && steps.sceneTags && ai.nsfwCheckEnabled;
-  return heavyNative ? 1 : requested;
+  if (heavyNative) return 1;
+
+  if (
+    ai.faceAutoAssignEnabled &&
+    ai.faceTier !== 'cloud' &&
+    (steps.faceDetection || steps.faceEmbeddings)
+  ) {
+    const snap = resourceSnap ?? getResourceSnapshot();
+    const memScale = memoryPressureScale(snap.freeRamGb, snap.totalRamGb);
+    if (memScale < 1) {
+      return Math.min(requested, 2);
+    }
+  }
+
+  return requested;
+}
+
+/** Update live reference gallery after storing a photo — feeds inline auto-assign for later photos. */
+export function mergeReferenceFacesAfterPhotoStore(
+  referenceFaces: FaceRecord[],
+  photoId: string,
+  storedFaces: FaceRecord[],
+  confirmedPersonIds: ReadonlySet<string>,
+): { referenceFaces: FaceRecord[]; profilesCacheInvalidated: boolean } {
+  const hadReferenceForPhoto = referenceFaces.some((f) => f.photoId === photoId);
+  const next = referenceFaces.filter((f) => f.photoId !== photoId);
+  let addedReferenceFace = false;
+  for (const face of storedFaces) {
+    if (face.personId && confirmedPersonIds.has(face.personId)) {
+      next.push(face);
+      addedReferenceFace = true;
+    }
+  }
+  return {
+    referenceFaces: next,
+    profilesCacheInvalidated: hadReferenceForPhoto || addedReferenceFace,
+  };
 }
 
 interface StepTimings {
@@ -267,16 +305,14 @@ async function storePhotoResult(
         faceRecords = facesStore.getByPhoto(photo.id);
       }
 
-      const hadReferenceForPhoto = ctx.referenceFaces.some((f) => f.photoId === photo.id);
-      ctx.referenceFaces = ctx.referenceFaces.filter((f) => f.photoId !== photo.id);
-      let addedReferenceFace = false;
-      for (const face of faceRecords) {
-        if (face.personId && confirmedPersonIds.has(face.personId)) {
-          ctx.referenceFaces.push(face);
-          addedReferenceFace = true;
-        }
-      }
-      if (hadReferenceForPhoto || addedReferenceFace) {
+      const referenceUpdate = mergeReferenceFacesAfterPhotoStore(
+        ctx.referenceFaces,
+        photo.id,
+        faceRecords,
+        confirmedPersonIds,
+      );
+      ctx.referenceFaces = referenceUpdate.referenceFaces;
+      if (referenceUpdate.profilesCacheInvalidated) {
         ctx.matchProfilesCacheKey = '';
       }
 
@@ -547,6 +583,14 @@ async function computePhotoAnalysis(
   }
 }
 
+/** Order analyze candidates newest-first unless caller supplied explicit photoIds order. */
+export function orderAnalyzeCandidates(
+  candidates: PhotoRecord[],
+  preserveCallerOrder: boolean,
+): PhotoRecord[] {
+  return preserveCallerOrder ? candidates : sortPhotosForAnalyzeNewestFirst(candidates);
+}
+
 export async function runAnalysisJob(
   photos: PhotoRecord[],
   settings: Settings,
@@ -585,9 +629,14 @@ export async function runAnalysisJob(
     );
   });
 
-  const result: AnalyzeResult = { analyzed: 0, skipped: photos.length - candidates.length, failed: 0 };
+  const orderedCandidates = orderAnalyzeCandidates(
+    candidates,
+    photoIdSet !== null && options.photoIds !== undefined && options.photoIds.length > 0,
+  );
 
-  if (candidates.length === 0) {
+  const result: AnalyzeResult = { analyzed: 0, skipped: photos.length - orderedCandidates.length, failed: 0 };
+
+  if (orderedCandidates.length === 0) {
     onProgress({
       phase: 'done',
       done: 0,
@@ -599,9 +648,9 @@ export async function runAnalysisJob(
     return result;
   }
 
-  onProgress({ phase: 'loading-models', done: 0, total: candidates.length, label: 'Loading AI models' });
+  onProgress({ phase: 'loading-models', done: 0, total: orderedCandidates.length, label: 'Loading AI models' });
   if (isCancelled()) {
-    onProgress({ phase: 'done', done: 0, total: candidates.length, label: 'Cancelled' });
+    onProgress({ phase: 'done', done: 0, total: orderedCandidates.length, label: 'Cancelled' });
     return result;
   }
 
@@ -636,11 +685,11 @@ export async function runAnalysisJob(
     }
   } catch (err) {
     const message = String((err as Error)?.message ?? err);
-    onProgress({ phase: 'done', done: 0, total: candidates.length, label: `Failed: ${message}` });
+    onProgress({ phase: 'done', done: 0, total: orderedCandidates.length, label: `Failed: ${message}` });
     throw new Error(`AI model loading failed: ${message}`);
   }
   if (isCancelled()) {
-    onProgress({ phase: 'done', done: 0, total: candidates.length, label: 'Cancelled' });
+    onProgress({ phase: 'done', done: 0, total: orderedCandidates.length, label: 'Cancelled' });
     return result;
   }
 
@@ -687,66 +736,63 @@ export async function runAnalysisJob(
 
   let completedCount = 0;
   let reportedDone = 0;
+  let storesSinceFlush = 0;
+  const flushEvery =
+    ai.faceAutoAssignEnabled && steps.faceEmbeddings && ai.faceTier !== 'cloud'
+      ? 1
+      : ANALYZE_FLUSH_BATCH_SIZE;
 
-  for (let offset = 0; offset < candidates.length; offset += ANALYZE_STORE_BATCH_SIZE) {
-    if (isCancelled()) break;
+  const analyzeConcurrency = effectiveAnalyzeConcurrency(steps, ai, limits.analyzePhotoConcurrency);
 
-    const chunk = candidates.slice(offset, offset + ANALYZE_STORE_BATCH_SIZE);
-    const chunkResults = await runPool(
-      chunk,
-      effectiveAnalyzeConcurrency(steps, ai, limits.analyzePhotoConcurrency),
-      async (photo, chunkIndex) => {
-        const index = offset + chunkIndex;
-        if (isCancelled()) {
-          return {
-            photo,
-            index,
-            mediaSteps: analysisStepsForMedia(photo, steps),
-            detected: [],
-            sceneTags: [],
-            llmTags: [],
-            step: 'cancelled',
-            timings: {
-              decodeMs: 0,
-              facesMs: 0,
-              sceneMs: 0,
-              captionsMs: 0,
-              nsfwMs: 0,
-              storeMs: 0,
-              cropsMs: 0,
-            },
-          } satisfies PhotoComputeResult;
-        }
-
-        reportedDone = Math.max(reportedDone, index + 1);
-        if (shouldReportItemProgress(reportedDone, candidates.length, 10)) {
-          onProgress({
-            phase: 'analyzing',
-            done: Math.max(completedCount, reportedDone),
-            total: candidates.length,
-            label: `Analyzing ${photo.name}`,
-            photoId: photo.id,
-          });
-        }
-
-        return computePhotoAnalysis(
+  await runOrderedPipeline(
+    orderedCandidates,
+    analyzeConcurrency,
+    async (photo, index) => {
+      if (isCancelled()) {
+        return {
           photo,
           index,
-          ai,
-          steps,
-          providerCtx,
-          facesStore,
-          llmNsfwAvailable,
-          hashStore,
-        );
-      },
-      { isCancelled },
-    );
+          mediaSteps: analysisStepsForMedia(photo, steps),
+          detected: [],
+          sceneTags: [],
+          llmTags: [],
+          step: 'cancelled',
+          timings: {
+            decodeMs: 0,
+            facesMs: 0,
+            sceneMs: 0,
+            captionsMs: 0,
+            nsfwMs: 0,
+            storeMs: 0,
+            cropsMs: 0,
+          },
+        } satisfies PhotoComputeResult;
+      }
 
-    chunkResults.sort((a, b) => a.index - b.index);
+      reportedDone = Math.max(reportedDone, index + 1);
+      if (shouldReportItemProgress(reportedDone, orderedCandidates.length, 10)) {
+        onProgress({
+          phase: 'analyzing',
+          done: Math.max(completedCount, reportedDone),
+          total: orderedCandidates.length,
+          label: `Analyzing ${photo.name}`,
+          photoId: photo.id,
+        });
+      }
 
-    for (const computed of chunkResults) {
-      if (isCancelled()) break;
+      return computePhotoAnalysis(
+        photo,
+        index,
+        ai,
+        steps,
+        providerCtx,
+        facesStore,
+        llmNsfwAvailable,
+        hashStore,
+      );
+    },
+    async (computed) => {
+      if (isCancelled()) return;
 
       await storePhotoResult(computed, storeCtx);
 
@@ -755,15 +801,23 @@ export async function runAnalysisJob(
       onProgress({
         phase: 'photo-done',
         done: reportedDone,
-        total: candidates.length,
+        total: orderedCandidates.length,
         photoId: computed.photo.id,
         label: computed.photo.name,
       });
-      await yieldEventLoop();
-    }
 
+      storesSinceFlush++;
+      if (storesSinceFlush >= flushEvery) {
+        await flushAiStores();
+        storesSinceFlush = 0;
+      }
+      await yieldEventLoop();
+    },
+    { isCancelled },
+  );
+
+  if (storesSinceFlush > 0) {
     await flushAiStores();
-    await yieldEventLoop();
   }
 
   if (steps.faceEmbeddings && ai.faceTier === 'cloud' && ai.cloudFaceProvider === 'azure-face') {
@@ -779,8 +833,8 @@ export async function runAnalysisJob(
 
   onProgress({
     phase: 'done',
-    done: candidates.length,
-    total: candidates.length,
+    done: orderedCandidates.length,
+    total: orderedCandidates.length,
     label: 'Done',
   });
 

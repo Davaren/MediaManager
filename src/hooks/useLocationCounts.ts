@@ -1,30 +1,50 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { api } from '../api';
-import { useBackgroundTaskActions } from '../context/BackgroundTasks';
-import { usePhotoChangeEffect } from '../context/PhotoChangeCoordinator';
+import { useOrchestrationPublish } from '../orchestration/OrchestrationProvider';
 import type { LocationCounts } from '../shared/types';
+import { bootMark, bootMarkOnce } from '../shared/bootLog';
+import { noteAppLoadBypassed, noteAppLoadMilestone } from '../app/appLoadLog';
 
-import { bypassStartupLocationCounts } from '../shared/startupBypass';
+import { useStartupBypassEnabled } from '../hooks/useBypassToggles';
 
 export const locationCountsKey = ['locations', 'counts'] as const;
 
 export function useLocationCounts(): LocationCounts | undefined {
   const queryClient = useQueryClient();
-  const { findTask } = useBackgroundTaskActions();
-  const { data } = useQuery({
+  const { registerHandlers } = useOrchestrationPublish();
+  const locationCountsLoadEnabled = useStartupBypassEnabled('locationCounts');
+  const readyLoggedRef = useRef(false);
+  const bypassLoggedRef = useRef(false);
+  const { data, isSuccess } = useQuery({
     queryKey: locationCountsKey,
     queryFn: () => api.getLocationCounts(),
-    enabled: !bypassStartupLocationCounts(),
+    enabled: locationCountsLoadEnabled,
     staleTime: 30_000,
   });
 
-  const invalidateCounts = useCallback(() => {
-    if (findTask('source-scan', 'running')) return;
-    void queryClient.invalidateQueries({ queryKey: locationCountsKey });
-  }, [queryClient, findTask]);
+  useEffect(() => {
+    if (locationCountsLoadEnabled || bypassLoggedRef.current) return;
+    bypassLoggedRef.current = true;
+    bootMark('renderer:location-counts-ready', { bypassed: true });
+    noteAppLoadBypassed('locationCounts');
+  }, [locationCountsLoadEnabled]);
 
-  usePhotoChangeEffect(invalidateCounts, 1500);
+  useEffect(() => {
+    if (!locationCountsLoadEnabled || !isSuccess || readyLoggedRef.current) return;
+    readyLoggedRef.current = true;
+    const locationCount = data ? Object.keys(data).length : 0;
+    bootMark('renderer:location-counts-ready', { locations: locationCount });
+    noteAppLoadMilestone('locationCounts', { locations: locationCount });
+  }, [locationCountsLoadEnabled, isSuccess, data]);
+
+  const invalidateCounts = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: locationCountsKey });
+  }, [queryClient]);
+
+  useEffect(() => {
+    return registerHandlers({ invalidateLocationCounts: invalidateCounts });
+  }, [registerHandlers, invalidateCounts]);
 
   return data;
 }

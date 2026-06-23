@@ -18,7 +18,12 @@ import {
   saveProject,
 } from '../edits';
 import { applyInPlaceRepair, isRepairablePath } from '../imageRepair';
-import { guessMediaContentType } from '../mediaServe';
+import {
+  discoverAaeSidecars,
+  expandPhotoIdsForBundle,
+  resolveBundleMembers,
+} from '../appleMediaBundle';
+import { getMotionVideoPath } from '../motionPhotoExtract';
 import { getHeicDisplayPath, isHeicPath } from '../heic';
 import { getTiffDisplayPath, isTiffPath } from '../tiff';
 import { getFaceCrop } from '../ai/faceCrop';
@@ -297,6 +302,22 @@ export class MediaService {
     }
   }
 
+  async resolveMotion(id: string): Promise<MediaFileResult | null> {
+    const { index, settings } = this.deps;
+    const photo = index.get(id);
+    if (!photo || photo.livePhotoCompanionId) return null;
+    if (!photo.isLivePhoto) return null;
+    const location = settings.get().locations.find((l) => l.id === photo.locationId);
+    try {
+      const diskPath = await resolvePhotoDiskPath(photo, location);
+      const motionPath = await getMotionVideoPath(photo.id, diskPath);
+      if (!motionPath || !fs.existsSync(motionPath)) return null;
+      return { path: motionPath, contentType: 'video/mp4' };
+    } catch {
+      return null;
+    }
+  }
+
   async resolveMedia(id: string): Promise<MediaFileResult | null> {
     const { index, settings } = this.deps;
     const photo = index.get(id);
@@ -391,8 +412,11 @@ export class MediaService {
     const { index, trashItem, emit, settings } = this.deps;
     const result: TrashResult = { trashed: [], failed: [] };
     const affectedLocationIds = new Set<string>();
+    const expandedIds = expandPhotoIdsForBundle(ids, index);
+    const trashed = new Set<string>();
 
-    for (const id of ids) {
+    for (const id of expandedIds) {
+      if (trashed.has(id)) continue;
       const photo = index.get(id);
       if (!photo) continue;
       if (this.scan.isReadOnlyLocationId(photo.locationId)) {
@@ -401,6 +425,9 @@ export class MediaService {
       }
       try {
         await trashItem(photo.path);
+        for (const sidecar of discoverAaeSidecars(photo.path)) {
+          if (fs.existsSync(sidecar)) await trashItem(sidecar);
+        }
         affectedLocationIds.add(photo.locationId);
         applyPhotoChanges(
           this.deps,
@@ -408,6 +435,29 @@ export class MediaService {
           { emit: false, flush: false },
         );
         result.trashed.push(id);
+        trashed.add(id);
+
+        const { companion } = resolveBundleMembers(photo, index);
+        if (companion && !trashed.has(companion.id) && index.get(companion.id)) {
+          try {
+            await trashItem(companion.path);
+            for (const sidecar of discoverAaeSidecars(companion.path)) {
+              if (fs.existsSync(sidecar)) await trashItem(sidecar);
+            }
+            applyPhotoChanges(
+              this.deps,
+              [{ photoId: companion.id, scope: 'remove', remove: true, purgeArtifacts: true }],
+              { emit: false, flush: false },
+            );
+            result.trashed.push(companion.id);
+            trashed.add(companion.id);
+          } catch (err) {
+            result.failed.push({
+              id: companion.id,
+              error: String((err as Error)?.message ?? err),
+            });
+          }
+        }
       } catch (err) {
         result.failed.push({ id, error: String((err as Error)?.message ?? err) });
       }

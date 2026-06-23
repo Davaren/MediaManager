@@ -19,6 +19,7 @@ import {
   handleHttpOnlyRoute,
   handleMediaRoute,
 } from './routeHandlers';
+import { bootMark, bootSummary, bootTimed, bootTimedSync } from '../src/shared/bootLog';
 
 const PORT = Number(process.env.MEDIA_MANAGER_PORT ?? 8787);
 const HOST = process.env.MEDIA_MANAGER_HOST ?? '0.0.0.0';
@@ -270,19 +271,27 @@ export async function listenHttpApi(
 }
 
 export async function startServer(): Promise<http.Server> {
-  configurePaths({ userDataDir: getDefaultUserDataDir() });
-  await initWritableSqliteBackend();
-  initLibraryStore();
+  bootMark('server:start');
+  bootTimedSync('server:configure-paths', () =>
+    configurePaths({ userDataDir: getDefaultUserDataDir() }),
+  );
+  await bootTimed('server:sqlite-writable', () => initWritableSqliteBackend());
+  bootTimedSync('server:library-store', () => initLibraryStore());
 
-  const context = new MediaManagerContext();
-  const server = await listenHttpApi(context);
+  const context = bootTimedSync('server:context', () => new MediaManagerContext());
+  const server = await bootTimed('server:http-listen', () => listenHttpApi(context));
   // Defer backup auto-unlock so the HTTP API is available immediately; backups
   // unlock in the background (matches Electron's deferred startup behavior).
+  bootMark('server:backup-unlock:start');
   setImmediate(() => {
-    void context.autoUnlockSavedBackups().catch((err) => {
-      console.error('[PhotoManager] Backup auto-unlock failed:', err);
-    });
+    void context
+      .autoUnlockSavedBackups()
+      .then(() => bootMark('server:backup-unlock:done'))
+      .catch((err) => {
+        console.error('[PhotoManager] Backup auto-unlock failed:', err);
+      });
   });
+  bootSummary('server-start');
   return server;
 }
 

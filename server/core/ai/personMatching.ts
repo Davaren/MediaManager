@@ -375,6 +375,159 @@ export type ClusterBatchCallback = (
 ) => void | Promise<void>;
 
 import { yieldEventLoop } from '../asyncUtils';
+import { getLibraryDb } from '../library/libraryDb';
+
+/** Quality score for cluster seed ordering — confidence × face area. */
+export function faceClusterQualityScore(face: FaceRecord): number {
+  const area = face.box.w * face.box.h;
+  return (face.confidence ?? 0) * area;
+}
+
+export function sortFacesForClustering(
+  faces: FaceRecord[],
+  photoDateMs: (photoId: string) => number = () => 0,
+): FaceRecord[] {
+  return [...faces].sort((a, b) => {
+    const dateDiff = photoDateMs(b.photoId) - photoDateMs(a.photoId);
+    if (dateDiff !== 0) return dateDiff;
+    const qualityDiff = faceClusterQualityScore(b) - faceClusterQualityScore(a);
+    if (qualityDiff !== 0) return qualityDiff;
+    return b.id.localeCompare(a.id);
+  });
+}
+
+function loadPhotoDateMap(photoIds: string[]): Map<string, number> {
+  const map = new Map<string, number>();
+  if (photoIds.length === 0) return map;
+  const BATCH = 400;
+  for (let i = 0; i < photoIds.length; i += BATCH) {
+    const chunk = photoIds.slice(i, i + BATCH);
+    const placeholders = chunk.map(() => '?').join(',');
+    const rows = getLibraryDb()
+      .prepare(
+        `SELECT id, effective_date_taken_ms FROM photos WHERE id IN (${placeholders})`,
+      )
+      .all(...chunk) as Array<{ id: string; effective_date_taken_ms: number }>;
+    for (const row of rows) {
+      map.set(String(row.id), Number(row.effective_date_taken_ms));
+    }
+  }
+  return map;
+}
+
+function tryLoadPhotoDateMap(photoIds: string[]): Map<string, number> {
+  if (photoIds.length === 0) return new Map();
+  try {
+    return loadPhotoDateMap(photoIds);
+  } catch {
+    return new Map();
+  }
+}
+
+interface MutableFaceCluster {
+  faceIds: string[];
+  photoIds: string[];
+  faces: FaceRecord[];
+}
+
+function averageLinkageSimilarity(a: MutableFaceCluster, b: MutableFaceCluster): number {
+  let sum = 0;
+  let count = 0;
+  for (const fa of a.faces) {
+    if (!isUsableReferenceFace(fa) || fa.embedding.length === 0) continue;
+    for (const fb of b.faces) {
+      if (!isUsableReferenceFace(fb) || fb.embedding.length === 0) continue;
+      sum += cosineSimilarity(fa.embedding, fb.embedding);
+      count++;
+    }
+  }
+  return count > 0 ? sum / count : -1;
+}
+
+function mergeFaceClusters(a: MutableFaceCluster, b: MutableFaceCluster): MutableFaceCluster {
+  const photoIds = [...a.photoIds];
+  for (const photoId of b.photoIds) {
+    if (!photoIds.includes(photoId)) photoIds.push(photoId);
+  }
+  return {
+    faceIds: [...a.faceIds, ...b.faceIds],
+    photoIds,
+    faces: [...a.faces, ...b.faces],
+  };
+}
+
+function toClusterWithCentroid(cluster: MutableFaceCluster): ClusterWithCentroid {
+  const representativeFaceId = cluster.faces[0]!.id;
+  const base: ClusterWithCentroid = {
+    clusterId: representativeFaceId,
+    faceIds: cluster.faceIds,
+    photoIds: cluster.photoIds,
+    representativeFaceId,
+    centroid: [],
+    faces: cluster.faces,
+  };
+  const centroid = computeClusterQueryEmbedding(base);
+  return { ...base, centroid: [...centroid] };
+}
+
+/** Order-independent average-linkage agglomerative clustering. */
+export function clusterUnknownFacesAgglomerative(
+  unknown: FaceRecord[],
+  clusterThreshold: number,
+): ClusterWithCentroid[] {
+  const lowQuality: FaceRecord[] = [];
+  const usable: FaceRecord[] = [];
+  for (const face of unknown) {
+    if (isUsableReferenceFace(face) && face.embedding.length > 0) {
+      usable.push(face);
+    } else {
+      lowQuality.push(face);
+    }
+  }
+
+  let clusters: MutableFaceCluster[] = usable.map((face) => ({
+    faceIds: [face.id],
+    photoIds: [face.photoId],
+    faces: [face],
+  }));
+
+  while (clusters.length > 1) {
+    let bestI = -1;
+    let bestJ = -1;
+    let bestSim = -1;
+    for (let i = 0; i < clusters.length; i++) {
+      for (let j = i + 1; j < clusters.length; j++) {
+        const sim = averageLinkageSimilarity(clusters[i]!, clusters[j]!);
+        if (sim > bestSim) {
+          bestSim = sim;
+          bestI = i;
+          bestJ = j;
+        }
+      }
+    }
+    if (bestSim < clusterThreshold || bestI < 0 || bestJ < 0) break;
+
+    const merged = mergeFaceClusters(clusters[bestI]!, clusters[bestJ]!);
+    clusters = clusters.filter((_, idx) => idx !== bestI && idx !== bestJ);
+    clusters.push(merged);
+  }
+
+  const mergedClusters = clusters.map(toClusterWithCentroid);
+  const singletonClusters = lowQuality.map(
+    (face): ClusterWithCentroid => ({
+      clusterId: face.id,
+      faceIds: [face.id],
+      photoIds: [face.photoId],
+      representativeFaceId: face.id,
+      centroid: face.embedding.length > 0 ? [...face.embedding] : [],
+      faces: [face],
+    }),
+  );
+
+  return [...mergedClusters, ...singletonClusters].sort(
+    (a, b) => b.faceIds.length - a.faceIds.length,
+  );
+}
 
 export async function clusterUnknownFaces(
   faces: FaceRecord[],
@@ -383,95 +536,50 @@ export async function clusterUnknownFaces(
     clusterThreshold?: number;
     batchSize?: number;
     onClusterBatch?: ClusterBatchCallback;
+    photoDateMs?: (photoId: string) => number;
   } = {},
 ): Promise<ClusterWithCentroid[]> {
+  void profiles;
   const clusterThreshold = options.clusterThreshold ?? DEFAULT_CLUSTER_THRESHOLD;
   const unknown = faces.filter((f) => !f.personId && !f.reviewSkipped);
   if (unknown.length === 0) return [];
 
-  const clusters: ClusterWithCentroid[] = [];
+  const photoIds = [...new Set(unknown.map((f) => f.photoId))];
+  const photoDates = options.photoDateMs ? null : tryLoadPhotoDateMap(photoIds);
+  const resolveDate =
+    options.photoDateMs ?? ((photoId: string) => photoDates?.get(photoId) ?? 0);
+  const ordered = sortFacesForClustering(unknown, resolveDate);
   const batchSize = options.batchSize ?? CLUSTER_FACE_BATCH_SIZE;
-  const lastEmittedFaceCount = new Map<string, number>();
-
-  const emitChangedClusters = async (done: number) => {
-    if (!options.onClusterBatch) return;
-    const sorted = [...clusters].sort((a, b) => b.faceIds.length - a.faceIds.length);
-    const changed: ClusterWithCentroid[] = [];
-    for (const cluster of sorted) {
-      const prev = lastEmittedFaceCount.get(cluster.clusterId) ?? 0;
-      if (cluster.faceIds.length > prev) {
-        lastEmittedFaceCount.set(cluster.clusterId, cluster.faceIds.length);
-        changed.push(cluster);
-      }
-    }
-    if (changed.length > 0) {
-      await options.onClusterBatch(changed, {
-        phase: 'clustering',
-        done,
-        total: unknown.length,
-        clustersReady: sorted.length,
-      });
-      await yieldEventLoop();
-    }
-  };
-
-  for (let i = 0; i < unknown.length; i++) {
-    const face = unknown[i]!;
-    if (!isUsableReferenceFace(face)) {
-      clusters.push({
-        clusterId: face.id,
-        faceIds: [face.id],
-        photoIds: [face.photoId],
-        representativeFaceId: face.id,
-        centroid: face.embedding.length > 0 ? [...face.embedding] : [],
-        faces: [face],
-      });
-    } else {
-      let assigned = false;
-      for (const cluster of clusters) {
-        const query =
-          cluster.centroid.length > 0 ? cluster.centroid : computeClusterQueryEmbedding(cluster);
-        const score = cosineSimilarity(face.embedding, query);
-        if (score >= clusterThreshold) {
-          cluster.faceIds.push(face.id);
-          cluster.faces.push(face);
-          if (!cluster.photoIds.includes(face.photoId)) {
-            cluster.photoIds.push(face.photoId);
-          }
-          cluster.centroid = computeClusterQueryEmbedding(cluster);
-          assigned = true;
-          break;
-        }
-      }
-      if (!assigned) {
-        clusters.push({
-          clusterId: face.id,
-          faceIds: [face.id],
-          photoIds: [face.photoId],
-          representativeFaceId: face.id,
-          centroid: [...face.embedding],
-          faces: [face],
-        });
-      }
-    }
-
-    if (options.onClusterBatch && ((i + 1) % batchSize === 0 || i === unknown.length - 1)) {
-      await emitChangedClusters(i + 1);
-    }
-  }
-
-  const result = clusters.sort((a, b) => b.faceIds.length - a.faceIds.length);
+  const clusters = clusterUnknownFacesAgglomerative(ordered, clusterThreshold);
 
   if (options.onClusterBatch) {
+    let done = 0;
+    let batch: ClusterWithCentroid[] = [];
+    for (let i = 0; i < clusters.length; i++) {
+      const cluster = clusters[i]!;
+      batch.push(cluster);
+      done += cluster.faceIds.length;
+      const isLast = i === clusters.length - 1;
+      if (done >= batchSize || isLast) {
+        await options.onClusterBatch(batch, {
+          phase: 'clustering',
+          done: Math.min(done, unknown.length),
+          total: unknown.length,
+          clustersReady: i + 1,
+        });
+        batch = [];
+        await yieldEventLoop();
+      }
+    }
     await options.onClusterBatch([], {
       phase: 'done',
       done: unknown.length,
       total: unknown.length,
-      clustersReady: result.length,
+      clustersReady: clusters.length,
     });
   }
 
-  return result;
+  return clusters;
 }
 
 /** Medoid face embedding for multi-face clusters; single face otherwise. */

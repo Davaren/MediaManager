@@ -18,7 +18,7 @@ import {
   setCatalogMeta,
 } from './libraryDb';
 import { upsertPhotoBackupRef } from './backupCatalogSync';
-import { PHOTO_SELECT_SQL, photoRecordFromRow } from './photoRowCodec';
+import { PHOTO_SELECT_SQL, photoRecordFromRow, photoRecordOrderSql, type PhotoRecordOrderBy } from './photoRowCodec';
 import type { MetadataStoreSqlite } from './metadataStoreSqlite';
 
 type ChangeType = 'add' | 'update' | 'remove';
@@ -164,7 +164,9 @@ export class PhotoIndexSqlite {
 
   forEachByLocation(locationId: string, fn: (record: PhotoRecord) => void): void {
     const rows = getLibraryDb()
-      .prepare(`${PHOTO_SELECT_SQL} WHERE p.location_id = ?`)
+      .prepare(
+        `${PHOTO_SELECT_SQL} WHERE p.location_id = ? ORDER BY ${photoRecordOrderSql('date-desc')}`,
+      )
       .all(locationId) as Array<Record<string, unknown>>;
     for (const row of rows) fn(this.rowToRecord(row));
   }
@@ -181,12 +183,17 @@ export class PhotoIndexSqlite {
     return Number(row.c);
   }
 
-  *iterPhotoRecords(batchSize: number): Iterable<PhotoRecord[]> {
+  *iterPhotoRecords(
+    batchSize: number,
+    options?: { orderBy?: PhotoRecordOrderBy },
+  ): Iterable<PhotoRecord[]> {
+    const orderBy = options?.orderBy ?? 'id';
+    const orderSql = photoRecordOrderSql(orderBy);
     const BATCH = Math.max(1, batchSize);
     let offset = 0;
     for (;;) {
       const rows = getLibraryDb()
-        .prepare(`${PHOTO_SELECT_SQL} ORDER BY p.id LIMIT ? OFFSET ?`)
+        .prepare(`${PHOTO_SELECT_SQL} ORDER BY ${orderSql} LIMIT ? OFFSET ?`)
         .all(BATCH, offset) as Array<Record<string, unknown>>;
       if (rows.length === 0) return;
       yield rows.map((row) => this.rowToRecord(row));

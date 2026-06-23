@@ -96,6 +96,8 @@ export const API_ROUTE_MANIFEST: readonly ApiRouteDefinition[] = [
   // Photos
   { name: 'queryPhotos', httpMethod: 'POST', httpPath: '/photos/query', ipcChannel: 'photos:query' },
   { name: 'queryPhotosSnapshot', httpMethod: 'POST', httpPath: '/photos/snapshot', ipcChannel: 'photos:snapshot' },
+  { name: 'queryPhotosBootstrap', httpMethod: 'POST', httpPath: '/photos/query/bootstrap', ipcChannel: 'photos:bootstrap' },
+  { name: 'queryPhotoIndices', httpMethod: 'POST', httpPath: '/photos/query/indices', ipcChannel: 'photos:indices' },
   { name: 'listGeoPlaces', httpMethod: 'GET', httpPath: '/geo/places', ipcChannel: 'geo:places' },
   { name: 'searchGeoPlaces', httpMethod: 'GET', httpPath: '/geo/places/search', ipcChannel: 'geo:searchPlaces' },
   { name: 'getGeoMapPoints', httpMethod: 'POST', httpPath: '/geo/map-points', ipcChannel: 'geo:mapPoints' },
@@ -227,6 +229,7 @@ export const HTTP_ONLY_ROUTES: readonly HttpOnlyRoute[] = [
 export const MEDIA_ROUTES: readonly MediaRoute[] = [
   { name: 'mediaThumb', httpMethod: 'GET', httpPath: '/media/thumb/:id' },
   { name: 'mediaFull', httpMethod: 'GET', httpPath: '/media/full/:id' },
+  { name: 'mediaMotion', httpMethod: 'GET', httpPath: '/media/motion/:id' },
   { name: 'mediaEditBase', httpMethod: 'GET', httpPath: '/media/edit-base/:id' },
   { name: 'mediaFace', httpMethod: 'GET', httpPath: '/media/face/:id' },
   { name: 'mediaPersonAvatar', httpMethod: 'GET', httpPath: '/media/person-avatar/:id' },

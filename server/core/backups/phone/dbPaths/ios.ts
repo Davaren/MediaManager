@@ -9,6 +9,7 @@ export const IOS_DB_CANDIDATES: Record<Exclude<PhoneDbKey, 'browser-history'>, D
   ],
   calendar: [{ relativePath: 'Library/Calendar/Calendar.sqlitedb' }],
   notes: [
+    { relativePath: 'Library/Notes/notes.db', maxProductVersion: '4.0' },
     { relativePath: 'Library/Notes/notes.sqlite' },
     { relativePath: 'Library/Notes/notes.db' },
     { relativePath: 'Library/Notes/NoteStore.sqlite' },
@@ -25,6 +26,10 @@ export const IOS_DB_CANDIDATES: Record<Exclude<PhoneDbKey, 'browser-history'>, D
     { relativePath: '%Envelope Index', wildcard: true },
   ],
   'call-history': [
+    {
+      relativePath: 'Library/CallHistory/call_history.db',
+      maxProductVersion: '3.0',
+    },
     { relativePath: 'Library/CallHistoryDB/CallHistory.storedata' },
     { relativePath: 'Library/CallHistoryDB/CallHistoryTemp.storedata' },
   ],

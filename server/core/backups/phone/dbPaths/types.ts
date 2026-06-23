@@ -6,6 +6,8 @@ export interface DbPathCandidate {
   wildcard?: boolean;
   /** Prefer when backup productVersion matches (major.minor prefix). */
   minProductVersion?: string;
+  /** Skip when backup productVersion exceeds this (major.minor prefix). */
+  maxProductVersion?: string;
 }
 
 export interface DbPathPattern {

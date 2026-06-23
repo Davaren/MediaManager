@@ -94,6 +94,50 @@ export function queryPhotoIdsCount(
   return Number(row.c);
 }
 
+/** Flat index under current filter/sort for each photo id (0-based). */
+export function queryPhotoFlatIndices(
+  options: PhotosQueryOptions,
+  deps: PlannerBuildDeps,
+  photoIds: string[],
+): Record<string, number> {
+  if (photoIds.length === 0) return {};
+
+  const where = tryBuildFilterWhere(options, deps);
+  const orderBy = sortColumn(options.sort);
+
+  if (where.fallback) {
+    const candidateIds = resolveCandidateIds(options, deps);
+    let ids = [...candidateIds];
+    if (options.hideNsfw || options.nsfwOnly) {
+      ids = materializeCandidates(candidateIds, options, deps).map((r) => r.id);
+    }
+    const idSet = new Set(photoIds);
+    const orderMap = new Map<string, number>();
+    ids.forEach((id, i) => {
+      if (idSet.has(id)) orderMap.set(id, i);
+    });
+    return Object.fromEntries([...orderMap.entries()]);
+  }
+
+  const placeholders = photoIds.map(() => '?').join(',');
+  const { sql, params } = where;
+  const rows = getLibraryDb()
+    .prepare(
+      `WITH ranked AS (
+        SELECT p.id, ROW_NUMBER() OVER (ORDER BY ${orderBy}) - 1 AS flat_index
+        FROM photos p WHERE ${sql}
+      )
+      SELECT id, flat_index FROM ranked WHERE id IN (${placeholders})`,
+    )
+    .all(...params, ...photoIds) as Array<{ id: string; flat_index: number }>;
+
+  const indices: Record<string, number> = {};
+  for (const row of rows) {
+    indices[String(row.id)] = Number(row.flat_index);
+  }
+  return indices;
+}
+
 export function filterRecordKind(
   record: { kind: string; ext: string },
   kind: PhotosQueryOptions['kind'],

@@ -3,6 +3,7 @@ import * as path from 'path';
 import type { PhotoRecord, BackupRef } from '../../../../src/shared/types';
 import type { IosKeybagSession } from '../types';
 import { getFileEncryptionInfo, loadIosManifest, resolveIosBlobPath } from './manifest';
+import { readMdbackupData, resolveMdbackupBlobPath } from './mdbackup';
 import { ensureBackupCacheDir } from '../session';
 
 function getMbdbEncryptionInfo(
@@ -32,8 +33,20 @@ export async function decryptIosFileToCache(
   const cached = cachePathForFile(locationId, fileID, ext);
   if (fs.existsSync(cached)) return cached;
 
-  const blobPath = resolveIosBlobPath(session.backupRoot, fileID);
+  const blobPath =
+    session.manifestFormat === 'mdbackup'
+      ? resolveMdbackupBlobPath(session.backupRoot, fileID)
+      : resolveIosBlobPath(session.backupRoot, fileID);
   if (!blobPath) throw new Error(`Backup blob not found for ${fileID}`);
+
+  // .mdbackup wrappers always store plaintext file bytes in the plist Data field.
+  if (session.manifestFormat === 'mdbackup' || blobPath.toLowerCase().endsWith('.mdbackup')) {
+    fs.mkdirSync(path.dirname(cached), { recursive: true });
+    const data = readMdbackupData(session.backupRoot, fileID);
+    if (!data) throw new Error(`Could not read mdbackup data for ${fileID}`);
+    fs.writeFileSync(cached, data);
+    return cached;
+  }
 
   if (!session.encrypted || !session.keybag) {
     fs.mkdirSync(path.dirname(cached), { recursive: true });

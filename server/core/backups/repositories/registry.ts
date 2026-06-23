@@ -10,6 +10,7 @@ import type { PhoneBackupRepository } from './interfaces/phoneBackupRepository';
 import { IosManifestDbRepository } from './ios/iosManifestDbRepository';
 import { IosManifestMbdbRepository } from './ios/iosManifestMbdbRepository';
 import { IosManifestMdinfoRepository } from './ios/iosManifestMdinfoRepository';
+import { IosManifestMdbackupRepository } from './ios/iosManifestMdbackupRepository';
 import { GoogleTakeoutRepository } from './takeout/googleTakeoutRepository';
 
 export type PhoneBackupRepositoryFactory = (
@@ -21,6 +22,7 @@ const REPOSITORY_FACTORIES: Record<BackupHandlerId, PhoneBackupRepositoryFactory
   'ios-manifest-db': (location, index) => new IosManifestDbRepository(location, index),
   'ios-manifest-mbdb': (location, index) => new IosManifestMbdbRepository(location, index),
   'ios-manifest-mdinfo': (location, index) => new IosManifestMdinfoRepository(location, index),
+  'ios-manifest-mdbackup': (location, index) => new IosManifestMdbackupRepository(location, index),
   'android-ab': (location, index) => new AndroidAbRepository(location, index),
   'android-folder': (location, index) => new AndroidFolderRepository(location, index),
   'samsung-smart-switch': (location, index) => new SamsungSmartSwitchRepository(location, index),

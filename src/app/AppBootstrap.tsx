@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { checkApiHealth } from '../httpApiClient';
 import { api } from '../api';
 import { isBrowser } from '../platform';
 import { useSettingsQuery } from '../hooks/useSettingsQuery';
+import { useStartupBypassEnabled } from '../hooks/useBypassToggles';
 import type { Settings, ThemePreference } from '../shared/types';
-import { bypassStartupSettings } from '../shared/startupBypass';
 import { AppBootstrapProvider, type AppBootstrapContextValue } from './AppBootstrapContext';
+import { bootMark, bootMarkOnce } from '../shared/bootLog';
+import { noteAppLoadBypassed, noteAppLoadMilestone } from './appLoadLog';
 
 export interface AppBootstrapProps {
   children: React.ReactNode;
@@ -22,8 +24,10 @@ export default function AppBootstrap({ children }: AppBootstrapProps) {
     void (async () => {
       if (api.isReady) {
         await api.isReady();
+        if (!cancelled) bootMark('renderer:ipc-ready');
       }
       if (!cancelled) {
+        bootMark('renderer:platform-ready');
         setPlatformReady(true);
       }
     })();
@@ -32,9 +36,44 @@ export default function AppBootstrap({ children }: AppBootstrapProps) {
     };
   }, []);
 
-  const settingsEnabled = platformReady && (!isBrowser() || apiConnected) && !bypassStartupSettings();
+  const settingsLoadEnabled = useStartupBypassEnabled('settings');
+  const settingsEnabled = platformReady && (!isBrowser() || apiConnected) && settingsLoadEnabled;
   const settingsQuery = useSettingsQuery(settingsEnabled);
-  const { data: settings, updateSettings, invalidate: invalidateSettings } = settingsQuery;
+  const {
+    data: settings,
+    updateSettings,
+    invalidate: invalidateSettings,
+    isFetching: settingsFetching,
+    isSuccess: settingsSuccess,
+  } = settingsQuery;
+  const settingsFetchStartedRef = useRef(false);
+  const settingsReadyLoggedRef = useRef(false);
+
+  useEffect(() => {
+    if (!settingsLoadEnabled) {
+      if (!settingsReadyLoggedRef.current) {
+        settingsReadyLoggedRef.current = true;
+        bootMark('renderer:settings-ready', { bypassed: true });
+        noteAppLoadBypassed('settings');
+      }
+      return;
+    }
+    if (settingsFetching && !settingsFetchStartedRef.current) {
+      settingsFetchStartedRef.current = true;
+      bootMark('renderer:settings-fetch-start');
+    }
+  }, [settingsLoadEnabled, settingsFetching]);
+
+  useEffect(() => {
+    if (!settingsLoadEnabled || !settingsSuccess || settingsReadyLoggedRef.current) return;
+    settingsReadyLoggedRef.current = true;
+    bootMark('renderer:settings-ready', {
+      locations: settings?.locations.length ?? 0,
+    });
+    noteAppLoadMilestone('settings', {
+      locations: settings?.locations.length ?? 0,
+    });
+  }, [settingsLoadEnabled, settingsSuccess, settings?.locations.length]);
 
   const setSettings = useCallback(
     (value: Settings | ((prev: Settings) => Settings)) => {
@@ -52,7 +91,10 @@ export default function AppBootstrap({ children }: AppBootstrapProps) {
     let cancelled = false;
     const check = async () => {
       const ok = await checkApiHealth();
-      if (!cancelled) setApiConnected(ok);
+      if (!cancelled) {
+        if (ok) bootMarkOnce('renderer:api-health-connected');
+        setApiConnected(ok);
+      }
     };
     void check();
     const interval = setInterval(check, 5000);
@@ -79,7 +121,6 @@ export default function AppBootstrap({ children }: AppBootstrapProps) {
       apiConnected,
       settingsEnabled,
       settings,
-      settingsQuery,
       theme,
       updateSettings,
       invalidateSettings,
@@ -89,7 +130,6 @@ export default function AppBootstrap({ children }: AppBootstrapProps) {
       apiConnected,
       settingsEnabled,
       settings,
-      settingsQuery,
       theme,
       updateSettings,
       invalidateSettings,

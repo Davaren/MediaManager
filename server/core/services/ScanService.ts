@@ -143,7 +143,12 @@ export class ScanService {
     });
   }
 
-  updateGeneralSettings(patch: Pick<Settings, 'embedMetadataOnSave' | 'hideLivePhotoCompanions'>): Settings {
+  updateGeneralSettings(
+    patch: Pick<
+      Settings,
+      'embedMetadataOnSave' | 'hideLivePhotoCompanions' | 'scanOnLoad' | 'preserveAppleOriginalsOnExport'
+    >,
+  ): Settings {
     return this.deps.settings.update(patch);
   }
 
@@ -402,7 +407,9 @@ export class ScanService {
   getCandidatesByLocation(locationIds: string[]): PhotoRecord[] {
     if (locationIds.length === 0) {
       const result: PhotoRecord[] = [];
-      for (const batch of this.deps.repositories.catalog.iterPhotoRecords(500)) {
+      for (const batch of this.deps.repositories.catalog.iterPhotoRecords(500, {
+        orderBy: 'date-desc',
+      })) {
         result.push(...batch);
       }
       return result;
@@ -440,6 +447,7 @@ export class ScanService {
   }
 
   rescanEmptyLocationsOnStartup(): void {
+    if (!this.deps.settings.get().scanOnLoad) return;
     for (const location of this.deps.settings.get().locations) {
       if (location.backupMeta?.locked) continue;
       if (this.deps.index.getIdsByLocation(location.id).length === 0) {

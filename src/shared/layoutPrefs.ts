@@ -1,3 +1,5 @@
+import { getGlobalOrchestrationPublish } from '../orchestration/globalPublish';
+
 export type EditorPanelId = 'colors' | 'layers' | 'history';
 
 export type PreviewDetailsTab = 'summary' | 'edit';
@@ -13,12 +15,15 @@ export interface LayoutPrefs {
   sidebarWidth: number;
   previewWidth: number;
   likenessTuningWidth: number;
+  debugPanelOpen: boolean;
+  debugPanelWidth: number;
   previewPanelOpen: boolean;
   /** @deprecated Kept for migration only */
   previewSectionsCollapsed: PreviewSectionCollapsed;
   previewDetailsExpanded: boolean;
   previewDetailsTab: PreviewDetailsTab;
   lightboxShowFaceBoxes: boolean;
+  livePhotoHoldHintDismissed?: boolean;
   editorPanelsWidth: number;
   editorPanelOrder: EditorPanelId[];
   editorPanelHeights: Partial<Record<EditorPanelId, number>>;
@@ -32,15 +37,21 @@ export interface LayoutPrefs {
 export const PREVIEW_PANEL_MIN_WIDTH = 260;
 export const PREVIEW_PANEL_MAX_WIDTH = 720;
 
+export const DEBUG_PANEL_MIN_WIDTH = 280;
+export const DEBUG_PANEL_MAX_WIDTH = 520;
+
 const DEFAULTS: LayoutPrefs = {
   sidebarWidth: 264,
   previewWidth: 340,
   likenessTuningWidth: 320,
+  debugPanelOpen: false,
+  debugPanelWidth: 340,
   previewPanelOpen: false,
   previewSectionsCollapsed: { metadata: true },
   previewDetailsExpanded: false,
   previewDetailsTab: 'summary',
   lightboxShowFaceBoxes: true,
+  livePhotoHoldHintDismissed: false,
   editorPanelsWidth: 260,
   editorPanelOrder: ['colors', 'layers', 'history'],
   editorPanelHeights: { layers: 200, history: 160 },
@@ -51,8 +62,6 @@ const DEFAULTS: LayoutPrefs = {
 };
 
 const STORAGE_KEY = 'layoutPrefs';
-
-export const PREVIEW_DETAILS_EVENT = 'mediamanager:preview-details';
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
@@ -129,12 +138,19 @@ function sanitize(raw: unknown): LayoutPrefs {
       260,
       480,
     ),
+    debugPanelOpen: Boolean(data.debugPanelOpen),
+    debugPanelWidth: clamp(
+      Number(data.debugPanelWidth) || DEFAULTS.debugPanelWidth,
+      DEBUG_PANEL_MIN_WIDTH,
+      DEBUG_PANEL_MAX_WIDTH,
+    ),
     previewPanelOpen: Boolean(data.previewPanelOpen),
     previewSectionsCollapsed,
     previewDetailsExpanded: previewDetails.expanded,
     previewDetailsTab: previewDetails.tab,
     lightboxShowFaceBoxes:
       data.lightboxShowFaceBoxes !== undefined ? Boolean(data.lightboxShowFaceBoxes) : DEFAULTS.lightboxShowFaceBoxes,
+    livePhotoHoldHintDismissed: Boolean(data.livePhotoHoldHintDismissed),
     editorPanelsWidth: clamp(Number(data.editorPanelsWidth) || DEFAULTS.editorPanelsWidth, 200, 420),
     editorPanelOrder: uniqueOrder,
     editorPanelHeights: { ...DEFAULTS.editorPanelHeights, ...heights },
@@ -177,7 +193,9 @@ export function updateLayoutPrefs(patch: Partial<LayoutPrefs>): LayoutPrefs {
 
 export function requestPreviewDetails(tab: PreviewDetailsTab = 'summary'): void {
   updateLayoutPrefs({ previewDetailsExpanded: true, previewDetailsTab: tab });
-  window.dispatchEvent(
-    new CustomEvent(PREVIEW_DETAILS_EVENT, { detail: { expanded: true, tab } }),
+  getGlobalOrchestrationPublish()?.(
+    'ui.previewDetailsRequested',
+    { tab, expanded: true },
+    'client.previewDetailsRequested',
   );
 }

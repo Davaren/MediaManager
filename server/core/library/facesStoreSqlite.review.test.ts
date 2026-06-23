@@ -22,13 +22,13 @@ import {
 } from '../../../src/shared/types';
 import { getLibraryDb } from './libraryDb';
 
-function insertPhoto(id: string, locationId: string): void {
+function insertPhoto(id: string, locationId: string, effectiveDateTakenMs = 0): void {
   getLibraryDb()
     .prepare(
       `INSERT INTO photos (id, location_id, path, name, ext, kind, size, mtime_ms, effective_date_taken_ms, date_provenance)
-       VALUES (?, ?, '', '', 'jpg', 'photo', 0, 0, 0, 'mtime')`,
+       VALUES (?, ?, '', '', 'jpg', 'photo', 0, 0, ?, 'mtime')`,
     )
-    .run(id, locationId);
+    .run(id, locationId, effectiveDateTakenMs);
 }
 
 function insertFace(params: {
@@ -159,6 +159,27 @@ describe('FacesStoreSqlite review face loading', () => {
     const singletons = store.getReviewSingletonFaces([locationId], cloudOptions);
     assert.equal(singletons.length, 2);
     assert.ok(singletons.every((f) => f.embedding.length === 0));
+  });
+
+  it('returns cluster candidates newest photo first, then by face quality', () => {
+    insertPhoto('photo-old', locationId, 1_000);
+    insertPhoto('photo-new', locationId, 3_000);
+    insertFace({ id: 'old-face', photoId: 'photo-old', confidence: 0.95, boxW: 0.3, boxH: 0.3 });
+    insertFace({ id: 'new-face', photoId: 'photo-new', confidence: 0.7, boxW: 0.2, boxH: 0.2 });
+    insertFace({
+      id: 'new-high-quality',
+      photoId: 'photo-new',
+      confidence: 0.95,
+      boxW: 0.25,
+      boxH: 0.25,
+    });
+
+    const store = getFacesStore();
+    const candidates = store.getReviewClusterCandidates([locationId], options);
+    assert.deepEqual(
+      candidates.map((f) => f.id),
+      ['new-high-quality', 'new-face', 'old-face'],
+    );
   });
 
   it('scopes assigned faces to active locations with optional embedding version', () => {

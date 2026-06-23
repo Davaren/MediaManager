@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
-import { usePhotoChangeEffect } from '../context/PhotoChangeCoordinator';
-import { useInvalidatePeopleQuery, usePeopleQuery } from '../hooks/useDataQueries';
+import { useOrchestrationPublish } from '../orchestration/OrchestrationProvider';
+import { usePeopleQuery } from '../hooks/useDataQueries';
 import { usePhotoLookup } from '../hooks/usePhotoLookup';
 import { useResize } from '../hooks/useResize';
 import { useViewport } from '../hooks/useViewport';
@@ -22,6 +22,7 @@ import type {
   AutoAssignProgressPhase,
   AutoAssignPreset,
   ClusterProgress,
+  ClusterProgressEvent,
   FaceReviewItem,
   ReviewDeltaEvent,
   ReviewQueueReadyEvent,
@@ -34,7 +35,7 @@ import { formatProgressCount } from '../shared/progressLabel';
 import ProgressTrack from './ui/ProgressTrack';
 import { loadLayoutPrefs, PREVIEW_PANEL_MAX_WIDTH, PREVIEW_PANEL_MIN_WIDTH, updateLayoutPrefs } from '../shared/layoutPrefs';
 import type { ReviewPreviewSyncContext } from './reviewPreviewContext';
-import { arraysEqual } from './reviewNavigation';
+import { arraysEqual, mergeReviewDeltaIntoQueue } from './reviewNavigation';
 
 type ReviewTab = 'faces' | 'tags';
 type LoadMode = 'initial' | 'background' | 'hard';
@@ -47,7 +48,6 @@ type ReviewPhotoPreviewHandlers = Omit<PreviewPaneHandlers, 'onNavigate' | 'onCl
 interface Props {
   settings?: AiSettings;
   onSettingsUpdated?: (ai: AiSettings) => void;
-  onPhotosChanged?: () => void;
   onOpenPhoto?: (
     photoId: string,
     opts?: { highlightFaceIds?: string[]; scopePhotoIds?: string[] },
@@ -103,7 +103,6 @@ function mergeFaceItems(
 export default function ReviewPanel({
   settings,
   onSettingsUpdated,
-  onPhotosChanged,
   onOpenPhoto,
   photoPreviewHandlers,
   onQueueUpdated,
@@ -135,7 +134,7 @@ export default function ReviewPanel({
   const [tab, setTab] = useState<ReviewTab>('faces');
   const [queue, setQueue] = useState<UnifiedReviewQueue | null>(null);
   const { data: people = [] } = usePeopleQuery();
-  const invalidatePeople = useInvalidatePeopleQuery();
+  const { registerHandlers, publish } = useOrchestrationPublish();
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [clearError, setClearError] = useState<string | null>(null);
@@ -225,16 +224,12 @@ export default function ReviewPanel({
     return () => window.clearTimeout(timer);
   }, [autoAssignOptions, showAutoAssignOptions, tab, settings?.faceTier]);
 
-  useEffect(
-    () =>
-      api.onAutoAssignProgress((progress) => {
-        setAutoAssignProgress(progress);
-        if (progress.phase === 'clustering') {
-          setQueueBuilding(true);
-        }
-      }),
-    [],
-  );
+  const handleReviewAutoAssignProgress = useCallback((progress: AutoAssignProgress) => {
+    setAutoAssignProgress(progress);
+    if (progress.phase === 'clustering') {
+      setQueueBuilding(true);
+    }
+  }, []);
 
   const clearPreview = useCallback(() => {
     previewPhotoIdRef.current = null;
@@ -339,16 +334,22 @@ export default function ReviewPanel({
   const applyReviewDelta = useCallback(
     (delta: ReviewDeltaEvent) => {
       skipExternalReloadUntilRef.current = Date.now() + EXTERNAL_RELOAD_SKIP_MS;
+      if (
+        delta.removedIds.length > 0 &&
+        delta.removedIds.every((id) => removedReviewClusterIdsRef.current.has(id))
+      ) {
+        return;
+      }
       for (const id of delta.removedIds) {
         removedReviewClusterIdsRef.current.add(id);
       }
-      setQueue((prev) => ({
-        faces: delta.faces,
-        tags: prev?.tags ?? [],
-        stats: delta.stats,
-        partial: false,
-      }));
-      onQueueUpdated?.(delta.badgeCount);
+      let badgeCount = delta.badgeCount;
+      setQueue((prev) => {
+        const next = mergeReviewDeltaIntoQueue(prev, delta);
+        badgeCount = reviewItemCount(next);
+        return next;
+      });
+      onQueueUpdated?.(badgeCount);
       setQueueBuilding(false);
       setClusterProgress(null);
       setLoading(false);
@@ -495,7 +496,7 @@ export default function ReviewPanel({
       setQueueBuilding(false);
       setClusterProgress(null);
 
-      if (current && !current.partial) {
+      if (current && current.faces.length > 0) {
         scheduleBackgroundSync();
         return;
       }
@@ -505,11 +506,66 @@ export default function ReviewPanel({
     [load, onQueueUpdated, scheduleBackgroundSync],
   );
 
+  const handleClusterProgressEvent = useCallback(
+    (event: ClusterProgressEvent) => {
+      if (likenessApplyInFlightRef.current) return;
+      if (Date.now() < skipExternalReloadUntilRef.current) return;
+      setClusterProgress((prev) => mergeClusterProgress(prev, event.progress));
+      setQueueBuilding(event.partial);
+      let badgeCount = 0;
+      setQueue((prev) => {
+        const base: UnifiedReviewQueue = prev ?? {
+          faces: [],
+          tags: event.tags,
+          stats: {
+            unassignedFaces: event.progress.total,
+            suggestedMatches: 0,
+            pendingTags: event.tags.reduce((sum, g) => sum + g.photoCount, 0),
+            placeholderCount: 0,
+          },
+          partial: event.partial,
+        };
+        const faces = mergeFaceItems(base.faces, event.items, removedReviewClusterIdsRef.current);
+        const suggestedMatches = faces.filter((f) => f.kind === 'suggested_match').length;
+        const next: UnifiedReviewQueue = {
+          faces,
+          tags: event.tags,
+          stats: {
+            ...base.stats,
+            suggestedMatches,
+            pendingTags: event.tags.reduce((sum, g) => sum + g.photoCount, 0),
+          },
+          partial: event.partial,
+        };
+        badgeCount = reviewItemCount(next);
+        return next;
+      });
+      onQueueUpdated?.(badgeCount);
+      setLoading(false);
+    },
+    [onQueueUpdated],
+  );
+
   useEffect(() => {
     void load('initial');
   }, [load]);
 
-  usePhotoChangeEffect(scheduleBackgroundSync, BACKGROUND_SYNC_DEBOUNCE_MS);
+  useEffect(() => {
+    return registerHandlers({
+      reloadReviewQueue: scheduleBackgroundSync,
+      applyReviewDelta,
+      applyClusterProgress: handleClusterProgressEvent,
+      applyReviewQueueReady,
+      handleReviewAutoAssignProgress,
+    });
+  }, [
+    registerHandlers,
+    scheduleBackgroundSync,
+    applyReviewDelta,
+    handleClusterProgressEvent,
+    applyReviewQueueReady,
+    handleReviewAutoAssignProgress,
+  ]);
 
   useEffect(
     () => () => {
@@ -518,65 +574,12 @@ export default function ReviewPanel({
     [],
   );
 
-  useEffect(
-    () =>
-      api.onReviewDelta((delta) => {
-        applyReviewDelta(delta);
-      }),
-    [applyReviewDelta],
-  );
-
-  useEffect(
-    () =>
-      api.onClusterProgress((event) => {
-        if (likenessApplyInFlightRef.current) return;
-        setClusterProgress((prev) => mergeClusterProgress(prev, event.progress));
-        setQueueBuilding(event.partial);
-        let badgeCount = 0;
-        setQueue((prev) => {
-          const base: UnifiedReviewQueue = prev ?? {
-            faces: [],
-            tags: event.tags,
-            stats: {
-              unassignedFaces: event.progress.total,
-              suggestedMatches: 0,
-              pendingTags: event.tags.reduce((sum, g) => sum + g.photoCount, 0),
-              placeholderCount: 0,
-            },
-            partial: event.partial,
-          };
-          const faces = mergeFaceItems(base.faces, event.items, removedReviewClusterIdsRef.current);
-          const suggestedMatches = faces.filter((f) => f.kind === 'suggested_match').length;
-          const next: UnifiedReviewQueue = {
-            faces,
-            tags: event.tags,
-            stats: {
-              ...base.stats,
-              suggestedMatches,
-              pendingTags: event.tags.reduce((sum, g) => sum + g.photoCount, 0),
-            },
-            partial: event.partial,
-          };
-          badgeCount = reviewItemCount(next);
-          return next;
-        });
-        onQueueUpdated?.(badgeCount);
-        setLoading(false);
-      }),
-    [onQueueUpdated],
-  );
-
-  useEffect(
-    () =>
-      api.onReviewQueueReady((payload) => {
-        applyReviewQueueReady(payload);
-      }),
-    [applyReviewQueueReady],
-  );
-
   const handleChanged = () => {
-    invalidatePeople();
-    onPhotosChanged?.();
+    publish(
+      'catalog.peopleMutated',
+      { reason: 'review-panel-changed', scope: 'people' },
+      'client.peopleMutated',
+    );
   };
 
   const clearPlaceholders = async () => {
@@ -681,8 +684,16 @@ export default function ReviewPanel({
         setClusterProgress(null);
         setQueueBuilding(false);
       }
-      invalidatePeople();
-      onPhotosChanged?.();
+      publish(
+        'catalog.requestSync',
+        { reason: 'review-auto-assign-complete', scope: 'review' },
+        'client.requestSync',
+      );
+      publish(
+        'catalog.peopleMutated',
+        { reason: 'review-auto-assign-complete', scope: 'people' },
+        'client.peopleMutated',
+      );
       toastSuccess(`Assigned ${result.assigned} of ${result.scanned} unassigned faces`);
       setAutoAssignPreview(result.assigned);
     } catch (err) {
@@ -700,8 +711,7 @@ export default function ReviewPanel({
     autoAssignValues.faceAutoAssignMinScore,
     autoAssignOptions,
     autoAssignPreview,
-    invalidatePeople,
-    onPhotosChanged,
+    publish,
     queue,
     showTuning,
   ]);
@@ -945,7 +955,11 @@ export default function ReviewPanel({
                   scheduleBackgroundSync();
                 }
                 if (opts?.refreshPeople !== false) {
-                  invalidatePeople();
+                  publish(
+                    'catalog.peopleMutated',
+                    { reason: 'face-assigned', scope: 'people' },
+                    'client.peopleMutated',
+                  );
                 }
               }}
               onOpenPhoto={onOpenPhoto}
@@ -962,9 +976,11 @@ export default function ReviewPanel({
             groups={queue.tags}
             onChanged={(tag, affectedPhotoIds) => {
               applyTagReviewChange(tag, affectedPhotoIds);
-              invalidatePeople();
-              onPhotosChanged?.();
-              scheduleBackgroundSync();
+              publish(
+                'catalog.peopleMutated',
+                { reason: 'tag-review-changed', scope: 'people' },
+                'client.peopleMutated',
+              );
             }}
             onOpenPhoto={onOpenPhoto}
             onPreviewPhoto={photoPreviewHandlers ? openPreview : undefined}

@@ -94,6 +94,7 @@ export default function SendToFolderDialog({ photos, locations, onClose, onMoved
 
   const moveCount = plan?.moves.length ?? 0;
   const skipped = plan?.alreadyOrganized ?? 0;
+  const bundleCount = plan?.livePhotoBundleCount ?? 0;
   const copyMode =
     plan?.copyOnly ?? photos.every((photo) => isBackupPhoto(photo, locations));
   const matchedLocation = locations.find((l) => {
@@ -154,6 +155,13 @@ export default function SendToFolderDialog({ photos, locations, onClose, onMoved
               <p>
                 {moveCount} file{moveCount === 1 ? '' : 's'} will be {copyMode ? 'copied' : 'moved'}
                 {skipped > 0 ? ` (${skipped} already in this folder)` : ''}.
+                {bundleCount > 0 && (
+                  <>
+                    {' '}
+                    Includes {bundleCount} Live Photo bundle{bundleCount === 1 ? '' : 's'} (companion
+                    videos and .AAE sidecars move together).
+                  </>
+                )}
               </p>
             ) : (
               <p>All selected files are already in this folder.</p>

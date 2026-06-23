@@ -67,6 +67,10 @@ export class BackupService {
       photos,
       (id) => this.scan.getLocationById(id),
       destDir,
+      {
+        preserveAppleOriginals: this.deps.settings.get().preserveAppleOriginalsOnExport !== false,
+        index: this.deps.index,
+      },
     );
     return { saved: result.saved, failed: [...failed, ...result.failed] };
   }
@@ -250,6 +254,8 @@ export class BackupService {
           return photos;
         },
         getPhoto: (id) => this.deps.index.get(id),
+        preserveAppleOriginalsOnExport:
+          this.deps.settings.get().preserveAppleOriginalsOnExport !== false,
       },
     );
 

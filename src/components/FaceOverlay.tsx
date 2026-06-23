@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
-import { usePhotoChangeEffect } from '../context/PhotoChangeCoordinator';
-import { useInvalidatePeopleQuery, usePeopleQuery } from '../hooks/useDataQueries';
+import { useOrchestrationPublish } from '../orchestration/OrchestrationProvider';
+import { viewerOrchestrationRefs } from '../orchestration/viewerOrchestrationRefs';
+import { usePeopleQuery } from '../hooks/useDataQueries';
 import { confirmAsync, toastError } from '../lib/globalFeedback';
 import { faceCropLoader } from '../media/faceCropLoader';
 import FaceAssignDialog from './FaceAssignDialog';
@@ -36,6 +37,8 @@ interface Props {
   highlightFaceIds?: string[];
   /** When false, hide face boxes unless tag mode is active. Default true. */
   showBoxes?: boolean;
+  /** Skip initial analysis load (preview panel debug bypass). */
+  skipInitialLoad?: boolean;
 }
 
 interface DraftBox extends FaceBox {}
@@ -69,10 +72,11 @@ export default function FaceOverlay({
   onCreatingChange,
   highlightFaceIds,
   showBoxes = true,
+  skipInitialLoad = false,
 }: Props) {
   const [detail, setDetail] = useState<PhotoAnalysisDetail | null>(null);
   const { data: allPeople = [] } = usePeopleQuery();
-  const invalidatePeople = useInvalidatePeopleQuery();
+  const { publish } = useOrchestrationPublish();
   const [editingFace, setEditingFace] = useState<FaceRecord | null>(null);
   const [matchPrefetch, setMatchPrefetch] = useState<MatchPrefetch | null>(null);
   const [selectedFaceId, setSelectedFaceId] = useState<string | null>(null);
@@ -104,23 +108,41 @@ export default function FaceOverlay({
   }, [photoId]);
 
   useEffect(() => {
+    if (skipInitialLoad) {
+      setDetail(null);
+      return;
+    }
     void load();
-  }, [load]);
+  }, [load, skipInitialLoad]);
 
-  const reloadAnalysis = useCallback(() => {
-    void load();
-  }, [load]);
-
-  usePhotoChangeEffect(reloadAnalysis, 300);
+  const reloadAnalysis = useCallback(
+    (targetPhotoId?: string) => {
+      if (targetPhotoId != null && targetPhotoId !== photoId) return;
+      void load();
+    },
+    [load, photoId],
+  );
 
   useEffect(() => {
-    onTagModeChange?.(false);
+    viewerOrchestrationRefs.reloadFaceOverlay.current = reloadAnalysis;
+    return () => {
+      if (viewerOrchestrationRefs.reloadFaceOverlay.current === reloadAnalysis) {
+        viewerOrchestrationRefs.reloadFaceOverlay.current = null;
+      }
+    };
+  }, [reloadAnalysis]);
+
+  const onTagModeChangeRef = useRef(onTagModeChange);
+  onTagModeChangeRef.current = onTagModeChange;
+
+  useEffect(() => {
+    onTagModeChangeRef.current?.(false);
     setInternalTagMode(false);
     setDraftBox(null);
     setSelectedFaceId(null);
     setPreviewBoxes({});
     geometryRef.current = null;
-  }, [photoId, onTagModeChange]);
+  }, [photoId]);
 
   useEffect(() => {
     onCreatingChange?.(busy);
@@ -180,7 +202,11 @@ export default function FaceOverlay({
   const handleAssigned = async () => {
     setEditingFace(null);
     setMatchPrefetch(null);
-    invalidatePeople();
+    publish(
+      'catalog.peopleMutated',
+      { photoId, reason: 'face-assigned', scope: 'people' },
+      'client.peopleMutated',
+    );
     await load();
     onNamed?.();
   };

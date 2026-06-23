@@ -76,11 +76,67 @@
   overflow: hidden;
 }
 
-.shell-content > div {
+.shell-content-stack {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.shell-content-stack > div {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
+}
+
+.debug-panel-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 350;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.debug-panel-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.debug-panel-header-text {
+  min-width: 0;
+}
+
+.debug-panel-title {
+  margin: 0;
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-semibold);
+}
+
+.debug-panel-hint {
+  margin: var(--space-1) 0 0;
+  font-size: var(--font-xs);
+  color: var(--text-muted);
+}
+
+.debug-panel-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--space-4);
+}
+
+.debug-panel-body .settings-section {
+  gap: var(--space-3);
 }
 
 .nav-location-footer {

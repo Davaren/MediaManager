@@ -16,6 +16,7 @@ import { effectiveMediaKind } from '../shared/mediaKind';
 import { isRepairablePhoto } from '../shared/imageRepair';
 import { resolveDateTakenMs } from '../shared/photoDate';
 import { estimateGridContentHeight, LIBRARY_PAGE_SIZE } from '../shared/photoPagination';
+import { EMPTY_PHOTOS_SESSION_META } from '../libraryGrid/types';
 import type { PhotoSection, PhotoSummary, SectionBoundary } from '../shared/types';
 import { getViewConfig, type LibraryViewMode } from '../shared/viewMode';
 import PhotoContextMenu, { type PhotoContextMenuState } from './PhotoContextMenu';
@@ -41,6 +42,15 @@ const SCRUBBER_UPDATE_MS = 120;
 const SCROLL_END_MS = 150;
 const EVICT_ANCHOR_STEP = LIBRARY_PAGE_SIZE / 2;
 
+/** Survives PhotoGrid remounts within the same filter/session (e.g. selection bar insert). */
+const gridScrollCache = new Map<string | number, number>();
+
+const EMPTY_SECTIONS: PhotoSection[] = [];
+
+function scrollCacheKey(sessionId: number | undefined, resetScrollKey: string | number): string | number {
+  return sessionId != null ? sessionId : resetScrollKey;
+}
+
 interface Props {
   sections: PhotoSection[];
   sectionBoundaries?: SectionBoundary[];
@@ -49,7 +59,7 @@ interface Props {
   selectedPhotoId?: string | null;
   selectedIds?: Set<string>;
   similarDistances?: Map<string, number>;
-  onPreview: (photoId: string) => void;
+  onPreview: (photoId: string, flatIndex?: number) => void;
   onEditMetadata?: (photoId: string) => void;
   onOpen: (photoId: string) => void;
   onSelect?: (
@@ -70,15 +80,19 @@ interface Props {
   onDownloadBackup?: (photoIds: string[]) => void;
   isDownloadablePhoto?: (photo: PhotoSummary) => boolean;
   isDeletablePhoto?: (photo: PhotoSummary) => boolean;
-  hasMore?: boolean;
   loadingMore?: boolean;
-  onLoadMore?: () => void;
   totalCount?: number;
   loadedCount?: number;
   onEnsureLoaded?: (flatIndex: number) => void | Promise<void>;
   onEnsureRange?: (start: number, end: number) => void | Promise<void>;
+  onEnsurePage?: (page: number) => void | Promise<void>;
   onEvictOutside?: (anchor: number) => void;
-  resetScrollKey?: number;
+  resetScrollKey?: string | number;
+  /** Bumped on query session change — resets scroll to top (preferred over resetScrollKey). */
+  sessionId?: number;
+  /** Bumped on cell mutations; stabilizes memo for windowed grids. */
+  cellRevision?: number;
+  lazyFetchEnabled?: boolean;
 }
 
 interface HeaderRow {
@@ -249,16 +263,21 @@ function PhotoGrid({
   onDownloadBackup,
   isDownloadablePhoto,
   isDeletablePhoto,
-  hasMore = false,
   loadingMore = false,
-  onLoadMore,
   totalCount = 0,
   loadedCount = 0,
   onEnsureLoaded,
   onEnsureRange,
+  onEnsurePage,
   onEvictOutside,
   resetScrollKey = 0,
+  sessionId,
+  cellRevision: _cellRevision = 0,
+  lazyFetchEnabled = true,
 }: Props) {
+  const scrollSessionKey = sessionId != null ? sessionId : resetScrollKey;
+  const scrollCacheId = scrollCacheKey(sessionId, resetScrollKey);
+  const lastScrollSessionRef = useRef(scrollSessionKey);
   const config = getViewConfig(viewMode);
   const viewportRef = useRef<HTMLDivElement>(null);
   const scrollTopRef = useRef(0);
@@ -292,10 +311,6 @@ function PhotoGrid({
   });
   const scheduleVisibleRangeUpdateRef = useRef<() => void>(() => {});
   const scheduleScrubberUpdateRef = useRef<(top: number) => void>(() => {});
-  const scrollToSyncRef = useRef<(top: number, silent?: boolean) => void>(() => {});
-  const scrollAnchorFlatRef = useRef(0);
-  const appliedResetScrollKeyRef = useRef(resetScrollKey);
-  const loadMoreRequestedRef = useRef(false);
 
   const syncScrubberScrollTop = useCallback((top: number) => {
     setScrubberScrollTop(top);
@@ -328,49 +343,31 @@ function PhotoGrid({
     const el = viewportRef.current;
     if (!el) return;
     const clamped = Math.max(0, Math.min(top, el.scrollHeight - el.clientHeight));
+    const prevTop = scrollTopRef.current;
     el.scrollTop = clamped;
     scrollTopRef.current = clamped;
-    lastVisibleRowsRef.current = { first: -1, last: -1 };
-    if (layoutParamsRef.current) {
-      scrollAnchorFlatRef.current = gridFlatIndexAtScrollTop(
-        layoutParamsRef.current,
-        clamped,
-        sectionChunksRef.current,
-      );
+    gridScrollCache.set(scrollCacheId, clamped);
+    if (Math.abs(clamped - prevTop) > 1) {
+      lastVisibleRowsRef.current = { first: -1, last: -1 };
     }
     if (!silent) syncScrubberScrollTop(clamped);
     scheduleVisibleRangeUpdateRef.current();
-  }, [syncScrubberScrollTop]);
-
-  scrollToSyncRef.current = scrollToSync;
+  }, [scrollCacheId, syncScrubberScrollTop]);
 
   const handleScroll = useCallback(() => {
     const el = viewportRef.current;
     if (!el) return;
     scrollTopRef.current = el.scrollTop;
-    if (layoutParamsRef.current) {
-      scrollAnchorFlatRef.current = gridFlatIndexAtScrollTop(
-        layoutParamsRef.current,
-        el.scrollTop,
-        sectionChunksRef.current,
-      );
-    }
+    gridScrollCache.set(scrollCacheId, el.scrollTop);
     if (!scrubbing) {
       scheduleScrubberUpdateRef.current(el.scrollTop);
-      if (hasMore && onLoadMore && !loadingMore && !loadMoreRequestedRef.current) {
-        const remaining = el.scrollHeight - (el.scrollTop + el.clientHeight);
-        if (remaining <= Math.max(el.clientHeight * 1.5, 600)) {
-          loadMoreRequestedRef.current = true;
-          onLoadMore();
-        }
-      }
     }
     if (scrollRafRef.current !== null) return;
     scrollRafRef.current = requestAnimationFrame(() => {
       scrollRafRef.current = null;
       scheduleVisibleRangeUpdateRef.current();
     });
-  }, [scrubbing, hasMore, onLoadMore, loadingMore]);
+  }, [scrubbing, scrollCacheId]);
 
   const handleCellClick = useCallback(
     (photo: PhotoSummary, flatIndex: number, e: React.MouseEvent) => {
@@ -379,13 +376,17 @@ function PhotoGrid({
           onSelect?.(photo, flatIndex, { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey }),
         onSingle: () => {
           onSelect?.(photo, flatIndex, { ctrl: false, shift: false });
-          if (touchPrimary) onPreview(photo.id);
+          if (touchPrimary) onPreview(photo.id, flatIndex);
         },
         onDouble: () => onOpen(photo.id),
       });
     },
     [handlePhotoCellTap, onSelect, touchPrimary, onPreview, onOpen],
   );
+
+  const preventCellFocusScroll = useCallback((e: React.MouseEvent) => {
+    if (e.button === 0) e.preventDefault();
+  }, []);
 
   const handleCellDoubleClick = useCallback(
     (photoId: string) => {
@@ -441,6 +442,15 @@ function PhotoGrid({
     [cancelPendingTap, onSelect, selectedIds],
   );
 
+  const openContextMenuFromAnchor = useCallback(
+    (photo: PhotoSummary, flatIndex: number, anchor: HTMLElement) => {
+      const rect = anchor.getBoundingClientRect();
+      openContextMenu(photo, flatIndex, false, { x: rect.right, y: rect.bottom });
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- openContextMenu uses latest selection state
+    [cancelPendingTap, onSelect, selectedIds],
+  );
+
   const photoContextPointerProps = (photo: PhotoSummary, flatIndex: number) =>
     touchPrimary
       ? {
@@ -455,26 +465,11 @@ function PhotoGrid({
       : {};
 
   useEffect(() => {
-    if (!loadingMore) {
-      loadMoreRequestedRef.current = false;
-    }
-  }, [loadingMore]);
-
-  useEffect(() => {
     return () => {
       if (scrubberThrottleRef.current !== null) clearTimeout(scrubberThrottleRef.current);
       if (scrollEndTimerRef.current !== null) clearTimeout(scrollEndTimerRef.current);
     };
   }, []);
-
-  useEffect(() => {
-    if (!hasMore || !onLoadMore || loadingMore) return;
-    const el = viewportRef.current;
-    if (!el) return;
-    if (el.scrollHeight <= el.clientHeight + 1) {
-      onLoadMore();
-    }
-  }, [sections, hasMore, onLoadMore, loadingMore, viewport.height]);
 
   useLayoutEffect(() => {
     const el = viewportRef.current;
@@ -528,7 +523,8 @@ function PhotoGrid({
     (sections.length === 1 && sections[0].title !== '');
   const detailsHeaderH = config.layout === 'details' ? (config.headerH ?? 32) : 0;
   const effectiveTotal = totalCount > 0 ? totalCount : sections.reduce((n, s) => n + s.photos.length, 0);
-  const boundaries = sectionBoundaries ?? [];
+  const layoutTotalCount = effectiveTotal;
+  const boundaries = sectionBoundaries ?? EMPTY_PHOTOS_SESSION_META.sectionBoundaries;
 
   const photoById = useMemo(() => {
     if (!contextMenu) return null;
@@ -573,6 +569,7 @@ function PhotoGrid({
   // totalCount-based layout so eviction/loading does not collapse scroll height.
   const useLazySectionLayout =
     effectiveTotal > 0 && (!!onEnsureRange || (sectionBoundaries?.length ?? 0) > 0);
+  const layoutSections = useLazySectionLayout ? EMPTY_SECTIONS : sections;
 
   const layoutParams = useMemo((): GridLayoutParams | null => {
     if (!useLazySectionLayout) return null;
@@ -615,8 +612,8 @@ function PhotoGrid({
     let lastMarkerLabel = '';
     let y = PADDING + detailsHeaderH;
     let flatOffset = 0;
-    for (let si = 0; si < sections.length; si++) {
-      const section = sections[si];
+    for (let si = 0; si < layoutSections.length; si++) {
+      const section = layoutSections[si];
       offsets[si] = flatOffset;
       if (showHeaders) {
         layout.push({ type: 'header', title: section.title, count: section.photos.length, y });
@@ -651,7 +648,7 @@ function PhotoGrid({
       scrubberMarkers: markers,
       sectionChunks: [] as SectionLayoutChunk[],
     };
-  }, [layoutParams, sections, sectionBoundaries, boundaries, effectiveTotal, columns, showHeaders, rowHeight, GAP, detailsHeaderH, viewport.height]);
+  }, [layoutParams, layoutSections, columns, showHeaders, rowHeight, GAP, detailsHeaderH, viewport.height]);
 
   layoutParamsRef.current = layoutParams;
   sectionChunksRef.current = sectionChunks;
@@ -663,6 +660,24 @@ function PhotoGrid({
     },
     [layoutParams, sectionChunks],
   );
+
+  const prevColumnsRef = useRef(0);
+
+  /** Preserve exact scroll position when column count changes (window resize). */
+  useLayoutEffect(() => {
+    if (viewport.width <= 0) return;
+    const prevColumns = prevColumnsRef.current;
+    if (prevColumns <= 0) {
+      prevColumnsRef.current = columns;
+      return;
+    }
+    if (prevColumns === columns || scrollTopRef.current <= 0) {
+      prevColumnsRef.current = columns;
+      return;
+    }
+    prevColumnsRef.current = columns;
+    scrollToSync(scrollTopRef.current, true);
+  }, [columns, viewport.width, scrollToSync]);
 
   const lazyVisibleRows = useMemo(() => {
     if (!layoutParams) return null;
@@ -686,12 +701,26 @@ function PhotoGrid({
     return built;
   }, [layoutParams, sectionChunks, visibleRowRange]);
 
-  useEffect(() => {
-    if (appliedResetScrollKeyRef.current === resetScrollKey) return;
-    appliedResetScrollKeyRef.current = resetScrollKey;
-    scrollAnchorFlatRef.current = 0;
-    scrollToSyncRef.current(0);
-  }, [resetScrollKey]);
+  useLayoutEffect(() => {
+    if (lastScrollSessionRef.current === scrollSessionKey) return;
+    lastScrollSessionRef.current = scrollSessionKey;
+    pendingScrollIndexRef.current = null;
+    scrubCommitGenRef.current += 1;
+    gridScrollCache.set(scrollCacheId, 0);
+    scrollToSync(0);
+  }, [scrollSessionKey, scrollCacheId, scrollToSync]);
+
+  /** Restore scroll after remount within the same session (scroll cache survives remounts). */
+  useLayoutEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+    const cached = gridScrollCache.get(scrollCacheId);
+    if (cached != null && cached > 0 && el.scrollTop < 2 && scrollTopRef.current < 2) {
+      scrollTopRef.current = cached;
+      el.scrollTop = cached;
+      scheduleVisibleRangeUpdateRef.current();
+    }
+  }, [scrollCacheId]);
 
   rowsRef.current = rows;
   sectionOffsetsRef.current = sectionOffsets;
@@ -771,9 +800,13 @@ function PhotoGrid({
         pendingScrollIndexRef.current = targetIndex;
         await onEnsureLoaded(targetIndex);
         if (gen !== scrubCommitGenRef.current) return;
+        pendingScrollIndexRef.current = null;
+        const yAfterLoad = resolveYForFlatIndex(targetIndex);
+        scrollToSync(yAfterLoad ?? 0, false);
         return;
       }
 
+      pendingScrollIndexRef.current = null;
       const y = resolveYForFlatIndex(targetIndex);
       scrollToSync(y ?? 0, false);
     },
@@ -806,15 +839,25 @@ function PhotoGrid({
       ? gridVisibleLayoutRowRange(layoutParams, rangeTop, rangeBottom, sectionChunksRef.current)
       : findVisibleRowRange(rows, rangeTop, rangeBottom, rowHeight);
 
-    if (!scrubbing && onEnsureRange && !loadingMore) {
+    if (!scrubbing && lazyFetchEnabled && !loadingMore) {
       const flatIndex = layoutParams
         ? gridFlatIndexAtScrollTop(layoutParams, top, sectionChunksRef.current)
         : findFlatIndexAtScrollTop(rowsRef.current, sectionOffsetsRef.current, top);
-      const overscan = LIBRARY_PAGE_SIZE;
-      void onEnsureRange(
-        Math.max(0, flatIndex - overscan),
-        Math.min(totalCount, flatIndex + overscan + LIBRARY_PAGE_SIZE),
-      );
+      if (onEnsurePage) {
+        const pageSize = LIBRARY_PAGE_SIZE;
+        const overscan = 1;
+        const firstPage = Math.max(0, Math.floor((flatIndex - overscan * pageSize) / pageSize));
+        const lastPage = Math.floor((flatIndex + overscan * pageSize) / pageSize);
+        for (let p = firstPage; p <= lastPage; p++) {
+          void onEnsurePage(p);
+        }
+      } else if (onEnsureRange) {
+        const overscan = LIBRARY_PAGE_SIZE;
+        void onEnsureRange(
+          Math.max(0, flatIndex - overscan),
+          Math.min(totalCount, flatIndex + overscan + LIBRARY_PAGE_SIZE),
+        );
+      }
       const lastAnchor = lastEnsureAnchorRef.current;
       if (
         lastAnchor < 0 ||
@@ -828,7 +871,9 @@ function PhotoGrid({
     const prev = lastVisibleRowsRef.current;
     if (prev.first === first && prev.last === last) return;
     lastVisibleRowsRef.current = { first, last };
-    setVisibleRowRange({ first, last });
+    setVisibleRowRange((range) =>
+      range.first === first && range.last === last ? range : { first, last },
+    );
   }, [
     layoutParams,
     rows,
@@ -838,42 +883,29 @@ function PhotoGrid({
     config.cellH,
     viewport.height,
     onEnsureRange,
+    onEnsurePage,
     onEvictOutside,
     loadingMore,
+    lazyFetchEnabled,
     totalCount,
   ]);
 
   scheduleVisibleRangeUpdateRef.current = scheduleVisibleRangeUpdate;
 
-  /** Recover scroll only when the browser drops scrollTop — never pull down from a valid position. */
+  /** Restore scroll when layout/content grows without a session reset (e.g. lazy page load). */
   useLayoutEffect(() => {
     const el = viewportRef.current;
-    if (!el || pendingScrollIndexRef.current !== null || scrubbing) return;
-
-    const savedTop = scrollTopRef.current;
-    if (savedTop <= 48 || el.scrollTop >= savedTop - 48) return;
-
-    if (layoutParams) {
-      const flatIndex =
-        scrollAnchorFlatRef.current > 0
-          ? scrollAnchorFlatRef.current
-          : gridFlatIndexAtScrollTop(layoutParams, savedTop, sectionChunksRef.current);
-      const y = resolveYForFlatIndex(flatIndex);
-      if (y !== null) {
-        el.scrollTop = y;
-        scrollTopRef.current = y;
-        scheduleVisibleRangeUpdate();
-      }
-      return;
+    if (!el || pendingScrollIndexRef.current !== null) return;
+    const saved = scrollTopRef.current;
+    if (saved > 0 && el.scrollTop < saved - 2) {
+      el.scrollTop = saved;
+      scheduleVisibleRangeUpdate();
     }
-
-    el.scrollTop = savedTop;
-    scheduleVisibleRangeUpdate();
-  }, [sections, layoutParams, resolveYForFlatIndex, scheduleVisibleRangeUpdate, scrubbing]);
+  }, [loadedCount, contentHeight, scheduleVisibleRangeUpdate]);
 
   useLayoutEffect(() => {
     scheduleVisibleRangeUpdate();
-  }, [rows, viewport.height, rowHeight, scheduleVisibleRangeUpdate]);
+  }, [viewport.height, rowHeight, columns, contentHeight, scheduleVisibleRangeUpdate]);
 
   const maxScroll = scrubberMaxScroll;
   const showScrubber = maxScroll > 0 && (scrubberMarkers.length > 0 || totalCount > 1);
@@ -924,6 +956,9 @@ function PhotoGrid({
         role="checkbox"
         aria-checked={checked}
         aria-label={`Select ${photo.name}`}
+        onMouseDown={(e) => {
+          if (e.button === 0) e.preventDefault();
+        }}
         onClick={(e) => {
           e.stopPropagation();
           e.preventDefault();
@@ -961,6 +996,8 @@ function PhotoGrid({
       onPreview={onPreview}
       onOpen={onOpen}
       onSelectCheckbox={handleSelectCheckbox}
+      onQuickEdit={onEdit}
+      onOpenContextMenuFromAnchor={openContextMenuFromAnchor}
       pointerProps={photoContextPointerProps(photo, flatIndex)}
     />
   );
@@ -1004,10 +1041,11 @@ function PhotoGrid({
         tabIndex={0}
         aria-label={photo.name}
         style={{ top: y, height: rowHeight, width: gridWidth }}
+        onMouseDown={preventCellFocusScroll}
         onClick={(e) => handleCellClick(photo, flatIndex, e)}
         onDoubleClick={() => handleCellDoubleClick(photo.id)}
         onKeyDown={(e) => {
-          if (e.key === 'Enter') onPreview(photo.id);
+          if (e.key === 'Enter') onPreview(photo.id, flatIndex);
           else if (e.key === ' ') {
             e.preventDefault();
             onOpen(photo.id);
@@ -1058,10 +1096,11 @@ function PhotoGrid({
         tabIndex={0}
         aria-label={photo.name}
         style={{ top: y, height: rowHeight, width: gridWidth }}
+        onMouseDown={preventCellFocusScroll}
         onClick={(e) => handleCellClick(photo, flatIndex, e)}
         onDoubleClick={() => handleCellDoubleClick(photo.id)}
         onKeyDown={(e) => {
-          if (e.key === 'Enter') onPreview(photo.id);
+          if (e.key === 'Enter') onPreview(photo.id, flatIndex);
           else if (e.key === ' ') {
             e.preventDefault();
             onOpen(photo.id);
@@ -1138,7 +1177,7 @@ function PhotoGrid({
               </div>
             );
           }
-          const baseFlat = layoutParams
+          const baseFlat = sectionBoundaries?.length
             ? row.startIndex
             : sectionOffsets[row.sectionIndex]! + row.startIndex;
           const photos: PhotoSummary[] = [];
@@ -1164,7 +1203,7 @@ function PhotoGrid({
               renderDetailsRow(photo, flatIndices[col]!, row.y, thumbPriority),
             );
           }
-          if (photos.length < row.count && layoutParams) {
+          if (photos.length < row.count && sectionBoundaries?.length) {
             const cells = [];
             for (let col = 0; col < row.count; col++) {
               const flatIndex = baseFlat + col;
@@ -1202,11 +1241,6 @@ function PhotoGrid({
           });
         })}
       </div>
-      {(loadingMore || (onEnsureRange && loadedCount < totalCount)) && (
-        <div className="grid-load-more" aria-live="polite">
-          {loadingMore ? 'Loading more photos…' : null}
-        </div>
-      )}
       {contextMenu && (
         <PhotoContextMenu
           state={contextMenu}
@@ -1279,6 +1313,16 @@ function PhotoGrid({
         />
       )}
     </div>
+    {(loadingMore ||
+      (lazyFetchEnabled && (onEnsureRange || onEnsurePage) && loadedCount < layoutTotalCount)) && (
+      <div className="grid-load-more" aria-live="polite">
+        {loadingMore
+          ? 'Loading more photos…'
+          : loadedCount < layoutTotalCount
+            ? `Showing ${loadedCount.toLocaleString()} of ${layoutTotalCount.toLocaleString()}`
+            : null}
+      </div>
+    )}
     {showScrubber && (
       <ScrollScrubber
         markers={scrubberMarkers}

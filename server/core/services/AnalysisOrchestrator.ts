@@ -48,7 +48,9 @@ export class AnalysisOrchestrator {
         photos = this.scan.getCandidatesByLocation(options.locationIds);
       } else {
         photos = [];
-        for (const batch of this.deps.repositories.catalog.iterPhotoRecords(500)) {
+        for (const batch of this.deps.repositories.catalog.iterPhotoRecords(500, {
+          orderBy: 'date-desc',
+        })) {
           photos.push(...batch);
         }
       }

@@ -15,6 +15,7 @@ import {
 } from './queryIndex';
 import { useSqliteCatalog, useSqliteLibrary } from './storePlan';
 import { bypassStartupCatalogMigration, bypassStartupMetadata } from '../../../src/shared/startupBypass';
+import { bootMark, bootTimed, bootTimedSync } from '../../../src/shared/bootLog';
 
 let initialized = false;
 let initializing = false;
@@ -42,6 +43,7 @@ export function initLibraryStore(): void {
   if (!useSqliteLibrary() && !useSqliteCatalog()) return;
   initializing = true;
   try {
+    bootMark('library:init-store:start');
     getLibraryDb();
     scheduleLibraryDbMaintenance();
 
@@ -59,39 +61,48 @@ export function initLibraryStore(): void {
         catalogReadyResolve = resolve;
       });
       setImmediate(() => {
-        try {
-          migrateCatalogFromJsonIfNeeded();
-        } catch (err) {
-          console.error('[PhotoManager] Catalog migration failed:', err);
-        } finally {
-          migrating = false;
-          catalogReadyResolve?.();
-          catalogReadyResolve = null;
-        }
+        void bootTimed('library:catalog-migration', async () => {
+          try {
+            migrateCatalogFromJsonIfNeeded();
+          } catch (err) {
+            console.error('[PhotoManager] Catalog migration failed:', err);
+          } finally {
+            migrating = false;
+            catalogReadyResolve?.();
+            catalogReadyResolve = null;
+          }
+        });
       });
+    } else if (bypassStartupCatalogMigration()) {
+      bootMark('library:catalog-migration:skipped');
     }
 
     if (!bypassStartupMetadata()) {
       // Backfills read the migrated catalog, so they wait for migration to finish.
       void catalogReadyPromise.then(() => {
         setImmediate(() => {
-          void (async () => {
+          void bootTimed('metadata:backfill-all', async () => {
             try {
               // Run metadata backfills sequentially — parallel EXIF/GPS/search writes
               // interleaved with WAL checkpoints caused photos index corruption.
-              if (needsEmbeddedBackfill) await backfillEmbeddedMetadataIfNeeded();
-              await backfillGpsMetadataIfNeeded();
-              await scheduleBackfillPhotoSearchIndex();
-              backfillNsfwTagsFromAnalysisFlags();
-              backfillPhotoDenormalizedFields();
+              if (needsEmbeddedBackfill) {
+                await bootTimed('metadata:exif', () => backfillEmbeddedMetadataIfNeeded());
+              }
+              await bootTimed('metadata:gps', () => backfillGpsMetadataIfNeeded());
+              await bootTimed('metadata:search-index', () => scheduleBackfillPhotoSearchIndex());
+              bootTimedSync('metadata:nsfw', () => backfillNsfwTagsFromAnalysisFlags());
+              bootTimedSync('metadata:denormalized', () => backfillPhotoDenormalizedFields());
               flushLibraryDb();
             } catch (err) {
               console.warn('[PhotoManager] metadata backfill failed:', err);
             }
-          })();
+          });
         });
       });
+    } else {
+      bootMark('metadata:backfill-all:skipped');
     }
+    bootMark('library:init-store:done');
     initialized = true;
   } finally {
     initializing = false;

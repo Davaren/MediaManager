@@ -79,54 +79,115 @@ export function readIosCallHistory(dbPath: string, search?: string): PhoneCallEn
     return [];
   }
   try {
-    if (!tableExists(db, 'ZCALLRECORD')) return [];
-
-    const hasName = columnExists(db, 'ZCALLRECORD', 'ZNAME');
-    const hasLocation = columnExists(db, 'ZCALLRECORD', 'ZLOCATION');
-    const hasAddress = columnExists(db, 'ZCALLRECORD', 'ZADDRESS');
-
-    const cols = [
-      'Z_PK',
-      'ZDATE',
-      'ZDURATION',
-      'ZANSWERED',
-      'ZORIGINATED',
-      ...(hasAddress ? ['ZADDRESS'] : []),
-      ...(hasName ? ['ZNAME'] : []),
-      ...(hasLocation ? ['ZLOCATION'] : []),
-    ];
-
-    const rows = db
-      .prepare(
-        `SELECT ${cols.join(', ')} FROM ZCALLRECORD ORDER BY ZDATE DESC LIMIT ?`,
-      )
-      .all(CALL_LIMIT) as Record<string, unknown>[];
-
-    const entries: PhoneCallEntry[] = rows.map((r) => {
-      const pk = r.Z_PK as number;
-      const number = hasAddress ? decodeIosAddress(r.ZADDRESS) : undefined;
-      const contactName = hasName ? decodeIosAddress(r.ZNAME) : undefined;
-      const location = hasLocation ? decodeIosAddress(r.ZLOCATION) : undefined;
-      const durationRaw = r.ZDURATION as number | null | undefined;
-      return {
-        id: makeCallId('ios', dbPath, pk),
-        dateMs: iosDateToMs(r.ZDATE as number),
-        number,
-        contactName,
-        direction: mapIosDirection(
-          r.ZORIGINATED as number | null | undefined,
-          r.ZANSWERED as number | null | undefined,
-        ),
-        durationSec: durationRaw != null && durationRaw > 0 ? Math.round(durationRaw) : undefined,
-        answered: r.ZANSWERED === 1,
-        location,
-      };
-    });
-
-    return filterCalls(entries, search);
+    if (tableExists(db, 'ZCALLRECORD')) {
+      return readIosModernCallHistory(db, dbPath, search);
+    }
+    if (tableExists(db, 'call')) {
+      return readIosLegacyCallHistory(db, dbPath, search);
+    }
+    return [];
   } finally {
     db.close();
   }
+}
+
+function readIosModernCallHistory(
+  db: ReturnType<typeof openReadonlyDatabase>,
+  dbPath: string,
+  search?: string,
+): PhoneCallEntry[] {
+  const hasName = columnExists(db, 'ZCALLRECORD', 'ZNAME');
+  const hasLocation = columnExists(db, 'ZCALLRECORD', 'ZLOCATION');
+  const hasAddress = columnExists(db, 'ZCALLRECORD', 'ZADDRESS');
+
+  const cols = [
+    'Z_PK',
+    'ZDATE',
+    'ZDURATION',
+    'ZANSWERED',
+    'ZORIGINATED',
+    ...(hasAddress ? ['ZADDRESS'] : []),
+    ...(hasName ? ['ZNAME'] : []),
+    ...(hasLocation ? ['ZLOCATION'] : []),
+  ];
+
+  const rows = db
+    .prepare(
+      `SELECT ${cols.join(', ')} FROM ZCALLRECORD ORDER BY ZDATE DESC LIMIT ?`,
+    )
+    .all(CALL_LIMIT) as Record<string, unknown>[];
+
+  const entries: PhoneCallEntry[] = rows.map((r) => {
+    const pk = r.Z_PK as number;
+    const number = hasAddress ? decodeIosAddress(r.ZADDRESS) : undefined;
+    const contactName = hasName ? decodeIosAddress(r.ZNAME) : undefined;
+    const location = hasLocation ? decodeIosAddress(r.ZLOCATION) : undefined;
+    const durationRaw = r.ZDURATION as number | null | undefined;
+    return {
+      id: makeCallId('ios', dbPath, pk),
+      dateMs: iosDateToMs(r.ZDATE as number),
+      number,
+      contactName,
+      direction: mapIosDirection(
+        r.ZORIGINATED as number | null | undefined,
+        r.ZANSWERED as number | null | undefined,
+      ),
+      durationSec: durationRaw != null && durationRaw > 0 ? Math.round(durationRaw) : undefined,
+      answered: r.ZANSWERED === 1,
+      location,
+    };
+  });
+
+  return filterCalls(entries, search);
+}
+
+function readIosLegacyCallHistory(
+  db: ReturnType<typeof openReadonlyDatabase>,
+  dbPath: string,
+  search?: string,
+): PhoneCallEntry[] {
+  const hasNumber = columnExists(db, 'call', 'number');
+  const hasAddress = columnExists(db, 'call', 'address');
+  const hasFlags = columnExists(db, 'call', 'flags');
+  const hasDuration = columnExists(db, 'call', 'duration');
+  const hasDate = columnExists(db, 'call', 'date');
+
+  const cols = [
+    'ROWID',
+    ...(hasDate ? ['date'] : []),
+    ...(hasDuration ? ['duration'] : []),
+    ...(hasNumber ? ['number'] : []),
+    ...(hasAddress ? ['address'] : []),
+    ...(hasFlags ? ['flags'] : []),
+  ];
+
+  const rows = db
+    .prepare(`SELECT ${cols.join(', ')} FROM call ORDER BY date DESC LIMIT ?`)
+    .all(CALL_LIMIT) as Record<string, unknown>[];
+
+  const entries: PhoneCallEntry[] = rows.map((r) => {
+    const rowId = r.ROWID as number;
+    const number = hasNumber
+      ? decodeIosAddress(r.number)
+      : hasAddress
+        ? decodeIosAddress(r.address)
+        : undefined;
+    const flags = hasFlags ? (r.flags as number | null | undefined) : undefined;
+    const durationRaw = hasDuration ? (r.duration as number | null | undefined) : undefined;
+    const dateRaw = hasDate ? (r.date as number | null | undefined) : undefined;
+    const direction =
+      flags === 4 ? 'outgoing' : flags === 5 ? 'missed' : flags === 1 ? 'incoming' : 'unknown';
+    return {
+      id: makeCallId('ios', dbPath, rowId),
+      dateMs: dateRaw != null && Number.isFinite(dateRaw) ? Math.round(dateRaw * 1000) : 0,
+      number,
+      direction,
+      durationSec: durationRaw != null && durationRaw > 0 ? Math.round(durationRaw) : undefined,
+      answered: direction !== 'missed',
+    };
+  });
+
+  return filterCalls(entries, search);
 }
 
 export function readAndroidCallHistory(dbPath: string, search?: string): PhoneCallEntry[] {

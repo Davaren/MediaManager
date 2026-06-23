@@ -286,6 +286,19 @@ export class AiService {
     const onProgress = (p: AiProgress) => this.emitAnalysisProgress(runId, p);
     const analysisResult = await this.analysisOrchestrator.start(options, onProgress, providerCtx);
     if (!this.aiAnalysisCancelled && analysisResult.analyzed > 0) {
+      const ai = normalizeAiSettings(this.deps.settings.get().ai);
+      if (
+        analysisResult.analyzed >= 10 &&
+        ai.faceAutoAssignEnabled &&
+        ai.faceTier !== 'cloud'
+      ) {
+        try {
+          await this.runPostAnalysisAutoAssignSweep();
+        } catch {
+          /* best-effort accuracy pass */
+        }
+      }
+
       const targeted =
         options.photoIds !== undefined &&
         options.photoIds.length > 0 &&
@@ -326,7 +339,9 @@ export class AiService {
         return { analyzed: 0, skipped: 0, failed: 0 };
       }
       const photos: import('../../../src/shared/types').PhotoRecord[] = [];
-      for (const batch of this.deps.repositories.catalog.iterPhotoRecords(500)) {
+      for (const batch of this.deps.repositories.catalog.iterPhotoRecords(500, {
+        orderBy: 'date-desc',
+      })) {
         photos.push(...batch);
       }
       return (await import('../ai/analysisJob')).runReembedJob(
@@ -553,7 +568,13 @@ export class AiService {
   ): Promise<PhotosExportResult> {
     const { index, settings, metadataStore } = this.deps;
     return exportPhotosToFolder(
-      { photoIds, destDir, collectionTitle, highlightPersonId },
+      {
+        photoIds,
+        destDir,
+        collectionTitle,
+        highlightPersonId,
+        preserveAppleOriginalsOnExport: settings.get().preserveAppleOriginalsOnExport !== false,
+      },
       {
         getPhoto: (id) => index.get(id),
         getPhotoAnalysis: (id) => this.getPhotoAnalysis(id),
@@ -1348,6 +1369,13 @@ export class AiService {
     );
 
     if (generation !== this.reviewBuildGeneration) {
+      if (this.faceReviewPartialCache.size > 0) {
+        return this.buildPartialReviewQueue(
+          tags,
+          this.countReviewEligibleFaces(this.getReviewFacesLoadOptions(normalizedAi)),
+          placeholderCount,
+        );
+      }
       return (
         this.faceReviewCache ?? {
           faces: [],
@@ -1726,6 +1754,62 @@ export class AiService {
     return facesStore.clearOrphanPersonIds(validPersonIds);
   }
 
+  private async runPostAnalysisAutoAssignSweep(): Promise<number> {
+    const ai = normalizeAiSettings(this.deps.settings.get().ai);
+    if (!ai.faceAutoAssignEnabled || ai.faceTier === 'cloud') return 0;
+
+    const facesStore = getFacesStore();
+    const peopleStore = getPeopleStore();
+    const embeddingVersion = getExpectedEmbeddingVersion(ai);
+    const matchOptions = getAutoAssignMatchOptionsFromSettings(ai);
+    const reviewLoadOptions = this.getReviewFacesLoadOptions(ai);
+    const allFaces = this.loadReviewEligibleFaces(reviewLoadOptions);
+    const isEligible = (face: FaceRecord) => isFaceEligibleForReview(face, () => true);
+
+    const assignments = collectAutoAssignMatches(
+      allFaces,
+      (length) =>
+        buildAutoAssignProfiles(
+          peopleStore,
+          { forEmbeddingVersion: embeddingVersion, queryEmbeddingLength: length },
+          facesStore,
+        ),
+      matchOptions,
+      isEligible,
+    );
+
+    let assigned = 0;
+    const photoIds = new Set<string>();
+    for (const [personId, faceIds] of assignments) {
+      const { faces, photoIds: batchPhotoIds } = facesStore.assignPersonBatch(faceIds, personId);
+      assigned += faces.length;
+      for (const id of batchPhotoIds) photoIds.add(id);
+
+      const person = peopleStore.get(personId);
+      if (person) {
+        const repCandidate = faces.find((f) => this.isFaceIndexed(f.id))?.id;
+        if (
+          repCandidate &&
+          (!person.representativeFaceId || !this.isFaceIndexed(person.representativeFaceId))
+        ) {
+          peopleStore.update(personId, { representativeFaceId: repCandidate });
+          persistPersonAvatarFromRepresentativeFace(personId, repCandidate);
+        }
+      }
+    }
+
+    for (const photoId of this.reconcileFacePersonAssignments()) {
+      photoIds.add(photoId);
+    }
+    if (photoIds.size > 0) {
+      this.scan.refreshPhotosInIndex(photoIds);
+      this.invalidateFaceReviewCache();
+      this.deps.emit('photos:changed', null);
+    }
+
+    return assigned;
+  }
+
   private schedulePostAnalysisClustering(): void {
     const { settings, emit } = this.deps;
     const ai = { ...DEFAULT_AI_SETTINGS, ...settings.get().ai };
@@ -1874,6 +1958,10 @@ export class AiService {
     );
 
     this.applyReviewPatchToCaches(patch, tags, stats);
+
+    if (this.faceReviewBuildPromise) {
+      this.reviewBuildGeneration++;
+    }
 
     for (const faceId of removedFaceIds) {
       this.faceIndexedCache.delete(faceId);

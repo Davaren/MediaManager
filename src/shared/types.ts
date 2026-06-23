@@ -49,6 +49,7 @@ export type BackupHandlerId =
   | 'ios-manifest-db'
   | 'ios-manifest-mbdb'
   | 'ios-manifest-mdinfo'
+  | 'ios-manifest-mdbackup'
   | 'android-ab'
   | 'android-folder'
   | 'google-takeout'
@@ -67,7 +68,7 @@ export type PhoneDbKey =
   | 'voicemail'
   | 'browser-history';
 
-export type IosManifestFormat = 'db' | 'mbdb' | 'mdinfo';
+export type IosManifestFormat = 'db' | 'mbdb' | 'mdinfo' | 'mdbackup';
 
 export type MediaKind = 'photo' | 'video' | 'audio';
 
@@ -187,6 +188,8 @@ export interface PhotoRecord {
   isLivePhoto?: boolean;
   livePhotoRole?: LivePhotoRole;
   livePhotoCompanionId?: string;
+  /** Indexed capture date (ms) — from catalog row when loaded from SQLite. */
+  effectiveDateTakenMs?: number;
 }
 
 export type SortMode = 'date-desc' | 'date-asc' | 'name' | 'rating-desc';
@@ -275,6 +278,16 @@ export interface PhotosSnapshotResult {
   sectionBoundaries: SectionBoundary[];
   /** Omitted when server uses offset paging (SQLite catalog). */
   sortedIds?: string[];
+}
+
+export interface PhotosBootstrapResult {
+  total: number;
+  sectionBoundaries: SectionBoundary[];
+  page: { offset: number; ids: string[]; photos: PhotoSummary[] };
+}
+
+export interface PhotosIndicesResult {
+  indices: Record<string, number>;
 }
 
 export type PhotoChangeScope =
@@ -755,11 +768,16 @@ export interface Settings {
   hideLivePhotoCompanions?: boolean;
   /** When true, metadata edits are also embedded into the original file after save. */
   embedMetadataOnSave?: boolean;
+  /** When true, empty managed locations are scanned automatically on app startup. */
+  scanOnLoad?: boolean;
+  /** When true (default), exports include original HEIC/JPG, companion MOV, and .aae sidecars. */
+  preserveAppleOriginalsOnExport?: boolean;
 }
 
 export type CacheCategory =
   | 'thumbnails'
   | 'heic'
+  | 'motion'
   | 'faceCrops'
   | 'backupCache'
   | 'models'
@@ -1039,6 +1057,8 @@ export interface OrganizePlan {
   cleanupEmptyDirs: boolean;
   /** When true, every entry is copied instead of moved. */
   copyOnly?: boolean;
+  /** Live Photo pairs that will move together (still + motion). */
+  livePhotoBundleCount?: number;
 }
 
 export interface OrganizeProgress {
@@ -1612,7 +1632,7 @@ export interface AssistantScreenContext {
   personId?: string;
   personName?: string;
   tool?: 'edit' | 'duplicates' | 'organize' | 'repair' | 'straighten';
-  settingsSection?: 'general' | 'ai';
+  settingsSection?: 'general' | 'ai' | 'debug';
   phoneCategory?: PhoneCategory;
   phoneChatId?: number;
   phoneItemId?: string;

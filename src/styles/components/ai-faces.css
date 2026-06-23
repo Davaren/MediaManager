@@ -1,7 +1,8 @@
 /* ---------- AI / faces ---------- */
 
 .preview-image-wrap,
-.lightbox-image-wrap {
+.lightbox-image-wrap,
+.live-photo-still-wrap {
   position: relative;
   display: flex;
   align-items: center;
@@ -15,10 +16,15 @@
 }
 
 .preview-image-wrap img,
-.lightbox-image-wrap img {
+.lightbox-image-wrap img,
+.live-photo-still-wrap img,
+.live-photo-still,
+.preview-media-element {
   display: block;
-  width: 100%;
-  height: 100%;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 100%;
   object-fit: contain;
 }
 
@@ -2018,8 +2024,7 @@
   overflow: hidden;
 }
 
-.settings-view > .ai-settings-shell {
-  flex: 1;
+.settings-page-scroll > .settings-section-shell {
   min-height: 0;
 }
 

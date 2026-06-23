@@ -5,6 +5,7 @@ import type { PhotoSection, PhotoSummary, PhotosQueryOptions, PhotosQueryResult,
 export const PHOTO_FETCH_BATCH_SIZE = 200;
 
 export const photosRootKey = ['photos'] as const;
+/** Legacy React Query infinite-list pages (lookup panels, etc.). Windowed library grids use PatchablePagedStore instead. */
 export const photosListRootKey = ['photos', 'list'] as const;
 export const photosLookupRootKey = ['photos', 'lookup'] as const;
 
@@ -41,6 +42,12 @@ export function evictPhotos(client: QueryClient, ids: string[]): void {
   for (const id of ids) {
     client.removeQueries({ queryKey: photoQueryKey(id) });
   }
+}
+
+/** Drop cached photo records and list/lookup queries without touching settings or other data. */
+export function clearPhotoQueryCache(client: QueryClient): void {
+  client.removeQueries({ queryKey: photosRootKey });
+  client.removeQueries({ queryKey: ['photo'] });
 }
 
 export function applySyncDelta(client: QueryClient, delta: PhotosSyncResult): boolean {

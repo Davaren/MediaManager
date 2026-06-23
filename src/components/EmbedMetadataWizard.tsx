@@ -1,3 +1,4 @@
+import { useCatalogRequestSync } from '../orchestration/useCatalogRequestSync';
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import {
@@ -29,7 +30,6 @@ interface Props {
   libraryQuery?: PhotosQueryOptions;
   hasActiveLibraryFilters?: boolean;
   libraryMatchCount?: number;
-  onPhotosChanged: () => void;
   resumeTaskId?: string | null;
   onResumeConsumed?: () => void;
 }
@@ -42,10 +42,10 @@ export default function EmbedMetadataWizard({
   libraryQuery,
   hasActiveLibraryFilters,
   libraryMatchCount = 0,
-  onPhotosChanged,
   resumeTaskId,
   onResumeConsumed,
 }: Props) {
+  const requestCatalogSync = useCatalogRequestSync();
   const { tasks } = useBackgroundTaskState();
   const { startMetadataEmbed, getTask, cancelTask } = useBackgroundTaskActions();
   const writableLocations = useMemo(
@@ -95,7 +95,9 @@ export default function EmbedMetadataWizard({
   const finish = (embedResult: MetadataEmbedResult) => {
     setResult(embedResult);
     setStep('done');
-    if (embedResult.embedded > 0) onPhotosChanged();
+    if (embedResult.embedded > 0) {
+      requestCatalogSync('metadata-embed-complete', 'metadata-embed');
+    }
   };
 
   useResumeBackgroundTask(

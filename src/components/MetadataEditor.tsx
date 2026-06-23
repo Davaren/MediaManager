@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { confirmAsync } from '../lib/globalFeedback';
+import { useOrchestrationPublish } from '../orchestration/OrchestrationProvider';
 import type { PhotoAnalysisSummary, PhotoGeoSummary, PhotoMetadata, PhotoMetadataUpdate } from '../shared/types';
 
 interface Props {
@@ -47,6 +48,7 @@ export default function MetadataEditor({
   canEmbedToFile = false,
   onSaved,
 }: Props) {
+  const { publish } = useOrchestrationPublish();
   const [caption, setCaption] = useState(initial?.caption ?? '');
   const [tagsText, setTagsText] = useState(initial?.tags?.join(', ') ?? '');
   const [rating, setRating] = useState<number | undefined>(initial?.rating);
@@ -145,19 +147,24 @@ export default function MetadataEditor({
     [],
   );
 
+  const notifySaved = useCallback(() => {
+    publish('ui.photoMetadataSaved', { photoId }, 'client.photoMetadataSaved');
+    onSaved?.();
+  }, [publish, photoId, onSaved]);
+
   const save = useCallback(async () => {
     setSaving(true);
     setSaveError(null);
     try {
       await api.updatePhotoMetadata(photoId, buildPatch());
       setSaved(true);
-      onSaved?.();
+      notifySaved();
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : String(err));
     } finally {
       setSaving(false);
     }
-  }, [photoId, buildPatch, onSaved]);
+  }, [photoId, buildPatch, notifySaved]);
 
   const scheduleSave = useCallback(() => {
     setSaved(false);
@@ -182,7 +189,7 @@ export default function MetadataEditor({
       if (!current.includes(tag)) {
         setTagsText([...current, tag].join(', '));
       }
-      onSaved?.();
+      notifySaved();
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : String(err));
     }
@@ -200,7 +207,7 @@ export default function MetadataEditor({
       const merged = [...new Set([...current, ...suggestedTags])];
       setTagsText(merged.join(', '));
       setSuggestedTags([]);
-      onSaved?.();
+      notifySaved();
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : String(err));
     }
@@ -213,7 +220,7 @@ export default function MetadataEditor({
       await api.clearNsfwFlag({ photoIds: [photoId] });
       setIsNsfwFlagged(false);
       setSuggestedTags((prev) => prev.filter((t) => t.toLowerCase() !== 'nsfw'));
-      onSaved?.();
+      notifySaved();
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -231,7 +238,7 @@ export default function MetadataEditor({
     try {
       await api.updatePhotoMetadata(photoId, { ...buildPatch(), caption: ollamaCaption });
       setSaved(true);
-      onSaved?.();
+      notifySaved();
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -264,7 +271,7 @@ export default function MetadataEditor({
       if (result.status === 'skipped') {
         throw new Error(result.reason ?? 'Metadata could not be embedded in this file.');
       }
-      onSaved?.();
+      notifySaved();
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : String(err));
     } finally {

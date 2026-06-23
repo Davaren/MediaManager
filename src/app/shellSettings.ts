@@ -6,7 +6,9 @@ export const DEFAULT_SHELL_SETTINGS: Settings = {
   locations: [],
   theme: 'system',
   embedMetadataOnSave: false,
-  hideLivePhotoCompanions: false,
+  scanOnLoad: false,
+  hideLivePhotoCompanions: true,
+  preserveAppleOriginalsOnExport: true,
   ai: DEFAULT_AI_SETTINGS,
   geo: {},
 };

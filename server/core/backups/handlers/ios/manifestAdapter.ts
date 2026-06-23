@@ -15,6 +15,8 @@ import {
   queryManifestFilesInDomain,
   listMdinfoAppSandboxes,
   listMdinfoFilesInDomain,
+  listMdbackupAppSandboxes,
+  listMdbackupFilesInDomain,
 } from '../../ios/appManifest';
 import {
   findMbdbFile,
@@ -30,6 +32,13 @@ import {
   queryMdinfoMedia,
   resolveMdinfoBlobPath,
 } from '../../ios/mdinfo';
+import {
+  findMdbackupFile,
+  findMdbackupFileLike,
+  findMdbackupMailFile,
+  queryMdbackupMedia,
+  resolveMdbackupBlobPath,
+} from '../../ios/mdbackup';
 import type { ManifestAdapter, ManifestFileRef, MediaEntry } from '../types';
 
 export function createManifestDbAdapter(session: IosKeybagSession): ManifestAdapter {
@@ -177,6 +186,59 @@ export function createManifestMdinfoAdapter(session: IosKeybagSession): Manifest
     },
     listFilesInDomain(domain, pathPrefix, opts) {
       return listMdinfoFilesInDomain(backupRoot, domain, pathPrefix, opts);
+    },
+    close(): void {},
+  };
+}
+
+export function createManifestMdbackupAdapter(session: IosKeybagSession): ManifestAdapter {
+  const backupRoot = session.manifestMdbackupRoot ?? session.backupRoot;
+
+  return {
+    queryMedia(): MediaEntry[] {
+      return queryMdbackupMedia(backupRoot).map((entry) => ({
+        fileID: entry.fileID,
+        relativePath: entry.relativePath,
+        domain: entry.domain,
+        source: entry.source,
+        mbdbMeta: entry.mbdbMeta,
+      }));
+    },
+    findFile(relativePath: string, domain = 'HomeDomain'): ManifestFileRef | null {
+      const rec = findMdbackupFile(backupRoot, relativePath, domain);
+      if (!rec) return null;
+      return {
+        fileID: rec.fileID,
+        relativePath,
+        fileBlob: null,
+      };
+    },
+    findFileLike(pathPattern: string, domain = 'HomeDomain'): ManifestFileRef | null {
+      const rec = findMdbackupFileLike(backupRoot, pathPattern, domain);
+      if (!rec) return null;
+      return {
+        fileID: rec.fileID,
+        relativePath: rec.relativePath,
+        fileBlob: null,
+      };
+    },
+    findMailDb(): ManifestFileRef | null {
+      const rec = findMdbackupMailFile(backupRoot);
+      if (!rec) return null;
+      return {
+        fileID: rec.fileID,
+        relativePath: rec.relativePath,
+        fileBlob: null,
+      };
+    },
+    resolveBlobPath(fileID: string): string | null {
+      return resolveMdbackupBlobPath(backupRoot, fileID);
+    },
+    listAppSandboxes() {
+      return listMdbackupAppSandboxes(backupRoot);
+    },
+    listFilesInDomain(domain, pathPrefix, opts) {
+      return listMdbackupFilesInDomain(backupRoot, domain, pathPrefix, opts);
     },
     close(): void {},
   };

@@ -17,7 +17,7 @@ export async function resolveIosVoicemailAudioPath(
 
   const session = getBackupSession(location.id) as IosKeybagSession | undefined;
   if (!session || session.type !== 'ios') return null;
-  if (session.encrypted && !session.keybag) return null;
+  if (session.encrypted && !session.keybag && session.manifestFormat !== 'mdbackup') return null;
 
   const adapter = createIosManifestAdapter(session);
   try {

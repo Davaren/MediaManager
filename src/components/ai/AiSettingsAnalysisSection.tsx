@@ -2,6 +2,7 @@ import type { AiCapabilityStatus, AiSettings, ModelInstallStatus } from '../../s
 import { resolveAnalysisSteps } from '../../shared/analysisSteps';
 import type { AnalysisSteps } from '../../shared/types';
 import SegmentedControl from '../ui/SegmentedControl';
+import { useSettingsSectionActions } from '../settings/SettingsSectionContext';
 import { patchCapability, statusPill } from './aiSettingsHelpers';
 
 const FACE_TIER_OPTIONS: {
@@ -39,7 +40,7 @@ interface Props {
   downloadingNsfw: boolean;
   onDownloadEnhanced: () => void;
   onDownloadNsfw: () => void;
-  onScrollToCaptions: () => void;
+  onScrollToCaptions?: () => void;
 }
 
 export default function AiSettingsAnalysisSection({
@@ -57,6 +58,16 @@ export default function AiSettingsAnalysisSection({
   onDownloadNsfw,
   onScrollToCaptions,
 }: Props) {
+  const sectionActions = useSettingsSectionActions();
+  const scrollToCaptions = () => {
+    if (sectionActions) {
+      sectionActions.setActiveSection('captions');
+      sectionActions.scrollToSection('captions');
+      return;
+    }
+    onScrollToCaptions?.();
+  };
+
   const analysisSteps = resolveAnalysisSteps(draft);
   const activeFaceTierHint = FACE_TIER_OPTIONS.find((o) => o.value === draft.faceTier)?.hint;
 
@@ -77,7 +88,7 @@ export default function AiSettingsAnalysisSection({
 
   return (
     <section id="ai-settings-analysis" aria-labelledby="ai-settings-analysis-title">
-      <h3 id="ai-settings-analysis-title" className="ai-settings-section-title">
+      <h3 id="ai-settings-analysis-title" className="settings-section-title">
         Library analysis
       </h3>
 
@@ -377,7 +388,7 @@ export default function AiSettingsAnalysisSection({
               onChange={(e) => saveAnalysisStep('captions', e.target.checked)}
             />
             AI captions —{' '}
-            <button type="button" className="button-secondary" style={{ display: 'inline', padding: 0, border: 'none', background: 'none', textDecoration: 'underline' }} onClick={onScrollToCaptions}>
+            <button type="button" className="button-secondary" style={{ display: 'inline', padding: 0, border: 'none', background: 'none', textDecoration: 'underline' }} onClick={scrollToCaptions}>
               configure in Captions
             </button>
           </label>

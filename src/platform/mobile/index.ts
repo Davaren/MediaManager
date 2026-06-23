@@ -261,6 +261,33 @@ export function createMobileApi(): MediaManagerApi {
       await ensureGalleryIndexed();
       return getMobilePhotoQueryRepo().querySnapshotAsync(options);
     },
+    queryPhotosBootstrap: async (options: PhotosQueryOptions) => {
+      await ensureGalleryIndexed();
+      const repo = getMobilePhotoQueryRepo();
+      const snapshot = await repo.querySnapshotAsync(options);
+      const limit = 400;
+      const { ids } = await repo.queryPageAsync(options, 0, limit);
+      const summaries = repo.enrichSummaries(ids);
+      const photos = ids
+        .map((id) => summaries.get(id))
+        .filter((p): p is NonNullable<typeof p> => p != null);
+      return {
+        total: snapshot.total,
+        sectionBoundaries: snapshot.sectionBoundaries,
+        page: { offset: 0, ids, photos },
+      };
+    },
+    queryPhotoIndices: async (options: PhotosQueryOptions, photoIds: string[]) => {
+      await ensureGalleryIndexed();
+      const snapshot = await getMobilePhotoQueryRepo().querySnapshotAsync(options);
+      const sortedIds = snapshot.sortedIds ?? [];
+      const indices: Record<string, number> = {};
+      for (const id of photoIds) {
+        const idx = sortedIds.indexOf(id);
+        if (idx >= 0) indices[id] = idx;
+      }
+      return { indices };
+    },
     getPhoto: async (id) => {
       await ensureGalleryIndexed();
       const store = getMobileStoreSync();
@@ -632,6 +659,7 @@ export function createMobileApi(): MediaManagerApi {
     onPhoneBackupExportProgress: (cb) => subscribeMobileEvent('phone-backup-export:progress', cb),
     onRepairProgress: (cb) => subscribeMobileEvent('repair:progress', cb),
     onPhotosChanged: (cb) => subscribeMobileEvent('photos:changed', () => cb()),
+    // Mobile `api.on*` mirrors desktop IPC; OrchestrationProvider ipcBridge publishes catalog/task topics.
     onSettingsChanged: () => () => undefined,
     onReviewQueueReady: () => () => undefined,
     onReviewDelta: () => () => undefined,

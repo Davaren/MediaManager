@@ -3,11 +3,15 @@ import * as path from 'path';
 
 export interface IosBackupRoot {
   path: string;
-  manifestFormat: 'db' | 'mbdb' | 'mdinfo';
+  manifestFormat: 'db' | 'mbdb' | 'mdinfo' | 'mdbackup';
 }
 
 function hasLegacyMdinfoFiles(dir: string): boolean {
   return listDirSafe(dir).some((name) => name.toLowerCase().endsWith('.mdinfo'));
+}
+
+function hasLegacyMdbackupFiles(dir: string): boolean {
+  return listDirSafe(dir).some((name) => name.toLowerCase().endsWith('.mdbackup'));
 }
 
 function listDirSafe(dir: string): string[] {
@@ -30,6 +34,9 @@ export function findManifestInDir(dir: string): IosBackupRoot | null {
   }
   if (hasIosBackupMarkers(dir) && hasLegacyMdinfoFiles(dir)) {
     return { path: dir, manifestFormat: 'mdinfo' };
+  }
+  if (hasIosBackupMarkers(dir) && hasLegacyMdbackupFiles(dir)) {
+    return { path: dir, manifestFormat: 'mdbackup' };
   }
   return null;
 }
@@ -60,7 +67,8 @@ function manifestMtimeMs(root: IosBackupRoot): number {
     if (
       lower === 'manifest.db' ||
       lower === 'manifest.mbdb' ||
-      (lower === 'manifest.plist' && root.manifestFormat === 'mdinfo')
+      (lower === 'manifest.plist' &&
+        (root.manifestFormat === 'mdinfo' || root.manifestFormat === 'mdbackup'))
     ) {
       try {
         return fs.statSync(path.join(root.path, name)).mtimeMs;
@@ -144,12 +152,12 @@ export function resolveIosBackupRoot(inputPath: string): IosBackupRoot {
   if (candidates.length > 1) {
     const names = candidates.map((c) => `  • ${path.basename(c.path)}`).join('\n');
     throw new Error(
-      `Multiple iOS backups found. Select one device folder directly (the folder containing Manifest.db, Manifest.mbdb, or legacy .mdinfo files):\n${names}`,
+      `Multiple iOS backups found. Select one device folder directly (the folder containing Manifest.db, Manifest.mbdb, or legacy .mdinfo / .mdbackup files):\n${names}`,
     );
   }
 
   throw new Error(
-    'Could not find an iOS backup here. Select the device folder that contains Manifest.db, Manifest.mbdb, or legacy .mdinfo files (e.g. ...\\MobileSync\\Backup\\<device-id>).',
+    'Could not find an iOS backup here. Select the device folder that contains Manifest.db, Manifest.mbdb, or legacy .mdinfo / .mdbackup files (e.g. ...\\MobileSync\\Backup\\<device-id>).',
   );
 }
 
@@ -158,7 +166,7 @@ export function describeMissingIosBackup(inputPath: string): string | null {
   if (findManifestInDir(resolved) || findIosBackupCandidates(resolved).length > 0) return null;
 
   if (hasIosBackupMarkers(resolved)) {
-    if (hasLegacyMdinfoFiles(resolved)) return null;
+    if (hasLegacyMdinfoFiles(resolved) || hasLegacyMdbackupFiles(resolved)) return null;
     return (
       'This folder has iOS backup metadata (Info.plist / Manifest.plist) but Manifest.db is missing. ' +
       'Choose the full device backup folder, or ensure files are downloaded if the folder is on OneDrive/iCloud Drive.'

@@ -1,3 +1,4 @@
+import { useCatalogRequestSync } from '../orchestration/useCatalogRequestSync';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import {
@@ -18,7 +19,6 @@ type Step = 'configure' | 'running' | 'done';
 
 interface Props {
   locations: ManagedLocation[];
-  onPhotosChanged: () => void;
   onOpenLocation?: (locationId: string) => void;
   initialScopeIds?: string[];
   resumeTaskId?: string | null;
@@ -29,12 +29,12 @@ const STEP_ORDER: Step[] = ['configure', 'running', 'done'];
 
 export default function PhoneBackupExportWizard({
   locations,
-  onPhotosChanged,
   onOpenLocation,
   initialScopeIds,
   resumeTaskId,
   onResumeConsumed,
 }: Props) {
+  const requestCatalogSync = useCatalogRequestSync();
   const { tasks } = useBackgroundTaskState();
   const { startPhoneBackupExport, getTask, cancelTask } = useBackgroundTaskActions();
 
@@ -67,7 +67,7 @@ export default function PhoneBackupExportWizard({
   const finish = (exportResult: PhoneBackupExportResult) => {
     setResult(exportResult);
     setStep('done');
-    onPhotosChanged();
+    requestCatalogSync('phone-backup-export-complete', 'phone-backup-export');
   };
 
   useResumeBackgroundTask(
@@ -128,7 +128,9 @@ export default function PhoneBackupExportWizard({
         folderName: isMerge ? folderName.trim() : undefined,
         registerAsLocation: isMerge,
       },
-      () => onPhotosChanged(),
+      () => {
+        requestCatalogSync('phone-backup-export-complete', 'phone-backup-export');
+      },
     );
     setExportTaskId(taskId);
     setStep('running');

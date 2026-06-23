@@ -80,7 +80,13 @@ export function createManifestHttpHandlers(): Record<string, HttpRouteHandler> {
     },
 
     updateGeneralSettings: async ({ ctx, readJsonBody, sendJson }) => {
-      const body = await readJsonBody<Pick<Settings, 'embedMetadataOnSave' | 'hideLivePhotoCompanions'>>();
+      const body =
+        await readJsonBody<
+          Pick<
+            Settings,
+            'embedMetadataOnSave' | 'hideLivePhotoCompanions' | 'scanOnLoad' | 'preserveAppleOriginalsOnExport'
+          >
+        >();
       sendClientSettings(sendJson, ctx.updateGeneralSettings(body));
     },
 
@@ -269,6 +275,16 @@ export function createManifestHttpHandlers(): Record<string, HttpRouteHandler> {
     queryPhotosSnapshot: async ({ ctx, readJsonBody, sendJson }) => {
       const body = await readJsonBody<PhotosQueryOptions>();
       sendJson(200, ctx.queryPhotosSnapshot(body));
+    },
+
+    queryPhotosBootstrap: async ({ ctx, readJsonBody, sendJson }) => {
+      const body = await readJsonBody<PhotosQueryOptions>();
+      sendJson(200, ctx.queryPhotosBootstrap(body));
+    },
+
+    queryPhotoIndices: async ({ ctx, readJsonBody, sendJson }) => {
+      const body = await readJsonBody<{ options: PhotosQueryOptions; photoIds: string[] }>();
+      sendJson(200, ctx.queryPhotoIndices(body.options, body.photoIds));
     },
 
     listGeoPlaces: ({ ctx, url, sendJson }) => {
@@ -920,6 +936,19 @@ export async function handleMediaRoute(
       const stat = await fs.promises.stat(result.path);
       await streamFileToHttpResponse(req, res, result.path, result.contentType, downloadName, {
         ETag: `"media-${params.id}-${stat.mtimeMs}"`,
+      });
+      return true;
+    }
+
+    case 'mediaMotion': {
+      const result = await ctx.resolveMotion(params.id);
+      if (!result) {
+        sendJson(404, { error: 'Not found' });
+        return true;
+      }
+      const stat = await fs.promises.stat(result.path);
+      await streamFileToHttpResponse(req, res, result.path, result.contentType, undefined, {
+        ETag: `"motion-${params.id}-${stat.mtimeMs}"`,
       });
       return true;
     }

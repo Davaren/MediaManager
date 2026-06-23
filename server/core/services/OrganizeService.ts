@@ -21,6 +21,8 @@ import {
   scanAndRepairImages,
 } from '../imageRepair';
 import { applyOrganize, isManagedPath, planMoveToFolder, planOrganize } from '../organizer';
+import { countLivePhotoBundles } from '../appleMediaBundle';
+import { linkLivePhotosForLocation } from '../livePhotoLink';
 import { isBackupLocation, isReadOnlyLocation } from '../backups/detect';
 import { removeEmptyDirs } from '../emptyDirs';
 import { resolvePhotoDiskPath } from '../backups/resolve';
@@ -76,7 +78,8 @@ export class OrganizeService {
       .map((id) => index.get(id))
       .filter((p): p is NonNullable<typeof p> => !!p);
     if (photos.length === 0) throw new Error('No photos selected.');
-    const plan = planMoveToFolder(photos, destDir, this.deps.settings.get().locations);
+    const plan = planMoveToFolder(photos, destDir, this.deps.settings.get().locations, index);
+    plan.livePhotoBundleCount = countLivePhotoBundles(photoIds, index);
     for (const move of plan.moves) {
       const photo = photos.find((p) => p.id === move.photoId);
       if (photo && this.scan.isReadOnlyLocationId(photo.locationId)) {
@@ -90,8 +93,14 @@ export class OrganizeService {
   }
 
   planOrganize(options: OrganizeOptions): OrganizePlan {
+    const { index } = this.deps;
     const photos = this.scan.getCandidatesByLocation(options.locationIds);
-    return planOrganize(photos, this.deps.settings.get().locations, options);
+    const plan = planOrganize(photos, this.deps.settings.get().locations, options, index);
+    plan.livePhotoBundleCount = countLivePhotoBundles(
+      photos.map((p) => p.id),
+      index,
+    );
+    return plan;
   }
 
   async cleanupEmptyDirs(options: CleanupEmptyDirsOptions): Promise<CleanupEmptyDirsResult> {
@@ -117,6 +126,20 @@ export class OrganizeService {
         return resolvePhotoDiskPath(photo, location);
       },
     );
+
+    const locationIds = new Set<string>();
+    for (const move of plan.moves) {
+      const photo = index.get(move.photoId);
+      if (photo) locationIds.add(photo.locationId);
+    }
+    for (const locationId of locationIds) {
+      const location = this.scan.getLocationById(locationId);
+      await linkLivePhotosForLocation(locationId, index, {
+        resolvePath: async (photo) => resolvePhotoDiskPath(photo, location),
+      });
+    }
+    index.flush();
+
     emit('photos:changed', null);
     return result;
   }

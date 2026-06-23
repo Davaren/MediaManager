@@ -33,7 +33,6 @@ interface Props {
   selectedPhotoIds?: string[];
   forceReanalyze: boolean;
   onForceReanalyzeChange: (value: boolean) => void;
-  onPhotosChanged: () => void;
   onReviewFaces?: () => void;
   resumeTaskId?: string | null;
   onResumeConsumed?: () => void;
@@ -44,7 +43,6 @@ export default function AnalyzeWizard({
   selectedPhotoIds,
   forceReanalyze,
   onForceReanalyzeChange,
-  onPhotosChanged,
   onReviewFaces,
   resumeTaskId,
   onResumeConsumed,
@@ -118,7 +116,6 @@ export default function AnalyzeWizard({
       setResult(scanTask.result as AnalyzeResult);
       setLastError(null);
       setStep('done');
-      onPhotosChanged();
       void api.getReviewQueueStats().then((stats) => {
         setReviewPending(stats.badgeCount > 0);
       });
@@ -130,7 +127,7 @@ export default function AnalyzeWizard({
       setScanTaskId(null);
       setStep('configure');
     }
-  }, [scanTask?.status, scanTask?.result, scanTask?.error, onPhotosChanged, step]);
+  }, [scanTask?.status, scanTask?.result, scanTask?.error, step]);
 
   const returnToConfigure = () => {
     setScanTaskId(null);

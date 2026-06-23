@@ -6,7 +6,6 @@ import {
   ensureSqliteBackend,
   getSqlJsModule,
   resolveUseSqlJs,
-  sqliteUsesSqlJs,
   tryBetterSqlite,
 } from './sqliteBackend';
 

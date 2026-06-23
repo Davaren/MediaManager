@@ -1,5 +1,5 @@
 import * as path from 'path';
-import exifr from 'exifr';
+import { parseExif } from './exifrRead';
 import { supportsExifDate } from '../../src/shared/mediaExtensions';
 import { isValidGpsCoordinate, normalizeGps } from './geo/geoUtils';
 
@@ -55,7 +55,7 @@ export async function readScanEmbeddedHints(
   if (!supportsEmbedded) return {};
 
   try {
-    const data = (await exifr.parse(filePath, {
+    const data = (await parseExif(filePath, {
       pick: [
         'DateTimeOriginal',
         'CreateDate',

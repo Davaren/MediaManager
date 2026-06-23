@@ -2,7 +2,7 @@ import type { StatusPillVariant } from './AiCapabilityCard';
 import type { AiCapabilityId } from '../../shared/aiCapabilities';
 import { mergeAiCapabilities } from '../../shared/aiCapabilities';
 import type { AiCapabilityStatusEntry, AiSettings } from '../../shared/types';
-import { DEFAULT_AGENT_PROMPT } from '../../shared/types';
+import { DEFAULT_AGENT_PROMPT, DEFAULT_AI_SETTINGS } from '../../shared/types';
 import {
   AI_PROVIDER_PRESETS,
   DEFAULT_CAPTIONING_SETTINGS,
@@ -171,6 +171,33 @@ function effectiveAgentPrompt(ai: AiSettings): string {
 }
 
 /** Unsaved draft fields that still need persisting (e.g. typed but not yet blurred). */
+/** Compare persisted AI settings without draft-only or secret fields. */
+export function normalizeAiSettingsForCompare(ai: AiSettings): AiSettings {
+  const merged = { ...DEFAULT_AI_SETTINGS, ...ai };
+  return {
+    ...merged,
+    remoteLlmApiKey: merged.remoteLlmApiKey?.trim() || undefined,
+    openAiApiKey: undefined,
+  };
+}
+
+export function aiSettingsContentEqual(a: AiSettings, b: AiSettings): boolean {
+  return (
+    JSON.stringify(normalizeAiSettingsForCompare(a)) ===
+    JSON.stringify(normalizeAiSettingsForCompare(b))
+  );
+}
+
+/** Stable key for capability / install status refresh (ignores object identity). */
+export function aiSettingsStatusRefreshKey(draft: AiSettings): string {
+  return JSON.stringify({
+    faceTier: draft.faceTier,
+    captioning: draft.captioning,
+    aiModalityProviders: draft.aiModalityProviders,
+    aiCapabilities: draft.aiCapabilities,
+  });
+}
+
 export function pendingAiDraftPatch(saved: AiSettings, draft: AiSettings): Partial<AiSettings> {
   const patch: Partial<AiSettings> = {};
 

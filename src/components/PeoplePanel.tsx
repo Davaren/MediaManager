@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { usePhotoChangeEffect } from '../context/PhotoChangeCoordinator';
+import { useCallback, useEffect, useState } from 'react';
+import { useOrchestrationPublish } from '../orchestration/OrchestrationProvider';
 import { useInvalidatePeopleQuery, usePeopleQuery, useReviewStatsQuery } from '../hooks/useDataQueries';
 import { confirmAsync, toastError, toastInfo, toastSuccess } from '../lib/globalFeedback';
 import PeopleListPane from './PeopleListPane';
@@ -17,7 +17,6 @@ interface Props {
   locations: ManagedLocation[];
   personFilter?: string | null;
   onFilterPerson?: (personId: string | null) => void;
-  onPhotosChanged?: () => void;
   onNavigateReview?: () => void;
   onOpenPhoto?: (
     photoId: string,
@@ -37,7 +36,6 @@ export default function PeoplePanel({
   locations,
   personFilter,
   onFilterPerson,
-  onPhotosChanged,
   onNavigateReview,
   onOpenPhoto,
   photoPreviewHandlers,
@@ -59,6 +57,7 @@ export default function PeoplePanel({
   } = usePeopleQuery({ fullStats: true });
   const { data: reviewStats } = useReviewStatsQuery();
   const invalidatePeople = useInvalidatePeopleQuery();
+  const { registerHandlers, publish } = useOrchestrationPublish();
   const [contextMenu, setContextMenu] = useState<PersonContextMenuState | null>(null);
   const [mergingPerson, setMergingPerson] = useState<PersonWithStats | null>(null);
   const [exporting, setExporting] = useState(false);
@@ -67,11 +66,16 @@ export default function PeoplePanel({
 
   const effectiveSelectedId = selectedPersonId ?? null;
 
-  usePhotoChangeEffect(invalidatePeople, 500);
+  useEffect(() => {
+    return registerHandlers({ invalidatePeopleQuery: invalidatePeople });
+  }, [registerHandlers, invalidatePeople]);
 
   const handleChanged = async () => {
-    invalidatePeople();
-    onPhotosChanged?.();
+    publish(
+      'catalog.peopleMutated',
+      { reason: 'people-panel-changed', scope: 'people' },
+      'client.peopleMutated',
+    );
   };
 
   const selectedPerson = effectiveSelectedId

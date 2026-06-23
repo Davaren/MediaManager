@@ -18,6 +18,7 @@ interface PhotoRow {
   live_photo_role: string | null;
   live_photo_companion_id: string | null;
   live_photo_content_id: string | null;
+  effective_date_taken_ms?: number;
 }
 
 interface BackupRefRow {
@@ -68,6 +69,9 @@ export function photoRecordFromRow(row: PhotoRow, backupRow?: BackupRefRow | nul
   if (row.live_photo_role) record.livePhotoRole = row.live_photo_role as PhotoRecord['livePhotoRole'];
   if (row.live_photo_companion_id) record.livePhotoCompanionId = row.live_photo_companion_id;
   if (row.live_photo_content_id) record.livePhotoContentId = row.live_photo_content_id;
+  if (row.effective_date_taken_ms != null && row.effective_date_taken_ms > 0) {
+    record.effectiveDateTakenMs = row.effective_date_taken_ms;
+  }
   if (backupRow) record.backupRef = backupRefFromRow(backupRow);
   return record;
 }
@@ -75,7 +79,31 @@ export function photoRecordFromRow(row: PhotoRow, backupRow?: BackupRefRow | nul
 export const PHOTO_SELECT_SQL = `
   SELECT p.id, p.location_id, p.path, p.name, p.ext, p.kind, p.size, p.mtime_ms, p.birthtime_ms,
     p.width, p.height, p.duration_ms, p.is_live_photo, p.live_photo_role, p.live_photo_companion_id,
-    p.live_photo_content_id,
+    p.live_photo_content_id, p.effective_date_taken_ms,
     b.file_id, b.relative_path, b.domain, b.source, b.message_context, b.protection_class, b.wrapped_key_b64
   FROM photos p
   LEFT JOIN photo_backup_refs b ON b.photo_id = p.id`;
+
+export type PhotoRecordOrderBy = 'id' | 'date-desc';
+
+export function photoRecordOrderSql(orderBy: PhotoRecordOrderBy): string {
+  return orderBy === 'date-desc'
+    ? 'p.effective_date_taken_ms DESC, p.id DESC'
+    : 'p.id';
+}
+
+/** Effective sort date for analyze ordering — prefers indexed capture date. */
+export function photoAnalyzeSortDateMs(photo: PhotoRecord): number {
+  if (photo.effectiveDateTakenMs != null && photo.effectiveDateTakenMs > 0) {
+    return photo.effectiveDateTakenMs;
+  }
+  return photo.mtimeMs;
+}
+
+export function sortPhotosForAnalyzeNewestFirst(photos: PhotoRecord[]): PhotoRecord[] {
+  return [...photos].sort((a, b) => {
+    const dateDiff = photoAnalyzeSortDateMs(b) - photoAnalyzeSortDateMs(a);
+    if (dateDiff !== 0) return dateDiff;
+    return b.id.localeCompare(a.id);
+  });
+}

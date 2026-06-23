@@ -1,10 +1,9 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { api } from '../api';
-import {
-  bypassStartupAiStatus,
-  bypassStartupPeople,
-} from '../shared/startupBypass';
+import { useStartupBypassEnabled } from './useBypassToggles';
+import { bootMark, bootMarkOnce } from '../shared/bootLog';
+import { noteAppLoadSecondary } from '../app/appLoadLog';
 
 type UsePeopleQueryOptions =
   | boolean
@@ -23,7 +22,8 @@ function resolvePeopleQueryOptions(options: UsePeopleQueryOptions = true) {
 
 export function usePeopleQuery(options: UsePeopleQueryOptions = true) {
   const { enabled, fullStats } = resolvePeopleQueryOptions(options);
-  const queryEnabled = enabled && !bypassStartupPeople();
+  const peopleLoadEnabled = useStartupBypassEnabled('people');
+  const queryEnabled = enabled && peopleLoadEnabled;
 
   const basicQuery = useQuery({
     queryKey: ['people', 'basic'],
@@ -69,10 +69,11 @@ export function useInvalidatePeopleQuery() {
 }
 
 export function useReviewStatsQuery(enabled = true) {
+  const peopleLoadEnabled = useStartupBypassEnabled('people');
   return useQuery({
     queryKey: ['reviewStats'],
     queryFn: () => api.getReviewQueueStats(),
-    enabled: enabled && !bypassStartupPeople(),
+    enabled: enabled && peopleLoadEnabled,
     staleTime: 15_000,
   });
 }
@@ -85,18 +86,38 @@ export function useInvalidateReviewStatsQuery() {
 }
 
 export function useAiStatusQuery(enabled = true) {
-  return useQuery({
+  const aiStatusLoadEnabled = useStartupBypassEnabled('aiStatus');
+  const readyLoggedRef = useRef(false);
+  const bypassLoggedRef = useRef(false);
+  const query = useQuery({
     queryKey: ['aiStatus'],
     queryFn: async () => {
+      bootMark('renderer:ai-status-fetch-start');
       const [caption, models] = await Promise.all([
         api.getCaptionProviderStatus(),
         api.getModelInstallStatus(),
       ]);
       return { caption, models };
     },
-    enabled: enabled && !bypassStartupAiStatus(),
+    enabled: enabled && aiStatusLoadEnabled,
     staleTime: 60_000,
   });
+
+  useEffect(() => {
+    if (aiStatusLoadEnabled || bypassLoggedRef.current) return;
+    bypassLoggedRef.current = true;
+    bootMarkOnce('renderer:ai-status-ready', { bypassed: true });
+    noteAppLoadSecondary('ai-status', { bypassed: true });
+  }, [aiStatusLoadEnabled]);
+
+  useEffect(() => {
+    if (!aiStatusLoadEnabled || !query.isSuccess || readyLoggedRef.current) return;
+    readyLoggedRef.current = true;
+    bootMark('renderer:ai-status-ready');
+    noteAppLoadSecondary('ai-status');
+  }, [aiStatusLoadEnabled, query.isSuccess]);
+
+  return query;
 }
 
 export type { Person, ReviewQueueStats } from '../shared/types';

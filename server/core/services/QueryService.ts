@@ -1,9 +1,12 @@
 import type {
   FindSimilarOptions,
+  PhotosBootstrapResult,
+  PhotosIndicesResult,
   PhotosQueryOptions,
   PhotosQueryResult,
   PhotosSnapshotResult,
 } from '../../../src/shared/types';
+import { LIBRARY_PAGE_SIZE } from '../../../src/shared/photoPagination';
 import { listEditedPhotoIds } from '../edits';
 import { findSimilarPhotos } from '../duplicates';
 import { invalidateQuerySnapshots } from '../querySnapshot';
@@ -13,6 +16,7 @@ import {
   SqliteSearchIndex,
   syncPhotoCatalogRow,
 } from '../library/queryIndex';
+import { queryPhotoFlatIndices } from '../query/sqlQueryPlanner';
 import { collectSearchFieldsForRecord } from '../searchFields';
 import type { MediaManagerDeps } from './deps';
 
@@ -164,5 +168,32 @@ export class QueryService {
       }
     }
     return findSimilarPhotos(targetPhotoId, candidateIds, this.deps.index, options);
+  }
+
+  queryPhotosBootstrap(options: PhotosQueryOptions): PhotosBootstrapResult {
+    const snapshot = this.queryPhotosSnapshot(options);
+    const pageResult = this.queryPhotos({
+      ...options,
+      offset: 0,
+      limit: LIBRARY_PAGE_SIZE,
+    });
+    const photos = pageResult.sections.flatMap((s) => s.photos);
+    return {
+      total: snapshot.total,
+      sectionBoundaries: snapshot.sectionBoundaries,
+      page: {
+        offset: 0,
+        ids: photos.map((p) => p.id),
+        photos,
+      },
+    };
+  }
+
+  queryPhotoIndices(options: PhotosQueryOptions, photoIds: string[]): PhotosIndicesResult {
+    const unique = [...new Set(photoIds)];
+    if (unique.length === 0) return { indices: {} };
+    return {
+      indices: queryPhotoFlatIndices(options, this.getPlannerDeps(), unique),
+    };
   }
 }

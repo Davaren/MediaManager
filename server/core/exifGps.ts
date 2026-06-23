@@ -1,5 +1,5 @@
 import * as path from 'path';
-import exifr from 'exifr';
+import { parseExif, readExifGps as readExifGpsCoords } from './exifrRead';
 import { supportsExifDate } from '../../src/shared/mediaExtensions';
 import { isValidGpsCoordinate, normalizeGps } from './geo/geoUtils';
 
@@ -20,7 +20,7 @@ export async function readExifGps(
   }
 
   try {
-    const data = (await exifr.gps(filePath)) as { latitude?: number; longitude?: number } | undefined;
+    const data = await readExifGpsCoords(filePath);
     if (!data || !isValidGpsCoordinate(data.latitude, data.longitude)) return null;
     const { latitude, longitude } = normalizeGps(data.latitude!, data.longitude!);
     return { latitude, longitude };

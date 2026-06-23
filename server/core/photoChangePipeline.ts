@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import type { PhotoChangeScope, PhotoRecord } from '../../src/shared/types';
 import { deleteHeicCache } from './heic';
+import { deleteMotionCache } from './motionPhotoExtract';
 import { purgePhotoArtifacts } from './purgeArtifacts';
 import { deleteThumbnail } from './thumbnails';
 import type { MediaManagerDeps } from './services/deps';
@@ -70,7 +71,10 @@ export function applyPhotoChanges(
 
     if (change.clearHashes) hashStore.clearHashesForPhoto(change.photoId);
     if (change.clearThumbnail) deleteThumbnail(change.photoId);
-    if (change.clearDisplayCache) deleteHeicCache(change.photoId);
+    if (change.clearDisplayCache) {
+      deleteHeicCache(change.photoId);
+      deleteMotionCache(change.photoId);
+    }
 
     if (change.scheduleReviewRebuild) {
       shouldScheduleReview = true;

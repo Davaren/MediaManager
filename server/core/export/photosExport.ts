@@ -8,6 +8,9 @@ import type {
   PhotoRecord,
 } from '../../../src/shared/types';
 import { uniqueDirPath } from '../backups/export/sanitize';
+import { copyAppleBundleToDir } from '../appleMediaBundle';
+import { resolvePhotoDiskPath } from '../backups/resolve';
+import type { PhotoIndex } from '../store';
 import {
   copyVideoOriginal,
   isBrowserPlayableVideo,
@@ -35,13 +38,14 @@ export interface ExportPhotosOptions {
   destDir: string;
   collectionTitle: string;
   highlightPersonId?: string;
+  preserveAppleOriginalsOnExport?: boolean;
 }
 
 export async function exportPhotosToFolder(
   options: ExportPhotosOptions,
   deps: PhotosExportDeps,
 ): Promise<PhotosExportResult> {
-  const { photoIds, destDir, collectionTitle, highlightPersonId = '' } = options;
+  const { photoIds, destDir, collectionTitle, highlightPersonId = '', preserveAppleOriginalsOnExport = true } = options;
   const uniqueIds = [...new Set(photoIds)];
   const exportedAt = new Date();
   const rootDir = uniqueDirPath(destDir, collectionTitle);
@@ -74,7 +78,10 @@ export async function exportPhotosToFolder(
     const faces = analysisDetail?.faces ?? [];
     const people = analysisDetail?.people ?? [];
 
-    const hasVideo = photo.kind === 'video' && isBrowserPlayableVideo(photo.ext);
+    const companion = photo.livePhotoCompanionId ? deps.getPhoto(photo.livePhotoCompanionId) : undefined;
+    const hasLiveMotion = !!(photo.isLivePhoto && companion);
+    const hasVideo =
+      (photo.kind === 'video' && isBrowserPlayableVideo(photo.ext)) || hasLiveMotion;
     const entry = buildPhotoExportEntry(
       i,
       total,
@@ -94,9 +101,29 @@ export async function exportPhotosToFolder(
       await prepareDisplayImage(photo, location, displayPath);
       await prepareThumbImage(photo, location, thumbPath);
 
-      if (hasVideo && entry.videoRelPath) {
+      if (hasLiveMotion && companion && entry.videoRelPath) {
+        const videoPath = path.join(rootDir, entry.videoRelPath);
+        await copyVideoOriginal(companion, deps.getLocation(companion.locationId), videoPath);
+      } else if (hasVideo && entry.videoRelPath) {
         const videoPath = path.join(rootDir, entry.videoRelPath);
         await copyVideoOriginal(photo, location, videoPath);
+      }
+
+      if (preserveAppleOriginalsOnExport && (photo.isLivePhoto || photo.livePhotoCompanionId)) {
+        const originalsDir = path.join(rootDir, 'originals', entry.detailFileName.replace(/\.html$/i, ''));
+        fs.mkdirSync(originalsDir, { recursive: true });
+        const indexAdapter = { get: (id: string) => deps.getPhoto(id) } as PhotoIndex;
+        await copyAppleBundleToDir(photo, indexAdapter, originalsDir, {
+          resolvePath: async (record) => {
+            const loc = deps.getLocation(record.locationId);
+            if (!loc) throw new Error('Location not found.');
+            return resolvePhotoDiskPath(record, loc);
+          },
+          copyFile: async (from, to) => {
+            await fs.promises.mkdir(path.dirname(to), { recursive: true });
+            await fs.promises.copyFile(from, to);
+          },
+        });
       }
 
       entries.push(entry);

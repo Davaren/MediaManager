@@ -1,5 +1,5 @@
 import { memo } from 'react';
-import { effectiveMediaKind } from '../../shared/mediaKind';
+import { effectiveMediaKind, isPlayableMedia } from '../../shared/mediaKind';
 import type { PhotoSummary } from '../../shared/types';
 import { formatDuration } from '../../format';
 import ThumbImage from './ThumbImage';
@@ -46,9 +46,15 @@ export interface PhotoGridCellProps {
   onCellClick: (photo: PhotoSummary, flatIndex: number, e: React.MouseEvent) => void;
   onCellDoubleClick: (photoId: string) => void;
   onContextMenu: (photo: PhotoSummary, flatIndex: number, e: React.MouseEvent) => void;
-  onPreview: (photoId: string) => void;
+  onPreview: (photoId: string, flatIndex?: number) => void;
   onOpen: (photoId: string) => void;
   onSelectCheckbox: (photo: PhotoSummary, flatIndex: number) => void;
+  onQuickEdit?: (photo: PhotoSummary) => void;
+  onOpenContextMenuFromAnchor?: (
+    photo: PhotoSummary,
+    flatIndex: number,
+    anchor: HTMLElement,
+  ) => void;
   pointerProps?: React.HTMLAttributes<HTMLDivElement>;
 }
 
@@ -64,14 +70,19 @@ function PhotoGridCellInner({
   showHoverLabel,
   tileImageHeight,
   variant,
+  touchPrimary,
   onCellClick,
   onCellDoubleClick,
   onContextMenu,
   onPreview,
   onOpen,
   onSelectCheckbox,
+  onQuickEdit,
+  onOpenContextMenuFromAnchor,
   pointerProps,
 }: PhotoGridCellProps) {
+  const isPlayable = isPlayableMedia(photo);
+  const showHoverActions = variant === 'grid' && !touchPrimary;
   const selectionCheckbox = (
     <button
       type="button"
@@ -104,11 +115,15 @@ function PhotoGridCellInner({
     ) : null;
 
   const keyHandlers = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter') onPreview(photo.id);
+    if (e.key === 'Enter') onPreview(photo.id, flatIndex);
     else if (e.key === ' ') {
       e.preventDefault();
       onOpen(photo.id);
     }
+  };
+
+  const preventFocusScroll = (e: React.MouseEvent) => {
+    if (e.button === 0) e.preventDefault();
   };
 
   if (variant === 'tile') {
@@ -119,6 +134,7 @@ function PhotoGridCellInner({
         tabIndex={0}
         aria-label={photo.name}
         style={style}
+        onMouseDown={preventFocusScroll}
         onClick={(e) => onCellClick(photo, flatIndex, e)}
         onDoubleClick={() => onCellDoubleClick(photo.id)}
         onKeyDown={keyHandlers}
@@ -155,6 +171,7 @@ function PhotoGridCellInner({
       tabIndex={0}
       aria-label={photo.name}
       style={style}
+      onMouseDown={preventFocusScroll}
       onClick={(e) => onCellClick(photo, flatIndex, e)}
       onDoubleClick={() => onCellDoubleClick(photo.id)}
       onKeyDown={keyHandlers}
@@ -177,6 +194,50 @@ function PhotoGridCellInner({
           {photo.hasEdits && <span className="edited-badge">●</span>}
         </span>
       )}
+      {showHoverActions && (
+        <div className="photo-cell-actions" role="toolbar" aria-label={`Actions for ${photo.name}`}>
+          <button
+            type="button"
+            className="photo-cell-action icon-button"
+            aria-label="Preview"
+            title="Preview"
+            onClick={(e) => {
+              e.stopPropagation();
+              onPreview(photo.id, flatIndex);
+            }}
+          >
+            👁
+          </button>
+          {!isPlayable && onQuickEdit ? (
+            <button
+              type="button"
+              className="photo-cell-action icon-button"
+              aria-label="Edit"
+              title="Edit"
+              onClick={(e) => {
+                e.stopPropagation();
+                onQuickEdit(photo);
+              }}
+            >
+              ✎
+            </button>
+          ) : null}
+          {onOpenContextMenuFromAnchor ? (
+            <button
+              type="button"
+              className="photo-cell-action icon-button"
+              aria-label="More actions"
+              title="More actions"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenContextMenuFromAnchor(photo, flatIndex, e.currentTarget);
+              }}
+            >
+              ⋯
+            </button>
+          ) : null}
+        </div>
+      )}
     </div>
   );
 }
@@ -192,8 +253,11 @@ export const PhotoGridCell = memo(PhotoGridCellInner, (prev, next) =>
   prev.thumbPriority === next.thumbPriority &&
   prev.showHoverLabel === next.showHoverLabel &&
   prev.variant === next.variant &&
+  prev.touchPrimary === next.touchPrimary &&
   prev.extraClass === next.extraClass &&
   prev.tileImageHeight === next.tileImageHeight &&
+  prev.onQuickEdit === next.onQuickEdit &&
+  prev.onOpenContextMenuFromAnchor === next.onOpenContextMenuFromAnchor &&
   prev.style.top === next.style.top &&
   prev.style.left === next.style.left &&
   prev.style.width === next.style.width &&

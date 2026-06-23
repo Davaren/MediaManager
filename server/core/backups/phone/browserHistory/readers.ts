@@ -8,7 +8,7 @@ import { tableExists } from '../../handlers/phone/dbUtils';
 import { pickSchemaHandler, type PhoneSchemaHandler } from '../../handlers/phone/types';
 import type { PhoneDb } from '../../handlers/phone/dbUtils';
 import { classifyBrowserHistoryPath } from './classify';
-import {
+import { readPlistFile } from '../../ios/plistUtil';import {
   chromiumVisitTimeToMs,
   firefoxVisitTimeToMs,
   legacyAndroidVisitTimeToMs,
@@ -220,11 +220,119 @@ const historyHandlers: PhoneSchemaHandler<
   },
 ];
 
+function webHistoryDateEntries(raw: unknown): unknown[] {
+  if (Array.isArray(raw)) return raw;
+  if (raw && typeof raw === 'object') return Object.values(raw as Record<string, unknown>);
+  return [];
+}
+
+function legacySafariVisitTimeToMs(raw: unknown): number {
+  if (raw instanceof Date) return raw.getTime();
+  if (typeof raw === 'number' && Number.isFinite(raw)) return safariVisitTimeToMs(raw);
+  return 0;
+}
+
+function extractSafariHistoryUrl(dict: Record<string, unknown>): string {
+  const direct = dict[''] ?? dict.url ?? dict.URL ?? dict.PageURL ?? dict.pageURL;
+  if (typeof direct === 'string' && direct.trim()) return direct.trim();
+  return '';
+}
+
+function parseSafariHistoryEntry(
+  entry: unknown,
+  plistPath: string,
+  idSuffix: string | number,
+  fallbackVisitedMs = 0,
+): PhoneBrowserHistoryEntry | null {
+  if (!entry || typeof entry !== 'object') return null;
+  const dict = entry as Record<string, unknown>;
+
+  const nestedPages = dict.History ?? dict.history ?? dict.pageHistory ?? dict.PageHistory;
+  if (Array.isArray(nestedPages)) {
+    return null;
+  }
+
+  const url = extractSafariHistoryUrl(dict);
+  if (!url) return null;
+
+  const title = String(
+    dict.title ?? dict.displayTitle ?? dict.PageTitle ?? dict.pageTitle ?? dict.Title ?? '',
+  ).trim();
+  const visitedMs =
+    legacySafariVisitTimeToMs(dict.lastVisitedDate ?? dict.LastVisitedDate ?? dict.visitDate) ||
+    fallbackVisitedMs;
+  const visitCountRaw = dict.visitCount ?? dict.VisitCount;
+  const visitCount =
+    typeof visitCountRaw === 'number' && Number.isFinite(visitCountRaw)
+      ? visitCountRaw
+      : undefined;
+
+  return {
+    id: makeEntryId('safari', plistPath, idSuffix),
+    url,
+    title: title || undefined,
+    visitedMs,
+    visitCount,
+    source: 'safari',
+    sourceLabel: 'Safari',
+  };
+}
+
+function readLegacySafariHistoryPlist(
+  plistPath: string,
+  search?: string,
+): PhoneBrowserHistoryEntry[] {
+  let root: Record<string, unknown>;
+  try {
+    root = readPlistFile(plistPath) as Record<string, unknown>;
+  } catch {
+    return [];
+  }
+
+  const entries: PhoneBrowserHistoryEntry[] = [];
+  const dates = webHistoryDateEntries(root.WebHistoryDates);
+
+  for (let dateIdx = 0; dateIdx < dates.length; dateIdx++) {
+    const dateEntry = dates[dateIdx];
+    if (!dateEntry || typeof dateEntry !== 'object') continue;
+    const dict = dateEntry as Record<string, unknown>;
+
+    const nestedPages = dict.History ?? dict.history ?? dict.pageHistory ?? dict.PageHistory;
+    const containerVisitedMs = legacySafariVisitTimeToMs(
+      dict.visitDate ?? dict.VisitDate ?? dict.lastVisitedDate,
+    );
+
+    if (Array.isArray(nestedPages)) {
+      for (let pageIdx = 0; pageIdx < nestedPages.length; pageIdx++) {
+        const page = nestedPages[pageIdx];
+        const parsed = parseSafariHistoryEntry(
+          page,
+          plistPath,
+          `${dateIdx}:${pageIdx}`,
+          containerVisitedMs,
+        );
+        if (parsed) entries.push(parsed);
+      }
+      continue;
+    }
+
+    const parsed = parseSafariHistoryEntry(dateEntry, plistPath, dateIdx, containerVisitedMs);
+    if (parsed) entries.push(parsed);
+  }
+
+  return filterBySearch(entries, search).slice(0, HISTORY_LIMIT);
+}
+
 export function readBrowserHistoryFromDb(
   dbPath: string,
   relativePath: string,
   search?: string,
 ): PhoneBrowserHistoryEntry[] {
+  const lowerPath = relativePath.toLowerCase();
+  if (lowerPath.endsWith('history.plist') || dbPath.toLowerCase().endsWith('.plist')) {
+    return readLegacySafariHistoryPlist(dbPath, search);
+  }
+
   let db: PhoneDb;
   try {
     db = openReadonlyDatabase(dbPath);

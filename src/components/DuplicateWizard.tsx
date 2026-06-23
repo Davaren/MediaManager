@@ -1,3 +1,4 @@
+import { useCatalogRequestSync } from '../orchestration/useCatalogRequestSync';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import {
@@ -33,7 +34,6 @@ type Step = 'configure' | 'scanning' | 'review' | 'trashing' | 'done';
 
 interface Props {
   locations: ManagedLocation[];
-  onPhotosChanged: () => void;
   resumeTaskId?: string | null;
   onResumeConsumed?: () => void;
   onEdit?: (photo: PhotoSummary) => void;
@@ -49,7 +49,6 @@ const STEP_ORDER: Step[] = ['configure', 'scanning', 'review', 'trashing', 'done
 
 export default function DuplicateWizard({
   locations,
-  onPhotosChanged,
   resumeTaskId,
   onResumeConsumed,
   onEdit,
@@ -60,6 +59,7 @@ export default function DuplicateWizard({
   onViewInMessages,
   onOpenLightbox,
 }: Props) {
+  const requestCatalogSync = useCatalogRequestSync();
   const { tasks } = useBackgroundTaskState();
   const { startDupeScan, startDupeTrash, getTask, findTask, cancelTask } = useBackgroundTaskActions();
   const scannableLocations = useMemo(
@@ -119,7 +119,6 @@ export default function DuplicateWizard({
     setGroups(found);
     setReviewKey((key) => key + 1);
     setStep('review');
-    onPhotosChanged();
   };
 
   useResumeBackgroundTask(
@@ -159,11 +158,11 @@ export default function DuplicateWizard({
 
       if (options?.background) {
         options.onComplete?.(trashResult);
-        onPhotosChanged();
+        requestCatalogSync('dupe-trash-complete', 'duplicates');
       } else {
         setResult(trashResult);
         setStep('done');
-        onPhotosChanged();
+        requestCatalogSync('dupe-trash-complete', 'duplicates');
       }
     } else if (trashTask.status === 'failed') {
       pendingTrashOptionsRef.current = null;
@@ -172,7 +171,7 @@ export default function DuplicateWizard({
         setStep('review');
       }
     }
-  }, [trashTask?.status, trashTask?.result, trashTask, onPhotosChanged, step]);
+  }, [trashTask?.status, trashTask?.result, trashTask, step, requestCatalogSync]);
 
   const startScan = () => {
     const id = startDupeScan({
@@ -371,7 +370,9 @@ export default function DuplicateWizard({
         onRestart={restart}
         onConfirmTrash={handleConfirmTrash}
         onGroupsChange={setGroups}
-        onMetadataSaved={onPhotosChanged}
+        onMetadataSaved={() => {
+          requestCatalogSync('dupe-metadata-saved', 'duplicates', 'metadata');
+        }}
         onOpenLightbox={onOpenLightbox}
       />
     );

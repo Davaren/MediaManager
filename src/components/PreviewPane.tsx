@@ -4,10 +4,10 @@ import { supportsOpenExternal } from '../platform';
 import { mediaUrl } from '../mediaUrls';
 import {
   loadLayoutPrefs,
-  PREVIEW_DETAILS_EVENT,
   updateLayoutPrefs,
   type PreviewDetailsTab,
 } from '../shared/layoutPrefs';
+import { viewerOrchestrationRefs } from '../orchestration/viewerOrchestrationRefs';
 import {
   filterAnalyzableIds,
   filterBackupIds,
@@ -122,6 +122,7 @@ export default function PreviewPane({
   const [contextMenu, setContextMenu] = useState<
     PersonPhotoViewerContextMenuState | PhotoContextMenuState | null
   >(null);
+  const [mediaLoadFailed, setMediaLoadFailed] = useState(false);
 
   const shellCallbacks: PhotoViewerShellCallbacks = {
     onEdit,
@@ -171,21 +172,34 @@ export default function PreviewPane({
     [detailsExpanded, persistDetails],
   );
 
+  const handlePreviewDetailsRequested = useCallback(
+    (tab?: string, expanded?: boolean) => {
+      const resolvedTab: PreviewDetailsTab =
+        tab === 'ai' || tab === 'edit' ? tab : tab === 'summary' ? 'summary' : detailsTab;
+      if (tab) setDetailsTab(resolvedTab);
+      if (expanded !== false) {
+        setDetailsExpanded(true);
+        persistDetails(true, resolvedTab);
+      }
+    },
+    [detailsTab, persistDetails],
+  );
+
   useEffect(() => {
-    const onDetailsRequest = (e: Event) => {
-      const detail = (e as CustomEvent<{ tab?: PreviewDetailsTab; expanded?: boolean }>).detail;
-      if (detail?.tab) setDetailsTab(detail.tab);
-      if (detail?.expanded !== false) setDetailsExpanded(true);
+    viewerOrchestrationRefs.handlePreviewDetailsRequested.current = handlePreviewDetailsRequested;
+    return () => {
+      if (viewerOrchestrationRefs.handlePreviewDetailsRequested.current === handlePreviewDetailsRequested) {
+        viewerOrchestrationRefs.handlePreviewDetailsRequested.current = null;
+      }
     };
-    window.addEventListener(PREVIEW_DETAILS_EVENT, onDetailsRequest);
-    return () => window.removeEventListener(PREVIEW_DETAILS_EVENT, onDetailsRequest);
-  }, []);
+  }, [handlePreviewDetailsRequested]);
 
   const shell = usePhotoViewerShell({
     photo,
     callbacks: shellCallbacks,
     highlightFaceIds,
     resetViewOnPhotoChange: true,
+    deferSideEffectLoads: false,
     keyboard: {
       enabled: true,
       canPrev: index > 0,
@@ -203,6 +217,7 @@ export default function PreviewPane({
 
   useEffect(() => {
     setContextMenu(null);
+    setMediaLoadFailed(false);
   }, [photo.id]);
 
   const handleStageContextMenu = useCallback(
@@ -355,6 +370,7 @@ export default function PreviewPane({
                 onClick={() => onNavigate(photoIds[index - 1])}
               />
             )}
+            <div className="preview-media">
             {shell.isVideo ? (
               shell.playbackFailed ? (
                 <div className="preview-video-fallback">
@@ -369,7 +385,8 @@ export default function PreviewPane({
                 <div className="preview-video-wrap">
                   <video
                     key={photo.id}
-                    src={mediaUrl(photo.id)}
+                    className="preview-media-element"
+                    src={shell.resolveMediaUrl(photo.id)}
                     controls
                     playsInline
                     preload="metadata"
@@ -402,19 +419,40 @@ export default function PreviewPane({
               )
             ) : (
               <div className="preview-image-wrap" key={`${photo.id}-${shell.mediaCacheKey}`} style={shell.transformStyle}>
-                <img
-                  key={`${photo.id}-${shell.mediaCacheKey}`}
-                  src={shell.showOriginal && shell.originalSrc ? shell.originalSrc : shell.resolveMediaUrl(photo.id)}
-                  alt={photo.name}
-                  draggable={false}
-                />
+                {photo.isLivePhoto && (
+                  <span className="live-photo-badge live-photo-badge--viewer" aria-hidden>
+                    LIVE
+                  </span>
+                )}
+                {mediaLoadFailed ? (
+                  <div className="preview-video-fallback">
+                    <p>Couldn&apos;t load this image in preview.</p>
+                    {supportsOpenExternal() && (
+                      <button className="button-secondary" onClick={() => api.openPhotoExternal(photo.id)}>
+                        Open in default viewer
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <img
+                    key={`${photo.id}-${shell.mediaCacheKey}`}
+                    className="preview-media-element"
+                    src={shell.showOriginal && shell.originalSrc ? shell.originalSrc : shell.resolveMediaUrl(photo.id)}
+                    alt={photo.name}
+                    draggable={false}
+                    onContextMenu={handleStageContextMenu}
+                    onError={() => setMediaLoadFailed(true)}
+                  />
+                )}
                 <PhotoViewerShellFaceOverlay
                   shell={shell}
                   callbacks={shellCallbacks}
                   highlightFaceIds={highlightFaceIds}
+                  skipInitialLoad={false}
                 />
               </div>
             )}
+            </div>
             {index < total - 1 && (
               <ViewerNavButton
                 direction="next"

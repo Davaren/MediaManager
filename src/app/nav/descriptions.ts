@@ -19,9 +19,16 @@ export const TOOL_ITEMS: { id: ToolId; label: string; description: string }[] = 
   { id: 'phone-backup-export', label: 'Export phone backups', description: 'Export or merge phone backups into a browsable folder' },
 ];
 
-export const SETTINGS_ITEMS = [
-  { id: 'general' as const, label: 'General', description: 'Theme, appearance, and cache' },
+const SETTINGS_ITEMS_BASE = [
+  { id: 'general' as const, label: 'General', description: 'Theme, library behavior, places, and storage' },
   { id: 'ai' as const, label: 'AI', description: 'Analysis and face recognition' },
+] as const;
+
+export const SETTINGS_ITEMS = [
+  ...SETTINGS_ITEMS_BASE,
+  ...(import.meta.env.DEV
+    ? [{ id: 'debug' as const, label: 'Debug', description: 'Startup and refresh bypass toggles (Ctrl+Shift+D)' }]
+    : []),
 ];
 
 export const BROWSE_PEOPLE = {

@@ -200,7 +200,8 @@
   flex-shrink: 0;
 }
 
-.library-panel > .selection-action-bar {
+.library-panel > .selection-action-bar,
+.library-panel-body > .selection-action-bar {
   flex-shrink: 0;
 }
 
@@ -250,7 +251,7 @@
   overflow-y: auto;
 }
 
-.settings-body:has(.ai-settings-shell) {
+.settings-body:has(.settings-page-scroll) {
   overflow: hidden;
 }
 

@@ -3,42 +3,62 @@ import type { ReactNode } from 'react';
 import type { LocationScopePanelProps } from '../components/LocationScopePanel';
 import type { BackgroundTask, ManagedLocation } from '../shared/types';
 
-export interface AppSessionContextValue {
-  locations: ManagedLocation[];
-  reviewBadgeCount: number;
-  tasksBadgeCount: number;
-  activeNavLeafId: string | null;
+/** Stable session callbacks — safe to subscribe from settings and other long-lived views. */
+export interface AppSessionActions {
   setContentNavLeafId: (id: string | null) => void;
-  locationPanelProps: LocationScopePanelProps;
   setLocationFilter: (id: string) => void;
-  resumeTaskId: string | null;
   clearResumeTask: () => void;
   handleViewTask: (task: BackgroundTask) => void;
-  /** Screen content nodes keyed by route */
-  renderLibrary: (params: { locationId?: string; title?: string }) => ReactNode;
-  renderPeople: (params: { tab?: string; personId?: string }) => ReactNode;
-  renderTool: (tool: string) => ReactNode;
-  renderSettings: (section: string) => ReactNode;
-  renderTasks: () => ReactNode;
-  renderPhoneBrowser: (params: Record<string, unknown>) => ReactNode;
-  canGoBack: boolean;
   onNavBack: () => void;
 }
 
-const AppSessionContext = createContext<AppSessionContextValue | null>(null);
+/** Volatile session data and render props — changes during scans, library sync, etc. */
+export interface AppSessionState {
+  locations: ManagedLocation[];
+  reviewBadgeCount: number;
+  activeNavLeafId: string | null;
+  locationPanelProps: LocationScopePanelProps;
+  resumeTaskId: string | null;
+  canGoBack: boolean;
+  renderPeople: (params: { tab?: string; personId?: string }) => ReactNode;
+  renderTool: (tool: string) => ReactNode;
+  renderTasks: () => ReactNode;
+  renderPhoneBrowser: (params: Record<string, unknown>) => ReactNode;
+}
+
+export type AppSessionContextValue = AppSessionActions & AppSessionState;
+
+const AppSessionActionsContext = createContext<AppSessionActions | null>(null);
+const AppSessionStateContext = createContext<AppSessionState | null>(null);
 
 export function AppSessionProvider({
-  value,
+  actions,
+  state,
   children,
 }: {
-  value: AppSessionContextValue;
+  actions: AppSessionActions;
+  state: AppSessionState;
   children: React.ReactNode;
 }) {
-  return <AppSessionContext.Provider value={value}>{children}</AppSessionContext.Provider>;
+  return (
+    <AppSessionActionsContext.Provider value={actions}>
+      <AppSessionStateContext.Provider value={state}>{children}</AppSessionStateContext.Provider>
+    </AppSessionActionsContext.Provider>
+  );
+}
+
+export function useAppSessionActions(): AppSessionActions {
+  const ctx = useContext(AppSessionActionsContext);
+  if (!ctx) throw new Error('useAppSessionActions must be used within AppSessionProvider');
+  return ctx;
+}
+
+export function useAppSessionState(): AppSessionState {
+  const ctx = useContext(AppSessionStateContext);
+  if (!ctx) throw new Error('useAppSessionState must be used within AppSessionProvider');
+  return ctx;
 }
 
 export function useAppSession(): AppSessionContextValue {
-  const ctx = useContext(AppSessionContext);
-  if (!ctx) throw new Error('useAppSession must be used within AppSessionProvider');
-  return ctx;
+  return { ...useAppSessionActions(), ...useAppSessionState() };
 }

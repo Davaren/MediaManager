@@ -1,3 +1,4 @@
+import { useCatalogRequestSync } from '../orchestration/useCatalogRequestSync';
 import { useCallback, useMemo } from 'react';
 
 import { useBackgroundTaskActions } from '../context/BackgroundTasks';
@@ -12,7 +13,6 @@ import type { ImageStraightenProgress, ImageStraightenResult, ManagedLocation } 
 
 interface Props {
   locations: ManagedLocation[];
-  onPhotosChanged: () => void;
   resumeTaskId?: string | null;
   onResumeConsumed?: () => void;
 }
@@ -23,10 +23,10 @@ function formatStraightenReason(reason?: string): string {
 
 export default function StraightenWizard({
   locations,
-  onPhotosChanged,
   resumeTaskId,
   onResumeConsumed,
 }: Props) {
+  const requestCatalogSync = useCatalogRequestSync();
   const { startImageStraighten } = useBackgroundTaskActions();
   const scannableLocations = useMemo(
     () => locations.filter((l) => !isBackupLocationKind(l.kind)),
@@ -37,9 +37,11 @@ export default function StraightenWizard({
 
   const onCompleted = useCallback(
     (straightenResult: ImageStraightenResult) => {
-      if (straightenResult.straightened > 0) onPhotosChanged();
+      if (straightenResult.straightened > 0) {
+        requestCatalogSync('straighten-complete', 'straighten');
+      }
     },
-    [onPhotosChanged],
+    [requestCatalogSync],
   );
 
   const {

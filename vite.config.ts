@@ -88,24 +88,39 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     chunkSizeWarningLimit: 600,
-    rollupOptions: {
+    rolldownOptions: {
       output: {
-        manualChunks(id) {
-          if (id.includes('src/components/editor/') || id.includes('src/editor/')) {
-            return 'editor';
-          }
-          if (id.includes('src/components/phone/')) {
-            return 'phone';
-          }
-          if (id.includes('src/navigation/screens/LibraryScreen')) {
-            return 'route-library';
-          }
-          if (id.includes('src/navigation/screens/PeopleScreen')) {
-            return 'route-people';
-          }
-          if (id.includes('src/navigation/')) {
-            return 'navigation';
-          }
+        codeSplitting: {
+          groups: [
+            { name: 'editor', test: /src[\\/](components[\\/]editor|editor)[\\/]/, priority: 40 },
+            { name: 'phone', test: /src[\\/]components[\\/]phone[\\/]/, priority: 40 },
+            {
+              name: 'route-library',
+              test: /src[\\/]navigation[\\/]screens[\\/]LibraryScreen/,
+              priority: 35,
+            },
+            {
+              name: 'route-people',
+              test: /src[\\/]navigation[\\/]screens[\\/]PeopleScreen/,
+              priority: 35,
+            },
+            {
+              name: 'route-settings',
+              test: /src[\\/]components[\\/](SettingsView|AiSettingsPanel|ai[\\/])/,
+              priority: 35,
+            },
+            {
+              name: 'react-navigation',
+              test: /node_modules[\\/]@react-navigation[\\/]/,
+              priority: 30,
+            },
+            {
+              name: 'react-native-web',
+              test: /node_modules[\\/](react-native-web|react-native-gesture-handler|react-native-safe-area-context|react-native-screens)[\\/]/,
+              priority: 30,
+            },
+            { name: 'navigation', test: /src[\\/]navigation[\\/]/, priority: 20 },
+          ],
         },
       },
     },

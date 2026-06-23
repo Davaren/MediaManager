@@ -22,7 +22,7 @@ function withHandlerId(session: IosKeybagSession): IosKeybagSession {
   };
 }
 
-function createIosHandler(manifestFormat: 'db' | 'mbdb' | 'mdinfo'): BackupHandler {
+function createIosHandler(manifestFormat: 'db' | 'mbdb' | 'mdinfo' | 'mdbackup'): BackupHandler {
   const id = iosHandlerIdFromFormat(manifestFormat);
 
   return {
@@ -37,7 +37,7 @@ function createIosHandler(manifestFormat: 'db' | 'mbdb' | 'mdinfo'): BackupHandl
         kind: 'ios-backup',
         handlerId: id,
         path: iosRoot.path,
-        encrypted: meta.encrypted ?? false,
+        encrypted: manifestFormat === 'mdbackup' ? false : (meta.encrypted ?? false),
         deviceName: meta.deviceName,
         productVersion: meta.productVersion,
         lastBackupDate: meta.lastBackupDate,
@@ -66,7 +66,10 @@ function createIosHandler(manifestFormat: 'db' | 'mbdb' | 'mdinfo'): BackupHandl
     async resolvePhotoPath(photo, location, session) {
       const iosSession = session as IosKeybagSession;
       if (!photo.backupRef) return photo.path;
-      if (!iosSession.encrypted) {
+      const isMdbackupWrapper =
+        iosSession.manifestFormat === 'mdbackup' ||
+        photo.path.toLowerCase().endsWith('.mdbackup');
+      if (!iosSession.encrypted && !isMdbackupWrapper) {
         if (fs.existsSync(photo.path)) return photo.path;
       }
       return decryptIosFileToCache(iosSession, location.id, photo);
@@ -77,5 +80,6 @@ function createIosHandler(manifestFormat: 'db' | 'mbdb' | 'mdinfo'): BackupHandl
 export const iosManifestDbHandler = createIosHandler('db');
 export const iosManifestMbdbHandler = createIosHandler('mbdb');
 export const iosManifestMdinfoHandler = createIosHandler('mdinfo');
+export const iosManifestMdbackupHandler = createIosHandler('mdbackup');
 
 export { resolveIosPhoneDbPath };

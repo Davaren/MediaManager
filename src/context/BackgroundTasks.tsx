@@ -8,6 +8,8 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { orchestrationBusRef, subscribeOrchestrationBusReady } from '../orchestration/busRef';
+import { publishTaskCompletedIfTerminal } from '../orchestration/publishTaskCompleted';
 import { api } from '../api';
 import { deleteProgressLabel, deleteProgressTitle } from '../deleteCopy';
 import { locationDisplayName } from '../format';
@@ -130,14 +132,6 @@ function updateTask(map: TaskMap, id: string, patch: Partial<BackgroundTask>): T
   return next;
 }
 
-function subscribeProgress<T>(
-  subscribe: ((cb: (payload: T) => void) => () => void) | undefined,
-  handler: (payload: T) => void,
-): () => void {
-  if (typeof subscribe !== 'function') return () => {};
-  return subscribe(handler);
-}
-
 export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
   const [tasks, setTasks] = useState<TaskMap>(new Map());
   const activeDupeScanId = useRef<string | null>(null);
@@ -162,7 +156,10 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
     setTasks((prev) => {
       let next = prev;
       for (const [id, patch] of patches) {
+        const before = next.get(id);
         next = updateTask(next, id, patch);
+        const after = next.get(id);
+        if (after) publishTaskCompletedIfTerminal(before, after);
       }
       return next;
     });
@@ -171,7 +168,13 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
   const patchTask = useCallback((id: string, patch: Partial<BackgroundTask>) => {
     if (isImmediateTaskPatch(patch)) {
       coalescerRef.current?.flush();
-      setTasks((prev) => updateTask(prev, id, patch));
+      setTasks((prev) => {
+        const before = prev.get(id);
+        const next = updateTask(prev, id, patch);
+        const after = next.get(id);
+        if (after) publishTaskCompletedIfTerminal(before, after);
+        return next;
+      });
       return;
     }
     coalescerRef.current?.queue(id, patch);
@@ -187,216 +190,216 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
   }, [applyTaskPatches]);
 
   useEffect(() => {
-    const unsubDupe = subscribeProgress(api.onDupeProgress, (p) => {
-      const id = activeDupeScanId.current;
-      if (!id) return;
-      const task = tasksRef.current.get(id);
-      if (!task || task.status !== 'running') return;
-      const label =
-        p.phase === 'grouping'
-          ? 'Comparing photos'
-          : p.phase === 'done'
-            ? 'Done'
-            : p.workTotal && p.workTotal > 0
-              ? 'Hashing photos'
-              : 'Checking photos';
-      patchTask(id, {
-        progress: {
-          done: p.done,
-          total: p.total,
-          label,
-          workDone: p.workDone,
-          workTotal: p.workTotal,
-        },
-      });
-    });
+    let unsubs: Array<() => void> = [];
 
-    const unsubOrganize = subscribeProgress(api.onOrganizeProgress, (p) => {
-      const id = activeOrganizeId.current;
-      if (!id) return;
-      const task = tasksRef.current.get(id);
-      if (!task || task.status !== 'running') return;
-      patchTask(id, {
-        progress: { done: p.done, total: p.total, label: 'Moving files' },
-      });
-    });
+    const attach = () => {
+      unsubs.forEach((u) => u());
+      unsubs = [];
+      const bus = orchestrationBusRef.current;
+      if (!bus) return;
 
-    const unsubAi = subscribeProgress(api.onAiProgress, (p) => {
-      let id = activeAiAnalysisId.current;
-      if (!id) {
-        for (const task of tasksRef.current.values()) {
-          if (task.kind === 'ai-analysis' && task.status === 'running') {
-            id = task.id;
-            activeAiAnalysisId.current = id;
-            break;
+      unsubs.push(
+        bus.onTopic('task.dupeProgress', (p) => {
+          const id = activeDupeScanId.current;
+          if (!id) return;
+          const task = tasksRef.current.get(id);
+          if (!task || task.status !== 'running') return;
+          const label =
+            p.phase === 'grouping'
+              ? 'Comparing photos'
+              : p.phase === 'done'
+                ? 'Done'
+                : p.workTotal && p.workTotal > 0
+                  ? 'Hashing photos'
+                  : 'Checking photos';
+          patchTask(id, {
+            progress: {
+              done: p.done,
+              total: p.total,
+              label,
+              workDone: p.workDone,
+              workTotal: p.workTotal,
+            },
+          });
+        }),
+        bus.onTopic('task.organizeProgress', (p) => {
+          const id = activeOrganizeId.current;
+          if (!id) return;
+          const task = tasksRef.current.get(id);
+          if (!task || task.status !== 'running') return;
+          patchTask(id, {
+            progress: { done: p.done, total: p.total, label: 'Moving files' },
+          });
+        }),
+        bus.onTopic('task.aiProgress', (p) => {
+          let id = activeAiAnalysisId.current;
+          if (!id) {
+            for (const task of tasksRef.current.values()) {
+              if (task.kind === 'ai-analysis' && task.status === 'running') {
+                id = task.id;
+                activeAiAnalysisId.current = id;
+                break;
+              }
+            }
           }
-        }
-      }
-      if (!id) return;
-      const task = tasksRef.current.get(id);
-      if (!task || task.status !== 'running') return;
-      const label =
-        p.label ??
-        (p.phase === 'loading-models'
-          ? 'Loading models'
-          : p.phase === 'photo-done'
-            ? 'Updating library'
-            : 'Analyzing');
-      patchTask(id, {
-        progress: {
-          done: p.done ?? 0,
-          total: p.total ?? 0,
-          label,
-          detail:
-            p.phase === 'analyzing' || p.phase === 'photo-done' ? label : undefined,
-        },
-      });
-    });
+          if (!id) return;
+          const task = tasksRef.current.get(id);
+          if (!task || task.status !== 'running') return;
+          const label =
+            p.label ??
+            (p.phase === 'loading-models'
+              ? 'Loading models'
+              : p.phase === 'photo-done'
+                ? 'Updating library'
+                : 'Analyzing');
+          patchTask(id, {
+            progress: {
+              done: p.done ?? 0,
+              total: p.total ?? 0,
+              label,
+              detail:
+                p.phase === 'analyzing' || p.phase === 'photo-done' ? label : undefined,
+            },
+          });
+        }),
+        bus.onTopic('task.repairProgress', (p) => {
+          const id = activeImageRepairId.current;
+          if (!id) return;
+          const task = tasksRef.current.get(id);
+          if (!task || task.status !== 'running') return;
+          patchTask(id, {
+            progress: {
+              done: p.done,
+              total: p.total,
+              label: p.label ?? (p.phase === 'repairing' ? 'Repairing photos' : 'Checking photos'),
+            },
+          });
+        }),
+        bus.onTopic('task.straightenProgress', (p) => {
+          const id = activeImageStraightenId.current;
+          if (!id) return;
+          const task = tasksRef.current.get(id);
+          if (!task || task.status !== 'running') return;
+          patchTask(id, {
+            progress: {
+              done: p.done,
+              total: p.total,
+              label: p.label ?? 'Straightening photos',
+            },
+          });
+        }),
+        bus.onTopic('task.metadataEmbedProgress', (p) => {
+          const id = activeMetadataEmbedId.current;
+          if (!id) return;
+          const task = tasksRef.current.get(id);
+          if (!task || task.status !== 'running') return;
+          patchTask(id, {
+            progress: {
+              done: p.done,
+              total: p.total,
+              label: p.label ?? 'Embedding metadata',
+            },
+          });
+        }),
+        bus.onTopic('task.phoneBackupExportProgress', (p) => {
+          const id = activePhoneBackupExportId.current;
+          if (!id) return;
+          const task = tasksRef.current.get(id);
+          if (!task || task.status !== 'running') return;
+          patchTask(id, {
+            progress: {
+              done: p.done,
+              total: p.total,
+              label: p.label ?? (task.title.includes('Merging') ? 'Merging backups' : 'Exporting backup'),
+            },
+          });
+        }),
+        bus.onTopic('task.scanProgress', (p) => {
+          if (p.phase === 'error') {
+            const taskId = activeSourceScanIds.current.get(p.locationId);
+            if (!taskId) return;
+            activeSourceScanIds.current.delete(p.locationId);
+            patchTask(taskId, {
+              status: 'failed',
+              error: p.error ?? 'Scan failed',
+              progress: {
+                done: 0,
+                total: 1,
+                label: 'Scan failed',
+              },
+            });
+            return;
+          }
 
-    const unsubRepair = subscribeProgress(api.onRepairProgress, (p) => {
-      const id = activeImageRepairId.current;
-      if (!id) return;
-      const task = tasksRef.current.get(id);
-      if (!task || task.status !== 'running') return;
-      patchTask(id, {
-        progress: {
-          done: p.done,
-          total: p.total,
-          label: p.label ?? (p.phase === 'repairing' ? 'Repairing photos' : 'Checking photos'),
-        },
-      });
-    });
+          if (p.phase === 'cancelled') {
+            const taskId = activeSourceScanIds.current.get(p.locationId);
+            if (!taskId) return;
+            activeSourceScanIds.current.delete(p.locationId);
+            const total = p.found > 0 ? p.found : Math.max(p.processed, 1);
+            patchTask(taskId, {
+              status: 'cancelled',
+              result: { found: p.found, processed: p.processed },
+              progress: {
+                done: p.processed,
+                total,
+                label: 'Cancelled',
+              },
+            });
+            return;
+          }
 
-    const unsubStraighten = subscribeProgress(api.onStraightenProgress, (p) => {
-      const id = activeImageStraightenId.current;
-      if (!id) return;
-      const task = tasksRef.current.get(id);
-      if (!task || task.status !== 'running') return;
-      patchTask(id, {
-        progress: {
-          done: p.done,
-          total: p.total,
-          label: p.label ?? 'Straightening photos',
-        },
-      });
-    });
+          if (p.phase === 'done') {
+            const taskId = activeSourceScanIds.current.get(p.locationId);
+            if (!taskId) return;
+            activeSourceScanIds.current.delete(p.locationId);
+            const result: SourceScanResult = { found: p.found, processed: p.processed };
+            const total = p.found > 0 ? p.found : Math.max(p.processed, 1);
+            patchTask(taskId, {
+              status: 'completed',
+              result,
+              progress: {
+                done: p.processed,
+                total,
+                label: 'Done',
+              },
+            });
+            return;
+          }
 
-    const unsubMetadataEmbed = subscribeProgress(api.onMetadataEmbedProgress, (p) => {
-      const id = activeMetadataEmbedId.current;
-      if (!id) return;
-      const task = tasksRef.current.get(id);
-      if (!task || task.status !== 'running') return;
-      patchTask(id, {
-        progress: {
-          done: p.done,
-          total: p.total,
-          label: p.label ?? 'Embedding metadata',
-        },
-      });
-    });
+          let taskId = activeSourceScanIds.current.get(p.locationId);
+          if (!taskId) {
+            coalescerRef.current?.flush();
+            const task = createTask(
+              'source-scan',
+              scanTaskTitle(scanLocationsRef.current, p.locationId),
+              { locationId: p.locationId },
+            );
+            taskId = task.id;
+            activeSourceScanIds.current.set(p.locationId, taskId);
+            setTasks((prev) =>
+              new Map(prev).set(taskId!, {
+                ...task,
+                progress: scanTaskProgress(p),
+              }),
+            );
+            return;
+          }
 
-    const unsubPhoneBackupExport = subscribeProgress(api.onPhoneBackupExportProgress, (p) => {
-      const id = activePhoneBackupExportId.current;
-      if (!id) return;
-      const task = tasksRef.current.get(id);
-      if (!task || task.status !== 'running') return;
-      patchTask(id, {
-        progress: {
-          done: p.done,
-          total: p.total,
-          label: p.label ?? (task.title.includes('Merging') ? 'Merging backups' : 'Exporting backup'),
-        },
-      });
-    });
-
-    const unsubScan = subscribeProgress(api.onScanProgress, (p) => {
-      if (p.phase === 'error') {
-        const taskId = activeSourceScanIds.current.get(p.locationId);
-        if (!taskId) return;
-        activeSourceScanIds.current.delete(p.locationId);
-        patchTask(taskId, {
-          status: 'failed',
-          error: p.error ?? 'Scan failed',
-          progress: {
-            done: 0,
-            total: 1,
-            label: 'Scan failed',
-          },
-        });
-        return;
-      }
-
-      if (p.phase === 'cancelled') {
-        const taskId = activeSourceScanIds.current.get(p.locationId);
-        if (!taskId) return;
-        activeSourceScanIds.current.delete(p.locationId);
-        const total = p.found > 0 ? p.found : Math.max(p.processed, 1);
-        patchTask(taskId, {
-          status: 'cancelled',
-          result: { found: p.found, processed: p.processed },
-          progress: {
-            done: p.processed,
-            total,
-            label: 'Cancelled',
-          },
-        });
-        return;
-      }
-
-      if (p.phase === 'done') {
-        const taskId = activeSourceScanIds.current.get(p.locationId);
-        if (!taskId) return;
-        activeSourceScanIds.current.delete(p.locationId);
-        const result: SourceScanResult = { found: p.found, processed: p.processed };
-        const total = p.found > 0 ? p.found : Math.max(p.processed, 1);
-        patchTask(taskId, {
-          status: 'completed',
-          result,
-          progress: {
-            done: p.processed,
-            total,
-            label: 'Done',
-          },
-        });
-        return;
-      }
-
-      let taskId = activeSourceScanIds.current.get(p.locationId);
-      if (!taskId) {
-        coalescerRef.current?.flush();
-        const task = createTask(
-          'source-scan',
-          scanTaskTitle(scanLocationsRef.current, p.locationId),
-          { locationId: p.locationId },
-        );
-        taskId = task.id;
-        activeSourceScanIds.current.set(p.locationId, taskId);
-        setTasks((prev) =>
-          new Map(prev).set(taskId!, {
-            ...task,
+          const task = tasksRef.current.get(taskId);
+          if (!task || task.status !== 'running') return;
+          patchTask(taskId, {
+            title: scanTaskTitle(scanLocationsRef.current, p.locationId),
             progress: scanTaskProgress(p),
-          }),
-        );
-        return;
-      }
+          });
+        }),
+      );
+    };
 
-      const task = tasksRef.current.get(taskId);
-      if (!task || task.status !== 'running') return;
-      patchTask(taskId, {
-        title: scanTaskTitle(scanLocationsRef.current, p.locationId),
-        progress: scanTaskProgress(p),
-      });
-    });
-
+    attach();
+    const unsubReady = subscribeOrchestrationBusReady(attach);
     return () => {
-      unsubDupe();
-      unsubOrganize();
-      unsubAi();
-      unsubRepair();
-      unsubStraighten();
-      unsubMetadataEmbed();
-      unsubPhoneBackupExport();
-      unsubScan();
+      unsubReady();
+      unsubs.forEach((u) => u());
     };
   }, [patchTask]);
 
@@ -877,6 +880,10 @@ export function useBackgroundTaskActions() {
   const ctx = useContext(BackgroundTaskActionsContext);
   if (!ctx) throw new Error('useBackgroundTaskActions must be used within BackgroundTasksProvider');
   return ctx;
+}
+
+export function useVisibleTaskCount(): number {
+  return useBackgroundTaskState().visibleTasks.length;
 }
 
 export function useBackgroundTasks(): BackgroundTasksContextValue {

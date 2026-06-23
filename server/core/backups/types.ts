@@ -24,10 +24,11 @@ export interface IosKeybagSession extends BackupSessionBase {
   backupRoot: string;
   encrypted: boolean;
   keybag: import('./ios/keybag').Keybag | null;
-  manifestFormat: 'db' | 'mbdb' | 'mdinfo';
+  manifestFormat: 'db' | 'mbdb' | 'mdinfo' | 'mdbackup';
   manifestDbPath: string | null;
   manifestMbdbPath: string | null;
   manifestMdinfoRoot: string | null;
+  manifestMdbackupRoot: string | null;
 }
 
 export interface AndroidAbSession extends BackupSessionBase {

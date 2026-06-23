@@ -102,12 +102,13 @@ export default function LocationScopePanel({
     if (!activeLoc?.parentId) return;
     setCollapsedBranchIds((prev) => {
       const next = new Set(prev);
+      let changed = false;
       let parentId: string | undefined = activeLoc.parentId;
       while (parentId) {
-        next.delete(parentId);
+        if (next.delete(parentId)) changed = true;
         parentId = locations.find((loc) => loc.id === parentId)?.parentId;
       }
-      return next;
+      return changed ? next : prev;
     });
   }, [locations, isLocationActive]);
 

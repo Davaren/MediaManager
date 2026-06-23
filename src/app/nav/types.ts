@@ -5,7 +5,7 @@ import type { ToolId } from './descriptions';
 /** Segments in the drill-down path, e.g. [] | ['browse'] | ['browse', 'loc:abc'] */
 export type NavPath = string[];
 
-export type SettingsSection = 'general' | 'ai';
+export type SettingsSection = 'general' | 'ai' | 'debug';
 
 export type NavAction =
   | { type: 'menu'; path: NavPath }

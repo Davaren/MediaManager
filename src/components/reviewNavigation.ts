@@ -1,9 +1,58 @@
+import type { FaceReviewItem, ReviewDeltaEvent, UnifiedReviewQueue } from '../shared/types';
+
 export type ReviewIndexOptions = {
   trackedId: string | null;
   preferredIndex: number;
   advanceFromId: string | null;
   filterChanged: boolean;
 };
+
+/** Apply an assignment delta while preserving queue order and build state. */
+export function mergeReviewDeltaIntoQueue(
+  prev: UnifiedReviewQueue | null,
+  delta: ReviewDeltaEvent,
+): UnifiedReviewQueue {
+  if (!prev) {
+    return {
+      faces: delta.faces,
+      tags: [],
+      stats: delta.stats,
+      partial: false,
+    };
+  }
+
+  const removedSet = new Set(delta.removedIds);
+  const deltaById = new Map(delta.faces.map((item) => [item.id, item]));
+  const nextFaces: FaceReviewItem[] = [];
+  const seen = new Set<string>();
+
+  for (const item of prev.faces) {
+    if (removedSet.has(item.id)) continue;
+    const updated = deltaById.get(item.id);
+    nextFaces.push(updated ?? item);
+    seen.add(item.id);
+  }
+
+  for (const item of delta.faces) {
+    if (removedSet.has(item.id) || seen.has(item.id)) continue;
+    nextFaces.push(item);
+    seen.add(item.id);
+  }
+
+  return {
+    ...prev,
+    faces: nextFaces,
+    stats: delta.stats,
+  };
+}
+
+/** Wait to resolve navigation until the assigned cluster is removed from the queue. */
+export function shouldDeferAdvanceAfterAssign(
+  list: { id: string }[],
+  advanceFromId: string | null,
+): boolean {
+  return !!advanceFromId && list.some((item) => item.id === advanceFromId);
+}
 
 /** Resolve list index for face/tag review navigators. */
 export function resolveReviewIndex<T extends { id: string }>(
