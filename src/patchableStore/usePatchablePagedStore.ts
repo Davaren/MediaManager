@@ -12,9 +12,11 @@ import {
   applyInsertsToState,
   applyPatchToState,
   applyRemovalsToState,
+  buildCellIndexById,
   createEmptyState,
   evictOutsideState,
   findCellIndexById,
+  loadedCellIds,
   mergePageIntoState,
   resetSessionState,
 } from './patchablePagedStore';
@@ -280,28 +282,30 @@ export function usePatchablePagedStore<TItem, TQuery, TSessionMeta>(
       if (ids.length === 0) return;
       const cfg = configRef.current;
       const s = stateRef.current;
+      const indexById = buildCellIndexById(s.cells, cfg.getItemId);
       const removals: Array<{ id: string; index: number }> = [];
+      const unresolved: string[] = [];
 
       for (const id of ids) {
-        const fromCell = findCellIndexById(s.cells, id, cfg.getItemId);
+        const fromCell = findCellIndexById(s.cells, id, cfg.getItemId, indexById);
         if (fromCell !== undefined) {
           removals.push({ id, index: fromCell });
-        } else if (cfg.resolveIndices) {
-          const resolved = await cfg.resolveIndices(queryRef.current, [id]);
+        } else {
+          unresolved.push(id);
+        }
+      }
+
+      if (unresolved.length > 0 && cfg.resolveIndices) {
+        const resolved = await cfg.resolveIndices(queryRef.current, unresolved);
+        for (const id of unresolved) {
           const idx = resolved[id];
           if (idx !== undefined) removals.push({ id, index: idx });
         }
       }
 
-      if (removals.length === 0 && ids.length > 0) {
-        setState((prev) => ({
-          ...prev,
-          total: Math.max(0, prev.total - ids.length),
-          cellRevision: prev.cellRevision + 1,
-        }));
-      } else {
-        setState((prev) => applyRemovalsToState(prev, removals, pageSize));
-      }
+      if (removals.length === 0) return;
+
+      setState((prev) => applyRemovalsToState(prev, removals, pageSize));
       cfg.onItemsEvicted?.(ids);
     },
     [pageSize],
@@ -349,6 +353,19 @@ export function usePatchablePagedStore<TItem, TQuery, TSessionMeta>(
 
   const getCell = useCallback((index: number) => stateRef.current.cells.get(index), []);
 
+  const getLoadedScopeIds = useCallback(() => {
+    const cfg = configRef.current;
+    return loadedCellIds(stateRef.current.cells, cfg.getItemId);
+  }, []);
+
+  const findCellById = useCallback((id: string) => {
+    const cfg = configRef.current;
+    for (const item of stateRef.current.cells.values()) {
+      if (cfg.getItemId(item) === id) return item;
+    }
+    return undefined;
+  }, []);
+
   const loadedCount = state.cells.size;
 
   return {
@@ -363,6 +380,8 @@ export function usePatchablePagedStore<TItem, TQuery, TSessionMeta>(
     loading,
     loadingWindow,
     getCell,
+    getLoadedScopeIds,
+    findCellById,
     bootstrap,
     refreshBootstrap,
     ensurePage,

@@ -165,10 +165,21 @@ class SqlJsWritableDb implements WritableDb {
 
   checkpoint(): void {
     if (this.transactionDepth > 0) return;
-    const data = this.db.export();
-    const tmp = `${this.filePath}.tmp`;
-    fs.writeFileSync(tmp, Buffer.from(data));
-    fs.renameSync(tmp, this.filePath);
+    try {
+      const data = this.db.export();
+      const tmp = `${this.filePath}.tmp`;
+      fs.writeFileSync(tmp, Buffer.from(data));
+      fs.renameSync(tmp, this.filePath);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException | undefined)?.code;
+      if (code === 'EPERM' || code === 'EBUSY' || code === 'EACCES') {
+        console.warn(
+          `[PhotoManager] Skipped hash database checkpoint (${code}): database may be open elsewhere`,
+        );
+        return;
+      }
+      throw err;
+    }
   }
 
   close(): void {

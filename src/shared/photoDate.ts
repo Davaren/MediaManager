@@ -15,6 +15,17 @@ export function photoTimestampsFromStat(stat: { mtimeMs: number; birthtimeMs: nu
   return birthtimeMs !== undefined ? { mtimeMs: stat.mtimeMs, birthtimeMs } : { mtimeMs: stat.mtimeMs };
 }
 
+/** Smallest finite timestamp greater than zero, ignoring missing values. */
+export function minPositiveMs(...values: Array<number | undefined | null>): number | undefined {
+  let earliest: number | undefined;
+  for (const value of values) {
+    if (value === undefined || value === null) continue;
+    if (!Number.isFinite(value) || value <= 0) continue;
+    if (earliest === undefined || value < earliest) earliest = value;
+  }
+  return earliest;
+}
+
 export function defaultDateTakenMs(photo: { mtimeMs: number; birthtimeMs?: number }): number {
   const birthtime =
     photo.birthtimeMs !== undefined ? fileBirthtimeMs({ birthtimeMs: photo.birthtimeMs }) : undefined;

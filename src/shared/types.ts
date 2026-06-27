@@ -1,5 +1,7 @@
 export type ThemePreference = 'system' | 'light' | 'dark';
 
+export type { CaptureConfidence, CaptureSource } from './captureTaken';
+
 export type LocationKind =
   | 'folder'
   | 'ios-backup'
@@ -106,6 +108,10 @@ export interface PhotoSummary {
   livePhotoCompanionId?: string;
   /** GPS-derived place summary for grid grouping and search. */
   geo?: PhotoGeoSummary;
+  /** Indexed capture date from catalog — used for sort and display. */
+  captureTakenMs?: number | null;
+  captureSource?: CaptureSource;
+  captureConfidence?: CaptureConfidence;
 }
 
 /** Geographic place summary attached to a photo (from EXIF GPS + reverse geocoding). */
@@ -189,7 +195,9 @@ export interface PhotoRecord {
   livePhotoRole?: LivePhotoRole;
   livePhotoCompanionId?: string;
   /** Indexed capture date (ms) — from catalog row when loaded from SQLite. */
-  effectiveDateTakenMs?: number;
+  captureTakenMs?: number | null;
+  captureSource?: CaptureSource;
+  captureConfidence?: CaptureConfidence;
 }
 
 export type SortMode = 'date-desc' | 'date-asc' | 'name' | 'rating-desc';
@@ -237,9 +245,7 @@ export interface PhotosQueryOptions {
   captionTagOr?: boolean;
   /** When true, only photos with at least one detected face. */
   hasFaces?: boolean;
-  /** When true, exclude photos tagged nsfw. */
-  hideNsfw?: boolean;
-  /** When true, only photos tagged nsfw. Mutually exclusive with hideNsfw. */
+  /** When true, only photos flagged NSFW. Overrides server hideNsfw setting for this request. */
   nsfwOnly?: boolean;
   /** Case-insensitive substring search across name, metadata, tags, captions, and people. */
   search?: string;
@@ -545,6 +551,8 @@ export interface AiSettings {
   nsfwThreshold?: number;
   /** How videos are analyzed for faces during batch AI analyze. */
   videoFaceMode?: VideoFaceMode;
+  /** Character reference sheet defaults (build mode, sampling, normalization). */
+  characterSheet?: import('./characterSheet').CharacterSheetSettings;
 }
 
 export type VideoFaceMode = 'off' | 'poster' | 'multi_sample';
@@ -766,6 +774,8 @@ export interface Settings {
   geo?: GeoSettings;
   /** Hide companion .mov files paired with Live Photo stills in the library grid. */
   hideLivePhotoCompanions?: boolean;
+  /** When true (default), server hides NSFW-flagged photos from library queries unless nsfwOnly is set. */
+  hideNsfw?: boolean;
   /** When true, metadata edits are also embedded into the original file after save. */
   embedMetadataOnSave?: boolean;
   /** When true, empty managed locations are scanned automatically on app startup. */
@@ -777,6 +787,7 @@ export interface Settings {
 export type CacheCategory =
   | 'thumbnails'
   | 'heic'
+  | 'video'
   | 'motion'
   | 'faceCrops'
   | 'backupCache'
@@ -827,11 +838,21 @@ export interface ClearCacheResult {
 
 export interface ScanProgress {
   locationId: string;
-  phase: 'walking' | 'indexing' | 'linking-live-photos' | 'done' | 'error' | 'cancelled';
+  phase:
+    | 'indexing'
+    | 'syncing-catalog'
+    | 'linking-live-photos'
+    | 'flushing'
+    | 'done'
+    | 'error'
+    | 'cancelled';
   found: number;
   processed: number;
   /** Folder currently being scanned, relative to the managed location root when possible. */
   currentFolder?: string;
+  /** Progress within the current phase (e.g. catalog rows or live-photo probes). */
+  stepDone?: number;
+  stepTotal?: number;
   error?: string;
 }
 
@@ -1101,6 +1122,8 @@ export interface FaceRecord {
   id: string;
   photoId: string;
   personId?: string;
+  /** Persisted review cluster for unassigned faces. */
+  reviewClusterId?: string;
   /** When true, face stays unassigned but is excluded from the review queue. */
   reviewSkipped?: boolean;
   box: FaceBox;
@@ -1417,6 +1440,8 @@ export interface PersonUpdatePatch {
 export interface PersonFaceOption {
   faceId: string;
   photoId: string;
+  /** Still photo id for avatar crop when photoId is a live companion video. */
+  cropPhotoId?: string;
   box: FaceBox;
 }
 
@@ -1538,6 +1563,10 @@ export interface StartGenerationRequest {
   referencePhotoIds?: string[];
   /** Person scope for avatar + portrait crops when resolving referencePhotoIds. */
   personId?: string;
+  /** Load this character sheet variant for zero-selection references. */
+  characterSheetEraKey?: import('./characterSheet').CharacterSheetEraKey;
+  /** When false, skip character sheet even if active (default true). */
+  useCharacterReferenceSheet?: boolean;
   /** Face-specific reference image (base64 JPEG). Takes precedence over referencePhotoId. */
   referenceImageBase64?: string;
   /** Edit path — Qwen image1–image3 (full-frame, max 3). */
@@ -1655,7 +1684,6 @@ export interface AssistantScreenContext {
     tags?: string[];
     hasFaces?: boolean;
     kind?: KindFilter;
-    hideNsfw?: boolean;
     nsfwOnly?: boolean;
     dateFromMs?: number;
     dateToMs?: number;

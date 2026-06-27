@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo } from 'react';
 import type { PhotoSummary } from '../shared/types';
-import { fetchPhotosByIds, photosMapFromCache, PHOTO_QUERY_GC_TIME_MS } from './photoCache';
+import { fetchPhotosByIds, photosMapFromCache, PHOTO_QUERY_GC_TIME_MS } from '@kernel/photo-cache';
 
 function stableIdsKey(photoIds: string[]): string {
   return [...new Set(photoIds)].sort().join('\0');

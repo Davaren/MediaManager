@@ -105,4 +105,17 @@ describe('buildSimilarDuplicateGroups', () => {
     );
     expect(groups).toHaveLength(0);
   });
+
+  it('skips invalid dhashInt representatives', () => {
+    const groups = buildSimilarDuplicateGroups(
+      [
+        { id: 'a', dhashInt: Number.NaN, kind: 'photo' },
+        { id: 'b', dhashInt: Number(dhashHexToInt('abc0000000000001')), kind: 'photo' },
+      ],
+      new Map<string, string[]>(),
+      new Set<string>(),
+      2,
+    );
+    expect(groups).toHaveLength(0);
+  });
 });

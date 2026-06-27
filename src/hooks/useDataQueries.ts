@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import { api } from '../api';
 import { useStartupBypassEnabled } from './useBypassToggles';
 import { bootMark, bootMarkOnce } from '../shared/bootLog';
-import { noteAppLoadSecondary } from '../app/appLoadLog';
+import { noteAppLoadSecondary } from '@shell/appLoadLog';
 
 type UsePeopleQueryOptions =
   | boolean

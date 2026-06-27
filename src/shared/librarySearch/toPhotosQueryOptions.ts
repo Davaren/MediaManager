@@ -25,7 +25,6 @@ export function toPhotosQueryOptions(
     if (state.tagMatch) options.tagMatch = state.tagMatch;
   }
   if (state.hasFaces) options.hasFaces = true;
-  if (state.hideNsfw) options.hideNsfw = true;
   if (state.nsfwOnly) options.nsfwOnly = true;
   if (state.kind && state.kind !== 'all') options.kind = state.kind;
   if (state.backupSource && state.backupSource !== 'all') options.backupSource = state.backupSource;

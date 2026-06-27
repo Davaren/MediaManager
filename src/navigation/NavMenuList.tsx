@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
-import type { NavNode, NavPath } from '../app/nav/types';
-import { navTitleForPath } from '../app/nav/buildNavTree';
+import type { NavNode, NavPath } from '@shell/nav/types';
+import { navTitleForPath } from '@shell/nav/buildNavTree';
 import type { ManagedLocation } from '../shared/types';
 import { NavIcon } from './NavIcon';
 

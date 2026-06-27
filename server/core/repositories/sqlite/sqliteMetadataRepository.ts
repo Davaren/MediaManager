@@ -19,8 +19,8 @@ export class SqliteMetadataRepository implements MetadataRepository {
     return this.store.getBatch(photoIds);
   }
 
-  update(photoId: string, patch: import('../../../../src/shared/types').PhotoMetadataUpdate) {
-    return this.store.update(photoId, patch);
+  update(photoId: string, patch: import('../../../../src/shared/types').PhotoMetadataUpdate, options?: { treatDateAsUser?: boolean }) {
+    return this.store.update(photoId, patch, options);
   }
 
   delete(photoId: string) {

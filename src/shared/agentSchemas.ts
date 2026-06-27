@@ -42,7 +42,6 @@ export const queryLibraryArgsSchema = z.object({
   limit: z.number().optional(),
   offset: z.number().optional(),
   nsfwOnly: z.boolean().optional(),
-  hideNsfw: z.boolean().optional(),
   groupBy: z.enum(['none', 'year', 'month', 'day', 'type', 'country', 'city']).optional(),
   placeIds: z.array(z.string()).optional(),
   placeSearch: z.string().optional(),

@@ -23,7 +23,6 @@ export interface LibrarySearchState {
   captionSearch?: string;
   captionTagOr?: boolean;
   hasFaces?: boolean;
-  hideNsfw?: boolean;
   nsfwOnly?: boolean;
   kind?: KindFilter;
   backupSource?: BackupSourceFilter;
@@ -75,7 +74,6 @@ export function hasActiveLibraryFilters(state: LibrarySearchState): boolean {
     state.maxRating !== undefined ||
     (state.tags?.length ?? 0) > 0 ||
     state.hasFaces === true ||
-    state.hideNsfw === true ||
     state.nsfwOnly === true ||
     (state.kind !== undefined && state.kind !== 'all') ||
     (state.backupSource !== undefined && state.backupSource !== 'all') ||

@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { StyleSheet, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import type { ContentStackParamList } from '../../app/nav/types';
+import type { ContentStackParamList } from '@shell/nav/types';
 import { useAppSessionActions } from '../../context/AppSessionContext';
 import { loadGeoRouteStyles } from '../../styles/loadStyles';
 import { LibraryRouteContent } from './LibraryRouteContent';

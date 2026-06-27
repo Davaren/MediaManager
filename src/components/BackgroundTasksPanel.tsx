@@ -3,7 +3,14 @@ import { useBackgroundTaskActions, useBackgroundTaskState } from '../context/Bac
 import { deleteDoneMessage } from '../deleteCopy';
 import { formatTaskProgressLabel } from '../shared/progressLabel';
 import ProgressTrack from './ui/ProgressTrack';
-import type { BackgroundTask, BackgroundTaskKind, ImageRepairResult, ImageStraightenResult, SourceScanResult } from '../shared/types';
+import { canViewCompletedTask } from '../navigation/taskViewNavigation';
+import type {
+  BackgroundTask,
+  BackgroundTaskKind,
+  ImageRepairResult,
+  ImageStraightenResult,
+  SourceScanResult,
+} from '../shared/types';
 
 interface Props {
   onViewTask?: (task: BackgroundTask) => void;
@@ -96,15 +103,7 @@ function canCancel(kind: BackgroundTaskKind): boolean {
 }
 
 function canView(task: BackgroundTask): boolean {
-  return (
-    task.status === 'completed' &&
-    (task.kind === 'dupe-scan' ||
-      task.kind === 'organize-apply' ||
-      task.kind === 'ai-analysis' ||
-      task.kind === 'image-repair' ||
-      task.kind === 'image-straighten' ||
-      task.kind === 'phone-backup-export')
-  );
+  return canViewCompletedTask(task);
 }
 
 export default function BackgroundTasksPanel({ onViewTask, layout = 'fill' }: Props) {

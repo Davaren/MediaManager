@@ -9,7 +9,7 @@ describe('normalizeLibrarySearchState', () => {
 
     expect(next.search).toBe('beach');
     expect(next.personIds).toBeUndefined();
-    expect(next.hideNsfw).toBeUndefined();
+    expect(next.nsfwOnly).toBeUndefined();
     expect(next.groupBy).toBeUndefined();
     expect(next.kind).toBe('all');
     expect(next.sort).toBe('date-desc');

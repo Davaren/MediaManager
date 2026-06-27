@@ -12,7 +12,7 @@ import { readJson } from '../../../src/shared/jsonStore';
 import { userDataFile } from '../paths';
 import { getLibraryDb, scheduleLibraryFlush, flushLibraryDb } from './libraryDb';
 import { ensurePhotoRow } from './ensurePhotoRow';
-import { rebuildPhotoSearch } from './queryIndex';
+import { rebuildPhotoSearch, syncNsfwPhotoTag } from './queryIndex';
 
 // SQLite host-variable cap is 999; stay well under it for batched IN (...) queries.
 const SQL_IN_CHUNK = 500;
@@ -249,6 +249,8 @@ export class AnalysisStoreSqlite {
         .prepare(`INSERT OR IGNORE INTO photo_tags (photo_id, tag, kind) VALUES (?, ?, 'llm')`)
         .run(analysis.photoId, lower);
     }
+
+    syncNsfwPhotoTag(analysis.photoId, analysis.isNsfw === true && !analysis.nsfwDismissed);
 
     scheduleLibraryFlush();
     rebuildPhotoSearch(analysis.photoId);

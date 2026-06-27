@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react';
 import type { ReactNode } from 'react';
-import type { LocationScopePanelProps } from '../components/LocationScopePanel';
+import type { LocationScopePanelProps } from '../modules/library/ui/LocationScopePanel';
 import type { BackgroundTask, ManagedLocation } from '../shared/types';
 
 /** Stable session callbacks — safe to subscribe from settings and other long-lived views. */

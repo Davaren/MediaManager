@@ -28,5 +28,12 @@ export function toSummary(
   if (photo.isLivePhoto) summary.isLivePhoto = true;
   if (photo.livePhotoRole) summary.livePhotoRole = photo.livePhotoRole;
   if (photo.livePhotoCompanionId) summary.livePhotoCompanionId = photo.livePhotoCompanionId;
+  if (photo.captureTakenMs != null && photo.captureTakenMs > 0) {
+    summary.captureTakenMs = photo.captureTakenMs;
+  } else if (photo.captureTakenMs === null) {
+    summary.captureTakenMs = null;
+  }
+  if (photo.captureSource) summary.captureSource = photo.captureSource;
+  if (photo.captureConfidence) summary.captureConfidence = photo.captureConfidence;
   return summary;
 }

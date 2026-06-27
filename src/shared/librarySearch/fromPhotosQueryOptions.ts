@@ -20,7 +20,6 @@ export function fromPhotosQueryOptions(
     tags: options.tags ? [...options.tags] : undefined,
     tagMatch: options.tagMatch,
     hasFaces: options.hasFaces,
-    hideNsfw: options.hideNsfw,
     nsfwOnly: options.nsfwOnly,
     kind: options.kind ?? 'all',
     backupSource: options.backupSource ?? 'all',

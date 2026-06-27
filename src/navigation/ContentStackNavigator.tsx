@@ -1,7 +1,7 @@
 import { Suspense, type ComponentType } from 'react';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { StyleSheet } from 'react-native';
-import type { ContentStackParamList } from '../app/nav/types';
+import type { ContentStackParamList } from '@shell/nav/types';
 import {
   LibraryScreen,
   PeopleScreen,

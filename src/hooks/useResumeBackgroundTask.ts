@@ -1,8 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { useBackgroundTaskActions } from '../context/BackgroundTasks';
 import type { BackgroundTaskKind } from '../shared/types';
-
-type ResumeState = 'idle' | 'resuming' | 'done';
 
 export function useResumeBackgroundTask(
   kind: BackgroundTaskKind,
@@ -12,30 +10,34 @@ export function useResumeBackgroundTask(
   onRunning: (taskId: string) => void,
 ) {
   const { findTask, getTask } = useBackgroundTaskActions();
-  const [state, setState] = useState<ResumeState>('idle');
+  const autoResumeAttemptedRef = useRef(false);
+  const lastHandledResumeIdRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (state !== 'idle') return;
+    if (resumeTaskId) {
+      if (lastHandledResumeIdRef.current === resumeTaskId) return;
 
-    const taskId = resumeTaskId ?? findTask(kind, 'running')?.id;
-    if (!taskId) return;
+      const task = getTask(resumeTaskId);
+      if (!task) return;
 
-    setState('resuming');
-    const task = getTask(taskId);
-    if (!task) {
-      setState('idle');
+      lastHandledResumeIdRef.current = resumeTaskId;
+      if (task.status === 'completed') {
+        onCompleted(resumeTaskId);
+        onResumeConsumed?.();
+      } else if (task.status === 'running') {
+        onRunning(resumeTaskId);
+        onResumeConsumed?.();
+      }
       return;
     }
-    if (task.status === 'completed') {
-      onCompleted(taskId);
-      onResumeConsumed?.();
-      setState('done');
-    } else if (task.status === 'running') {
-      onRunning(taskId);
-      onResumeConsumed?.();
-      setState('done');
-    } else {
-      setState('idle');
-    }
-  }, [state, kind, resumeTaskId, findTask, getTask, onCompleted, onRunning, onResumeConsumed]);
+
+    lastHandledResumeIdRef.current = null;
+
+    if (autoResumeAttemptedRef.current) return;
+    const running = findTask(kind, 'running');
+    if (!running) return;
+
+    autoResumeAttemptedRef.current = true;
+    onRunning(running.id);
+  }, [resumeTaskId, kind, findTask, getTask, onCompleted, onRunning, onResumeConsumed]);
 }

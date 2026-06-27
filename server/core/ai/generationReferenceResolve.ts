@@ -2,6 +2,7 @@ import type {
   PersonWithStats,
   StartGenerationRequest,
 } from '../../../src/shared/types';
+import type { CharacterSheetEraKey } from '../../../src/shared/characterSheet';
 import { resolvePersonNames } from '../../../src/shared/assistantSearch';
 import type { AssistantScreenContext } from '../../../src/shared/types';
 import * as fs from 'fs';
@@ -25,9 +26,16 @@ import {
   rankReferencePhotoIdsForPerson,
   type PersonReferenceArgs,
 } from './agentTools/personReference';
+import { loadCharacterSheetGenerationBuffers } from './characterSheetGenerationLoad';
 
 export type GenerationReferenceResolveResult =
-  | { layout: GenerationReferenceLayout; autoPicked: boolean; droppedPhotoIds?: string[] }
+  | {
+      layout: GenerationReferenceLayout;
+      autoPicked: boolean;
+      droppedPhotoIds?: string[];
+      referenceNotice?: string;
+      characterSheetEraLabel?: string;
+    }
   | { error: string };
 
 function resolvePhotoIdList(
@@ -117,6 +125,8 @@ export async function resolveGenerationReferenceLayout(
   const personInScope = Boolean(personId);
   let autoPicked = false;
   let droppedPhotoIds: string[] = [];
+  let referenceNotice: string | undefined;
+  let characterSheetEraLabel: string | undefined;
 
   const personArgs: PersonReferenceArgs = {
     personId,
@@ -162,6 +172,36 @@ export async function resolveGenerationReferenceLayout(
   }
 
   if (photoIds.length === 0 && personId) {
+    const useSheet = args.useCharacterReferenceSheet !== false;
+    const eraKey =
+      typeof args.characterSheetEraKey === 'string'
+        ? (args.characterSheetEraKey as CharacterSheetEraKey)
+        : undefined;
+
+    if (useSheet) {
+      const sheetLoad = await loadCharacterSheetGenerationBuffers(personId, eraKey);
+      if (sheetLoad && !('incomplete' in sheetLoad)) {
+        const layout = layoutGenerationReferences({
+          avatarPortraitBase64: sheetLoad.ipAdapterImages[0],
+          avatarFullFrameBase64: sheetLoad.editImages[0],
+          photoIds: [],
+          photoFullFrameBase64: sheetLoad.editImages,
+          photoPortraitBase64: sheetLoad.ipAdapterImages,
+          personId,
+          personName: personName || undefined,
+          personInScope,
+        });
+        return {
+          layout,
+          autoPicked: false,
+          characterSheetEraLabel: sheetLoad.eraLabel,
+        };
+      }
+      if (sheetLoad && 'incomplete' in sheetLoad) {
+        referenceNotice = sheetLoad.notice;
+      }
+    }
+
     const picked = pickTopPersonReferencePhotos(personId, personArgs, deps, maxPhotos);
     if (picked.length > 0) {
       photoIds = picked.map((p) => p.photoId);
@@ -214,6 +254,8 @@ export async function resolveGenerationReferenceLayout(
     layout,
     autoPicked,
     droppedPhotoIds: droppedPhotoIds.length > 0 ? droppedPhotoIds : undefined,
+    referenceNotice,
+    characterSheetEraLabel,
   };
 }
 
@@ -263,6 +305,8 @@ export async function enrichStartGenerationRequest(
   const args: Record<string, unknown> = {
     referencePhotoIds: photoIds.length ? photoIds : undefined,
     personId,
+    characterSheetEraKey: request.characterSheetEraKey,
+    useCharacterReferenceSheet: request.useCharacterReferenceSheet,
   };
   const getAvatar =
     deps.getPersonAvatarPath ??

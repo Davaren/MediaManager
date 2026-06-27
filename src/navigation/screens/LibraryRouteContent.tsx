@@ -1,4 +1,4 @@
-import LibraryView from '../../app/LibraryView';
+import { LibraryView } from '@modules/library';
 import { useLibrarySession } from '../../context/LibrarySessionContext';
 
 interface Props {

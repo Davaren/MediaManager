@@ -12,7 +12,7 @@ describe('searchQuerySummary', () => {
       {
         search: 'beach',
         personIds: ['p1'],
-        hideNsfw: true,
+        nsfwOnly: true,
         kind: 'video',
         resultLimit: 20,
         recencyIntent: true,
@@ -20,7 +20,7 @@ describe('searchQuerySummary', () => {
       PEOPLE,
     );
     expect(chips.map((c) => c.label)).toEqual(
-      expect.arrayContaining(['"beach"', 'Sarah', 'Hide NSFW', 'Videos', 'Most recent 20']),
+      expect.arrayContaining(['"beach"', 'Sarah', 'NSFW only', 'Videos', 'Most recent 20']),
     );
   });
 });

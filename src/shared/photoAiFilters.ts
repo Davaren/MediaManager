@@ -1,4 +1,5 @@
-import type { PhotoSummary, PhotosQueryOptions } from './types';
+import type { PhotoSummary } from './types';
+import type { NsfwResolvedPhotosQueryOptions } from './nsfwQueryPolicy';
 import { applyStructuredFilters, type StructuredFilterDeps } from './query/applyStructuredFilters';
 
 export type PhotoAiFilterDeps = StructuredFilterDeps;
@@ -6,7 +7,7 @@ export type PhotoAiFilterDeps = StructuredFilterDeps;
 export function applyPhotoAiFilters(
   photos: PhotoSummary[],
   options: Pick<
-    PhotosQueryOptions,
+    NsfwResolvedPhotosQueryOptions,
     | 'personIds'
     | 'personMatch'
     | 'excludePersonIds'

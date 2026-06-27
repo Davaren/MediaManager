@@ -27,6 +27,7 @@ import {
 } from './smsDb';
 import { finishLocationScanWithLivePhotoLink } from '../../livePhotoLink';
 import { findAndroidPhoneDb, androidPhoneDbDir } from './findPhoneDb';
+import { ScanStagingSession } from '../../library/scanStaging';
 
 export { findAndroidPhoneDb, androidPhoneDbDir } from './findPhoneDb';
 
@@ -130,13 +131,14 @@ export async function scanAndroidBackup(
     }
   }
 
-  const seen = new Set<string>();
+  const staging = new ScanStagingSession(location.id);
   let found = 0;
   let processed = 0;
   const maybeYield = createScanYielder();
 
   for await (const { full, rel } of walkMedia(session.extractDir, session.extractDir)) {
     if (options.shouldCancel?.()) {
+      staging.discard();
       finishCancelledScan(location, index, onProgress, {
         found,
         processed,
@@ -148,7 +150,7 @@ export async function scanAndroidBackup(
     found++;
     await maybeYield();
     const id = backupPhotoId(location.id, rel);
-    seen.add(id);
+    staging.addSeen(id);
 
     let stat: fs.Stats;
     try {
@@ -226,25 +228,44 @@ export async function scanAndroidBackup(
     await maybeYield(processed);
   }
 
-  const toRemove: string[] = [];
-  index.forEachByLocation(location.id, (photo) => {
-    if (!seen.has(photo.id)) toRemove.push(photo.id);
+  onProgress({
+    locationId: location.id,
+    phase: 'syncing-catalog',
+    found,
+    processed,
+    currentFolder: formatScanFolder(session.extractDir, session.extractDir),
+    stepDone: 0,
+    stepTotal: 0,
   });
-  for (const id of toRemove) {
-    index.remove(id);
-    await maybeYield();
-  }
+  await staging.finish(index, (stepDone, stepTotal) => {
+    onProgress({
+      locationId: location.id,
+      phase: 'syncing-catalog',
+      found,
+      processed,
+      currentFolder: formatScanFolder(session.extractDir, session.extractDir),
+      stepDone,
+      stepTotal,
+    });
+  });
+
+  const scanSnapshot = {
+    found,
+    processed,
+    currentFolder: formatScanFolder(session.extractDir, session.extractDir),
+  };
 
   await finishLocationScanWithLivePhotoLink(
     location,
     index,
     onProgress,
-    {
-      found,
-      processed,
-      currentFolder: formatScanFolder(session.extractDir, session.extractDir),
-    },
+    scanSnapshot,
     options,
   );
+  onProgress({
+    locationId: location.id,
+    phase: 'flushing',
+    ...scanSnapshot,
+  });
   index.flushPendingHashMetaSync?.();
 }

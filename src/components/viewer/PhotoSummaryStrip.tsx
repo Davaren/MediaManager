@@ -1,5 +1,6 @@
 import { formatDate } from '../../format';
 import { photoDimensions } from '../../shared/photoDimensions';
+import { recordSortDateMs } from '../../shared/recordSortDate';
 import type { PhotoSummary } from '../../shared/types';
 
 interface Props {
@@ -9,7 +10,7 @@ interface Props {
 }
 
 export default function PhotoSummaryStrip({ photo, canAnalyze, onClick }: Props) {
-  const dateMs = photo.metadata?.dateTakenMs ?? photo.birthtimeMs ?? photo.mtimeMs;
+  const dateMs = recordSortDateMs(photo);
   const caption = photo.metadata?.caption?.trim();
   const personCount = photo.analysis?.personNames.length ?? 0;
   const sceneCount = photo.analysis?.sceneTags.length ?? 0;

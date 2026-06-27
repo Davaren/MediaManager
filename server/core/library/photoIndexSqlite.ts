@@ -237,8 +237,8 @@ export class PhotoIndexSqlite {
         .prepare(
           `INSERT INTO photos (id, location_id, path, name, ext, kind, size, mtime_ms, birthtime_ms,
             width, height, duration_ms, is_live_photo, live_photo_role, live_photo_companion_id,
-            live_photo_content_id, effective_date_taken_ms, date_provenance)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'mtime')
+            live_photo_content_id, capture_taken_ms, capture_source, capture_confidence)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'unknown', 'none')
            ON CONFLICT(id) DO UPDATE SET
              location_id = excluded.location_id,
              path = excluded.path,
@@ -273,7 +273,6 @@ export class PhotoIndexSqlite {
           record.livePhotoRole ?? null,
           record.livePhotoCompanionId ?? null,
           record.livePhotoContentId ?? null,
-          record.mtimeMs,
         );
 
       if (record.backupRef) upsertPhotoBackupRef(record.id, record.backupRef);
@@ -323,9 +322,16 @@ export class PhotoIndexSqlite {
     const ids = this.getIdsByLocation(locationId);
     if (ids.length === 0) return;
     getLibraryDb().transaction(() => {
+      for (let i = 0; i < ids.length; i += BATCH_SIZE) {
+        const chunk = ids.slice(i, i + BATCH_SIZE);
+        const placeholders = chunk.map(() => '?').join(',');
+        getLibraryDb()
+          .prepare(`DELETE FROM photo_search WHERE photo_id IN (${placeholders})`)
+          .run(...chunk);
+      }
       getLibraryDb().prepare('DELETE FROM photos WHERE location_id = ?').run(locationId);
     });
-    for (const id of ids) this.hashStore.remove(id);
+    this.hashStore.removeByLocation(locationId);
     this.bumpRevision();
     this.pendingCacheReset = true;
     this.scheduleFlush();

@@ -16,6 +16,7 @@ import {
   SqliteSearchIndex,
   syncPhotoCatalogRow,
 } from '../library/queryIndex';
+import { applyNsfwPolicyFromSettings } from '../../../src/shared/nsfwQueryPolicy';
 import { queryPhotoFlatIndices } from '../query/sqlQueryPlanner';
 import { collectSearchFieldsForRecord } from '../searchFields';
 import type { MediaManagerDeps } from './deps';
@@ -109,17 +110,22 @@ export class QueryService {
     };
   }
 
+  private resolveQueryOptions(options: PhotosQueryOptions): PhotosQueryOptions {
+    return applyNsfwPolicyFromSettings(options, this.deps.settings.get());
+  }
+
   queryPhotosCount(options: PhotosQueryOptions): number {
-    return this.deps.repositories.photoQuery.queryCount(options);
+    return this.deps.repositories.photoQuery.queryCount(this.resolveQueryOptions(options));
   }
 
   queryPhotosSnapshot(options: PhotosQueryOptions): PhotosSnapshotResult {
-    return this.deps.repositories.photoQuery.querySnapshot(options);
+    return this.deps.repositories.photoQuery.querySnapshot(this.resolveQueryOptions(options));
   }
 
   iterateQueryPhotoIds(options: PhotosQueryOptions, batchSize = 400): string[] {
+    const resolved = this.resolveQueryOptions(options);
     const ids: string[] = [];
-    for (const chunk of this.deps.repositories.photoQuery.iterateIds(options, batchSize)) {
+    for (const chunk of this.deps.repositories.photoQuery.iterateIds(resolved, batchSize)) {
       ids.push(...chunk);
     }
     return ids;
@@ -132,11 +138,12 @@ export class QueryService {
     index.setHasEditsFn((id) => edited.has(id));
     index.setGetMetadataFn((id) => this.deps.repositories.metadata.getForSummary(id));
 
-    const offset = options.offset ?? 0;
-    const groupBy = options.groupBy ?? 'none';
-    const limit = options.limit ?? 400;
+    const resolved = this.resolveQueryOptions(options);
+    const offset = resolved.offset ?? 0;
+    const groupBy = resolved.groupBy ?? 'none';
+    const limit = resolved.limit ?? 400;
 
-    const { ids: windowIds, total } = photoQuery.queryPage(options, offset, limit);
+    const { ids: windowIds, total } = photoQuery.queryPage(resolved, offset, limit);
     const summaries = photoQuery.enrichSummaries(windowIds);
 
     const photos = windowIds
@@ -171,9 +178,10 @@ export class QueryService {
   }
 
   queryPhotosBootstrap(options: PhotosQueryOptions): PhotosBootstrapResult {
-    const snapshot = this.queryPhotosSnapshot(options);
+    const resolved = this.resolveQueryOptions(options);
+    const snapshot = this.queryPhotosSnapshot(resolved);
     const pageResult = this.queryPhotos({
-      ...options,
+      ...resolved,
       offset: 0,
       limit: LIBRARY_PAGE_SIZE,
     });
@@ -193,7 +201,7 @@ export class QueryService {
     const unique = [...new Set(photoIds)];
     if (unique.length === 0) return { indices: {} };
     return {
-      indices: queryPhotoFlatIndices(options, this.getPlannerDeps(), unique),
+      indices: queryPhotoFlatIndices(this.resolveQueryOptions(options), this.getPlannerDeps(), unique),
     };
   }
 }

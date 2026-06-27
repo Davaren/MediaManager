@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
 import { api } from '../api';
-import { noteAppLoadSecondary } from '../app/appLoadLog';
+import { noteAppLoadSecondary } from '@shell/appLoadLog';
 import { bootMarkOnce } from '../shared/bootLog';
 import type { GeoPlaceSummary } from '../shared/types';
 import { useStartupBypassEnabled } from './useBypassToggles';

@@ -1,4 +1,5 @@
-import type { PhotosQueryOptions, PhotoSummary, SectionBoundary } from '../../../../src/shared/types';
+import type { PhotosQueryOptions, PhotoSummary, SectionBoundary, GroupBy } from '../../../../src/shared/types';
+import { appendSectionBoundariesFromBatch } from '../../../../src/shared/sectionLayout';
 import type { PhotoIndex } from '../../store';
 import { enrichWindowSummariesBatch } from '../../catalogQuery';
 import { queryPhotoIdsCount, queryPhotoIdsPage } from '../../query/sqlQueryPlanner';
@@ -32,7 +33,31 @@ export class SqlitePhotoQueryRepository implements PhotoQueryRepository {
 
   querySnapshot(options: PhotosQueryOptions) {
     const total = queryPhotoIdsCount(options, this.getDeps());
-    return { total, sectionBoundaries: [] as SectionBoundary[] };
+    const groupBy = options.groupBy ?? 'none';
+    if (groupBy === 'none' || total === 0) {
+      return { total, sectionBoundaries: [] as SectionBoundary[] };
+    }
+    return {
+      total,
+      sectionBoundaries: this.computeSectionBoundaries(options, groupBy),
+    };
+  }
+
+  private computeSectionBoundaries(options: PhotosQueryOptions, groupBy: GroupBy): SectionBoundary[] {
+    const boundaries: SectionBoundary[] = [];
+    let flatOffset = 0;
+
+    for (const chunk of this.iterateIds(options, DEFAULT_PAGE)) {
+      const summaries = this.enrichSummaries(chunk);
+      const photos: PhotoSummary[] = [];
+      for (const id of chunk) {
+        const photo = summaries.get(id);
+        if (photo) photos.push(photo);
+      }
+      flatOffset = appendSectionBoundariesFromBatch(boundaries, photos, flatOffset, groupBy);
+    }
+
+    return boundaries;
   }
 
   *iterateIds(options: PhotosQueryOptions, batchSize: number): Iterable<string[]> {

@@ -14,7 +14,7 @@ const BATCH_SIZE = 400;
 const PHOTO_GEO_SELECT_SQL = `
   SELECT p.id, p.location_id, p.path, p.name, p.ext, p.kind, p.size, p.mtime_ms, p.birthtime_ms,
     p.width, p.height, p.duration_ms, p.is_live_photo, p.live_photo_role, p.live_photo_companion_id,
-    p.live_photo_content_id,
+    p.live_photo_content_id, p.capture_taken_ms, p.capture_source, p.capture_confidence,
     b.file_id, b.relative_path, b.domain, b.source, b.message_context, b.protection_class, b.wrapped_key_b64,
     g.country, g.locality, g.display_name
   FROM photos p

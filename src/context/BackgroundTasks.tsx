@@ -49,6 +49,7 @@ interface BackgroundTasksContextValue {
   visibleTasks: BackgroundTask[];
   runningTasks: BackgroundTask[];
   syncScanLocations: (locations: ManagedLocation[]) => void;
+  registerScanErrorHandler: (handler: ((progress: ScanProgress) => void) | null) => () => void;
   startDupeScan: (options: DupeScanOptions) => string;
   startOrganizeApply: (plan: OrganizePlan, title?: string) => string;
   startDupeTrash: (
@@ -74,19 +75,36 @@ const BackgroundTaskStateContext = createContext<{
   runningTasks: BackgroundTask[];
 } | null>(null);
 
+const SourceScanRunningContext = createContext(false);
+
 const BackgroundTaskActionsContext = createContext<Omit<
   BackgroundTasksContextValue,
   'tasks' | 'visibleTasks' | 'runningTasks'
 > | null>(null);
 
 function scanProgressLabel(progress: ScanProgress): string {
-  if (progress.found > 0) {
-    return formatProgressCount(progress.processed, progress.found, 'Starting scan');
+  switch (progress.phase) {
+    case 'syncing-catalog':
+      return progress.stepTotal
+        ? formatProgressCount(progress.stepDone ?? 0, progress.stepTotal, 'Syncing catalog')
+        : 'Syncing catalog';
+    case 'linking-live-photos':
+      return progress.stepTotal
+        ? formatProgressCount(progress.stepDone ?? 0, progress.stepTotal, 'Linking Live Photos')
+        : 'Linking Live Photos';
+    case 'flushing':
+      return 'Saving index';
+    case 'done':
+      return 'Done';
+    default:
+      if (progress.found > 0) {
+        return formatProgressCount(progress.processed, progress.found, 'Starting scan');
+      }
+      if (progress.processed > 0) {
+        return formatProgressCount(progress.processed, progress.processed);
+      }
+      return 'Starting scan';
   }
-  if (progress.processed > 0) {
-    return formatProgressCount(progress.processed, progress.processed);
-  }
-  return 'Starting scan';
 }
 
 function scanTaskTitle(locations: ManagedLocation[], locationId: string): string {
@@ -115,6 +133,23 @@ function createTask(
 }
 
 function scanTaskProgress(progress: ScanProgress): BackgroundTask['progress'] {
+  if (progress.phase === 'syncing-catalog' || progress.phase === 'linking-live-photos') {
+    const total = progress.stepTotal ?? 1;
+    return {
+      done: progress.stepDone ?? 0,
+      total,
+      label: scanProgressLabel(progress),
+      detail: progress.currentFolder,
+    };
+  }
+  if (progress.phase === 'flushing') {
+    return {
+      done: 0,
+      total: 1,
+      label: scanProgressLabel(progress),
+      detail: progress.currentFolder,
+    };
+  }
   const total = progress.found > 0 ? progress.found : Math.max(progress.processed, 1);
   return {
     done: progress.processed,
@@ -134,6 +169,7 @@ function updateTask(map: TaskMap, id: string, patch: Partial<BackgroundTask>): T
 
 export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
   const [tasks, setTasks] = useState<TaskMap>(new Map());
+  const [sourceScanRunning, setSourceScanRunning] = useState(false);
   const activeDupeScanId = useRef<string | null>(null);
   const activeOrganizeId = useRef<string | null>(null);
   const activeAiAnalysisId = useRef<string | null>(null);
@@ -143,6 +179,7 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
   const activePhoneBackupExportId = useRef<string | null>(null);
   const activeSourceScanIds = useRef<Map<string, string>>(new Map());
   const scanLocationsRef = useRef<ManagedLocation[]>([]);
+  const scanErrorHandlerRef = useRef<((progress: ScanProgress) => void) | null>(null);
   const cancelledIds = useRef<Set<string>>(new Set());
   const tasksRef = useRef<TaskMap>(tasks);
   tasksRef.current = tasks;
@@ -150,6 +187,20 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
 
   const syncScanLocations = useCallback((locations: ManagedLocation[]) => {
     scanLocationsRef.current = locations;
+  }, []);
+
+  const syncSourceScanRunningFlag = useCallback(() => {
+    const running = activeSourceScanIds.current.size > 0;
+    setSourceScanRunning((prev) => (prev === running ? prev : running));
+  }, []);
+
+  const registerScanErrorHandler = useCallback((handler: ((progress: ScanProgress) => void) | null) => {
+    scanErrorHandlerRef.current = handler;
+    return () => {
+      if (scanErrorHandlerRef.current === handler) {
+        scanErrorHandlerRef.current = null;
+      }
+    };
   }, []);
 
   const applyTaskPatches = useCallback((patches: Map<string, Partial<BackgroundTask>>) => {
@@ -316,9 +367,11 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
         }),
         bus.onTopic('task.scanProgress', (p) => {
           if (p.phase === 'error') {
+            scanErrorHandlerRef.current?.(p);
             const taskId = activeSourceScanIds.current.get(p.locationId);
             if (!taskId) return;
             activeSourceScanIds.current.delete(p.locationId);
+            syncSourceScanRunningFlag();
             patchTask(taskId, {
               status: 'failed',
               error: p.error ?? 'Scan failed',
@@ -335,6 +388,7 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
             const taskId = activeSourceScanIds.current.get(p.locationId);
             if (!taskId) return;
             activeSourceScanIds.current.delete(p.locationId);
+            syncSourceScanRunningFlag();
             const total = p.found > 0 ? p.found : Math.max(p.processed, 1);
             patchTask(taskId, {
               status: 'cancelled',
@@ -352,6 +406,7 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
             const taskId = activeSourceScanIds.current.get(p.locationId);
             if (!taskId) return;
             activeSourceScanIds.current.delete(p.locationId);
+            syncSourceScanRunningFlag();
             const result: SourceScanResult = { found: p.found, processed: p.processed };
             const total = p.found > 0 ? p.found : Math.max(p.processed, 1);
             patchTask(taskId, {
@@ -376,6 +431,7 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
             );
             taskId = task.id;
             activeSourceScanIds.current.set(p.locationId, taskId);
+            syncSourceScanRunningFlag();
             setTasks((prev) =>
               new Map(prev).set(taskId!, {
                 ...task,
@@ -783,10 +839,11 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
       if (task.kind === 'source-scan' && task.locationId) {
         void api.cancelLocationScan(task.locationId);
         activeSourceScanIds.current.delete(task.locationId);
+        syncSourceScanRunningFlag();
       }
       patchTask(taskId, { status: 'cancelled' });
     },
-    [patchTask],
+    [patchTask, syncSourceScanRunningFlag],
   );
 
   const dismissTask = useCallback((taskId: string) => {
@@ -818,6 +875,7 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
   const actionsValue = useMemo(
     () => ({
       syncScanLocations,
+      registerScanErrorHandler,
       startDupeScan,
       startOrganizeApply,
       startDupeTrash,
@@ -833,6 +891,7 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
     }),
     [
       syncScanLocations,
+      registerScanErrorHandler,
       startDupeScan,
       startOrganizeApply,
       startDupeTrash,
@@ -863,9 +922,11 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
 
   return (
     <BackgroundTaskActionsContext.Provider value={actionsValue}>
-      <BackgroundTaskStateContext.Provider value={stateValue}>
-        <BackgroundTasksContext.Provider value={value}>{children}</BackgroundTasksContext.Provider>
-      </BackgroundTaskStateContext.Provider>
+      <SourceScanRunningContext.Provider value={sourceScanRunning}>
+        <BackgroundTaskStateContext.Provider value={stateValue}>
+          <BackgroundTasksContext.Provider value={value}>{children}</BackgroundTasksContext.Provider>
+        </BackgroundTaskStateContext.Provider>
+      </SourceScanRunningContext.Provider>
     </BackgroundTaskActionsContext.Provider>
   );
 }
@@ -892,27 +953,9 @@ export function useBackgroundTasks(): BackgroundTasksContextValue {
   return ctx;
 }
 
-/** Live indexed counts per location during source scans (ignores unrelated task progress). */
-export function useSourceScanProgressByLocation(): ReadonlyMap<string, number> {
-  const { runningTasks } = useBackgroundTaskState();
-  const scanProgressKey = useMemo(
-    () =>
-      runningTasks
-        .filter((t) => t.kind === 'source-scan' && t.status === 'running' && t.locationId)
-        .map((t) => `${t.locationId}:${t.progress?.done ?? 0}`)
-        .sort()
-        .join(','),
-    [runningTasks],
-  );
-  return useMemo(() => {
-    const map = new Map<string, number>();
-    for (const t of runningTasks) {
-      if (t.kind === 'source-scan' && t.locationId && t.status === 'running') {
-        map.set(t.locationId, t.progress?.done ?? 0);
-      }
-    }
-    return map;
-  }, [scanProgressKey, runningTasks]);
+/** Whether any source scan is active — updates on start/stop only, not per progress tick. */
+export function useSourceScanRunning(): boolean {
+  return useContext(SourceScanRunningContext);
 }
 
 export type { DupeGroup, OrganizeResult, TrashResult };

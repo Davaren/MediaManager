@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   avatarCropBoxesEqual,
   defaultAvatarCropBox,
@@ -7,8 +7,8 @@ import {
   type SquareCropHandle,
 } from '../shared/avatarCrop';
 import type { FaceBox } from '../shared/types';
-import { clientToNormalized, faceBoxOverlayStyle, getImageRect } from '../faceBoxGeometry';
-import { mediaUrl } from '../mediaUrls';
+import { clientToNormalized, faceBoxOverlayStyle, getImageRect, isValidFaceBox } from '../faceBoxGeometry';
+import { avatarCropPhotoSources } from '../mediaUrls';
 
 interface Props {
   photoId: string;
@@ -69,6 +69,8 @@ export default function AvatarCropEditor({
 }: Props) {
   const [cropBox, setCropBox] = useState<FaceBox | null>(null);
   const [layoutTick, setLayoutTick] = useState(0);
+  const [sourceIndex, setSourceIndex] = useState(0);
+  const [loadFailed, setLoadFailed] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
   const previewRef = useRef<HTMLCanvasElement>(null);
@@ -76,20 +78,38 @@ export default function AvatarCropEditor({
   const cropBoxRef = useRef<FaceBox | null>(null);
   const imgSizeRef = useRef({ w: 0, h: 0 });
 
+  const sourceUrls = useMemo(() => avatarCropPhotoSources(photoId), [photoId]);
+  const imageSrc = sourceUrls[sourceIndex] ?? sourceUrls[0] ?? '';
+  const faceBoxValid = isValidFaceBox(faceBox);
+
+  useEffect(() => {
+    setSourceIndex(0);
+    setLoadFailed(false);
+    setCropBox(null);
+    cropBoxRef.current = null;
+    imgSizeRef.current = { w: 0, h: 0 };
+  }, [photoId]);
+
   const initCropFromImage = useCallback(() => {
     const img = imgRef.current;
-    if (!img?.naturalWidth || !img?.naturalHeight) return;
+    if (!img?.naturalWidth || !img?.naturalHeight || !faceBoxValid) return;
     imgSizeRef.current = { w: img.naturalWidth, h: img.naturalHeight };
     const next =
       initialCropBox ??
       defaultAvatarCropBox(faceBox, img.naturalWidth, img.naturalHeight);
     cropBoxRef.current = next;
     setCropBox(next);
-  }, [faceBox, initialCropBox]);
+    setLoadFailed(false);
+  }, [faceBox, faceBoxValid, initialCropBox]);
 
   useEffect(() => {
     initCropFromImage();
-  }, [initCropFromImage, photoId]);
+  }, [initCropFromImage, imageSrc]);
+
+  useEffect(() => {
+    const img = imgRef.current;
+    if (img?.complete) initCropFromImage();
+  }, [imageSrc, initCropFromImage]);
 
   useEffect(() => {
     if (!cropBox) return;
@@ -101,10 +121,19 @@ export default function AvatarCropEditor({
   }, [cropBox]);
 
   useEffect(() => {
-    const onResize = () => setLayoutTick((t) => t + 1);
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, []);
+    const stage = wrapRef.current;
+    const img = imgRef.current;
+    if (!stage || !img) return;
+    const bump = () => setLayoutTick((t) => t + 1);
+    const observer = new ResizeObserver(bump);
+    observer.observe(stage);
+    observer.observe(img);
+    window.addEventListener('resize', bump);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', bump);
+    };
+  }, [photoId, imageSrc]);
 
   useEffect(() => {
     const onPointerMove = (e: PointerEvent) => {
@@ -140,6 +169,16 @@ export default function AvatarCropEditor({
     };
   }, []);
 
+  const advanceSource = () => {
+    if (sourceIndex + 1 < sourceUrls.length) {
+      setCropBox(null);
+      cropBoxRef.current = null;
+      setSourceIndex((index) => index + 1);
+      return;
+    }
+    setLoadFailed(true);
+  };
+
   const startMove = (e: React.PointerEvent) => {
     if (saving || !cropBox) return;
     e.preventDefault();
@@ -170,7 +209,7 @@ export default function AvatarCropEditor({
 
   const resetCrop = () => {
     const { w, h } = imgSizeRef.current;
-    if (!w || !h) return;
+    if (!w || !h || !faceBoxValid) return;
     const next = defaultAvatarCropBox(faceBox, w, h);
     setCropBox(next);
   };
@@ -183,19 +222,37 @@ export default function AvatarCropEditor({
         Drag to reposition or use corners to resize. The circle shows how the avatar will appear.
       </p>
 
+      {!faceBoxValid && (
+        <p className="face-assign-error" role="alert">
+          Face bounds are invalid for this photo. Pick a different face thumbnail.
+        </p>
+      )}
+
       <div className="avatar-crop-editor-body">
         <div ref={wrapRef} className="avatar-crop-stage">
-          <img
-            ref={imgRef}
-            className="avatar-crop-photo"
-            src={mediaUrl(photoId)}
-            alt=""
-            draggable={false}
-            onLoad={() => {
-              initCropFromImage();
-              setLayoutTick((t) => t + 1);
-            }}
-          />
+          {faceBoxValid && imageSrc ? (
+            <img
+              key={`${photoId}:${sourceIndex}`}
+              ref={imgRef}
+              className="avatar-crop-photo"
+              src={imageSrc}
+              alt=""
+              draggable={false}
+              onLoad={() => {
+                initCropFromImage();
+                setLayoutTick((t) => t + 1);
+              }}
+              onError={() => advanceSource()}
+            />
+          ) : null}
+          {!cropBox && faceBoxValid && !loadFailed && (
+            <p className="people-empty avatar-crop-loading">Loading photo…</p>
+          )}
+          {loadFailed && (
+            <p className="face-assign-error avatar-crop-load-error" role="alert">
+              Could not load this photo for cropping.
+            </p>
+          )}
           {overlayStyle && (
             <div
               className="avatar-crop-frame"
@@ -226,7 +283,12 @@ export default function AvatarCropEditor({
             Back
           </button>
         )}
-        <button type="button" className="button-secondary" disabled={saving} onClick={resetCrop}>
+        <button
+          type="button"
+          className="button-secondary"
+          disabled={saving || !cropBox}
+          onClick={resetCrop}
+        >
           Reset framing
         </button>
         <button type="button" className="button-secondary" disabled={saving} onClick={onCancel}>

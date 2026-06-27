@@ -1,13 +1,12 @@
-import { lazy, Suspense, useCallback, useMemo } from 'react';
+import { Suspense, useCallback, useMemo } from 'react';
 import { api } from '../../api';
 import AppErrorBoundary from '../../components/AppErrorBoundary';
-import type { SettingsTab } from '../../components/SettingsView';
+import { SettingsView, type SettingsTab } from '@modules/settings';
 import RouteScreenFallback from '../RouteScreenFallback';
 import { contentNavigationRef } from '../navigationRef';
 
-const SettingsView = lazy(() => import('../../components/SettingsView'));
-import { useAppBootstrap } from '../../app/AppBootstrapContext';
-import { DEFAULT_SHELL_SETTINGS } from '../../app/shellSettings';
+import { useAppBootstrap } from '@shell/AppBootstrapContext';
+import { DEFAULT_SHELL_SETTINGS } from '@shell/shellSettings';
 import type { ThemePreference } from '../../shared/types';
 import { DEFAULT_AI_SETTINGS } from '../../shared/types';
 
@@ -67,6 +66,13 @@ export function SettingsRouteContent({ section }: Props) {
     [setSettings],
   );
 
+  const onHideNsfwChange = useCallback(
+    (value: boolean) => {
+      void api.updateGeneralSettings({ hideNsfw: value }).then(setSettings);
+    },
+    [setSettings],
+  );
+
   const onGeoSettingsChange = useCallback(
     (patch: Parameters<typeof api.updateGeoSettings>[0]) => {
       void api.updateGeoSettings(patch).then((geo) => {
@@ -106,6 +112,8 @@ export function SettingsRouteContent({ section }: Props) {
           onPreserveAppleOriginalsOnExportChange={onPreserveAppleOriginalsOnExportChange}
           hideLivePhotoCompanions={settings.hideLivePhotoCompanions !== false}
           onHideLivePhotoCompanionsChange={onHideLivePhotoCompanionsChange}
+          hideNsfw={settings.hideNsfw !== false}
+          onHideNsfwChange={onHideNsfwChange}
           geo={settings.geo}
           onGeoSettingsChange={onGeoSettingsChange}
           onRerunGpsBackfill={onRerunGpsBackfill}

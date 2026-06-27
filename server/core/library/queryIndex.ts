@@ -8,7 +8,9 @@ import { collectSearchFieldsForRecord } from '../searchFields';
 import { rebuildAiSummaryForPhoto } from '../ai/aiSummaryCompute';
 import { getFacesStore } from '../ai/facesStore';
 import { getCatalogMeta, getLibraryDb, scheduleLibraryFlush, setCatalogMeta } from './libraryDb';
-import { resolveEffectiveDate, type DateProvenance } from './provenance';
+import { runDeferredBatches } from './deferredBatch';
+import { resolveCaptureTaken } from '../capture/resolve';
+import type { EmbeddedCaptureHint } from '../../../src/shared/captureTaken';
 import { resolveEffectiveGeo, type GeoProvenance } from '../geo/geoProvenance';
 
 import type { MetadataStoreSqlite } from './metadataStoreSqlite';
@@ -127,9 +129,10 @@ export class SqliteFilterIndex implements QueryFilterIndex {
 
   getDateTakenMs(photoId: string): number | undefined {
     const row = getLibraryDb()
-      .prepare('SELECT effective_date_taken_ms FROM photos WHERE id = ?')
-      .get(photoId) as { effective_date_taken_ms: number } | undefined;
-    return row ? Number(row.effective_date_taken_ms) : undefined;
+      .prepare('SELECT capture_taken_ms FROM photos WHERE id = ?')
+      .get(photoId) as { capture_taken_ms: number | null } | undefined;
+    const ms = row?.capture_taken_ms;
+    return ms != null && ms > 0 ? Number(ms) : undefined;
   }
 
   getPhotosInDateRange(dateFromMs?: number, dateToMs?: number): Set<string> {
@@ -137,11 +140,11 @@ export class SqliteFilterIndex implements QueryFilterIndex {
     const clauses: string[] = [];
     const params: number[] = [];
     if (dateFromMs !== undefined) {
-      clauses.push('effective_date_taken_ms >= ?');
+      clauses.push('capture_taken_ms IS NOT NULL AND capture_taken_ms >= ?');
       params.push(dateFromMs);
     }
     if (dateToMs !== undefined) {
-      clauses.push('effective_date_taken_ms <= ?');
+      clauses.push('capture_taken_ms IS NOT NULL AND capture_taken_ms <= ?');
       params.push(dateToMs);
     }
     const rows = getLibraryDb()
@@ -275,11 +278,11 @@ function fallbackSearch(candidateSet: Set<string>, query: string): Set<string> {
   return result;
 }
 
-export interface CatalogSyncDateHints {
-  exifDateMs?: number;
+export interface CatalogSyncCaptureHints {
+  embeddedCapture?: EmbeddedCaptureHint;
   iosDateMs?: number;
-  pathDateMs?: number;
   messageDateMs?: number;
+  userDateOverride?: boolean;
 }
 
 export interface CatalogSyncGpsHints {
@@ -290,7 +293,7 @@ export interface CatalogSyncGpsHints {
 export function syncPhotoCatalogRow(
   record: PhotoRecord,
   metadataStore: MetadataStore,
-  hints: CatalogSyncDateHints & CatalogSyncGpsHints = {},
+  hints: CatalogSyncCaptureHints & CatalogSyncGpsHints = {},
 ): void {
   const metadata = metadataStore.getForSummary(record.id);
   const assignedCount = assignedPeopleCount(getFacesStore().getByPhoto(record.id));
@@ -298,24 +301,27 @@ export function syncPhotoCatalogRow(
 
   const existing = getLibraryDb()
     .prepare(
-      'SELECT date_provenance, gps_provenance, place_id, gps_latitude, gps_longitude FROM photos WHERE id = ?',
+      'SELECT capture_source, gps_provenance, place_id, gps_latitude, gps_longitude FROM photos WHERE id = ?',
     )
     .get(record.id) as {
-    date_provenance?: string;
+    capture_source?: string;
     gps_provenance?: string;
     place_id?: string | null;
     gps_latitude?: number | null;
     gps_longitude?: number | null;
   } | undefined;
 
-  const effective = resolveEffectiveDate({
+  const messageDateMs =
+    hints.messageDateMs ?? record.backupRef?.messageContext?.dateMs;
+
+  const capture = resolveCaptureTaken({
     photo: record,
-    metadata,
-    exifDateMs: hints.exifDateMs,
+    userDateMs: metadata?.dateTakenMs,
+    userDateOverride:
+      hints.userDateOverride ?? existing?.capture_source === 'user',
+    embedded: hints.embeddedCapture,
     iosDateMs: hints.iosDateMs,
-    pathDateMs: hints.pathDateMs,
-    messageDateMs: hints.messageDateMs,
-    currentProvenance: existing?.date_provenance as DateProvenance | undefined,
+    messageDateMs,
   });
 
   const effectiveGeo = resolveEffectiveGeo({
@@ -344,9 +350,9 @@ export function syncPhotoCatalogRow(
     .prepare(
       `INSERT INTO photos (id, location_id, path, name, ext, kind, size, mtime_ms, birthtime_ms,
         width, height, duration_ms, is_live_photo, live_photo_role, live_photo_companion_id,
-        live_photo_content_id, effective_date_taken_ms, date_provenance, assigned_people_count, rating,
+        live_photo_content_id, capture_taken_ms, capture_source, capture_confidence, assigned_people_count, rating,
         gps_latitude, gps_longitude, gps_provenance, place_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
          location_id = excluded.location_id,
          path = excluded.path,
@@ -363,8 +369,9 @@ export function syncPhotoCatalogRow(
          live_photo_role = excluded.live_photo_role,
          live_photo_companion_id = excluded.live_photo_companion_id,
          live_photo_content_id = excluded.live_photo_content_id,
-         effective_date_taken_ms = excluded.effective_date_taken_ms,
-         date_provenance = excluded.date_provenance,
+         capture_taken_ms = excluded.capture_taken_ms,
+         capture_source = excluded.capture_source,
+         capture_confidence = excluded.capture_confidence,
          assigned_people_count = excluded.assigned_people_count,
          rating = excluded.rating,
          gps_latitude = excluded.gps_latitude,
@@ -394,8 +401,9 @@ export function syncPhotoCatalogRow(
       record.livePhotoRole ?? null,
       record.livePhotoCompanionId ?? null,
       record.livePhotoContentId ?? null,
-      effective.ms,
-      effective.provenance,
+      capture.ms,
+      capture.source,
+      capture.confidence,
       assignedCount,
       rating,
       gpsLatitude,
@@ -502,6 +510,43 @@ export function backfillPhotoDenormalizedFields(): number {
   return result.changes;
 }
 
+const DENORM_BACKFILL_BATCH = 200;
+
+/** Non-blocking denormalized-field backfill — yields between photo batches. */
+export async function scheduleBackfillPhotoDenormalizedFields(): Promise<number> {
+  if (getCatalogMeta('denormalized_backfill_done', 0) === 1) return 0;
+
+  const rows = getLibraryDb()
+    .prepare('SELECT id FROM photos')
+    .all() as Array<{ id: string }>;
+  if (rows.length === 0) {
+    setCatalogMeta('denormalized_backfill_done', 1);
+    return 0;
+  }
+
+  const updateOne = getLibraryDb().prepare(
+    `UPDATE photos SET
+      assigned_people_count = (
+        SELECT COUNT(DISTINCT person_id) FROM faces
+        WHERE photo_id = photos.id AND person_id IS NOT NULL
+      ),
+      rating = (SELECT rating FROM photo_metadata WHERE photo_id = photos.id)
+     WHERE id = ?`,
+  );
+
+  let changes = 0;
+  await runDeferredBatches(rows, DENORM_BACKFILL_BATCH, async (batch) => {
+    for (const row of batch) {
+      const result = updateOne.run(String(row.id));
+      changes += result.changes;
+    }
+  });
+
+  scheduleLibraryFlush();
+  setCatalogMeta('denormalized_backfill_done', 1);
+  return changes;
+}
+
 function photoRecordFromDb(photoId: string): PhotoRecord | undefined {
   const row = getLibraryDb()
     .prepare(
@@ -549,6 +594,16 @@ export function rebuildPhotoSearch(photoId: string): void {
   }
 }
 
+/** Keep photo_tags nsfw row in sync with active analysis NSFW state (for search/tag features). */
+export function syncNsfwPhotoTag(photoId: string, active: boolean): void {
+  const db = getLibraryDb();
+  if (active) {
+    db.prepare(`INSERT OR IGNORE INTO photo_tags (photo_id, tag, kind) VALUES (?, 'nsfw', 'llm')`).run(photoId);
+  } else {
+    db.prepare(`DELETE FROM photo_tags WHERE photo_id = ? AND tag = 'nsfw' COLLATE NOCASE`).run(photoId);
+  }
+}
+
 export function backfillNsfwTagsFromAnalysisFlags(): number {
   const db = getLibraryDb();
   const rows = db
@@ -569,6 +624,35 @@ export function backfillNsfwTagsFromAnalysisFlags(): number {
     insert.run(String(row.photo_id));
     rebuildPhotoSearch(String(row.photo_id));
   }
+  scheduleLibraryFlush();
+  return rows.length;
+}
+
+const NSFW_TAG_BACKFILL_BATCH = 100;
+
+/** Non-blocking NSFW tag backfill — yields between photo batches. */
+export async function scheduleBackfillNsfwTagsFromAnalysisFlags(): Promise<number> {
+  const db = getLibraryDb();
+  const rows = db
+    .prepare(
+      `SELECT pa.photo_id AS photo_id
+       FROM photo_analysis pa
+       LEFT JOIN photo_tags pt
+         ON pt.photo_id = pa.photo_id AND pt.tag = 'nsfw' COLLATE NOCASE
+       WHERE pa.is_nsfw = 1 AND pa.nsfw_dismissed = 0 AND pt.photo_id IS NULL`,
+    )
+    .all() as Array<{ photo_id: string }>;
+  if (rows.length === 0) return 0;
+
+  const insert = db.prepare(
+    `INSERT OR IGNORE INTO photo_tags (photo_id, tag, kind) VALUES (?, 'nsfw', 'llm')`,
+  );
+  await runDeferredBatches(rows, NSFW_TAG_BACKFILL_BATCH, async (batch) => {
+    for (const row of batch) {
+      insert.run(String(row.photo_id));
+      rebuildPhotoSearch(String(row.photo_id));
+    }
+  });
   scheduleLibraryFlush();
   return rows.length;
 }

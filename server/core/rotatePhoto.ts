@@ -3,6 +3,7 @@ import * as path from 'path';
 import sharp from 'sharp';
 import { encodeImageToFile } from './sharpEncode';
 import type { EditorProject, RotateDirection } from '../../src/shared/types';
+import { withPreservedMetadata } from './capture/preserveMetadata';
 import { isReadOnlyLocation } from './backups/detect';
 import { resolvePhotoDiskPath } from './backups/resolve';
 import {
@@ -20,6 +21,9 @@ import type { MediaManagerDeps } from './services/deps';
 import type { ScanService } from './services/ScanService';
 import { rotateFacesForPhoto } from './imageStraighten';
 import { applyPhotoChanges } from './photoChangePipeline';
+import { getMetadataStore } from './metadata';
+import { syncPhotoCatalogRow } from './library/queryIndex';
+import { readScanEmbeddedHints } from './scanEmbedded';
 
 async function rotateImageFile(
   filePath: string,
@@ -33,18 +37,18 @@ async function rotateImageFile(
   return { buffer: data, width: info.width, height: info.height };
 }
 
-async function writeImageBuffer(buffer: Buffer, outPath: string, ext: string): Promise<void> {
-  await encodeImageToFile(sharp(buffer), ext, outPath);
-}
-
-async function overwriteRotatedFile(
+async function writeRotatedFilePreservingMetadata(
   filePath: string,
   direction: RotateDirection,
 ): Promise<{ width: number; height: number; size: number; mtimeMs: number }> {
   const ext = path.extname(filePath).toLowerCase();
   const tmp = `${filePath}.rotate-${process.pid}${ext}`;
-  const { buffer, width, height } = await rotateImageFile(filePath, direction);
-  await writeImageBuffer(buffer, tmp, ext);
+  const angle = direction === 'cw' ? 90 : -90;
+  let pipeline = sharp(filePath, { failOn: 'truncated', sequentialRead: true })
+    .rotate()
+    .rotate(angle);
+  pipeline = await withPreservedMetadata(pipeline, filePath, { orientation: 1 });
+  await encodeImageToFile(pipeline, ext, tmp);
   try {
     if (fs.existsSync(filePath)) {
       fs.unlinkSync(filePath);
@@ -59,7 +63,21 @@ async function overwriteRotatedFile(
     throw err;
   }
   const stat = fs.statSync(filePath);
-  return { width, height, size: stat.size, mtimeMs: stat.mtimeMs };
+  return { width: 0, height: 0, size: stat.size, mtimeMs: stat.mtimeMs };
+}
+
+async function overwriteRotatedFile(
+  filePath: string,
+  direction: RotateDirection,
+): Promise<{ width: number; height: number; size: number; mtimeMs: number }> {
+  const result = await writeRotatedFilePreservingMetadata(filePath, direction);
+  const meta = await sharp(filePath, { failOn: 'none' }).metadata();
+  return {
+    width: meta.width ?? 0,
+    height: meta.height ?? 0,
+    size: result.size,
+    mtimeMs: result.mtimeMs,
+  };
 }
 
 async function rotateEditProjectFiles(
@@ -170,6 +188,13 @@ export async function rotatePhoto(
         },
       ],
       { emit: false, flush: false },
+    );
+    const embedded = await readScanEmbeddedHints(diskPath, photo.ext);
+    const updated = index.get(photoId)!;
+    syncPhotoCatalogRow(
+      { ...updated, width, height, size: stat.size, mtimeMs: stat.mtimeMs },
+      getMetadataStore(),
+      { embeddedCapture: embedded.embeddedCapture },
     );
   }
 

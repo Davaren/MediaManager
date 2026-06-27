@@ -1,4 +1,5 @@
 import { isMobile } from '../platform';
+import { faceUrl } from '../mediaUrls';
 import type { ThumbPriority } from './ThumbLoader';
 
 const PRIORITY_RANK: Record<ThumbPriority, number> = {
@@ -98,7 +99,6 @@ class FaceCropLoaderImpl {
 
   private async load(item: QueueItem): Promise<void> {
     try {
-      const { faceUrl } = await import('../mediaUrls');
       const url = faceUrl(item.faceId);
       const response = await fetch(url);
       if (!response.ok) throw new Error(`Face crop fetch failed: ${response.status}`);

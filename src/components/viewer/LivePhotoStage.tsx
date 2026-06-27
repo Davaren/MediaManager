@@ -28,8 +28,10 @@ export default function LivePhotoStage({
 }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const motionAttemptedRef = useRef(false);
   const [playing, setPlaying] = useState(false);
   const [playbackFailed, setPlaybackFailed] = useState(false);
+  const [motionAttempted, setMotionAttempted] = useState(false);
   const [showHint, setShowHint] = useState(
     () => !loadLayoutPrefs().livePhotoHoldHintDismissed,
   );
@@ -53,6 +55,8 @@ export default function LivePhotoStage({
 
   useEffect(() => {
     stopMotion();
+    motionAttemptedRef.current = false;
+    setMotionAttempted(false);
     setPlaybackFailed(false);
   }, [photo.id, stillSrc, motionVideoSrc, stopMotion]);
 
@@ -62,6 +66,8 @@ export default function LivePhotoStage({
     if (slideshowActive || !motionVideoSrc || playbackFailed) return;
     const video = videoRef.current;
     if (!video) return;
+    motionAttemptedRef.current = true;
+    setMotionAttempted(true);
     setPlaying(true);
     void video.play().catch(() => {
       setPlaybackFailed(true);
@@ -122,15 +128,16 @@ export default function LivePhotoStage({
           src={motionVideoSrc}
           playsInline
           muted
-          preload="metadata"
+          preload="none"
           onError={() => {
+            if (!motionAttemptedRef.current) return;
             setPlaybackFailed(true);
             setPlaying(false);
           }}
           onEnded={stopMotion}
         />
       )}
-      {playbackFailed && motionVideoSrc && (
+      {playbackFailed && motionAttempted && motionVideoSrc && (
         <div className="live-photo-fallback">
           <button
             type="button"

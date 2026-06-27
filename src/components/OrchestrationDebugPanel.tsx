@@ -1,3 +1,8 @@
+import {
+  moduleOwnerLabel,
+  orchestrationSubscriberOwner,
+  type ModuleOwnerId,
+} from '../shared/moduleLayout';
 import { useOrchestrationBypass } from '../orchestration/OrchestrationProvider';
 import type { OrchestrationEventGroup } from '../orchestration/bus';
 import { ORCHESTRATION_INLINE_BYPASS_SUBSCRIBERS } from '../orchestration/inlineBypass';
@@ -6,20 +11,26 @@ function EndpointChip({
   id,
   label,
   description,
+  owner,
   skipped,
   onToggle,
 }: {
   id: string;
   label: string;
   description: string;
+  owner?: ModuleOwnerId;
   skipped: boolean;
   onToggle: (skipped: boolean) => void;
 }) {
+  const ownerLabel = owner ? moduleOwnerLabel(owner) : null;
   return (
     <label className={`orchestration-endpoint-chip${skipped ? ' orchestration-endpoint-chip--skipped' : ''}`}>
       <input type="checkbox" checked={skipped} onChange={(e) => onToggle(e.target.checked)} />
       <span title={description}>
-        <strong>{label}</strong>
+        <span className="orchestration-endpoint-chip-title">
+          <strong>{label}</strong>
+          {ownerLabel ? <span className="debug-module-pill">{ownerLabel}</span> : null}
+        </span>
         <span className="debug-bypass-key">{id}</span>
       </span>
     </label>
@@ -77,6 +88,7 @@ function EventGroupCard({
                 id={pub.id}
                 label={pub.label}
                 description={pub.description}
+                owner={pub.source === 'ipc' ? 'server' : pub.source === 'client' ? 'shell' : 'orchestration'}
                 skipped={isPublisherSkipped(pub.id)}
                 onToggle={(skipped) => setPublisherSkipped(pub.id, skipped)}
               />
@@ -98,6 +110,7 @@ function EventGroupCard({
                 id={sub.id}
                 label={sub.label}
                 description={sub.description}
+                owner={orchestrationSubscriberOwner(sub.id)}
                 skipped={isSubscriberSkipped(sub.id)}
                 onToggle={(skipped) => setSubscriberSkipped(sub.id, skipped)}
               />
@@ -127,8 +140,10 @@ export default function OrchestrationDebugPanel({ embedded = false }: { embedded
     <>
       <div className="settings-card">
         <p className="settings-section-desc">
-          One card per event topic. Checked = skip that publisher or subscriber. Registry-driven
-          from <code>src/orchestration/registry.ts</code>.
+          One card per event topic. Checked = skip that publisher or subscriber. Registry in{' '}
+          <code>src/orchestration/registry.ts</code>; module-owned subscribers in{' '}
+          <code>src/modules/&lt;name&gt;/orchestration/busSubscribers.ts</code>. Pills show
+          the owning module or layer.
         </p>
       </div>
 
@@ -185,10 +200,10 @@ export default function OrchestrationDebugPanel({ embedded = false }: { embedded
 
       {ORCHESTRATION_INLINE_BYPASS_SUBSCRIBERS.length > 0 && (
         <>
-          <h4 className="settings-subsection-title">Inline grid bypasses</h4>
+          <h4 className="settings-subsection-title">Kernel grid bypasses</h4>
           <div className="settings-card orchestration-event-row">
             <p className="settings-section-desc">
-              Checked in the patchable grid store directly (no bus subscriber).
+              Checked in <code>@kernel/library-grid</code> directly (no bus subscriber).
             </p>
             <div className="orchestration-endpoint-row">
               {ORCHESTRATION_INLINE_BYPASS_SUBSCRIBERS.map((entry) => (
@@ -197,6 +212,7 @@ export default function OrchestrationDebugPanel({ embedded = false }: { embedded
                   id={entry.id}
                   label={entry.label}
                   description={entry.description}
+                  owner={orchestrationSubscriberOwner(entry.id)}
                   skipped={isSubscriberSkipped(entry.id)}
                   onToggle={(skipped) => setSubscriberSkipped(entry.id, skipped)}
                 />

@@ -2,7 +2,7 @@ import type { ReactNode, Ref } from 'react';
 import { useEffect, useRef } from 'react';
 import PhotoGrid from './PhotoGrid';
 import ViewLoading from './ViewLoading';
-import { useLibraryGrid, type LibraryGridController, type UseLibraryGridResult } from '../libraryGrid/useLibraryGrid';
+import { useLibraryGrid, type LibraryGridController, type UseLibraryGridResult } from '@kernel/library-grid';
 import type { PhotosQueryOptions, PhotoSection, PhotoSummary } from '../shared/types';
 import type { LibraryViewMode } from '../shared/viewMode';
 
@@ -23,6 +23,7 @@ export interface WindowedMediaGridProps {
 
   selectedPhotoId?: string | null;
   selectedIds?: Set<string>;
+  resolveSelectionId?: (photo: PhotoSummary) => string;
   similarDistances?: Map<string, number>;
   onPreview: (photoId: string) => void;
   onEditMetadata?: (photoId: string) => void;

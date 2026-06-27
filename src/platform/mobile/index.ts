@@ -54,7 +54,7 @@ import {
   toPhotoSummary,
 } from './store';
 import { createMobilePhotoQueryRepository } from './mobilePhotoQueryRepository';
-import { bumpMobileCatalogRevision, isMobileCatalogMigrated, updateMobileMetadataInDb } from './mobileCatalogDb';
+import { bumpMobileCatalogRevision, updateMobileMetadataInDb } from './mobileCatalogDb';
 import { getMobileLocationCounts } from './mobileSqlQuery';
 
 const GALLERY_LOCATION_ID = 'device-gallery';
@@ -139,6 +139,8 @@ void API_ROUTE_MANIFEST;
 export function createMobileApi(): MediaManagerApi {
   return {
     isReady: () => loadMobileStore().then(() => undefined),
+    isCatalogReady: () => loadMobileStore().then(() => undefined),
+    notifyAppLoadInteractive: async () => undefined,
 
     getSettings: async () => {
       await ensureGalleryLocationReady();
@@ -164,15 +166,7 @@ export function createMobileApi(): MediaManagerApi {
     getLocationStatus: async () => null,
     getLocationCounts: async () => {
       await ensureGalleryIndexed();
-      if (await isMobileCatalogMigrated()) {
-        return getMobileLocationCounts();
-      }
-      const store = getMobileStoreSync();
-      const byLocation: Record<string, number> = {};
-      for (const photo of Object.values(store.index.photos)) {
-        byLocation[photo.locationId] = (byLocation[photo.locationId] ?? 0) + 1;
-      }
-      return { total: Object.keys(store.index.photos).length, byLocation };
+      return getMobileLocationCounts();
     },
     renameLocation: async (id, label) => {
       const store = await loadMobileStore();
@@ -609,7 +603,6 @@ export function createMobileApi(): MediaManagerApi {
       totalBytes: 0,
     }),
     clearCache: async () => ({ cleared: [], clearedGroups: [], freedBytes: 0 }),
-    getMigrationStatus: async () => ({ migrating: false }),
 
     hasEdits: async (photoId) => hasMobileEdits(photoId) || !!getMobileStoreSync().editFlags[photoId],
     getEditProject: async (photoId) => getMobileEditProject(photoId),

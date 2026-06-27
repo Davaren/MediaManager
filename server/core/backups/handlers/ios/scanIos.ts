@@ -26,6 +26,7 @@ import {
 } from '../../../livePhotoLink';
 import { useSqliteCatalog } from '../../../library/storePlan';
 import { syncPhotoCatalogWithIosDate, syncPhotoCatalogWithIosGps, syncScannedPhotoToLibrary } from '../../../library/backupCatalogSync';
+import { ScanStagingSession } from '../../../library/scanStaging';
 
 function createAdapter(session: IosKeybagSession): ManifestAdapter {
   return createIosManifestAdapter(session);
@@ -89,12 +90,13 @@ export async function scanIosBackupWithAdapter(
       }
     }
 
-    const seen = new Set<string>();
+    const staging = new ScanStagingSession(location.id);
     let found = 0;
     let processed = 0;
 
     for (const entry of entries) {
       if (options.shouldCancel?.()) {
+        staging.discard();
         finishCancelledScan(location, index, onProgress, {
           found,
           processed,
@@ -106,7 +108,7 @@ export async function scanIosBackupWithAdapter(
       found++;
       await maybeYield();
       const id = backupPhotoId(session.handlerId, location.id, entry.fileID);
-      seen.add(id);
+      staging.addSeen(id);
 
       const blobPath = adapter.resolveBlobPath(entry.fileID);
       if (!blobPath) continue;
@@ -193,7 +195,7 @@ export async function scanIosBackupWithAdapter(
         if (record) {
           await syncScannedPhotoToLibrary(record, {
             seedEmbedded: false,
-            dateHints: { messageDateMs: sms?.dateMs },
+            captureHints: { messageDateMs: sms?.dateMs },
           });
         }
       }
@@ -210,14 +212,26 @@ export async function scanIosBackupWithAdapter(
       await maybeYield(processed);
     }
 
-    const toRemove: string[] = [];
-    index.forEachByLocation(location.id, (photo) => {
-      if (!seen.has(photo.id)) toRemove.push(photo.id);
+    onProgress({
+      locationId: location.id,
+      phase: 'syncing-catalog',
+      found,
+      processed,
+      currentFolder: 'backup root',
+      stepDone: 0,
+      stepTotal: 0,
     });
-    for (const id of toRemove) {
-      index.remove(id);
-      await maybeYield();
-    }
+    await staging.finish(index, (stepDone, stepTotal) => {
+      onProgress({
+        locationId: location.id,
+        phase: 'syncing-catalog',
+        found,
+        processed,
+        currentFolder: 'backup root',
+        stepDone,
+        stepTotal,
+      });
+    });
 
     try {
       const photosRef =
@@ -294,6 +308,13 @@ export async function scanIosBackupWithAdapter(
         },
       },
     );
+    onProgress({
+      locationId: location.id,
+      phase: 'flushing',
+      found,
+      processed,
+      currentFolder: 'backup root',
+    });
     index.flushPendingHashMetaSync?.();
   } finally {
     adapter.close();

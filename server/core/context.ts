@@ -87,19 +87,21 @@ import { rotatePhoto as rotatePhotoCore } from './rotatePhoto';
 import { getMetadataStore } from './metadata';
 import { HashStore } from './hashStore';
 import { createPhotoIndex } from './catalogStores';
-import { whenCatalogReady, isCatalogMigrating } from './library/init';
 import { initRepositories } from './repositories';
 import { SettingsStore } from './store';
-import {
-  bypassStartupLocations,
-  bypassStartupMetadata,
-  bypassStartupPeople,
-} from '../../src/shared/startupBypass';
-import { bootMark, bootTimedSync } from '../../src/shared/bootLog';
+import { bootMark } from '../../src/shared/bootLog';
 import { PhoneBrowserService } from './backups/phone/service';
 import { BackupPasswordStore } from './backupPasswordStore';
 import type { SecretCrypto } from './secretCrypto';
 import { AiService } from './services/AiService';
+import { CharacterSheetService } from './ai/characterSheetService';
+import type {
+  CharacterSheetBuildRequest,
+  CharacterSheetEraKey,
+  CharacterSheetNormalizeRequest,
+  CharacterSheetSlotAssignRequest,
+} from '../../src/shared/characterSheet';
+import { panelAbsolutePath } from './ai/characterSheetStorage';
 import { BackupService } from './services/BackupService';
 import { MediaService } from './services/MediaService';
 import { OrganizeService } from './services/OrganizeService';
@@ -107,13 +109,26 @@ import { QueryService } from './services/QueryService';
 import { ScanService, collectLocationIdsToRemove } from './services/ScanService';
 import { MetadataEmbedService } from './services/MetadataEmbedService';
 import { GeoService } from './services/GeoService';
-import { purgePhotoArtifacts } from './purgeArtifacts';
-import { clearCacheCategories, getCacheStats } from './cacheManagement';
+import {
+  purgeLocationFileArtifactsSync,
+} from './artifacts/purge';
+import { configureArtifactPaths } from './artifacts/paths';
+import { getCacheStats } from './cacheManagement';
+import { applyPhotoMetadataUpdate } from './context/photoMetadataUpdate';
+import { buildAssistantDeps } from './context/assistantDeps';
+import {
+  buildAssistantHost,
+  buildGenerationReferenceDeps,
+  enrichStartGenerationRequest,
+  saveAssistantGeneratedImage,
+} from './context/assistantRuntime';
+import { orchestrateClearCache } from './context/clearCache';
+import { scheduleStartupMaintenance } from './context/startupMaintenance';
+import { signalAppLoadInteractive } from './context/appLoadInteractive';
 import type { MediaManagerDeps } from './services/deps';
 import type { EventChannel, MediaFileResult, TrashItemFn } from './services/types';
 import { createDefaultTrashItem } from './trashFile';
 import * as fs from 'fs';
-import { personAvatarPath } from './ai/personAvatar';
 import { setPersonAvatarPhotoResolver } from './ai/personAvatarPhoto';
 import { resolvePhotoDiskPath } from './backups/resolve';
 import { resolveEffectivePhotoPath } from './edits';
@@ -123,6 +138,8 @@ export type { EventChannel, TrashItemFn, MediaFileResult };
 export interface MediaManagerOptions {
   trashItem?: TrashItemFn;
   secretCrypto?: SecretCrypto;
+  /** Reuse settings loaded during shell bootstrap to avoid a second read/migrate pass. */
+  settings?: SettingsStore;
 }
 
 export class MediaManagerContext {
@@ -132,6 +149,7 @@ export class MediaManagerContext {
   private queryService: QueryService;
   private mediaService: MediaService;
   private aiService: AiService;
+  private characterSheetService: CharacterSheetService;
   private backupService: BackupService;
   private organizeService: OrganizeService;
   private metadataEmbedService: MetadataEmbedService;
@@ -141,7 +159,7 @@ export class MediaManagerContext {
     bootMark('context:constructor:start');
     const trashItem = options.trashItem ?? createDefaultTrashItem();
     bootMark('context:settings:start');
-    const settings = new SettingsStore();
+    const settings = options.settings ?? new SettingsStore();
     bootMark('context:settings:done');
     const passwordStore = new BackupPasswordStore(options.secretCrypto);
     const hashStore = new HashStore();
@@ -153,6 +171,7 @@ export class MediaManagerContext {
       (id) => metadataStore.getForSummary(id),
     );
     bootMark('context:photo-index:done');
+    configureArtifactPaths((id) => index.get(id)?.locationId);
     const phoneBrowser = new PhoneBrowserService(index);
 
     this.deps = {
@@ -186,6 +205,21 @@ export class MediaManagerContext {
     );
     this.mediaService = new MediaService(this.deps, this.scanService, this.organizeService);
     this.aiService = new AiService(this.deps, this.scanService);
+    this.characterSheetService = new CharacterSheetService({
+      queryPhotos: (options) => this.queryService.queryPhotos(options),
+      getPhotoKind: (photoId) => this.getPhoto(photoId)?.kind ?? 'photo',
+      resolvePhotoSourcePath: async (photoId) => {
+        const photo = this.deps.index.get(photoId);
+        if (!photo) return null;
+        const location = this.deps.settings.get().locations.find((l) => l.id === photo.locationId);
+        try {
+          const diskPath = await resolvePhotoDiskPath(photo, location);
+          return resolveEffectivePhotoPath(photoId, diskPath);
+        } catch {
+          return null;
+        }
+      },
+    });
     this.geoService = new GeoService(this.deps, this.queryService);
     setPersonAvatarPhotoResolver(async (photoId) => {
       const photo = this.deps.index.get(photoId);
@@ -209,81 +243,16 @@ export class MediaManagerContext {
 
     bootMark('context:services:done');
     bootMark('context:constructor:done');
-    setImmediate(() => this.runStartupMaintenance());
+    setImmediate(() =>
+      scheduleStartupMaintenance({
+        deps: this.deps,
+        scanService: this.scanService,
+        queryService: this.queryService,
+        aiService: this.aiService,
+        emit: (channel, payload) => this.emit(channel, payload),
+      }),
+    );
 
-    // When the one-time catalog migration runs in the background, refresh the UI
-    // once it finishes so the (initially empty) library populates.
-    if (isCatalogMigrating()) {
-      void whenCatalogReady().then(() => {
-        this.queryService.invalidateCaches();
-        this.emit('photos:changed', null);
-      });
-    }
-  }
-
-  /** Reports whether the first-run catalog migration is still running in the background. */
-  getMigrationStatus(): { migrating: boolean } {
-    return { migrating: isCatalogMigrating() };
-  }
-
-  private runStartupMaintenance(): void {
-    // Catalog-dependent maintenance must not run against a half-migrated (or empty)
-    // catalog, so wait for the background migration to finish first.
-    void whenCatalogReady().then(() => this.runStartupMaintenanceTasks());
-  }
-
-  private runStartupMaintenanceTasks(): void {
-    const { repositories } = this.deps;
-
-    if (!bypassStartupMetadata()) {
-      const locationPathById = new Map(
-        this.deps.settings.get().locations.map((location) => [location.id, location.path]),
-      );
-      bootMark('maintenance:date-backfill:start');
-      void this.runDeferredDateBackfill(locationPathById, repositories.metadata).finally(() =>
-        bootMark('maintenance:date-backfill:done'),
-      );
-    } else {
-      bootMark('maintenance:date-backfill:skipped');
-    }
-
-    if (!bypassStartupLocations()) {
-      bootTimedSync('maintenance:purge-orphaned', () => this.scanService.purgeOrphanedPhotos());
-      bootTimedSync('maintenance:reconcile-backups', () =>
-        this.scanService.reconcileBackupSessionsOnStartup(),
-      );
-      bootTimedSync('maintenance:rescan-empty', () =>
-        this.scanService.rescanEmptyLocationsOnStartup(),
-      );
-    } else {
-      bootMark('maintenance:locations:skipped');
-    }
-
-    if (!bypassStartupPeople()) {
-      bootTimedSync('maintenance:face-reconcile', () =>
-        this.aiService.reconcileFacePersonAssignmentsOnStartup(),
-      );
-    } else {
-      bootMark('maintenance:people:skipped');
-    }
-  }
-
-  private async runDeferredDateBackfill(
-    locationPathById: Map<string, string>,
-    metadataStore: import('./repositories').MetadataRepository,
-  ): Promise<void> {
-    const DATE_BACKFILL_BATCH = 500;
-    let backfilledDates = 0;
-    let correctedDates = 0;
-    for (const batch of metadataStore.iterBackfillCandidates('all', DATE_BACKFILL_BATCH)) {
-      const photos = batch.map((row) => row.photo);
-      backfilledDates += metadataStore.backfillMissingDateTaken(photos);
-      correctedDates += metadataStore.backfillIncorrectDateTaken(photos, locationPathById);
-    }
-    if (backfilledDates > 0 || correctedDates > 0) {
-      this.queryService.invalidateCaches();
-      this.emit('photos:changed', null);
-    }
   }
 
   on(channel: EventChannel, listener: (payload: unknown) => void): () => void {
@@ -316,6 +285,10 @@ export class MediaManagerContext {
     this.scanService.flush();
   }
 
+  notifyAppLoadInteractive(): void {
+    signalAppLoadInteractive('renderer');
+  }
+
   getSettings(): Settings {
     return this.scanService.getSettings();
   }
@@ -337,7 +310,7 @@ export class MediaManagerContext {
   updateGeneralSettings(
     patch: Pick<
       Settings,
-      'embedMetadataOnSave' | 'hideLivePhotoCompanions' | 'scanOnLoad' | 'preserveAppleOriginalsOnExport'
+      'embedMetadataOnSave' | 'hideLivePhotoCompanions' | 'hideNsfw' | 'scanOnLoad' | 'preserveAppleOriginalsOnExport'
     >,
   ): Settings {
     return this.scanService.updateGeneralSettings(patch);
@@ -365,14 +338,14 @@ export class MediaManagerContext {
 
   createAssistantVoiceSession(request: AssistantVoiceSessionRequest = {}) {
     const ai = normalizeAiSettings(this.getSettings().ai);
-    const sessionConfig = buildVoiceSessionConfig(ai, this.assistantDeps(), request);
+    const sessionConfig = buildVoiceSessionConfig(ai, buildAssistantDeps(this.assistantHost()), request);
     return this.aiService.createAssistantVoiceSession(sessionConfig);
   }
 
   async runAssistantVoiceTool(body: AssistantVoiceToolRequest) {
     const ai = normalizeAiSettings(this.getSettings().ai);
     const { runDirectAgentTool } = await import('./ai/agentTools/loop');
-    const deps = this.assistantDeps();
+    const deps = buildAssistantDeps(this.assistantHost());
     const people = deps.listPeople();
     const locations = deps.getLocations();
     return runDirectAgentTool(
@@ -400,89 +373,33 @@ export class MediaManagerContext {
 
   async runAssistantChat(request: AssistantChatRequest): Promise<AssistantChatResponse> {
     const ai = normalizeAiSettings(this.getSettings().ai);
-    return runLibraryAssistantTurn(request, ai, this.assistantDeps());
+    return runLibraryAssistantTurn(request, ai, buildAssistantDeps(this.assistantHost()));
   }
 
   async confirmAssistantAction(
     request: AssistantConfirmRequest,
   ): Promise<AssistantConfirmResponse> {
     const ai = normalizeAiSettings(this.getSettings().ai);
-    return confirmAssistantAction(request, ai, this.assistantDeps());
+    return confirmAssistantAction(request, ai, buildAssistantDeps(this.assistantHost()));
   }
 
   async saveAssistantGeneratedImage(
     request: import('../../src/shared/types').SaveAssistantGeneratedImageRequest,
   ): Promise<import('../../src/shared/types').SaveAssistantGeneratedImageResult> {
-    const { downloadGeneratedImageBuffer, suggestGeneratedMediaFilename } = await import(
-      './ai/saveGeneratedImage'
-    );
-    try {
-      const kind = request.kind ?? 'image';
-      const proxyMatch = request.url.match(/\/ai\/generate\/([^/]+)\/preview/);
-      let buffer: Buffer;
-      let mime: string;
-      let ext: string;
-      if (proxyMatch) {
-        const preview = await this.aiService.getGenerationPreview(proxyMatch[1]!);
-        buffer = preview.buffer;
-        mime = preview.mimeType;
-        const { extensionFromMime } = await import('./ai/saveGeneratedImage');
-        ext = extensionFromMime(mime, kind);
-      } else {
-        const downloaded = await downloadGeneratedImageBuffer(request.url, kind);
-        buffer = downloaded.buffer;
-        mime = downloaded.mime;
-        ext = downloaded.ext;
-      }
-      const filename = suggestGeneratedMediaFilename(request.prompt, ext, kind, {
-        personName: request.subjectPersonName,
-      });
-      return {
-        ok: true,
-        filename,
-        mimeType: mime,
-        dataBase64: buffer.toString('base64'),
-      };
-    } catch (err) {
-      return {
-        ok: false,
-        error: err instanceof Error ? err.message : String(err),
-      };
-    }
+    return saveAssistantGeneratedImage(request, (jobId) => this.aiService.getGenerationPreview(jobId));
   }
 
   startGeneration(request: import('../../src/shared/types').StartGenerationRequest) {
-    let req = request;
-    if (!req.subject?.trim()) {
-      req = { ...req, subject: req.prompt };
-    }
-    if (req.personId && !req.subjectPersonName) {
-      const person = this.listPeople().find((p) => p.id === req.personId);
-      if (person) {
-        req = { ...req, subjectPersonName: person.name };
-      }
-    }
+    const req = enrichStartGenerationRequest(request, () => this.listPeople());
     return this.aiService.startGeneration(
       req,
       (id) => this.getPhoto(id)?.path ?? null,
-      this.generationReferenceDeps(),
+      buildGenerationReferenceDeps({
+        getPhoto: (id) => this.getPhoto(id),
+        listPeople: () => this.listPeople(),
+        queryPhotos: (options) => this.queryService.queryPhotos(options),
+      }),
     );
-  }
-
-  private generationReferenceDeps(): import('./ai/generationReferenceResolve').GenerationReferenceJobDeps {
-    return {
-      getPhotoFilePath: (id) => this.getPhoto(id)?.path ?? null,
-      listPeople: () => this.listPeople(),
-      getPersonAvatarPath: (personId) => {
-        const p = personAvatarPath(personId);
-        try {
-          return fs.existsSync(p) ? p : null;
-        } catch {
-          return null;
-        }
-      },
-      queryPhotos: (options) => this.queryService.queryPhotos(options),
-    };
   }
 
   getGenerationStatus(jobId: string) {
@@ -493,30 +410,20 @@ export class MediaManagerContext {
     return this.aiService.getGenerationPreview(jobId);
   }
 
-  private assistantDeps() {
-    return {
-      queryPhotosCount: (options: PhotosQueryOptions) => this.queryService.queryPhotosCount(options),
-      queryPhotos: (options: PhotosQueryOptions) => this.queryService.queryPhotos(options),
+  private assistantHost() {
+    return buildAssistantHost({
+      queryService: this.queryService,
       listPeople: () => this.listPeople(),
       getLocations: () => this.getSettings().locations,
-      findSimilar: (photoId: string, options?: FindSimilarOptions) =>
-        this.findSimilar(photoId, options),
-      getPhotoAnalysis: (photoId: string) => this.getPhotoAnalysis(photoId),
-      getPhotoMetadata: (photoId: string) => this.getPhotoMetadata(photoId),
-      getPhotoFilePath: (photoId: string) => this.getPhoto(photoId)?.path ?? null,
-      getPersonAvatarPath: (personId: string) => {
-        const p = personAvatarPath(personId);
-        try {
-          return fs.existsSync(p) ? p : null;
-        } catch {
-          return null;
-        }
-      },
-      planOrganize: (options: OrganizeOptions) => this.planOrganize(options),
-      applyOrganize: (plan: OrganizePlan) => this.applyOrganize(plan),
-      scanDupes: (options: DupeScanOptions) => this.scanDupes(options),
-      startAnalysis: (options: AnalyzeOptions) => this.startAnalysis(options),
-    };
+      findSimilar: (photoId, options) => this.findSimilar(photoId, options),
+      getPhotoAnalysis: (photoId) => this.getPhotoAnalysis(photoId),
+      getPhotoMetadata: (photoId) => this.getPhotoMetadata(photoId),
+      getPhoto: (id) => this.getPhoto(id),
+      planOrganize: (options) => this.planOrganize(options),
+      applyOrganize: (plan) => this.applyOrganize(plan),
+      scanDupes: (options) => this.scanDupes(options),
+      startAnalysis: (options) => this.startAnalysis(options),
+    });
   }
 
   getHardwareProfile() {
@@ -587,9 +494,7 @@ export class MediaManagerContext {
     if (options?.purgeArtifacts) {
       const locations = this.deps.settings.get().locations;
       for (const removeId of collectLocationIdsToRemove(id, locations)) {
-        for (const photoId of this.deps.index.getIdsByLocation(removeId)) {
-          purgePhotoArtifacts(photoId, this.deps.metadataStore);
-        }
+        purgeLocationFileArtifactsSync(removeId);
       }
     }
     const updated = this.scanService.removeLocation(id, options);
@@ -662,23 +567,16 @@ export class MediaManagerContext {
   }
 
   async updatePhotoMetadata(id: string, patch: PhotoMetadataUpdate): Promise<PhotoMetadata> {
-    const gpsTouched =
-      patch.gpsLatitude !== undefined ||
-      patch.gpsLongitude !== undefined ||
-      patch.gpsCleared !== undefined;
-    const result = this.scanService.updatePhotoMetadata(id, patch);
-    if (this.deps.settings.get().embedMetadataOnSave) {
-      const embed = await this.metadataEmbedService.embedPhotoMetadata(id);
-      if (embed.status === 'failed') {
-        throw new Error(embed.error ?? 'Could not embed metadata in file.');
-      }
-    }
-    this.queryService.reindexPhoto(id);
-    if (gpsTouched && this.deps.settings.get().geo?.geoGeocodingEnabled) {
-      const { geocodePhotoIfEnabled } = await import('./geo/geocodeJob');
-      void geocodePhotoIfEnabled(id, this.deps.settings.get().geo);
-    }
-    return result;
+    return applyPhotoMetadataUpdate(
+      {
+        settings: this.deps.settings,
+        scanService: this.scanService,
+        metadataEmbedService: this.metadataEmbedService,
+        queryService: this.queryService,
+      },
+      id,
+      patch,
+    );
   }
 
   syncPhotos(sinceRevision: number) {
@@ -859,6 +757,84 @@ export class MediaManagerContext {
     return this.aiService.getPersonDetail(personId);
   }
 
+  listCharacterReferenceSheets(personId: string) {
+    return this.characterSheetService.listManifest(personId);
+  }
+
+  getCharacterReferenceSheet(personId: string, eraKey: CharacterSheetEraKey) {
+    return this.characterSheetService.getSheet(personId, eraKey);
+  }
+
+  setCharacterReferenceSheetActive(personId: string, eraKey: CharacterSheetEraKey) {
+    return this.characterSheetService.setActiveEra(personId, eraKey);
+  }
+
+  renameCharacterReferenceSheetLabel(personId: string, eraKey: CharacterSheetEraKey, label: string) {
+    return this.characterSheetService.renameLabel(personId, eraKey, label);
+  }
+
+  deleteCharacterReferenceSheet(personId: string, eraKey: CharacterSheetEraKey) {
+    return this.characterSheetService.deleteVariant(personId, eraKey);
+  }
+
+  buildCharacterReferenceSheet(personId: string, request: CharacterSheetBuildRequest) {
+    return this.characterSheetService.build(personId, request);
+  }
+
+  assignCharacterReferenceSheetSlot(
+    personId: string,
+    eraKey: CharacterSheetEraKey,
+    slotKey: string,
+    assign: CharacterSheetSlotAssignRequest,
+  ) {
+    return this.characterSheetService.assignSlot(personId, eraKey, slotKey, assign);
+  }
+
+  normalizeCharacterReferenceSheet(
+    personId: string,
+    eraKey: CharacterSheetEraKey,
+    request: CharacterSheetNormalizeRequest,
+  ) {
+    return this.characterSheetService.normalize(personId, eraKey, request);
+  }
+
+  getCharacterSheetNormalizeProgress(taskId: string) {
+    return this.characterSheetService.getNormalizeProgress(taskId);
+  }
+
+  cancelCharacterSheetNormalize(taskId: string) {
+    return this.characterSheetService.cancelNormalize(taskId);
+  }
+
+  regenerateCharacterReferenceSheetSlot(
+    personId: string,
+    eraKey: CharacterSheetEraKey,
+    slotKey: string,
+    normalization: CharacterSheetNormalizeRequest['normalization'],
+  ) {
+    return this.characterSheetService.regenerateSlot(personId, eraKey, slotKey, normalization);
+  }
+
+  exportCharacterReferenceSheet(personId: string, eraKey: CharacterSheetEraKey, destPath: string) {
+    return this.characterSheetService.exportComposite(personId, eraKey, destPath);
+  }
+
+  resolveCharacterSheetPanelPath(
+    personId: string,
+    eraKey: CharacterSheetEraKey,
+    slotKey: string,
+  ): string | null {
+    const sheet = this.characterSheetService.getSheet(personId, eraKey);
+    const slot = sheet?.slots.find((s) => s.key === slotKey);
+    if (!slot?.cropRelPath) return null;
+    const abs = panelAbsolutePath(personId, eraKey, slot.cropRelPath);
+    try {
+      return fs.existsSync(abs) ? abs : null;
+    } catch {
+      return null;
+    }
+  }
+
   exportPerson(personId: string, destDir: string): Promise<PersonExportResult> {
     return this.aiService.exportPerson(personId, destDir);
   }
@@ -990,8 +966,8 @@ export class MediaManagerContext {
     return this.mediaService.resolveThumbnail(id);
   }
 
-  async resolveMedia(id: string): Promise<MediaFileResult | null> {
-    return this.mediaService.resolveMedia(id);
+  async resolveMedia(id: string, opts?: { original?: boolean }): Promise<MediaFileResult | null> {
+    return this.mediaService.resolveMedia(id, opts);
   }
 
   async resolveMotion(id: string): Promise<MediaFileResult | null> {
@@ -1140,14 +1116,10 @@ export class MediaManagerContext {
   }
 
   clearCache(request: ClearCacheRequest): Promise<ClearCacheResult> {
-    return clearCacheCategories(
-      request.categories,
-      request.groups,
-      {
-        locations: this.deps.settings.get().locations,
-        index: this.deps.index,
-      },
-      () => this.aiService.invalidateCaches(),
-    );
+    return orchestrateClearCache(request, {
+      locations: this.deps.settings.get().locations,
+      index: this.deps.index,
+      invalidateAiCaches: () => this.aiService.invalidateCaches(),
+    });
   }
 }

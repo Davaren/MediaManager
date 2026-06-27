@@ -17,6 +17,18 @@ export const IMAGE_EXTENSIONS = new Set([
 
 export const VIDEO_EXTENSIONS = new Set(['.mp4', '.mov', '.m4v', '.webm', '.mkv', '.avi', '.3gp']);
 
+/** Containers/codecs the built-in HTML5 player can play without server-side transcoding. */
+export const BROWSER_PLAYABLE_VIDEO_EXTENSIONS = new Set(['.mp4', '.m4v', '.webm']);
+
+export function isBrowserPlayableVideo(ext: string): boolean {
+  return BROWSER_PLAYABLE_VIDEO_EXTENSIONS.has(ext.toLowerCase());
+}
+
+export function needsVideoTranscodeForPlayback(ext: string): boolean {
+  const lower = ext.toLowerCase();
+  return VIDEO_EXTENSIONS.has(lower) && !BROWSER_PLAYABLE_VIDEO_EXTENSIONS.has(lower);
+}
+
 export const AUDIO_EXTENSIONS = new Set([
   '.mp3',
   '.m4a',

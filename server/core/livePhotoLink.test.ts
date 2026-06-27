@@ -8,6 +8,7 @@ import {
   buildBackupPathIndex,
   linkLivePhotosForLocation,
   normalizeBackupMediaPath,
+  stillMatchesVideoFrameDhashes,
 } from './livePhotoLink';
 import { HashStore } from './hashStore';
 import type { PhotoIndex } from './store';
@@ -65,6 +66,10 @@ function upsert(
   });
 }
 
+const acceptBasenameSimilarity = {
+  verifyBasenameSimilarity: async () => true,
+};
+
 describe('parseVideoContentIdentifier', () => {
   it('reads com.apple.quicktime.content.identifier from ffmpeg stderr', () => {
     const stderr = `
@@ -82,6 +87,27 @@ describe('parseVideoContentIdentifier', () => {
     assert.equal(
       parseVideoContentIdentifier(stderr),
       'DBDA7F31-8133-4E79-8A2E-35624C26EABB',
+    );
+  });
+});
+
+describe('stillMatchesVideoFrameDhashes', () => {
+  it('matches when still dhash equals a sample frame dhash', () => {
+    const dhash = 'abc0000000000000';
+    assert.equal(stillMatchesVideoFrameDhashes(dhash, [dhash]), true);
+  });
+
+  it('matches when still dhash is within the default threshold', () => {
+    assert.equal(
+      stillMatchesVideoFrameDhashes('abc0000000000000', ['abc0000000000001']),
+      true,
+    );
+  });
+
+  it('rejects when all frame dhashes are too far apart', () => {
+    assert.equal(
+      stillMatchesVideoFrameDhashes('abc0000000000000', ['fff0000000000000']),
+      false,
     );
   });
 });
@@ -175,7 +201,7 @@ describe('linkLivePhotosForLocation', () => {
       kind: 'video',
     });
 
-    const linked = await linkLivePhotosForLocation(locationId, index);
+    const linked = await linkLivePhotosForLocation(locationId, index, acceptBasenameSimilarity);
     assert.equal(linked, 1);
 
     const still = index.get('still-base');
@@ -184,6 +210,79 @@ describe('linkLivePhotosForLocation', () => {
     assert.equal(still?.livePhotoCompanionId, 'video-base');
     assert.equal(video?.livePhotoRole, 'companion');
     assert.equal(video?.livePhotoCompanionId, 'still-base');
+  });
+
+  it('does not pair by basename when visual similarity check fails', async () => {
+    const index = makeMemoryIndex();
+    const locationId = 'loc-visual-reject';
+
+    upsert(index, {
+      id: 'still-base',
+      path: 'D:/photos/roll/IMG_0042.HEIC',
+      locationId,
+      name: 'IMG_0042.HEIC',
+      ext: '.heic',
+      kind: 'photo',
+    });
+    upsert(index, {
+      id: 'video-base',
+      path: 'D:/photos/roll/IMG_0042.MOV',
+      locationId,
+      name: 'IMG_0042.MOV',
+      ext: '.mov',
+      kind: 'video',
+    });
+
+    const linked = await linkLivePhotosForLocation(locationId, index, {
+      verifyBasenameSimilarity: async () => false,
+    });
+    assert.equal(linked, 0);
+    assert.equal(index.get('still-base')?.livePhotoRole, undefined);
+    assert.equal(index.get('video-base')?.livePhotoRole, undefined);
+  });
+
+  it('pairs basename candidates only when visual similarity passes', async () => {
+    const index = makeMemoryIndex();
+    const locationId = 'loc-visual-pick';
+
+    upsert(index, {
+      id: 'jpeg-still',
+      path: 'D:/photos/2025/005.JPEG',
+      locationId,
+      name: '005.JPEG',
+      ext: '.jpeg',
+      kind: 'photo',
+    });
+    upsert(index, {
+      id: 'heic-still',
+      path: 'D:/photos/2025/005.HEIC',
+      locationId,
+      name: '005.HEIC',
+      ext: '.heic',
+      kind: 'photo',
+    });
+    upsert(index, {
+      id: 'video-base',
+      path: 'D:/photos/2025/005.MOV',
+      locationId,
+      name: '005.MOV',
+      ext: '.mov',
+      kind: 'video',
+    });
+
+    const linked = await linkLivePhotosForLocation(locationId, index, {
+      verifyBasenameSimilarity: async (still) => still.id === 'heic-still',
+    });
+    assert.equal(linked, 1);
+
+    const heic = index.get('heic-still');
+    const jpeg = index.get('jpeg-still');
+    const video = index.get('video-base');
+
+    assert.equal(heic?.isLivePhoto, true);
+    assert.equal(heic?.livePhotoCompanionId, 'video-base');
+    assert.equal(jpeg?.isLivePhoto, undefined);
+    assert.equal(video?.livePhotoRole, 'companion');
   });
 
   it('pairs one MOV with the preferred still when multiple formats share a basename', async () => {
@@ -223,7 +322,7 @@ describe('linkLivePhotosForLocation', () => {
       kind: 'video',
     });
 
-    const linked = await linkLivePhotosForLocation(locationId, index);
+    const linked = await linkLivePhotosForLocation(locationId, index, acceptBasenameSimilarity);
     assert.equal(linked, 1);
 
     const heic = index.get('heic-still');

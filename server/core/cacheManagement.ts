@@ -9,14 +9,15 @@ import type {
   ClearCacheResult,
   ManagedLocation,
 } from '../../src/shared/types';
-import { deleteFaceCrop } from './ai/faceCrop';
-import { getFacesStore } from './ai/facesStore';
-import { deleteHeicCache, heicCachePath } from './heic';
-import { deleteMotionCache, motionCachePath } from './motionPhotoExtract';
+import {
+  libraryArtifactsRoot,
+  locationArtifactsDir,
+  rmIfExists,
+  type ArtifactSubdir,
+} from './artifacts/paths';
 import { getUserDataDir, modelsDir } from './paths';
 import { invalidateQuerySnapshots, getQuerySnapshotCacheSize } from './querySnapshot';
 import type { PhotoIndex } from './store';
-import { deleteThumbnail, thumbnailPath } from './thumbnails';
 
 const ORPHANED_GROUP_ID = '__orphaned__';
 
@@ -63,12 +64,17 @@ async function clearDir(dir: string): Promise<DirStats> {
   return before;
 }
 
-const CATEGORY_DIRS: Record<Exclude<CacheCategory, 'memory'>, () => string> = {
-  thumbnails: () => path.join(getUserDataDir(), 'thumbs'),
-  heic: () => path.join(getUserDataDir(), 'heic-cache'),
-  motion: () => path.join(getUserDataDir(), 'motion-cache'),
-  faceCrops: () => path.join(getUserDataDir(), 'face-crops'),
-  backupCache: () => path.join(getUserDataDir(), 'backup-cache'),
+const ARTIFACT_CATEGORY_SUBDIR: Partial<Record<Exclude<CacheCategory, 'memory' | 'models'>, ArtifactSubdir>> = {
+  thumbnails: 'thumbs',
+  heic: 'heic',
+  video: 'video',
+  motion: 'motion',
+  faceCrops: 'face-crops',
+  backupCache: 'backup-cache',
+};
+
+const CATEGORY_DIRS: Record<'models' | 'backupCache', () => string> = {
+  backupCache: () => libraryArtifactsRoot(),
   models: () => modelsDir(),
 };
 
@@ -83,6 +89,10 @@ const CATEGORY_META: Record<
   heic: {
     label: 'HEIC / TIFF conversions',
     description: 'JPEG copies of HEIC/HEIF and TIFF files used for display and analysis.',
+  },
+  video: {
+    label: 'Video conversions',
+    description: 'MP4 copies of MOV and other formats transcoded for in-app playback.',
   },
   motion: {
     label: 'Motion photo extracts',
@@ -156,73 +166,67 @@ function groupsFromMap(
   return groups;
 }
 
-function photoLocationId(index: PhotoIndex, photoId: string): string | undefined {
-  return index.get(photoId)?.locationId;
+async function dirStatsArtifactCategory(subdir: ArtifactSubdir): Promise<DirStats> {
+  const root = libraryArtifactsRoot();
+  let fileCount = 0;
+  let bytes = 0;
+  try {
+    const entries = await fs.promises.readdir(root, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      const sub = await dirStats(path.join(root, entry.name, subdir));
+      fileCount += sub.fileCount;
+      bytes += sub.bytes;
+    }
+  } catch {}
+  return { fileCount, bytes };
 }
 
-function faceLocationId(index: PhotoIndex, faceId: string): string | undefined {
-  const face = getFacesStore().get(faceId);
-  if (!face) return undefined;
-  return photoLocationId(index, face.photoId);
+async function clearArtifactCategoryEverywhere(subdir: ArtifactSubdir): Promise<number> {
+  const root = libraryArtifactsRoot();
+  let freed = 0;
+  try {
+    const entries = await fs.promises.readdir(root, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      const dir = path.join(root, entry.name, subdir);
+      const before = await dirStats(dir);
+      try {
+        await fs.promises.rm(dir, { recursive: true, force: true });
+        await fs.promises.mkdir(dir, { recursive: true });
+      } catch {}
+      freed += before.bytes;
+    }
+  } catch {}
+  return freed;
 }
 
-async function groupFlatPhotoCache(
-  dir: string,
-  idFromName: (name: string) => string | null,
-  resolveLocationId: (id: string) => string | undefined,
+async function groupLocationArtifactCache(
+  subdir: ArtifactSubdir,
   locations: ManagedLocation[],
 ): Promise<CacheGroupStats[]> {
   const map = emptyGroupMap();
   const locationLabels = new Map(locations.map((loc) => [loc.id, locationLabel(loc)]));
-
+  const active = new Set(locations.map((loc) => loc.id));
+  const root = libraryArtifactsRoot();
   try {
-    const names = await fs.promises.readdir(dir);
-    for (const name of names) {
-      const full = path.join(dir, name);
-      let stat: fs.Stats;
-      try {
-        stat = await fs.promises.stat(full);
-      } catch {
-        continue;
-      }
-      if (!stat.isFile()) continue;
-
-      const id = idFromName(name);
-      if (!id) continue;
-
-      const locationId = resolveLocationId(id);
-      const groupId = locationId && locationLabels.has(locationId) ? locationId : ORPHANED_GROUP_ID;
-      addToGroup(map, groupId, 1, stat.size);
-    }
-  } catch {
-    // missing dir
-  }
-
-  return groupsFromMap(map, (groupId) =>
-    groupId === ORPHANED_GROUP_ID ? 'Other / orphaned' : (locationLabels.get(groupId) ?? groupId),
-  );
-}
-
-async function groupBackupCache(dir: string, locations: ManagedLocation[]): Promise<CacheGroupStats[]> {
-  const map = emptyGroupMap();
-  const locationLabels = new Map(locations.map((loc) => [loc.id, locationLabel(loc)]));
-
-  try {
-    const entries = await fs.promises.readdir(dir, { withFileTypes: true });
+    const entries = await fs.promises.readdir(root, { withFileTypes: true });
     for (const entry of entries) {
       if (!entry.isDirectory()) continue;
-      const sub = await dirStats(path.join(dir, entry.name));
-      addToGroup(map, entry.name, sub.fileCount, sub.bytes);
+      const sub = await dirStats(path.join(root, entry.name, subdir));
+      const groupId = active.has(entry.name) ? entry.name : ORPHANED_GROUP_ID;
+      addToGroup(map, groupId, sub.fileCount, sub.bytes);
     }
-  } catch {
-    // missing dir
-  }
-
-  return groupsFromMap(map, (groupId) =>
-    groupId === ORPHANED_GROUP_ID
+  } catch {}
+  return groupsFromMap(map, (groupId) => {
+    const known = locationLabels.has(groupId);
+    if (!known && groupId !== ORPHANED_GROUP_ID) {
+      return `Other / orphaned (${groupId.slice(0, 8)}…)`;
+    }
+    return groupId === ORPHANED_GROUP_ID
       ? 'Other / orphaned'
-      : (locationLabels.get(groupId) ?? `Backup ${groupId.slice(0, 8)}…`),
-  );
+      : (locationLabels.get(groupId) ?? groupId);
+  });
 }
 
 async function groupModelsCache(dir: string): Promise<CacheGroupStats[]> {
@@ -253,44 +257,15 @@ async function buildCategoryGroups(
   id: Exclude<CacheCategory, 'memory'>,
   deps: CacheStatsDeps,
 ): Promise<CacheGroupStats[] | undefined> {
-  const dir = CATEGORY_DIRS[id]();
-
-  switch (id) {
-    case 'thumbnails':
-      return groupFlatPhotoCache(
-        dir,
-        (name) => (name.endsWith('.webp') ? name.slice(0, -5) : null),
-        (photoId) => photoLocationId(deps.index, photoId),
-        deps.locations,
-      );
-    case 'heic':
-      return groupFlatPhotoCache(
-        dir,
-        (name) => (name.endsWith('.jpg') ? name.slice(0, -4) : null),
-        (photoId) => photoLocationId(deps.index, photoId),
-        deps.locations,
-      );
-    case 'motion':
-      return groupFlatPhotoCache(
-        dir,
-        (name) => (name.endsWith('.mp4') ? name.slice(0, -4) : null),
-        (photoId) => photoLocationId(deps.index, photoId),
-        deps.locations,
-      );
-    case 'faceCrops':
-      return groupFlatPhotoCache(
-        dir,
-        (name) => (name.endsWith('.jpg') ? name.slice(0, -4) : null),
-        (faceId) => faceLocationId(deps.index, faceId),
-        deps.locations,
-      );
-    case 'backupCache':
-      return groupBackupCache(dir, deps.locations);
-    case 'models':
-      return groupModelsCache(dir);
-    default:
-      return undefined;
+  const subdir = ARTIFACT_CATEGORY_SUBDIR[id];
+  if (subdir) {
+    return groupLocationArtifactCache(subdir, deps.locations);
   }
+
+  if (id === 'models') {
+    return groupModelsCache(CATEGORY_DIRS.models());
+  }
+  return undefined;
 }
 
 function fileSizeIfExists(filePath: string): number {
@@ -302,87 +277,51 @@ function fileSizeIfExists(filePath: string): number {
 }
 
 function clearPhotoCacheForLocation(
-  category: 'thumbnails' | 'heic' | 'motion',
+  category: 'thumbnails' | 'heic' | 'video' | 'motion',
   locationId: string,
-  deps: CacheStatsDeps,
 ): number {
-  let freed = 0;
-  for (const photoId of deps.index.getIdsByLocation(locationId)) {
-    const filePath =
-      category === 'thumbnails'
-        ? thumbnailPath(photoId)
-        : category === 'heic'
-          ? heicCachePath(photoId)
-          : motionCachePath(photoId);
-    freed += fileSizeIfExists(filePath);
-    if (category === 'thumbnails') deleteThumbnail(photoId);
-    else if (category === 'heic') deleteHeicCache(photoId);
-    else deleteMotionCache(photoId);
-  }
-  return freed;
-}
-
-function clearFaceCropsForLocation(locationId: string, deps: CacheStatsDeps): number {
-  let freed = 0;
-  const facesStore = getFacesStore();
-  for (const photoId of deps.index.getIdsByLocation(locationId)) {
-    for (const face of facesStore.getByPhoto(photoId)) {
-      const filePath = path.join(getUserDataDir(), 'face-crops', `${face.id}.jpg`);
-      freed += fileSizeIfExists(filePath);
-      deleteFaceCrop(face.id);
-    }
-  }
-  return freed;
-}
-
-async function clearOrphanedFlatCache(
-  category: 'thumbnails' | 'heic' | 'motion' | 'faceCrops',
-  deps: CacheStatsDeps,
-): Promise<number> {
-  const dir = CATEGORY_DIRS[category === 'faceCrops' ? 'faceCrops' : category]();
-  const idFromName =
-    category === 'faceCrops'
-      ? (name: string) => (name.endsWith('.jpg') ? name.slice(0, -4) : null)
-      : category === 'heic'
-        ? (name: string) => (name.endsWith('.jpg') ? name.slice(0, -4) : null)
-        : category === 'motion'
-          ? (name: string) => (name.endsWith('.mp4') ? name.slice(0, -4) : null)
-          : (name: string) => (name.endsWith('.webp') ? name.slice(0, -5) : null);
-  const resolveLocationId =
-    category === 'faceCrops'
-      ? (id: string) => faceLocationId(deps.index, id)
-      : (id: string) => photoLocationId(deps.index, id);
-
+  const subdir = ARTIFACT_CATEGORY_SUBDIR[category]!;
+  const scopedDir = path.join(locationArtifactsDir(locationId), subdir);
   let freed = 0;
   try {
-    const names = await fs.promises.readdir(dir);
-    for (const name of names) {
-      const full = path.join(dir, name);
-      let stat: fs.Stats;
-      try {
-        stat = await fs.promises.stat(full);
-      } catch {
-        continue;
-      }
-      if (!stat.isFile()) continue;
-
-      const id = idFromName(name);
-      if (!id) continue;
-
-      const locationId = resolveLocationId(id);
-      const knownLocation = locationId && deps.locations.some((loc) => loc.id === locationId);
-      if (knownLocation) continue;
-
-      try {
-        await fs.promises.unlink(full);
-        freed += stat.size;
-      } catch {
-        // ignore
-      }
+    for (const name of fs.readdirSync(scopedDir)) {
+      freed += fileSizeIfExists(path.join(scopedDir, name));
     }
-  } catch {
-    // missing dir
-  }
+  } catch {}
+  rmIfExists(scopedDir);
+  fs.mkdirSync(scopedDir, { recursive: true });
+  return freed;
+}
+
+function clearFaceCropsForLocation(locationId: string): number {
+  const scopedDir = path.join(locationArtifactsDir(locationId), 'face-crops');
+  let freed = 0;
+  try {
+    for (const name of fs.readdirSync(scopedDir)) {
+      freed += fileSizeIfExists(path.join(scopedDir, name));
+    }
+  } catch {}
+  rmIfExists(scopedDir);
+  fs.mkdirSync(scopedDir, { recursive: true });
+  return freed;
+}
+
+async function clearOrphanedArtifactLocations(deps: CacheStatsDeps): Promise<number> {
+  const active = new Set(deps.locations.map((l) => l.id));
+  const root = libraryArtifactsRoot();
+  let freed = 0;
+  try {
+    const entries = await fs.promises.readdir(root, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isDirectory() || active.has(entry.name)) continue;
+      const dir = path.join(root, entry.name);
+      const before = await dirStats(dir);
+      try {
+        await fs.promises.rm(dir, { recursive: true, force: true });
+      } catch {}
+      freed += before.bytes;
+    }
+  } catch {}
   return freed;
 }
 
@@ -395,8 +334,15 @@ async function clearCacheGroup(
   if (category === 'memory') return 0;
 
   if (groupId === ORPHANED_GROUP_ID || groupId === '__root__') {
-    if (category === 'thumbnails' || category === 'heic' || category === 'motion' || category === 'faceCrops') {
-      return clearOrphanedFlatCache(category, deps);
+    if (
+      category === 'thumbnails' ||
+      category === 'heic' ||
+      category === 'video' ||
+      category === 'motion' ||
+      category === 'faceCrops' ||
+      category === 'backupCache'
+    ) {
+      return clearOrphanedArtifactLocations(deps);
     }
     return 0;
   }
@@ -404,18 +350,17 @@ async function clearCacheGroup(
   switch (category) {
     case 'thumbnails':
     case 'heic':
+    case 'video':
     case 'motion':
-      return clearPhotoCacheForLocation(category, groupId, deps);
+      return clearPhotoCacheForLocation(category, groupId);
     case 'faceCrops':
-      return clearFaceCropsForLocation(groupId, deps);
+      return clearFaceCropsForLocation(groupId);
     case 'backupCache': {
-      const dir = path.join(CATEGORY_DIRS.backupCache(), groupId);
+      const dir = path.join(locationArtifactsDir(groupId), 'backup-cache');
       const before = await dirStats(dir);
       try {
         await fs.promises.rm(dir, { recursive: true, force: true });
-      } catch {
-        // ignore
-      }
+      } catch {}
       return before.bytes;
     }
     case 'models': {
@@ -436,11 +381,19 @@ async function clearCacheGroup(
 export async function getCacheStats(deps: CacheStatsDeps): Promise<CacheStats> {
   const categories: CacheCategoryStats[] = [];
 
-  for (const [id, resolveDir] of Object.entries(CATEGORY_DIRS) as [
-    Exclude<CacheCategory, 'memory'>,
-    () => string,
-  ][]) {
-    const stats = await dirStats(resolveDir());
+  for (const id of [
+    'thumbnails',
+    'heic',
+    'video',
+    'motion',
+    'faceCrops',
+    'backupCache',
+    'models',
+  ] as const) {
+    const subdir = ARTIFACT_CATEGORY_SUBDIR[id];
+    const stats = subdir
+      ? await dirStatsArtifactCategory(subdir)
+      : await dirStats(CATEGORY_DIRS[id]());
     const meta = CATEGORY_META[id];
     const groups = await buildCategoryGroups(id, deps);
     categories.push({
@@ -485,7 +438,14 @@ export async function clearCacheCategories(
       continue;
     }
 
-    const dir = CATEGORY_DIRS[id]();
+    const subdir = ARTIFACT_CATEGORY_SUBDIR[id];
+    if (subdir) {
+      freedBytes += await clearArtifactCategoryEverywhere(subdir);
+      cleared.push(id);
+      continue;
+    }
+
+    const dir = CATEGORY_DIRS[id as 'models']();
     const before = await clearDir(dir);
     freedBytes += before.bytes;
     cleared.push(id);

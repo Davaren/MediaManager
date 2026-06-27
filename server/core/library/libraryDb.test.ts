@@ -72,6 +72,10 @@ describe('getLibraryDb migration', () => {
     assert.ok(names.has('gps_provenance'));
     assert.ok(names.has('place_id'));
 
+    assert.ok(names.has('capture_taken_ms'));
+    assert.ok(names.has('capture_source'));
+    assert.ok(names.has('capture_confidence'));
+
     db.prepare('INSERT INTO photos (id, location_id, gps_latitude, gps_longitude) VALUES (?, ?, ?, ?)').run(
       'p1',
       'loc1',
@@ -89,8 +93,8 @@ describe('getLibraryDb migration', () => {
   it('defers WAL checkpoint while a transaction is open', async () => {
     const db = getLibraryDb();
     db.prepare(
-      `INSERT INTO photos (id, location_id, effective_date_taken_ms, date_provenance)
-       VALUES ('seed', 'loc1', 0, 'mtime')`,
+      `INSERT INTO photos (id, location_id, capture_taken_ms, capture_source)
+       VALUES ('seed', 'loc1', NULL, 'unknown')`,
     ).run();
 
     await new Promise<void>((resolve, reject) => {

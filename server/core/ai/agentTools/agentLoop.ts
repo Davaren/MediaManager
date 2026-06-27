@@ -10,7 +10,7 @@ import {
   refersToLibraryFocusPhoto,
   shouldChainImageToVideo,
   shouldUseLastGeneratedImage,
-} from '../../../../src/shared/assistantGenerationIntents';
+} from '@modules/assistant/nl/lexicon';
 
 export {
   extractVideoMotionPrompt,

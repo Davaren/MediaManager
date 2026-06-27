@@ -8,7 +8,7 @@ import type {
   PhotoMetadata,
   PhotoRecord,
 } from '../../../src/shared/types';
-import { resolveDateTakenMs } from '../../../src/shared/photoDate';
+import { recordSortDateMs } from '../../../src/shared/recordSortDate';
 import { sanitizePathSegment } from '../backups/export/sanitize';
 
 export function escapeHtml(text: string): string {
@@ -145,7 +145,7 @@ export function buildPhotoExportEntry(
     thumbRelPath: `thumbs/${slug}.webp`,
     videoRelPath: opts.hasVideo ? `media/${slug}${ext}` : undefined,
     detailFileName: `${slug}.html`,
-    dateTakenMs: resolveDateTakenMs(photo, metadata),
+    dateTakenMs: recordSortDateMs({ ...photo, metadata }) ?? undefined,
   };
 }
 

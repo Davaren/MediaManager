@@ -3,6 +3,7 @@ import type {
   PhotosQueryOptions,
   PhotosSnapshotResult,
 } from '../../shared/types';
+import { applyNsfwPolicyFromSettings } from '../../shared/nsfwQueryPolicy';
 import type {
   PhotoQueryPageResult,
   PhotoQueryRepository,
@@ -11,24 +12,23 @@ import { queryMobilePhotoIdsCount, queryMobilePhotoIdsPage, mobileQueryNeedsFall
 import { mobilePhotosSnapshot, queryMobilePhotos } from './photosQuery';
 import { allSummaries, type MobileStoreData, getMobileStoreSync, loadMobileStore, toPhotoSummary } from './store';
 import { getMobileEditUpdatedAt } from './edits';
-import { isMobileCatalogMigrated } from './mobileCatalogDb';
 
 const DEFAULT_PAGE = 400;
 
-/** Mobile photo query repository — SQL when migrated, otherwise paginated in-memory filter. */
+/** Mobile photo query repository — SQL-backed with in-memory fallback for unsupported filters. */
 export class MobilePhotoQueryRepository implements PhotoQueryRepository {
   constructor(
     private getStore: () => MobileStoreData,
     private getActiveLocationIds: () => string[],
-    private isCatalogMigrated: () => Promise<boolean>,
   ) {}
 
+  private resolveOptions(options: PhotosQueryOptions) {
+    return applyNsfwPolicyFromSettings(options, this.getStore().settings);
+  }
+
   private async useSql(options: PhotosQueryOptions): Promise<boolean> {
-    return (
-      (await this.isCatalogMigrated()) &&
-      !mobileQueryNeedsFallback(options) &&
-      (options.groupBy ?? 'none') === 'none'
-    );
+    const resolved = this.resolveOptions(options);
+    return !mobileQueryNeedsFallback(resolved) && (options.groupBy ?? 'none') === 'none';
   }
 
   async queryPageAsync(
@@ -38,11 +38,12 @@ export class MobilePhotoQueryRepository implements PhotoQueryRepository {
   ): Promise<PhotoQueryPageResult> {
     const store = this.getStore();
     const activeIds = this.getActiveLocationIds();
+    const resolved = this.resolveOptions(options);
     if (await this.useSql(options)) {
-      return queryMobilePhotoIdsPage(options, activeIds, offset, limit);
+      return queryMobilePhotoIdsPage(resolved, activeIds, offset, limit);
     }
     const all = allSummaries(store);
-    const snapshot = mobilePhotosSnapshot(all, options);
+    const snapshot = mobilePhotosSnapshot(all, resolved);
     return {
       ids: snapshot.sortedIds.slice(offset, offset + limit),
       total: snapshot.total,
@@ -56,10 +57,11 @@ export class MobilePhotoQueryRepository implements PhotoQueryRepository {
   async queryCountAsync(options: PhotosQueryOptions): Promise<number> {
     const store = this.getStore();
     const activeIds = this.getActiveLocationIds();
+    const resolved = this.resolveOptions(options);
     if (await this.useSql(options)) {
-      return queryMobilePhotoIdsCount(options, activeIds);
+      return queryMobilePhotoIdsCount(resolved, activeIds);
     }
-    return mobilePhotosSnapshot(allSummaries(store), options).total;
+    return mobilePhotosSnapshot(allSummaries(store), resolved).total;
   }
 
   queryCount(_options: PhotosQueryOptions): number {
@@ -69,11 +71,12 @@ export class MobilePhotoQueryRepository implements PhotoQueryRepository {
   async querySnapshotAsync(options: PhotosQueryOptions): Promise<PhotosSnapshotResult> {
     const store = this.getStore();
     const activeIds = this.getActiveLocationIds();
+    const resolved = this.resolveOptions(options);
     if (await this.useSql(options)) {
-      const total = await queryMobilePhotoIdsCount(options, activeIds);
+      const total = await queryMobilePhotoIdsCount(resolved, activeIds);
       return { sortedIds: [], total, sectionBoundaries: [] };
     }
-    const snap = mobilePhotosSnapshot(allSummaries(store), options);
+    const snap = mobilePhotosSnapshot(allSummaries(store), resolved);
     return {
       sortedIds: snap.sortedIds,
       total: snap.total,
@@ -129,7 +132,7 @@ export class MobilePhotoQueryRepository implements PhotoQueryRepository {
     limit: number,
   ): { sections: import('../../shared/types').PhotoSection[]; total: number } {
     const all = allSummaries(store);
-    const grouped = queryMobilePhotos(all, options);
+    const grouped = queryMobilePhotos(all, this.resolveOptions(options));
     const flat = grouped.flatMap((s) => s.photos);
     const window = flat.slice(offset, offset + limit);
     return {
@@ -143,7 +146,7 @@ export function createMobilePhotoQueryRepository(
   getStore: () => MobileStoreData,
   getActiveLocationIds: () => string[],
 ): MobilePhotoQueryRepository {
-  return new MobilePhotoQueryRepository(getStore, getActiveLocationIds, isMobileCatalogMigrated);
+  return new MobilePhotoQueryRepository(getStore, getActiveLocationIds);
 }
 
 export { DEFAULT_PAGE as MOBILE_PHOTO_QUERY_PAGE_SIZE };

@@ -13,7 +13,12 @@ import { migratedAiSettingsNeedPersist, normalizeAiSettings, stripDeprecatedAiFi
 import type { PhotoIndexSqlite } from './library/photoIndexSqlite';
 import type { HashStore } from './hashStore';
 
-const DEFAULT_SETTINGS: Settings = { theme: 'system', locations: [], ai: DEFAULT_AI_SETTINGS };
+const DEFAULT_SETTINGS: Settings = {
+  theme: 'system',
+  locations: [],
+  ai: DEFAULT_AI_SETTINGS,
+  hideNsfw: true,
+};
 
 export class SettingsStore {
   private file = userDataFile('settings.json');

@@ -16,7 +16,6 @@ describe('photoContentHash', () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mm-pch-'));
     store = new HashStore({
       dbPath: path.join(tmpDir, 'hashes.db'),
-      legacyJsonPath: path.join(tmpDir, 'hashes.json'),
     });
   });
 

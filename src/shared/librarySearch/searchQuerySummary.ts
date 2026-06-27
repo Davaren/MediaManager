@@ -93,10 +93,6 @@ export function searchQuerySummary(
     chips.push({ key: 'faces', label: 'Has faces', clear: 'hasFaces' });
   }
 
-  if (state.hideNsfw) {
-    chips.push({ key: 'hide-nsfw', label: 'Hide NSFW', clear: 'hideNsfw' });
-  }
-
   if (state.nsfwOnly) {
     chips.push({ key: 'nsfw-only', label: 'NSFW only', clear: 'nsfwOnly' });
   }

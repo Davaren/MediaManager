@@ -1,5 +1,5 @@
 import PreviewPane, { type PreviewPaneHandlers, type PreviewContextMenuScope } from './PreviewPane';
-import type { PersonViewerContext } from './PersonPhotoViewerContextMenu';
+import type { PersonViewerContext } from '@modules/people';
 import type { PhotoSummary } from '../shared/types';
 
 interface Props {

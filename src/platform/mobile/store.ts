@@ -5,7 +5,6 @@ import { getMobileEditUpdatedAt } from './edits';
 import {
   backfillMobileDateTakenInMemory,
   loadMobileCatalogFromDb,
-  migrateMobileCatalogFromPreferences,
   persistMobileCatalog,
 } from './mobileCatalogDb';
 import { getMobileHashStore } from './hashStore';
@@ -29,7 +28,12 @@ export interface MobileStoreData {
   editFlags: Record<string, boolean>;
 }
 
-const DEFAULT_SETTINGS: Settings = { theme: 'system', locations: [], ai: DEFAULT_AI_SETTINGS };
+const DEFAULT_SETTINGS: Settings = {
+  theme: 'system',
+  locations: [],
+  ai: DEFAULT_AI_SETTINGS,
+  hideNsfw: true,
+};
 
 let cache: MobileStoreData | null = null;
 
@@ -49,26 +53,8 @@ async function writeJson(key: string, data: unknown): Promise<void> {
   await Preferences.set({ key, value: JSON.stringify(data) });
 }
 
-async function readPrefValue(key: string): Promise<string | null> {
-  const { Preferences } = await import('@capacitor/preferences');
-  const { value } = await Preferences.get({ key });
-  return value;
-}
-
-async function archivePrefKeys(keys: string[]): Promise<void> {
-  const { Preferences } = await import('@capacitor/preferences');
-  for (const key of keys) {
-    const { value } = await Preferences.get({ key });
-    if (!value) continue;
-    await Preferences.set({ key: `${key}.migrated`, value });
-    await Preferences.remove({ key });
-  }
-}
-
 export async function loadMobileStore(): Promise<MobileStoreData> {
   if (cache) return cache;
-
-  await migrateMobileCatalogFromPreferences(readPrefValue, archivePrefKeys);
 
   const [settings, catalog, editFlags] = await Promise.all([
     readJson<Settings>('mm-settings', DEFAULT_SETTINGS),

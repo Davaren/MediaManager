@@ -1,5 +1,5 @@
 import { createNavigationContainerRef } from '@react-navigation/native';
-import type { ContentStackParamList, MobileStackParamList, NavPath } from '../app/nav/types';
+import type { ContentStackParamList, MobileStackParamList, NavPath } from '@shell/nav/types';
 
 export const mobileNavigationRef = createNavigationContainerRef<MobileStackParamList>();
 export const contentNavigationRef = createNavigationContainerRef<ContentStackParamList>();

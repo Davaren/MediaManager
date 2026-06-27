@@ -2,8 +2,8 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { NavigationIndependentTree, NavigationContainer } from '@react-navigation/native';
 import { useAppSession } from '../context/AppSessionContext';
 import { useBackgroundTaskState } from '../context/BackgroundTasks';
-import { buildNavTree } from '../app/nav/buildNavTree';
-import type { NavAction, NavPath } from '../app/nav/types';
+import { buildNavTree } from '@shell/nav/buildNavTree';
+import type { NavAction, NavPath } from '@shell/nav/types';
 import { navigateFromAction } from './navigateFromAction';
 import NavMenuList from './NavMenuList';
 import BrowseLocationsSection from './BrowseLocationsSection';

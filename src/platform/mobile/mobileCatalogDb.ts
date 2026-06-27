@@ -1,5 +1,6 @@
 import type { PhotoMetadata, PhotoMetadataUpdate } from '../../shared/types';
 import { defaultDateTakenMs, shouldPopulateDateTaken } from '../../shared/photoDate';
+import { resolveCaptureTaken } from '../../shared/captureTaken';
 import type { MobileIndexData, MobilePhotoRecord } from './store';
 import {
   getMobileCatalogMeta,
@@ -11,7 +12,6 @@ import {
 } from './mobileLibraryDb';
 
 const CATALOG_REVISION_KEY = 'catalog_revision';
-const CATALOG_MIGRATED_KEY = 'catalog_migrated';
 
 function rowToPhoto(row: Record<string, unknown>): MobilePhotoRecord {
   return {
@@ -55,11 +55,6 @@ async function loadAllUserTags(): Promise<Map<string, string[]>> {
     byPhoto.set(photoId, list);
   }
   return byPhoto;
-}
-
-export async function isMobileCatalogMigrated(): Promise<boolean> {
-  await initMobileLibraryDb();
-  return (await getMobileCatalogMeta(CATALOG_MIGRATED_KEY, 0)) === 1;
 }
 
 export async function loadMobileCatalogFromDb(): Promise<{
@@ -111,11 +106,15 @@ export async function persistMobileCatalog(
 
   for (const record of Object.values(index.photos)) {
     const meta = metadata[record.id];
-    const dateMs = meta?.dateTakenMs ?? record.mtimeMs;
+    const capture = resolveCaptureTaken({
+      photo: record,
+      userDateMs: meta?.dateTakenMs,
+      userDateOverride: meta?.dateTakenMs !== undefined && meta.dateTakenMs > 0,
+    });
     await mobileDbRun(
       `INSERT INTO photos (id, location_id, path, name, ext, kind, size, mtime_ms, birthtime_ms,
-        width, height, duration_ms, asset_uri, asset_id, effective_date_taken_ms, rating)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        width, height, duration_ms, asset_uri, asset_id, capture_taken_ms, capture_source, capture_confidence, rating)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
          location_id = excluded.location_id,
          path = excluded.path,
@@ -130,7 +129,9 @@ export async function persistMobileCatalog(
          duration_ms = excluded.duration_ms,
          asset_uri = excluded.asset_uri,
          asset_id = excluded.asset_id,
-         effective_date_taken_ms = excluded.effective_date_taken_ms,
+         capture_taken_ms = excluded.capture_taken_ms,
+         capture_source = excluded.capture_source,
+         capture_confidence = excluded.capture_confidence,
          rating = excluded.rating`,
       [
         record.id,
@@ -147,7 +148,9 @@ export async function persistMobileCatalog(
         record.durationMs ?? null,
         record.assetUri,
         record.assetId,
-        dateMs,
+        capture.ms,
+        capture.source,
+        capture.confidence,
         meta?.rating ?? null,
       ],
     );
@@ -227,47 +230,25 @@ export async function updateMobileMetadataInDb(
   await initMobileLibraryDb();
   await persistMobileMetadata(photoId, next);
 
-  const rows = await mobileDbQuery('SELECT mtime_ms FROM photos WHERE id = ?', [photoId]);
+  const rows = await mobileDbQuery('SELECT mtime_ms, birthtime_ms FROM photos WHERE id = ?', [photoId]);
   if (rows[0]) {
-    const dateMs = next.dateTakenMs ?? Number(rows[0].mtime_ms);
+    const capture = resolveCaptureTaken({
+      photo: {
+        mtimeMs: Number(rows[0].mtime_ms),
+        birthtimeMs:
+          rows[0].birthtime_ms != null ? Number(rows[0].birthtime_ms) : undefined,
+      },
+      userDateMs: next.dateTakenMs,
+      userDateOverride: next.dateTakenMs !== undefined && next.dateTakenMs > 0,
+    });
     await mobileDbRun(
-      'UPDATE photos SET effective_date_taken_ms = ?, rating = ? WHERE id = ?',
-      [dateMs, next.rating ?? null, photoId],
+      'UPDATE photos SET capture_taken_ms = ?, capture_source = ?, capture_confidence = ?, rating = ? WHERE id = ?',
+      [capture.ms, capture.source, capture.confidence, next.rating ?? null, photoId],
     );
   }
 
   await saveMobileLibraryToStore();
   return next;
-}
-
-export async function migrateMobileCatalogFromPreferences(
-  readPrefs: (key: string) => Promise<string | null>,
-  archivePrefs: (keys: string[]) => Promise<void>,
-): Promise<boolean> {
-  if (await isMobileCatalogMigrated()) return false;
-
-  const indexRaw = await readPrefs('mm-index');
-  const metadataRaw = await readPrefs('mm-metadata');
-
-  if (indexRaw) {
-    try {
-      const index = JSON.parse(indexRaw) as MobileIndexData;
-      const metadata = metadataRaw
-        ? (JSON.parse(metadataRaw) as Record<string, PhotoMetadata>)
-        : {};
-      await persistMobileCatalog(
-        { photos: index.photos ?? {}, revision: index.revision ?? 0 },
-        metadata,
-      );
-    } catch {
-      /* start fresh */
-    }
-  }
-
-  await setMobileCatalogMeta(CATALOG_MIGRATED_KEY, 1);
-  await archivePrefs(['mm-index', 'mm-metadata']);
-  await saveMobileLibraryToStore();
-  return true;
 }
 
 export function backfillMobileDateTakenInMemory(

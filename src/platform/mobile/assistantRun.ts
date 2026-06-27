@@ -9,23 +9,18 @@ import type {
 import { DEFAULT_AI_SETTINGS } from '../../shared/types';
 import { mergeAiCapabilities, isLibraryAssistantSearchEnabled } from '../../shared/aiCapabilities';
 import { isEmbeddedChatProvider } from '../../shared/aiProviders';
-import {
-  buildActiveFiltersSummary,
-  computeSuggestedFollowUps,
-  formatSearchReply,
-  isClearSessionIntent,
-  isUndoIntent,
-  popSearchHistory,
-} from '../../shared/assistantSearch';
 import { scopeLocationIdsFromContext } from '../../shared/assistantContext';
-import { routeAssistantIntent } from '../../shared/assistantIntentRouter';
+import {
+  applyAssistantSessionRoute,
+  routeAssistantNl,
+  type RoutedToolCall,
+} from '@modules/assistant';
 import { runSingleShotAssistant, type AssistantTurnContext } from '../../shared/assistantRunner';
-import type { RoutedToolCall } from '../../shared/assistantIntentRouter';
 import type { AgentToolId } from '../../shared/agentTools';
 import { validateToolArgs } from '../../shared/agentToolsRegistry';
 import { buildSearchOptionsFromToolArgs } from '../../shared/buildSearchOptions';
 import { completeEmbeddedViaWorker } from '../../ai/embedded/gemmaClient';
-import type { LibraryAssistantDeps } from '../../assistant/deps';
+import type { LibraryAssistantDeps } from '@modules/assistant';
 import { loadMobileStore, allSummaries, getMobileStoreSync } from './store';
 import { queryMobilePhotos } from './photosQuery';
 import { hammingDistanceHex } from '../../shared/dhashCodec';
@@ -209,35 +204,29 @@ export async function runMobileAssistantChat(
     screenContext: request.context,
   };
 
-  if (isUndoIntent(userMessage)) {
-    const popped = popSearchHistory(session);
-    if (popped) {
-      session = popped.session;
-      const options = popped.entry.filters as PhotosQueryOptions;
-      const total = deps.queryPhotosCount(options);
-      return {
-        reply: `Restored previous search. ${formatSearchReply(options, total, people)}`,
-        suggestedFilters: options,
-        resultCount: total,
-        toolUsed: 'queryLibrary',
-        sessionState: session,
-        activeFiltersSummary: buildActiveFiltersSummary(options, people),
-        suggestedFollowUps: computeSuggestedFollowUps(options, total, request.context),
-      };
-    }
-  }
-
-  if (isClearSessionIntent(userMessage)) {
-    session = undefined;
-  }
-
-  const routed = routeAssistantIntent({
+  const routed = routeAssistantNl({
     message: userMessage,
     people,
     locations,
     context: request.context,
     session,
+    scopeLocationIds,
   });
+
+  const sessionAction = applyAssistantSessionRoute(
+    routed,
+    (options) => deps.queryPhotosCount(options),
+    people,
+    session,
+    request.context,
+  );
+  if (sessionAction) {
+    return sessionAction;
+  }
+
+  if (routed.kind === 'session') {
+    return routed.response;
+  }
 
   if (routed.kind === 'direct') {
     return executeMobileTool(routed.toolCall, ai, deps, userMessage, turn, session);
@@ -257,7 +246,7 @@ export async function runMobileAssistantChat(
     userMessage,
     session,
     turn,
-    suggestedTool: routed.suggestedTool,
+    suggestedTool: routed.kind === 'llm' ? routed.suggestedTool : 'queryLibrary',
     deps: {
       completeChat: async (messages, tools) => completeEmbeddedViaWorker(messages, tools),
       executeTool: (toolCall, _ai, t, query, sess) =>

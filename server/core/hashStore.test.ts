@@ -15,7 +15,6 @@ describe('HashStore', () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mm-hash-'));
     store = new HashStore({
       dbPath: path.join(tmpDir, 'hashes.db'),
-      legacyJsonPath: path.join(tmpDir, 'hashes.json'),
     });
   });
 
@@ -98,27 +97,5 @@ describe('HashStore', () => {
     );
     assert.equal(store.get('b1', meta('b1'))?.sha256, 'x');
     store.flush();
-  });
-
-  it('migrates legacy hashes.json', async () => {
-    const legacyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mm-legacy-'));
-    const legacyPath = path.join(legacyDir, 'hashes.json');
-    fs.writeFileSync(
-      legacyPath,
-      JSON.stringify({
-        hashes: {
-          legacy1: { sha256: 'legacy-sha', dhash: '0000ffff0000ffff' },
-        },
-      }),
-    );
-    const legacyStore = new HashStore({
-      dbPath: path.join(legacyDir, 'hashes.db'),
-      legacyJsonPath: legacyPath,
-    });
-    assert.deepEqual(legacyStore.get('legacy1'), { sha256: 'legacy-sha', dhash: '0000ffff0000ffff' });
-    assert.ok(!fs.existsSync(legacyPath));
-    assert.ok(fs.existsSync(`${legacyPath}.migrated`));
-    legacyStore.close();
-    fs.rmSync(legacyDir, { recursive: true, force: true });
   });
 });

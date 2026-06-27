@@ -30,10 +30,6 @@ export function useSqliteQueryIndex(): boolean {
   return useSqliteLibrary();
 }
 
-export function isCatalogMigrationDeferred(): boolean {
-  return plan.catalog === 'json';
-}
-
 export function useSqliteCatalog(): boolean {
   return plan.catalog === 'sqlite';
 }

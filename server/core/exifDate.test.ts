@@ -1,20 +1,31 @@
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { readExifDateTakenMs } from './exifDate';
+import { describe, it } from 'node:test';
+import { earliestExifDateMsFromRecord } from './exifDate';
 
-describe('readExifDateTakenMs', () => {
-  it('skips unsupported extensions', async () => {
-    const result = await readExifDateTakenMs('D:/media/track.mp3', '.mp3');
-    assert.equal(result, undefined);
+describe('earliestExifDateMsFromRecord', () => {
+  it('returns DateTimeOriginal when present', () => {
+    const original = Date.UTC(2015, 5, 1);
+    const created = Date.UTC(2015, 0, 1);
+    const modified = Date.UTC(2016, 0, 1);
+    assert.equal(
+      earliestExifDateMsFromRecord({
+        DateTimeOriginal: new Date(original),
+        CreateDate: new Date(created),
+        ModifyDate: new Date(modified),
+      }),
+      original,
+    );
   });
 
-  it('returns undefined for missing files on supported extensions', async () => {
-    const result = await readExifDateTakenMs('D:/does-not-exist/photo.jpg', '.jpg');
-    assert.equal(result, undefined);
-  });
-
-  it('uses extname when ext argument is omitted', async () => {
-    const result = await readExifDateTakenMs('D:/does-not-exist/photo.bmp');
-    assert.equal(result, undefined);
+  it('falls back to CreateDate when DateTimeOriginal missing', () => {
+    const created = Date.UTC(2015, 0, 1);
+    assert.equal(
+      earliestExifDateMsFromRecord({
+        DateTimeOriginal: undefined,
+        CreateDate: new Date(created),
+        ModifyDate: 0,
+      }),
+      created,
+    );
   });
 });

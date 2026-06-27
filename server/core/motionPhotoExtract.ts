@@ -1,21 +1,10 @@
 import * as fs from 'fs';
-import * as path from 'path';
-import { getUserDataDir } from './paths';
+import { motionCachePath as artifactMotionCachePath, unlinkIfExists } from './artifacts/paths';
 import { readMotionPhotoBounds, type MotionPhotoBounds } from './livePhotoMetadata';
 import { ioSemaphore } from './semaphore';
 
-let cacheDir: string | null = null;
-
-function getCacheDir(): string {
-  if (!cacheDir) {
-    cacheDir = path.join(getUserDataDir(), 'motion-cache');
-    fs.mkdirSync(cacheDir, { recursive: true });
-  }
-  return cacheDir;
-}
-
-export function motionCachePath(photoId: string): string {
-  return path.join(getCacheDir(), `${photoId}.mp4`);
+export function motionCachePath(photoId: string, locationId?: string): string {
+  return artifactMotionCachePath(photoId, locationId);
 }
 
 interface CacheMeta {
@@ -53,8 +42,9 @@ export async function extractMotionVideo(
   photoId: string,
   sourcePath: string,
   bounds: MotionPhotoBounds,
+  locationId?: string,
 ): Promise<string> {
-  const outPath = motionCachePath(photoId);
+  const outPath = motionCachePath(photoId, locationId);
   const tmp = `${outPath}.tmp-${process.pid}`;
   await ioSemaphore.acquire(async () => {
     const handle = await fs.promises.open(sourcePath, 'r');
@@ -76,29 +66,29 @@ export async function extractMotionVideo(
   return outPath;
 }
 
-export async function getMotionVideoPath(photoId: string, sourcePath: string): Promise<string | null> {
-  const outPath = motionCachePath(photoId);
+export async function getMotionVideoPath(
+  photoId: string,
+  sourcePath: string,
+  locationId?: string,
+): Promise<string | null> {
+  const outPath = motionCachePath(photoId, locationId);
   if (cacheValid(outPath, sourcePath)) return outPath;
 
   const bounds = await readMotionPhotoBounds(sourcePath);
   if (!bounds) return null;
 
-  return extractMotionVideo(photoId, sourcePath, bounds);
+  return extractMotionVideo(photoId, sourcePath, bounds, locationId);
 }
 
-export function deleteMotionCache(photoId: string): void {
-  const outPath = motionCachePath(photoId);
-  try {
-    fs.unlinkSync(outPath);
-  } catch {}
-  try {
-    fs.unlinkSync(`${outPath}.meta.json`);
-  } catch {}
+export function deleteMotionCache(photoId: string, locationId?: string): void {
+  const outPath = motionCachePath(photoId, locationId);
+  unlinkIfExists(outPath);
+  unlinkIfExists(`${outPath}.meta.json`);
 }
 
-export function rekeyMotionCache(oldId: string, newId: string): void {
-  const from = motionCachePath(oldId);
-  const to = motionCachePath(newId);
+export function rekeyMotionCache(oldId: string, newId: string, locationId?: string): void {
+  const from = motionCachePath(oldId, locationId);
+  const to = motionCachePath(newId, locationId);
   try {
     if (fs.existsSync(from)) fs.renameSync(from, to);
   } catch {}

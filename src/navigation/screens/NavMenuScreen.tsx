@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo } from 'react';
 import { StyleSheet, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { buildNavTree } from '../../app/nav/buildNavTree';
-import type { MobileStackParamList } from '../../app/nav/types';
+import { buildNavTree } from '@shell/nav/buildNavTree';
+import type { MobileStackParamList } from '@shell/nav/types';
 import { useAppSession } from '../../context/AppSessionContext';
 import { useBackgroundTaskState } from '../../context/BackgroundTasks';
 import { navigateFromAction } from '../navigateFromAction';

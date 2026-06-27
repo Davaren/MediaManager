@@ -4,6 +4,7 @@ import {
   applyPatchToState,
   applyRemovalsToState,
   applyInsertsToState,
+  buildCellIndexById,
   createEmptyState,
   mergePageIntoState,
   resetSessionState,
@@ -66,6 +67,16 @@ describe('patchablePagedStore', () => {
     state = applyPatchToState(state, [{ id: 'p2', name: 'Updated' }], getId);
     expect(state.cells.get(1)?.name).toBe('Updated');
     expect(state.cellRevision).toBeGreaterThan(0);
+  });
+
+  it('buildCellIndexById maps loaded ids', () => {
+    const cells = new Map<number, Item>([
+      [0, { id: 'a', name: 'A' }],
+      [5, { id: 'b', name: 'B' }],
+    ]);
+    const indexById = buildCellIndexById(cells, getId);
+    expect(indexById.get('a')).toBe(0);
+    expect(indexById.get('b')).toBe(5);
   });
 
   it('removes and shifts indices down', () => {

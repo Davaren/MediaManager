@@ -1,7 +1,8 @@
 import type { GroupBy, KindFilter, PhotoSection, PhotoSummary, PhotosQueryOptions } from './types';
 import { photoDateInRange } from './dateRangeQuery';
-import { resolveDateTakenMs } from './photoDate';
+import { recordSortDateMs } from './recordSortDate';
 import { effectiveMediaKind } from './mediaKind';
+import { isLivePhotoCompanionPhoto } from './livePhotoView';
 
 export type { GroupBy, KindFilter, PhotosQueryOptions };
 
@@ -11,7 +12,9 @@ export function groupTitle(photo: PhotoSummary, groupBy: GroupBy): string {
   if (groupBy === 'city') {
     return photo.geo?.city ?? photo.geo?.displayName ?? photo.geo?.country ?? 'Unknown place';
   }
-  const d = new Date(resolveDateTakenMs(photo, photo.metadata));
+  const ms = recordSortDateMs(photo);
+  if (ms === null) return 'Unknown date';
+  const d = new Date(ms);
   if (groupBy === 'year') return String(d.getFullYear());
   if (groupBy === 'month') {
     return d.toLocaleString(undefined, { month: 'long', year: 'numeric' });
@@ -36,7 +39,8 @@ export function queryPhotos(
 ): PhotoSummary[] | PhotoSection[] {
   let filtered = all;
   if (options.hideLivePhotoCompanions !== false) {
-    filtered = filtered.filter((p) => p.livePhotoRole !== 'companion');
+    const resolve = (id: string) => all.find((p) => p.id === id);
+    filtered = filtered.filter((p) => !isLivePhotoCompanionPhoto(p, resolve));
   }
   if (options.locationIds && options.locationIds.length > 0) {
     const scope = new Set(options.locationIds);
@@ -54,15 +58,30 @@ export function queryPhotos(
   }
   if (options.dateFromMs !== undefined || options.dateToMs !== undefined) {
     filtered = filtered.filter((p) =>
-      photoDateInRange(resolveDateTakenMs(p, p.metadata), options),
+      photoDateInRange(recordSortDateMs(p), options),
     );
   }
 
   const sort = options.sort ?? 'date-desc';
   const sorted = [...filtered];
-  const sortDate = (photo: PhotoSummary) => resolveDateTakenMs(photo, photo.metadata);
-  if (sort === 'date-desc') sorted.sort((a, b) => sortDate(b) - sortDate(a));
-  else if (sort === 'date-asc') sorted.sort((a, b) => sortDate(a) - sortDate(b));
+  const compareCaptureDesc = (a: PhotoSummary, b: PhotoSummary) => {
+    const am = recordSortDateMs(a);
+    const bm = recordSortDateMs(b);
+    if (am === null && bm === null) return 0;
+    if (am === null) return 1;
+    if (bm === null) return -1;
+    return bm - am;
+  };
+  const compareCaptureAsc = (a: PhotoSummary, b: PhotoSummary) => {
+    const am = recordSortDateMs(a);
+    const bm = recordSortDateMs(b);
+    if (am === null && bm === null) return 0;
+    if (am === null) return 1;
+    if (bm === null) return -1;
+    return am - bm;
+  };
+  if (sort === 'date-desc') sorted.sort(compareCaptureDesc);
+  else if (sort === 'date-asc') sorted.sort(compareCaptureAsc);
   else sorted.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
 
   const groupBy = options.groupBy ?? 'none';

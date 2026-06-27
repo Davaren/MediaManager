@@ -4,13 +4,6 @@ export type EditorPanelId = 'colors' | 'layers' | 'history';
 
 export type PreviewDetailsTab = 'summary' | 'edit';
 
-/** @deprecated Migrated to previewDetailsExpanded / previewDetailsTab */
-export interface PreviewSectionCollapsed {
-  details?: boolean;
-  ai?: boolean;
-  metadata?: boolean;
-}
-
 export interface LayoutPrefs {
   sidebarWidth: number;
   previewWidth: number;
@@ -18,8 +11,6 @@ export interface LayoutPrefs {
   debugPanelOpen: boolean;
   debugPanelWidth: number;
   previewPanelOpen: boolean;
-  /** @deprecated Kept for migration only */
-  previewSectionsCollapsed: PreviewSectionCollapsed;
   previewDetailsExpanded: boolean;
   previewDetailsTab: PreviewDetailsTab;
   lightboxShowFaceBoxes: boolean;
@@ -47,7 +38,6 @@ const DEFAULTS: LayoutPrefs = {
   debugPanelOpen: false,
   debugPanelWidth: 340,
   previewPanelOpen: false,
-  previewSectionsCollapsed: { metadata: true },
   previewDetailsExpanded: false,
   previewDetailsTab: 'summary',
   lightboxShowFaceBoxes: true,
@@ -72,28 +62,6 @@ function sanitizePreviewDetailsTab(value: unknown): PreviewDetailsTab {
   return 'summary';
 }
 
-function migratePreviewDetails(
-  data: Partial<LayoutPrefs>,
-  previewSectionsCollapsed: PreviewSectionCollapsed,
-): { expanded: boolean; tab: PreviewDetailsTab } {
-  if (data.previewDetailsExpanded !== undefined || data.previewDetailsTab !== undefined) {
-    return {
-      expanded: Boolean(data.previewDetailsExpanded),
-      tab: sanitizePreviewDetailsTab(data.previewDetailsTab),
-    };
-  }
-  if (!previewSectionsCollapsed.metadata) {
-    return { expanded: true, tab: 'edit' };
-  }
-  if (!previewSectionsCollapsed.ai) {
-    return { expanded: true, tab: 'edit' };
-  }
-  if (!previewSectionsCollapsed.details) {
-    return { expanded: true, tab: 'summary' };
-  }
-  return { expanded: false, tab: 'summary' };
-}
-
 function sanitize(raw: unknown): LayoutPrefs {
   const data = raw && typeof raw === 'object' ? (raw as Partial<LayoutPrefs>) : {};
   const order = Array.isArray(data.editorPanelOrder)
@@ -114,18 +82,6 @@ function sanitize(raw: unknown): LayoutPrefs {
     }
   }
 
-  const collapsedRaw =
-    data.previewSectionsCollapsed && typeof data.previewSectionsCollapsed === 'object'
-      ? (data.previewSectionsCollapsed as PreviewSectionCollapsed)
-      : {};
-  const previewSectionsCollapsed: PreviewSectionCollapsed = {
-    details: Boolean(collapsedRaw.details),
-    ai: Boolean(collapsedRaw.ai),
-    metadata: collapsedRaw.metadata !== undefined ? Boolean(collapsedRaw.metadata) : true,
-  };
-
-  const previewDetails = migratePreviewDetails(data, previewSectionsCollapsed);
-
   return {
     sidebarWidth: clamp(Number(data.sidebarWidth) || DEFAULTS.sidebarWidth, 200, 480),
     previewWidth: clamp(
@@ -145,9 +101,11 @@ function sanitize(raw: unknown): LayoutPrefs {
       DEBUG_PANEL_MAX_WIDTH,
     ),
     previewPanelOpen: Boolean(data.previewPanelOpen),
-    previewSectionsCollapsed,
-    previewDetailsExpanded: previewDetails.expanded,
-    previewDetailsTab: previewDetails.tab,
+    previewDetailsExpanded:
+      data.previewDetailsExpanded !== undefined
+        ? Boolean(data.previewDetailsExpanded)
+        : DEFAULTS.previewDetailsExpanded,
+    previewDetailsTab: sanitizePreviewDetailsTab(data.previewDetailsTab),
     lightboxShowFaceBoxes:
       data.lightboxShowFaceBoxes !== undefined ? Boolean(data.lightboxShowFaceBoxes) : DEFAULTS.lightboxShowFaceBoxes,
     livePhotoHoldHintDismissed: Boolean(data.livePhotoHoldHintDismissed),
@@ -173,7 +131,6 @@ export function loadLayoutPrefs(): LayoutPrefs {
     ...DEFAULTS,
     editorPanelOrder: [...DEFAULTS.editorPanelOrder],
     editorPanelHeights: { ...DEFAULTS.editorPanelHeights },
-    previewSectionsCollapsed: { ...DEFAULTS.previewSectionsCollapsed },
   };
 }
 

@@ -9,14 +9,20 @@ import type {
 } from './types';
 import type { AgentToolId } from './agentTools';
 import { buildAssistantLlmPrompt } from './agentPrompt';
+import {
+  MAX_SELECTED_REFERENCE_PHOTOS,
+  MAX_SELECTED_REFERENCE_PHOTOS_WITH_AVATAR,
+} from './generationReference';
 import { buildSummarySystemSection, planHistoryCompaction } from './assistantHistory';
 import { mergeSearchFilters } from './assistantSearch';
 import {
   extractVideoMotionPrompt,
   shouldChainImageToVideo,
   shouldUseLastGeneratedImage,
-} from './assistantGenerationIntents';
-import { routeAssistantIntent, type RoutedToolCall } from './assistantIntentRouter';
+  routeAssistantNl,
+  routeAssistantIntent,
+  type RoutedToolCall,
+} from '@modules/assistant/nl';
 import { buildOpenAiToolForId, toolIdFromName } from './agentToolsRegistry';
 import { isEmbeddedChatProvider } from './aiProviders';
 
@@ -112,6 +118,21 @@ function applyGenerationOverrides(
       },
     };
   }
+  const fromContext = context?.selectedPhotoIds?.filter((id) => id.trim().length > 0);
+  const hasReferencePhotoIds =
+    Array.isArray(toolCall.args.referencePhotoIds) && toolCall.args.referencePhotoIds.length > 0;
+  if (!hasReferencePhotoIds && fromContext?.length) {
+    const max = context?.personId
+      ? MAX_SELECTED_REFERENCE_PHOTOS_WITH_AVATAR
+      : MAX_SELECTED_REFERENCE_PHOTOS;
+    return {
+      tool: 'generateMedia',
+      args: {
+        ...toolCall.args,
+        referencePhotoIds: fromContext.slice(0, max),
+      },
+    };
+  }
   return toolCall;
 }
 
@@ -163,4 +184,4 @@ export async function runSingleShotAssistant(
   return deps.executeTool(toolCall, ai, turn, userMessage, session);
 }
 
-export { routeAssistantIntent };
+export { routeAssistantNl, routeAssistantIntent };

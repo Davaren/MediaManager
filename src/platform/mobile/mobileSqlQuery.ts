@@ -1,4 +1,5 @@
 import type { PhotosQueryOptions } from '../../shared/types';
+import type { NsfwResolvedPhotosQueryOptions } from '../../shared/nsfwQueryPolicy';
 import { mobileDbQuery } from './mobileLibraryDb';
 
 type WhereResult = { sql: string; params: unknown[] };
@@ -8,12 +9,12 @@ function sortColumn(sort: PhotosQueryOptions['sort']): string {
     case 'name':
       return 'p.name COLLATE NOCASE';
     case 'rating-desc':
-      return 'COALESCE(p.rating, 0) DESC, p.effective_date_taken_ms DESC';
+      return 'COALESCE(p.rating, 0) DESC, p.capture_taken_ms DESC NULLS LAST';
     case 'date-asc':
-      return 'p.effective_date_taken_ms ASC';
+      return 'p.capture_taken_ms ASC NULLS LAST';
     case 'date-desc':
     default:
-      return 'p.effective_date_taken_ms DESC';
+      return 'p.capture_taken_ms DESC NULLS LAST';
   }
 }
 
@@ -21,8 +22,20 @@ function tagMatchMode(options: PhotosQueryOptions): 'any' | 'all' {
   return options.tagMatch ?? 'all';
 }
 
+function nsfwActiveClause(): { sql: string; params: unknown[] } {
+  return {
+    sql: `EXISTS (
+      SELECT 1 FROM photo_analysis pa
+      WHERE pa.photo_id = p.id
+        AND pa.is_nsfw = 1
+        AND pa.nsfw_dismissed = 0
+    )`,
+    params: [],
+  };
+}
+
 function buildMobileFilterWhere(
-  options: PhotosQueryOptions,
+  options: NsfwResolvedPhotosQueryOptions,
   activeLocationIds: string[],
 ): WhereResult {
   const clauses: string[] = [];
@@ -51,11 +64,11 @@ function buildMobileFilterWhere(
   }
 
   if (options.dateFromMs !== undefined) {
-    clauses.push('p.effective_date_taken_ms >= ?');
+    clauses.push('p.capture_taken_ms IS NOT NULL AND p.capture_taken_ms >= ?');
     params.push(options.dateFromMs);
   }
   if (options.dateToMs !== undefined) {
-    clauses.push('p.effective_date_taken_ms <= ?');
+    clauses.push('p.capture_taken_ms IS NOT NULL AND p.capture_taken_ms <= ?');
     params.push(options.dateToMs);
   }
 
@@ -108,10 +121,22 @@ function buildMobileFilterWhere(
     }
   }
 
+  if (options.nsfwOnly) {
+    const part = nsfwActiveClause();
+    clauses.push(part.sql);
+    params.push(...part.params);
+  }
+
+  if (options.hideNsfw) {
+    const part = nsfwActiveClause();
+    clauses.push(`NOT (${part.sql})`);
+    params.push(...part.params);
+  }
+
   return { sql: clauses.join(' AND '), params };
 }
 
-export function mobileQueryNeedsFallback(options: PhotosQueryOptions): boolean {
+export function mobileQueryNeedsFallback(options: NsfwResolvedPhotosQueryOptions): boolean {
   return Boolean(
     options.personIds?.length ||
       options.excludePersonIds?.length ||
@@ -129,7 +154,7 @@ export function mobileQueryNeedsFallback(options: PhotosQueryOptions): boolean {
 }
 
 export async function queryMobilePhotoIdsCount(
-  options: PhotosQueryOptions,
+  options: NsfwResolvedPhotosQueryOptions,
   activeLocationIds: string[],
 ): Promise<number> {
   const { sql, params } = buildMobileFilterWhere(options, activeLocationIds);
@@ -138,7 +163,7 @@ export async function queryMobilePhotoIdsCount(
 }
 
 export async function queryMobilePhotoIdsPage(
-  options: PhotosQueryOptions,
+  options: NsfwResolvedPhotosQueryOptions,
   activeLocationIds: string[],
   offset: number,
   limit: number,

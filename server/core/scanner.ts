@@ -10,20 +10,12 @@ import {
 } from '../../src/shared/mediaKind';
 import { photoTimestampsFromStat } from '../../src/shared/photoDate';
 import { normalizePathForCompare } from './pathNormalize';
-import { getMetadataStore } from './metadata';
-import { resolveRefreshScanDateTakenMs, resolveScanDateTakenMs } from './scanDate';
-import { finishLocationScanWithLivePhotoLink } from './livePhotoLink';
-import type { PhotoIndex } from './store';
-import {
-  flushScannedPhotosToLibrary,
-  type PendingCatalogSync,
-} from './library/backupCatalogSync';
-import { useSqliteCatalog } from './library/storePlan';
-import { resolvePathDateTakenMs } from './scanDate';
+import { resolveScanCaptureTaken } from './scanDate';
 import { readScanDimensions } from './scanDimensions';
 import { deleteThumbnail } from './thumbnails';
 import { deleteHeicCache } from './heic';
 import { deleteMotionCache } from './motionPhotoExtract';
+import { deleteVideoCache } from './videoDisplay';
 import { yieldEventLoop, yieldIfBusy } from './asyncUtils';
 
 export { IMAGE_EXTENSIONS, VIDEO_EXTENSIONS, AUDIO_EXTENSIONS, mediaKind };
@@ -143,15 +135,13 @@ export async function scanLocation(
   options: ScanLocationOptions = {},
 ): Promise<void> {
   const skipPrefixes = options.skipPrefixes ?? [];
-  const seen = new Set<string>();
+  const staging = new ScanStagingSession(location.id);
   let found = 0;
   let processed = 0;
   let currentFolder = location.path;
   let lastFolderReportMs = 0;
   const maybeYield = createScanYielder();
-  const pendingCatalog: PendingCatalogSync[] = [];
   const useCatalog = useSqliteCatalog();
-  const metadataStore = getMetadataStore();
 
   const emitProgress = () => {
     onProgress({
@@ -165,6 +155,7 @@ export async function scanLocation(
 
   for await (const item of walk(location.path, skipPrefixes)) {
     if (options.shouldCancel?.()) {
+      staging.discard();
       finishCancelledScan(location, index, onProgress, {
         found,
         processed,
@@ -188,7 +179,7 @@ export async function scanLocation(
     found++;
     currentFolder = path.dirname(filePath);
     const id = photoId(filePath);
-    seen.add(id);
+    staging.addSeen(id);
 
     let stat: fs.Stats;
     try {
@@ -202,15 +193,6 @@ export async function scanLocation(
 
     const existing = index.get(id);
     if (existing && existing.size === stat.size && existing.mtimeMs === stat.mtimeMs) {
-      const refresh = resolveRefreshScanDateTakenMs(
-        filePath,
-        location.path,
-        timestamps,
-        metadataStore.get(id),
-      );
-      if (refresh) {
-        metadataStore.applyScanDateTaken(id, refresh.dateMs, { authoritative: true });
-      }
       processed++;
       if (shouldReportScanProgress(processed)) {
         emitProgress();
@@ -219,15 +201,11 @@ export async function scanLocation(
       continue; // unchanged, keep cached hashes
     }
 
-    const { dateMs, authoritative, embedded } = await resolveScanDateTakenMs(
+    const { embedded } = await resolveScanCaptureTaken(
       filePath,
-      location.path,
       timestamps,
       ext,
     );
-    if (authoritative) {
-      metadataStore.applyScanDateTaken(id, dateMs, { authoritative: true });
-    }
 
     const kind = mediaKind(ext);
     let width = embedded.width;
@@ -255,6 +233,7 @@ export async function scanLocation(
       deleteThumbnail(id);
       deleteHeicCache(id);
       deleteMotionCache(id);
+      deleteVideoCache(id);
     }
 
     // When the catalog is on we defer the (expensive) catalog row + FTS rebuild to the
@@ -264,27 +243,17 @@ export async function scanLocation(
       deferHashMetaSync: true,
     });
 
-    if (!authoritative) {
-      metadataStore.ensureDefaultDateTaken(id, timestamps);
-    }
-
     if (useCatalog) {
-      const record = index.get(id);
-      if (record) {
-        const hasEmbeddedHints =
-          embedded.exifDateMs !== undefined || embedded.exifGps !== undefined;
-        pendingCatalog.push({
-          record,
-          options: {
-            seedEmbedded: !hasEmbeddedHints,
-            dateHints: {
-              pathDateMs: resolvePathDateTakenMs(filePath, location.path, stat.mtimeMs),
-              exifDateMs: embedded.exifDateMs,
-            },
-            gpsHints: embedded.exifGps ? { exifGps: embedded.exifGps } : undefined,
-          },
-        });
-      }
+      const hasEmbeddedHints =
+        embedded.embeddedCapture !== undefined || embedded.exifGps !== undefined;
+      staging.queueCatalog(id, {
+        seedEmbedded: !hasEmbeddedHints,
+        captureHints: {
+          embeddedCapture: embedded.embeddedCapture,
+          messageDateMs: undefined,
+        },
+        gpsHints: embedded.exifGps ? { exifGps: embedded.exifGps } : undefined,
+      });
     }
 
     processed++;
@@ -295,28 +264,41 @@ export async function scanLocation(
     await maybeYield(processed);
   }
 
-  // Drop records for files that disappeared from this location.
-  const toRemove: string[] = [];
-  index.forEachByLocation(location.id, (photo) => {
-    if (!seen.has(photo.id)) toRemove.push(photo.id);
+  const scanSnapshot = {
+    found,
+    processed,
+    currentFolder: formatScanFolder(location.path, location.path),
+  };
+
+  onProgress({
+    locationId: location.id,
+    phase: 'syncing-catalog',
+    ...scanSnapshot,
+    stepDone: 0,
+    stepTotal: 0,
   });
-  for (const id of toRemove) index.remove(id);
+  await staging.finish(index, (stepDone, stepTotal) => {
+    onProgress({
+      locationId: location.id,
+      phase: 'syncing-catalog',
+      ...scanSnapshot,
+      stepDone,
+      stepTotal,
+    });
+  });
 
-  if (pendingCatalog.length > 0) {
-    await flushScannedPhotosToLibrary(pendingCatalog);
-  }
-
+  onProgress({
+    locationId: location.id,
+    phase: 'flushing',
+    ...scanSnapshot,
+  });
   index.flushPendingHashMetaSync?.();
 
   await finishLocationScanWithLivePhotoLink(
     location,
     index,
     onProgress,
-    {
-      found,
-      processed,
-      currentFolder: formatScanFolder(location.path, location.path),
-    },
+    scanSnapshot,
     options,
   );
 }

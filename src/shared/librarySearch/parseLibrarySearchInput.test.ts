@@ -29,15 +29,15 @@ describe('parseLibrarySearchInput', () => {
     expect(state.search).toBeUndefined();
   });
 
-  it('parses hide nsfw intent', () => {
-    const state = parseLibrarySearchInput('hide nsfw beach', { people: PEOPLE });
-    expect(state.hideNsfw).toBe(true);
-    expect(state.search).toBe('beach');
-  });
-
   it('parses nsfw only intent', () => {
     const state = parseLibrarySearchInput('nsfw photos', { people: PEOPLE });
     expect(state.nsfwOnly).toBe(true);
+  });
+
+  it('does not treat hide nsfw as a search filter', () => {
+    const state = parseLibrarySearchInput('hide nsfw beach', { people: PEOPLE });
+    expect(state.nsfwOnly).toBeUndefined();
+    expect(state.search).toBe('beach');
   });
 
   it('parses kind and limit together', () => {

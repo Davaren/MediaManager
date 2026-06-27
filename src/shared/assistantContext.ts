@@ -1,4 +1,4 @@
-import { toolTitle, type ToolId } from '../app/nav/descriptions';
+import { toolTitle, type ToolId } from '@shell/nav/descriptions';
 import type {
   AssistantScreenContext,
   KindFilter,
@@ -13,6 +13,7 @@ import {
 import { personNamesFromIds } from './librarySearch/personResolve';
 
 const MAX_SELECTED_IDS = 20;
+const EMPTY_SELECTED_PHOTO_IDS: string[] = [];
 
 export interface AssistantContextInput {
   contentNavLeafId: string | null;
@@ -25,12 +26,13 @@ export interface AssistantContextInput {
   personMatch: 'any' | 'all';
   tagFilters: string[];
   hasFacesFilter: boolean;
-  hideNsfwFilter?: boolean;
   nsfwOnlyFilter?: boolean;
   kindFilter: KindFilter;
   dateFromMs?: number;
   dateToMs?: number;
   selectedIds: Iterable<string>;
+  /** Selection from People → person detail photo grid (orchestration sync). */
+  personDetailSelectedIds?: string[];
   previewPhotoId: string | null;
   lightboxPhotoId: string | null;
   editorPhotoId: string | null;
@@ -74,13 +76,33 @@ function detectScreen(input: AssistantContextInput): AssistantScreenContext['scr
   return 'library';
 }
 
-function resolveFocusPhotoId(input: AssistantContextInput): string | undefined {
+function resolveFocusPhotoId(
+  input: AssistantContextInput,
+  effectiveSelectedIds: string[],
+): string | undefined {
   if (input.lightboxPhotoId) return input.lightboxPhotoId;
   if (input.editorPhotoId) return input.editorPhotoId;
   if (input.previewPhotoId) return input.previewPhotoId;
-  const ids = [...input.selectedIds];
-  if (ids.length === 1) return ids[0];
+  if (effectiveSelectedIds.length === 1) return effectiveSelectedIds[0];
   return undefined;
+}
+
+/** Merge library grid selection with person-detail grid selection for assistant / generation. */
+export function resolveEffectiveSelectedPhotoIds(input: AssistantContextInput): string[] {
+  const screen = detectScreen(input);
+  const libraryIds = [...input.selectedIds];
+  const personDetailIds = input.personDetailSelectedIds ?? [];
+
+  if (screen === 'people' && input.selectedPersonId && personDetailIds.length > 0) {
+    return personDetailIds.slice(0, MAX_SELECTED_IDS);
+  }
+  if (libraryIds.length > 0) {
+    return libraryIds.slice(0, MAX_SELECTED_IDS);
+  }
+  if (personDetailIds.length > 0) {
+    return personDetailIds.slice(0, MAX_SELECTED_IDS);
+  }
+  return EMPTY_SELECTED_PHOTO_IDS;
 }
 
 function toolFromLeaf(leaf: string | null): ToolId | undefined {
@@ -157,7 +179,6 @@ function buildLibraryFilters(input: AssistantContextInput): AssistantScreenConte
     tags: state.tags?.length ? state.tags : input.tagFilters.length > 0 ? input.tagFilters : undefined,
     tag: state.tags?.[0] ?? input.tagFilters[0],
     hasFaces: state.hasFaces || input.hasFacesFilter || undefined,
-    hideNsfw: state.hideNsfw || input.hideNsfwFilter || undefined,
     nsfwOnly: state.nsfwOnly || input.nsfwOnlyFilter || undefined,
     kind: state.kind && state.kind !== 'all' ? state.kind : input.kindFilter !== 'all' ? input.kindFilter : undefined,
     dateFromMs: state.dateFromMs ?? input.dateFromMs,
@@ -168,9 +189,9 @@ function buildLibraryFilters(input: AssistantContextInput): AssistantScreenConte
 
 export function buildAssistantScreenContext(input: AssistantContextInput): AssistantScreenContext {
   const screen = detectScreen(input);
-  const focusPhotoId = resolveFocusPhotoId(input);
+  const selectedPhotoIds = resolveEffectiveSelectedPhotoIds(input);
+  const focusPhotoId = resolveFocusPhotoId(input, selectedPhotoIds);
   const focusPhotoName = focusPhotoId ? input.getPhotoName(focusPhotoId) : undefined;
-  const selectedPhotoIds = [...input.selectedIds].slice(0, MAX_SELECTED_IDS);
 
   let locationId: string | undefined;
   let locationLabel: string | undefined;

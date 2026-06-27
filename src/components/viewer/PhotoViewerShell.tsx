@@ -14,12 +14,17 @@ import {
 import { loadLayoutPrefs, updateLayoutPrefs, type PreviewDetailsTab } from '../../shared/layoutPrefs';
 import { photoDisplayRevision } from '../../shared/photoDisplayRevision';
 import { isRepairablePhoto } from '../../shared/imageRepair';
+import {
+  normalizeLivePhotoSelectionId,
+  primaryLivePhotoForDisplay,
+  type LivePhotoViewResolve,
+} from '../../shared/livePhotoView';
 import { effectiveMediaKind, isFaceAnalyzableMedia, isPlayableMedia } from '../../shared/mediaKind';
 import { supportsImageStraighten } from '../../platform';
 import type { PhoneMessageLink, PhotoSummary, RotateDirection } from '../../shared/types';
 import type { PhotoActionHandlers } from '../../shared/photoActions';
 import type { PhotoActionBarSurface } from '../PhotoActionBar';
-import FaceOverlay from '../FaceOverlay';
+import { FaceOverlay } from '@modules/people';
 import PhotoActionBar from '../PhotoActionBar';
 import PhotoInfoPanel from './PhotoInfoPanel';
 import PhotoViewerHeader from './PhotoViewerHeader';
@@ -59,6 +64,8 @@ export interface UsePhotoViewerShellOptions {
   zoomPanBlocked?: boolean;
   /** Persist and toggle face-box visibility (lightbox). */
   faceBoxPreference?: 'lightbox';
+  /** Resolve live photo bundle members for display-oriented actions. */
+  resolvePhoto?: LivePhotoViewResolve;
   keyboard: Omit<
     PhotoViewerKeyboardHandlers,
     'onZoomIn' | 'onZoomOut' | 'onZoomReset' | 'onToggleTag' | 'onAnalyze'
@@ -67,6 +74,8 @@ export interface UsePhotoViewerShellOptions {
 
 export interface PhotoViewerShellState {
   photo: PhotoSummary | undefined;
+  /** Primary still id used for edit, straighten, restore, and other display actions. */
+  actionPhotoId: string;
   displayPhoto: PhotoSummary;
   photoPath: string | null;
   tagMode: boolean;
@@ -127,6 +136,7 @@ export function usePhotoViewerShell({
   deferSideEffectLoads = false,
   zoomPanBlocked = false,
   faceBoxPreference,
+  resolvePhoto,
   keyboard,
 }: UsePhotoViewerShellOptions): PhotoViewerShellState {
   const {
@@ -160,6 +170,18 @@ export function usePhotoViewerShell({
   const [mediaVersion, setMediaVersion] = useState(0);
   const photoRevisionRef = useRef<string | null>(null);
 
+  const stillPhoto = useMemo(
+    () => (photo ? primaryLivePhotoForDisplay(photo, resolvePhoto) ?? photo : undefined),
+    [photo, resolvePhoto],
+  );
+
+  const actionPhotoId = useMemo(() => {
+    if (!stillPhoto) return '';
+    return resolvePhoto
+      ? normalizeLivePhotoSelectionId(stillPhoto, stillPhoto.id, resolvePhoto)
+      : stillPhoto.id;
+  }, [stillPhoto, resolvePhoto]);
+
   const {
     zoom,
     resetView,
@@ -180,14 +202,14 @@ export function usePhotoViewerShell({
   } = useImageZoomPan();
 
   const bustDisplayedMediaCache = useCallback(() => {
-    if (!photo) return;
-    evictPhotoMediaCaches(photo.id);
+    if (!actionPhotoId) return;
+    evictPhotoMediaCaches(actionPhotoId);
     setMediaVersion(bumpPhotoMediaCacheVersion());
-  }, [photo]);
+  }, [actionPhotoId]);
 
   const refreshDisplayedMedia = useCallback(
     (opts?: { resetView?: boolean; hasEdits?: boolean; straightenBackupAvailable?: boolean }) => {
-      if (!photo) return;
+      if (!stillPhoto) return;
       if (opts?.resetView !== false) resetView();
       bustDisplayedMediaCache();
       if (opts?.hasEdits !== undefined && trackEdits) setHasEdits(opts.hasEdits);
@@ -197,31 +219,35 @@ export function usePhotoViewerShell({
       onFacesChanged?.();
       onMetadataSaved?.();
     },
-    [photo, resetView, bustDisplayedMediaCache, trackEdits, onFacesChanged, onMetadataSaved],
+    [stillPhoto, resetView, bustDisplayedMediaCache, trackEdits, onFacesChanged, onMetadataSaved],
   );
 
-  const isPlayable = photo ? isPlayableMedia(photo) : false;
-  const isPhoto = photo ? effectiveMediaKind(photo) === 'photo' : false;
-  const isVideo = photo ? effectiveMediaKind(photo) === 'video' : false;
-  const isAudio = photo ? effectiveMediaKind(photo) === 'audio' : false;
-  const canAnalyze = isFaceAnalyzableMedia(photo) && !!onAiAnalyze && !!photo;
-  const canRotate = isPhoto && !isPlayable && !!photo;
+  const isPlayable = stillPhoto ? isPlayableMedia(stillPhoto) : false;
+  const isPhoto = stillPhoto ? effectiveMediaKind(stillPhoto) === 'photo' : false;
+  const isVideo = stillPhoto ? effectiveMediaKind(stillPhoto) === 'video' : false;
+  const isAudio = stillPhoto ? effectiveMediaKind(stillPhoto) === 'audio' : false;
+  const canAnalyze = isFaceAnalyzableMedia(stillPhoto) && !!onAiAnalyze && !!stillPhoto;
+  const canRotate = isPhoto && !isPlayable && !!stillPhoto;
   const canStraighten =
-    !!photo && canRotate && supportsImageStraighten() && isRepairablePhoto(photo);
-  const edited = !!(photo && (trackEdits ? hasEdits || photo.hasEdits : photo.hasEdits));
-  const displayPhoto = photo ? (trackEdits ? { ...photo, hasEdits: edited } : photo) : ({} as PhotoSummary);
-  const isLivePhoto = !!(photo?.isLivePhoto);
+    !!stillPhoto && canRotate && supportsImageStraighten() && isRepairablePhoto(stillPhoto);
+  const edited = !!(stillPhoto && (trackEdits ? hasEdits || stillPhoto.hasEdits : stillPhoto.hasEdits));
+  const displayPhoto = stillPhoto
+    ? trackEdits
+      ? { ...stillPhoto, hasEdits: edited }
+      : stillPhoto
+    : ({} as PhotoSummary);
+  const isLivePhoto = !!(stillPhoto?.isLivePhoto);
   const motionVideoSrc = useMemo(() => {
-    if (!photo?.isLivePhoto || zoomPanBlocked) return null;
-    if (photo.livePhotoCompanionId) return mediaUrl(photo.livePhotoCompanionId);
-    return mediaMotionUrl(photo.id);
-  }, [photo, zoomPanBlocked]);
+    if (!stillPhoto?.isLivePhoto || zoomPanBlocked) return null;
+    if (stillPhoto.livePhotoCompanionId) return mediaUrl(stillPhoto.livePhotoCompanionId);
+    return mediaMotionUrl(stillPhoto.id);
+  }, [stillPhoto, zoomPanBlocked]);
 
   const { isAnalyzing, markAnalyzing } = usePhotoAnalysisProgress(
-    canAnalyze && photo ? photo.id : undefined,
+    canAnalyze && actionPhotoId ? actionPhotoId : undefined,
   );
   const { showOriginal, originalSrc, loading: originalLoading, toggleOriginal } = useOriginalCompare(
-    photo?.id ?? '',
+    actionPhotoId,
     edited,
   );
 
@@ -240,17 +266,17 @@ export function usePhotoViewerShell({
       : tagMode || (highlightFaceIds?.length ?? 0) > 0;
 
   const handleAnalyze = useCallback(() => {
-    if (!onAiAnalyze || !photo) return;
-    markAnalyzing(photo.id);
-    onAiAnalyze(photo.id);
-  }, [onAiAnalyze, markAnalyzing, photo]);
+    if (!onAiAnalyze || !actionPhotoId) return;
+    markAnalyzing(actionPhotoId);
+    onAiAnalyze(actionPhotoId);
+  }, [onAiAnalyze, markAnalyzing, actionPhotoId]);
 
   const handleRotate = useCallback(
     async (direction: RotateDirection) => {
-      if (!photo || !canRotate || rotating) return;
+      if (!actionPhotoId || !canRotate || rotating) return;
       setRotating(true);
       try {
-        const ok = await api.rotatePhoto(photo.id, direction);
+        const ok = await api.rotatePhoto(actionPhotoId, direction);
         if (!ok) return;
         refreshDisplayedMedia({ hasEdits: true });
       } catch (err) {
@@ -259,14 +285,14 @@ export function usePhotoViewerShell({
         setRotating(false);
       }
     },
-    [photo, canRotate, rotating, refreshDisplayedMedia],
+    [actionPhotoId, canRotate, rotating, refreshDisplayedMedia],
   );
 
   const handleStraighten = useCallback(async () => {
-    if (!photo || !canRotate || rotating) return;
+    if (!actionPhotoId || !canRotate || rotating) return;
     setRotating(true);
     try {
-      const result = await api.straightenPhoto(photo.id);
+      const result = await api.straightenPhoto(actionPhotoId);
       if (result.ok) {
         toastSuccess('Photo straightened');
         refreshDisplayedMedia({ hasEdits: true, straightenBackupAvailable: true });
@@ -282,45 +308,45 @@ export function usePhotoViewerShell({
     } finally {
       setRotating(false);
     }
-  }, [photo, canRotate, rotating, refreshDisplayedMedia]);
+  }, [actionPhotoId, canRotate, rotating, refreshDisplayedMedia]);
 
   const resolveMediaUrl = useCallback(
     (photoId: string, overrideSrc?: string | null) => {
       if (overrideSrc) return overrideSrc;
-      if (!photo) return mediaDisplayUrl(photoId);
-      const version = photoMediaCacheVersion(photo, mediaVersion);
+      if (!stillPhoto) return mediaDisplayUrl(photoId);
+      const version = photoMediaCacheVersion(stillPhoto, mediaVersion);
       return mediaDisplayUrl(photoId, version);
     },
-    [mediaVersion, photo],
+    [mediaVersion, stillPhoto],
   );
 
   useEffect(() => {
-    if (deferSideEffectLoads || !photo || !canStraighten) {
+    if (deferSideEffectLoads || !actionPhotoId || !canStraighten) {
       setStraightenBackupAvailable(false);
       return;
     }
-    void api.hasStraightenBackup(photo.id).then(setStraightenBackupAvailable);
-  }, [photo?.id, photo?.mtimeMs, canStraighten, deferSideEffectLoads]);
+    void api.hasStraightenBackup(actionPhotoId).then(setStraightenBackupAvailable);
+  }, [actionPhotoId, stillPhoto?.mtimeMs, canStraighten, deferSideEffectLoads]);
 
   useEffect(() => {
-    if (deferSideEffectLoads || !photo) {
+    if (deferSideEffectLoads || !actionPhotoId) {
       setHasEdits(false);
       return;
     }
     if (trackEdits && isPhoto) {
-      void api.hasEdits(photo.id).then(setHasEdits);
+      void api.hasEdits(actionPhotoId).then(setHasEdits);
     } else {
       setHasEdits(false);
     }
-  }, [photo?.id, isPhoto, trackEdits, photo, deferSideEffectLoads]);
+  }, [actionPhotoId, isPhoto, trackEdits, deferSideEffectLoads]);
 
   useEffect(() => {
-    if (deferSideEffectLoads || !photo) {
+    if (deferSideEffectLoads || !actionPhotoId) {
       setPhotoPath(null);
       return;
     }
-    void api.getPhoto(photo.id).then((full) => setPhotoPath(full?.path ?? null));
-  }, [photo?.id, deferSideEffectLoads]);
+    void api.getPhoto(actionPhotoId).then((full) => setPhotoPath(full?.path ?? null));
+  }, [actionPhotoId, deferSideEffectLoads]);
 
   useEffect(() => {
     if (!photo) return;
@@ -332,20 +358,20 @@ export function usePhotoViewerShell({
   }, [photo?.id, resetView, resetViewOnPhotoChange]);
 
   useEffect(() => {
-    if (!photo) return;
-    const revision = photoDisplayRevision(photo);
+    if (!stillPhoto) return;
+    const revision = photoDisplayRevision(stillPhoto);
     const prev = photoRevisionRef.current;
     photoRevisionRef.current = revision;
     if (prev !== null && prev !== revision) {
       bustDisplayedMediaCache();
     }
   }, [
-    photo,
-    photo?.mtimeMs,
-    photo?.editUpdatedAt,
-    photo?.hasEdits,
-    photo?.width,
-    photo?.height,
+    stillPhoto,
+    stillPhoto?.mtimeMs,
+    stillPhoto?.editUpdatedAt,
+    stillPhoto?.hasEdits,
+    stillPhoto?.width,
+    stillPhoto?.height,
     bustDisplayedMediaCache,
   ]);
 
@@ -369,51 +395,55 @@ export function usePhotoViewerShell({
   });
 
   const actionHandlers: PhotoActionHandlers = useMemo(() => {
-    if (!photo) return {};
+    if (!stillPhoto || !actionPhotoId) return {};
     return {
-      onEdit,
-      onShowSimilar: onShowSimilar ? () => onShowSimilar(photo, { keepViewer: true }) : undefined,
+      onEdit: onEdit ? () => onEdit(stillPhoto) : undefined,
+      onShowSimilar: onShowSimilar
+        ? () => onShowSimilar(stillPhoto, { keepViewer: true })
+        : undefined,
       onAiAnalyze: onAiAnalyze
         ? () => {
-            markAnalyzing(photo.id);
-            onAiAnalyze(photo.id);
+            markAnalyzing(actionPhotoId);
+            onAiAnalyze(actionPhotoId);
           }
         : undefined,
-      onDownload: photo.fromBackup && onDownload ? () => onDownload([photo.id]) : undefined,
-      onSendToFolder: onSendToFolder ? () => onSendToFolder([photo.id]) : undefined,
-      onDelete: onDelete ? () => onDelete([photo.id]) : undefined,
-      onRepair,
+      onDownload:
+        stillPhoto.fromBackup && onDownload ? () => onDownload([actionPhotoId]) : undefined,
+      onSendToFolder: onSendToFolder ? () => onSendToFolder([actionPhotoId]) : undefined,
+      onDelete: onDelete ? () => onDelete([actionPhotoId]) : undefined,
+      onRepair: onRepair ? () => onRepair(actionPhotoId) : undefined,
       onStraighten: canStraighten
         ? onStraighten
-          ? () => onStraighten([photo.id])
+          ? () => onStraighten([actionPhotoId])
           : () => void handleStraighten()
         : undefined,
       onRestoreStraighten:
         onRestoreStraighten && straightenBackupAvailable
-          ? (photoId) => {
+          ? (_photoId) => {
               void (async () => {
-                const ok = await onRestoreStraighten(photoId);
+                const ok = await onRestoreStraighten(actionPhotoId);
                 if (ok) {
                   refreshDisplayedMedia({ hasEdits: false, straightenBackupAvailable: false });
                 }
               })();
             }
           : undefined,
-      onRevert: (photoId) => {
+      onRevert: (_photoId) => {
         void (async () => {
           const ok = await confirmAsync({
             message: 'Revert to the original? All edits will be lost.',
             destructive: true,
           });
           if (!ok) return;
-          const reverted = await api.revertEdits(photoId);
+          const reverted = await api.revertEdits(actionPhotoId);
           if (!reverted) return;
           refreshDisplayedMedia({ hasEdits: false });
         })();
       },
     };
   }, [
-    photo,
+    stillPhoto,
+    actionPhotoId,
     onEdit,
     onShowSimilar,
     onAiAnalyze,
@@ -473,6 +503,7 @@ export function usePhotoViewerShell({
 
   return {
     photo,
+    actionPhotoId,
     displayPhoto,
     photoPath,
     tagMode,
@@ -508,7 +539,7 @@ export function usePhotoViewerShell({
     handleStraighten,
     resolveMediaUrl,
     mediaVersion,
-    mediaCacheKey: photo ? photoMediaCacheVersion(photo, mediaVersion) : 0,
+    mediaCacheKey: stillPhoto ? photoMediaCacheVersion(stillPhoto, mediaVersion) : 0,
     isLivePhoto,
     motionVideoSrc,
   };
@@ -571,7 +602,7 @@ export function PhotoViewerShellInfoPanel({
 
   return (
     <PhotoInfoPanel
-      photo={shell.photo!}
+      photo={shell.displayPhoto}
       photoPath={shell.photoPath}
       similarDistance={similarDistance}
       tab={tab}
@@ -606,12 +637,12 @@ export function PhotoViewerShellFaceOverlay({
   showBoxes,
   skipInitialLoad,
 }: PhotoViewerShellFaceOverlayProps) {
-  if (hidden || shell.showOriginal || !shell.photo) return null;
+  if (hidden || shell.showOriginal || !shell.actionPhotoId) return null;
 
   return (
     <FaceOverlay
-      key={`${shell.photo.id}-${shell.mediaCacheKey}`}
-      photoId={shell.photo.id}
+      key={`${shell.actionPhotoId}-${shell.mediaCacheKey}`}
+      photoId={shell.actionPhotoId}
       tagMode={shell.tagMode}
       onTagModeChange={shell.setTagMode}
       onNamed={callbacks.onFacesChanged}
@@ -660,8 +691,8 @@ export function PhotoViewerShellStageTools({ shell, onExport }: PhotoViewerShell
       >
         {shell.originalLoading ? 'Loading…' : shell.showOriginal ? 'Show edited' : 'Show original'}
       </button>
-      {onExport && shell.photo && (
-        <button type="button" className="button-secondary" onClick={() => onExport(shell.photo!.id)}>
+      {onExport && shell.actionPhotoId && (
+        <button type="button" className="button-secondary" onClick={() => onExport(shell.actionPhotoId)}>
           Export
         </button>
       )}

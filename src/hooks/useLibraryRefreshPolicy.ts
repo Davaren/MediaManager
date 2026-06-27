@@ -5,7 +5,7 @@ import {
   usePatchableSyncPolicy,
   type PatchableFullRefreshKind,
 } from '../patchableStore/usePatchableSyncPolicy';
-import type { LibraryGridController } from '../libraryGrid/useLibraryGrid';
+import type { LibraryGridController } from '@kernel/library-grid';
 
 export interface UseLibraryRefreshPolicyOptions {
   tagFilters: string[];

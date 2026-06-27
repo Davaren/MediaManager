@@ -7,15 +7,19 @@ import type {
 import {
   buildFaceReviewItems,
   buildPersonProfiles,
-  clusterUnknownFaces,
   enrichClusterForReview,
   type ClusterWithCentroid,
   type MatchOptions,
 } from './personMatching';
+import {
+  clusterFacesInMemory,
+  loadClustersForReview,
+} from './faceClustering/faceClusterService';
 
 export interface ReviewQueueFacesBuildInput {
-  /** Unassigned faces to cluster for review. */
-  allFaces: FaceRecord[];
+  locationIds: string[];
+  /** Unassigned singleton faces without persisted clusters (cloud tier / low quality). */
+  singletonFaces: FaceRecord[];
   /** Assigned faces used to build person match profiles (must not be limited to unassigned). */
   assignedFaces: FaceRecord[];
   confirmedPeople: Person[];
@@ -24,16 +28,14 @@ export interface ReviewQueueFacesBuildInput {
   clusterThreshold: number;
   matchOptions: MatchOptions;
   indexedFaceIds: string[];
+  /** When set, run in-memory recluster for preview tuning instead of loading persisted clusters. */
+  previewClusterFaces?: FaceRecord[];
 }
 
 export type ReviewQueueBatchCallback = (
   items: FaceReviewItem[],
   progress: ClusterProgress,
 ) => void | Promise<void>;
-
-export type ReviewQueueWorkerMessage =
-  | { type: 'batch'; items: FaceReviewItem[]; progress: ClusterProgress }
-  | { type: 'done'; items: FaceReviewItem[] };
 
 export function pickIndexedFaceIds(
   indexedFaceIds: Set<string>,
@@ -56,25 +58,6 @@ export function pickIndexedFaceIds(
   return picked;
 }
 
-function createEnricher(
-  input: ReviewQueueFacesBuildInput,
-  profiles: ReturnType<typeof buildPersonProfiles>,
-  indexedSet: Set<string>,
-) {
-  const pickSample = (faceIds: string[], preferredId?: string) =>
-    pickIndexedFaceIds(indexedSet, faceIds, preferredId);
-
-  return (changedClusters: ClusterWithCentroid[]): FaceReviewItem[] =>
-    changedClusters.map((cluster) =>
-      enrichClusterForReview(
-        cluster,
-        profiles,
-        input.matchOptions,
-        pickSample(cluster.faceIds, cluster.representativeFaceId),
-      ),
-    );
-}
-
 export async function buildReviewQueueFacesAsync(
   input: ReviewQueueFacesBuildInput,
   onBatch?: ReviewQueueBatchCallback,
@@ -88,26 +71,41 @@ export async function buildReviewQueueFacesAsync(
           input.confirmedPeople,
           input.embeddingVersion,
         );
-  const enrichClusters = createEnricher(input, profiles, indexedSet);
   const pickSample = (faceIds: string[], preferredId?: string) =>
     pickIndexedFaceIds(indexedSet, faceIds, preferredId);
 
-  const clusters = await clusterUnknownFaces(input.allFaces, profiles, {
-    clusterThreshold: input.clusterThreshold,
-    ...input.matchOptions,
-    onClusterBatch: onBatch
-      ? async (changedClusters, progress) => {
-          if (progress.phase === 'done') {
-            await onBatch([], progress);
-            return;
-          }
-          const items = enrichClusters(changedClusters);
-          if (items.length > 0) {
-            await onBatch(items, { ...progress, phase: 'matching' });
-          }
-        }
-      : undefined,
-  });
+  let clusters: ClusterWithCentroid[];
+  if (input.previewClusterFaces) {
+    clusters = clusterFacesInMemory(input.previewClusterFaces, input.clusterThreshold);
+  } else {
+    clusters = loadClustersForReview(input.locationIds, {
+      clusterThreshold: input.clusterThreshold,
+      embeddingVersion: input.embeddingVersion,
+    });
+  }
 
-  return buildFaceReviewItems(clusters, profiles, input.matchOptions, pickSample);
+  const totalFaces = clusters.reduce((sum, c) => sum + c.faceIds.length, 0);
+  if (onBatch) {
+    await onBatch([], {
+      phase: 'matching',
+      done: 0,
+      total: totalFaces,
+      clustersReady: 0,
+    });
+  }
+
+  const items = buildFaceReviewItems(clusters, profiles, input.matchOptions, pickSample);
+
+  if (onBatch) {
+    await onBatch(items, {
+      phase: 'done',
+      done: totalFaces,
+      total: totalFaces,
+      clustersReady: items.length,
+    });
+  }
+
+  return items;
 }
+
+export { enrichClusterForReview };

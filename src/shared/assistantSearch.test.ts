@@ -7,7 +7,6 @@ import {
   parseGenerationRequestMessage,
   fuzzySuggestPersonNames,
   isClearSessionIntent,
-  isHideNsfwIntent,
   isNsfwOnlyIntent,
   isSearchIntent,
   mergeSearchFilters,
@@ -296,7 +295,6 @@ describe('NSFW search intents', () => {
   it('detects nsfw-only requests', () => {
     expect(isNsfwOnlyIntent('show all nsfw photos')).toBe(true);
     expect(isNsfwOnlyIntent('see explicit images')).toBe(true);
-    expect(isHideNsfwIntent('hide nsfw')).toBe(true);
     expect(isNsfwOnlyIntent('hide nsfw')).toBe(false);
   });
 

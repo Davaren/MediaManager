@@ -30,7 +30,8 @@ describe('buildReviewQueueFacesAsync', () => {
     const unassigned = makeFace('u1', [0.98, 0.02, 0]);
 
     const items = await buildReviewQueueFacesAsync({
-      allFaces: [unassigned],
+      locationIds: ['loc-1'],
+      singletonFaces: [],
       assignedFaces: [assigned],
       confirmedPeople: [alice],
       embeddingVersion: CURRENT_EMBEDDING_VERSION,
@@ -38,6 +39,7 @@ describe('buildReviewQueueFacesAsync', () => {
       clusterThreshold: 0.5,
       matchOptions: MATCH_OPTIONS,
       indexedFaceIds: [unassigned.id],
+      previewClusterFaces: [unassigned],
     });
 
     assert.equal(items.length, 1);
@@ -48,11 +50,11 @@ describe('buildReviewQueueFacesAsync', () => {
 
   it('returns no suggestions when assigned faces are omitted from profile input', async () => {
     const alice: Person = { id: 'alice', name: 'Alice', createdAt: 1 };
-    const assigned = makeFace('a1', [1, 0, 0], 'alice');
     const unassigned = makeFace('u1', [0.98, 0.02, 0]);
 
     const items = await buildReviewQueueFacesAsync({
-      allFaces: [unassigned],
+      locationIds: ['loc-1'],
+      singletonFaces: [],
       assignedFaces: [],
       confirmedPeople: [alice],
       embeddingVersion: CURRENT_EMBEDDING_VERSION,
@@ -60,6 +62,7 @@ describe('buildReviewQueueFacesAsync', () => {
       clusterThreshold: 0.5,
       matchOptions: MATCH_OPTIONS,
       indexedFaceIds: [unassigned.id],
+      previewClusterFaces: [unassigned],
     });
 
     assert.equal(items.length, 1);

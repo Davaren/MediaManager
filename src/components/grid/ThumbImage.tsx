@@ -49,7 +49,7 @@ const ThumbImage = memo(function ThumbImage({
 
   useEffect(() => {
     if (!visible) return;
-    void thumbLoader.request(photoId, priority, cacheVersion).then(setSrc).catch(() => {});
+    void thumbLoader.request(photoId, priority, cacheVersion).catch(() => {});
   }, [photoId, cacheVersion, priority, visible]);
 
   return (

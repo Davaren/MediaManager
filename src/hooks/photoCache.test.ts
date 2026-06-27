@@ -10,7 +10,7 @@ import {
   photosLookupRootKey,
   photosListQueryKey,
   seedPhotos,
-} from './photoCache';
+} from '@kernel/photo-cache';
 
 vi.mock('../api', () => ({
   api: {

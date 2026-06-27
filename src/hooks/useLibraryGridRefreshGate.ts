@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { confirmAsync, toastInfo } from '../lib/globalFeedback';
-import type { LibraryGridController } from '../libraryGrid/useLibraryGrid';
+import type { LibraryGridController } from '@kernel/library-grid';
 
 export type LibraryGridFullRefreshKind = 'bootstrap' | 'refresh';
 

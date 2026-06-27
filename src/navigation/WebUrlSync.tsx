@@ -3,9 +3,9 @@ import { useAppSession } from '../context/AppSessionContext';
 import { useViewport } from '../hooks/useViewport';
 import { usesStackNavigation } from '../platform';
 import { isBrowser } from '../platform';
-import type { NavPath } from '../app/nav/types';
-import type { ToolId } from '../app/nav/descriptions';
-import type { AiHubTab } from '../components/AiHubPanel';
+import type { NavPath } from '@shell/nav/types';
+import type { ToolId } from '@shell/nav/descriptions';
+import type { AiHubTab } from '@modules/people';
 import {
   buildAppPath,
   contentRouteToNavAction,

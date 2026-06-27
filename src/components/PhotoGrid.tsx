@@ -12,15 +12,21 @@ import {
   isCopyOnlyScope,
   resolveContextMenuScopedIds,
 } from '../shared/contextMenuScope';
+import {
+  expandLivePhotoAnalyzeIds,
+  normalizeLivePhotoSelectionId,
+  normalizeLivePhotoSelectionIds,
+} from '../shared/livePhotoView';
 import { effectiveMediaKind } from '../shared/mediaKind';
 import { isRepairablePhoto } from '../shared/imageRepair';
-import { resolveDateTakenMs } from '../shared/photoDate';
+import { recordSortDateMs } from '../shared/recordSortDate';
 import { estimateGridContentHeight, LIBRARY_PAGE_SIZE } from '../shared/photoPagination';
-import { EMPTY_PHOTOS_SESSION_META } from '../libraryGrid/types';
+import { EMPTY_PHOTOS_SESSION_META } from '@kernel/library-grid';
 import type { PhotoSection, PhotoSummary, SectionBoundary } from '../shared/types';
 import { getViewConfig, type LibraryViewMode } from '../shared/viewMode';
 import PhotoContextMenu, { type PhotoContextMenuState } from './PhotoContextMenu';
 import ScrollScrubber, { type ScrubberMarker } from './ScrollScrubber';
+import { thumbLoader } from '../media/ThumbLoader';
 import ThumbImage from './grid/ThumbImage';
 import {
   buildGridLayoutModel,
@@ -58,6 +64,8 @@ interface Props {
   viewMode: LibraryViewMode;
   selectedPhotoId?: string | null;
   selectedIds?: Set<string>;
+  /** Maps grid rows to canonical selection ids (live photo stills). Defaults to photo.id. */
+  resolveSelectionId?: (photo: PhotoSummary) => string;
   similarDistances?: Map<string, number>;
   onPreview: (photoId: string, flatIndex?: number) => void;
   onEditMetadata?: (photoId: string) => void;
@@ -224,7 +232,8 @@ function mediaBadge(photo: PhotoSummary): React.ReactNode {
 }
 
 function photoDateLabel(photo: PhotoSummary): string {
-  const ms = resolveDateTakenMs(photo, photo.metadata);
+  const ms = recordSortDateMs(photo);
+  if (ms === null) return 'Unknown date';
   return new Date(ms).toLocaleString(undefined, { month: 'long', year: 'numeric' });
 }
 
@@ -245,6 +254,7 @@ function PhotoGrid({
   viewMode,
   selectedPhotoId,
   selectedIds,
+  resolveSelectionId: resolveSelectionIdProp,
   similarDistances,
   onPreview,
   onEditMetadata,
@@ -275,6 +285,12 @@ function PhotoGrid({
   cellRevision: _cellRevision = 0,
   lazyFetchEnabled = true,
 }: Props) {
+  const resolveSelectionId = useCallback(
+    (photo: PhotoSummary) =>
+      resolveSelectionIdProp?.(photo) ?? normalizeLivePhotoSelectionId(photo, photo.id),
+    [resolveSelectionIdProp],
+  );
+
   const scrollSessionKey = sessionId != null ? sessionId : resetScrollKey;
   const scrollCacheId = scrollCacheKey(sessionId, resetScrollKey);
   const lastScrollSessionRef = useRef(scrollSessionKey);
@@ -290,12 +306,12 @@ function PhotoGrid({
   const pendingScrollIndexRef = useRef<number | null>(null);
   const lastScrubEstimatedTopRef = useRef(0);
   const scrubCommitGenRef = useRef(0);
+  const scrubbingRef = useRef(false);
   const lastEnsureAnchorRef = useRef(-1);
   const scrubberThrottleRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scrollEndTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [scrubberScrollTop, setScrubberScrollTop] = useState(0);
   const [visibleRowRange, setVisibleRowRange] = useState({ first: 0, last: 0 });
-  const [scrubbing, setScrubbing] = useState(false);
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
   const [contextMenu, setContextMenu] = useState<PhotoContextMenuState | null>(null);
   const { touchPrimary } = useViewport();
@@ -351,7 +367,9 @@ function PhotoGrid({
       lastVisibleRowsRef.current = { first: -1, last: -1 };
     }
     if (!silent) syncScrubberScrollTop(clamped);
-    scheduleVisibleRangeUpdateRef.current();
+    if (!scrubbingRef.current) {
+      scheduleVisibleRangeUpdateRef.current();
+    }
   }, [scrollCacheId, syncScrubberScrollTop]);
 
   const handleScroll = useCallback(() => {
@@ -359,7 +377,8 @@ function PhotoGrid({
     if (!el) return;
     scrollTopRef.current = el.scrollTop;
     gridScrollCache.set(scrollCacheId, el.scrollTop);
-    if (!scrubbing) {
+    if (!scrubbingRef.current) {
+      thumbLoader.notifyScrollActivity();
       scheduleScrubberUpdateRef.current(el.scrollTop);
     }
     if (scrollRafRef.current !== null) return;
@@ -367,7 +386,7 @@ function PhotoGrid({
       scrollRafRef.current = null;
       scheduleVisibleRangeUpdateRef.current();
     });
-  }, [scrubbing, scrollCacheId]);
+  }, [scrollCacheId]);
 
   const handleCellClick = useCallback(
     (photo: PhotoSummary, flatIndex: number, e: React.MouseEvent) => {
@@ -400,14 +419,15 @@ function PhotoGrid({
 
   const handleSelectCheckbox = useCallback(
     (photo: PhotoSummary, flatIndex: number) => {
+      cancelPendingTap();
       onSelect?.(photo, flatIndex, { ctrl: true, shift: false });
     },
-    [onSelect],
+    [cancelPendingTap, onSelect],
   );
 
   const resolveScopedIds = useCallback(
-    (photoId: string) => resolveContextMenuScopedIds(photoId, selectedIds),
-    [selectedIds],
+    (photo: PhotoSummary) => resolveContextMenuScopedIds(resolveSelectionId(photo), selectedIds),
+    [selectedIds, resolveSelectionId],
   );
 
   const openContextMenu = (
@@ -417,8 +437,8 @@ function PhotoGrid({
     coords?: { x: number; y: number },
   ) => {
     cancelPendingTap();
-    const scopedIds = resolveScopedIds(photo.id);
-    if (!selectedIds?.has(photo.id)) {
+    const scopedIds = resolveScopedIds(photo);
+    if (!selectedIds?.has(resolveSelectionId(photo))) {
       onSelect?.(photo, flatIndex, { ctrl: false, shift: false, replace: true });
     }
     setContextMenu({
@@ -773,18 +793,10 @@ function PhotoGrid({
       }
 
       const targetIndex = targetIndexFromScrubTop(estimatedTop);
-      if (getPhotoAt?.(targetIndex)) {
-        const y = resolveYForFlatIndex(targetIndex);
-        scrollToSync(y ?? 0, true);
-        return;
-      }
-
-      const el = viewportRef.current;
-      if (el) {
-        scrollToSync(el.scrollHeight - el.clientHeight, true);
-      }
+      const y = resolveYForFlatIndex(targetIndex);
+      scrollToSync(y ?? 0, true);
     },
-    [useEstimatedScrubber, scrollToSync, targetIndexFromScrubTop, getPhotoAt],
+    [useEstimatedScrubber, scrollToSync, targetIndexFromScrubTop, resolveYForFlatIndex],
   );
 
   /** Load target page(s) once when the user releases the scrubber. */
@@ -815,7 +827,13 @@ function PhotoGrid({
   );
 
   const handleScrubbingChange = useCallback((active: boolean) => {
-    setScrubbing(active);
+    scrubbingRef.current = active;
+    if (active) {
+      thumbLoader.notifyScrollActivity();
+    } else {
+      thumbLoader.endScrollActivity();
+      queueMicrotask(() => scheduleVisibleRangeUpdateRef.current());
+    }
   }, []);
 
   useLayoutEffect(() => {
@@ -831,8 +849,9 @@ function PhotoGrid({
     const top = scrollTopRef.current;
     const height = viewportRef.current?.clientHeight ?? viewport.height;
     const isRow = config.layout === 'list' || config.layout === 'details';
+    const isScrubbing = scrubbingRef.current;
     const overscanPxLocal =
-      (scrubbing ? SCRUB_OVERSCAN_ROWS : isGridCompactWidth(height) ? 2 : OVERSCAN_ROWS) *
+      (isScrubbing ? SCRUB_OVERSCAN_ROWS : isGridCompactWidth(height) ? 2 : OVERSCAN_ROWS) *
       (isRow ? config.cellH : 200);
     const rangeTop = top - overscanPxLocal;
     const rangeBottom = top + height + overscanPxLocal;
@@ -840,7 +859,7 @@ function PhotoGrid({
       ? gridVisibleLayoutRowRange(layoutParams, rangeTop, rangeBottom, sectionChunksRef.current)
       : findVisibleRowRange(rows, rangeTop, rangeBottom, rowHeight);
 
-    if (!scrubbing && lazyFetchEnabled && !loadingMore) {
+    if (!isScrubbing && lazyFetchEnabled && !loadingMore) {
       const flatIndex = layoutParams
         ? gridFlatIndexAtScrollTop(layoutParams, top, sectionChunksRef.current)
         : findFlatIndexAtScrollTop(rowsRef.current, sectionOffsetsRef.current, top);
@@ -879,7 +898,6 @@ function PhotoGrid({
     layoutParams,
     rows,
     rowHeight,
-    scrubbing,
     config.layout,
     config.cellH,
     viewport.height,
@@ -943,13 +961,16 @@ function PhotoGrid({
     );
   };
 
-  const isMultiSelected = (photoId: string) => selectedIds?.has(photoId) ?? false;
+  const isMultiSelected = (photo: PhotoSummary) =>
+    selectedIds?.has(resolveSelectionId(photo)) ?? false;
 
-  const cellSelected = (photo: PhotoSummary) =>
-    selectedPhotoId === photo.id || isMultiSelected(photo.id);
+  const cellSelected = (photo: PhotoSummary) => {
+    const selectionId = resolveSelectionId(photo);
+    return selectedPhotoId === selectionId || isMultiSelected(photo);
+  };
 
   const renderSelectionCheckbox = (photo: PhotoSummary, flatIndex: number) => {
-    const checked = isMultiSelected(photo.id);
+    const checked = isMultiSelected(photo);
     return (
       <button
         type="button"
@@ -963,6 +984,7 @@ function PhotoGrid({
         onClick={(e) => {
           e.stopPropagation();
           e.preventDefault();
+          cancelPendingTap();
           onSelect?.(photo, flatIndex, { ctrl: true, shift: false });
         }}
       >
@@ -986,7 +1008,7 @@ function PhotoGrid({
       thumbPriority={thumbPriority}
       extraClass={extraClass}
       selected={cellSelected(photo)}
-      multiSelected={isMultiSelected(photo.id)}
+      multiSelected={isMultiSelected(photo)}
       similarDistance={similarDistances?.get(photo.id)}
       showHoverLabel={config.showHoverLabel}
       variant="grid"
@@ -1016,7 +1038,7 @@ function PhotoGrid({
       style={style}
       thumbPriority={thumbPriority}
       selected={cellSelected(photo)}
-      multiSelected={isMultiSelected(photo.id)}
+      multiSelected={isMultiSelected(photo)}
       similarDistance={similarDistances?.get(photo.id)}
       showHoverLabel={false}
       tileImageHeight={tileImageHeight}
@@ -1037,7 +1059,7 @@ function PhotoGrid({
     return (
       <div
         key={photo.id}
-        className={`photo-list-row${cellSelected(photo) ? ' selected' : ''}${isMultiSelected(photo.id) ? ' multi-selected' : ''}`}
+        className={`photo-list-row${cellSelected(photo) ? ' selected' : ''}${isMultiSelected(photo) ? ' multi-selected' : ''}`}
         role="button"
         tabIndex={0}
         aria-label={photo.name}
@@ -1092,7 +1114,7 @@ function PhotoGrid({
     return (
       <div
         key={photo.id}
-        className={`photo-details-row${cellSelected(photo) ? ' selected' : ''}${isMultiSelected(photo.id) ? ' multi-selected' : ''}`}
+        className={`photo-details-row${cellSelected(photo) ? ' selected' : ''}${isMultiSelected(photo) ? ' multi-selected' : ''}`}
         role="button"
         tabIndex={0}
         aria-label={photo.name}
@@ -1125,7 +1147,13 @@ function PhotoGrid({
             {photo.hasEdits && <span className="edited-badge">●</span>}
           </span>
         </span>
-        <span className="details-col details-col-date">{formatDate(photo.mtimeMs)}</span>
+        <span className="details-col details-col-date">
+          {(() => {
+            const ms = recordSortDateMs(photo);
+            if (ms === null) return 'Unknown date';
+            return formatDate(ms);
+          })()}
+        </span>
         <span className="details-col details-col-type">{photoTypeLabel(photo)}</span>
         <span className="details-col details-col-size">{formatBytes(photo.size)}</span>
         <span className="details-col details-col-dim">{photoDimensions(photo)}</span>
@@ -1146,7 +1174,7 @@ function PhotoGrid({
       {config.layout === 'details' && (
         <div className="photo-details-header" style={{ width: gridWidth }}>
           <span className="details-col details-col-name">Name</span>
-          <span className="details-col details-col-date">Date modified</span>
+          <span className="details-col details-col-date">Date taken</span>
           <span className="details-col details-col-type">Type</span>
           <span className="details-col details-col-size">Size</span>
           <span className="details-col details-col-dim">Dimensions</span>
@@ -1246,6 +1274,7 @@ function PhotoGrid({
         <PhotoContextMenu
           state={contextMenu}
           selectedCount={contextMenu.scopedIds.length}
+          getPhoto={getContextMenuPhoto}
           onClose={() => setContextMenu(null)}
           onOpen={onOpen}
           onPreview={onPreview}
@@ -1265,7 +1294,16 @@ function PhotoGrid({
           onSlideshow={
             onSlideshow
               ? () => {
-                  onSlideshow(contextMenu.scopedIds, contextMenu.photo.id);
+                  const displayIds = normalizeLivePhotoSelectionIds(
+                    contextMenu.scopedIds,
+                    getContextMenuPhoto,
+                  );
+                  const startId =
+                    normalizeLivePhotoSelectionIds(
+                      [contextMenu.photo.id],
+                      getContextMenuPhoto,
+                    )[0] ?? contextMenu.photo.id;
+                  onSlideshow(displayIds, startId);
                 }
               : undefined
           }
@@ -1274,7 +1312,10 @@ function PhotoGrid({
           }
           onAiAnalyze={
             onAiAnalyze && contextMenuAnalyzableIds(contextMenu.scopedIds).length > 0
-              ? () => onAiAnalyze(contextMenuAnalyzableIds(contextMenu.scopedIds))
+              ? () =>
+                  onAiAnalyze(
+                    expandLivePhotoAnalyzeIds(contextMenu.scopedIds, getContextMenuPhoto),
+                  )
               : undefined
           }
           aiAnalyzeSelectionCount={(() => {
@@ -1284,12 +1325,20 @@ function PhotoGrid({
           onRepair={onRepair}
           onStraighten={
             onStraighten && contextMenuStraightenableIds(contextMenu.scopedIds).length > 0
-              ? () => onStraighten(contextMenuStraightenableIds(contextMenu.scopedIds))
+              ? () =>
+                  onStraighten(contextMenuStraightenableIds(contextMenu.scopedIds))
               : undefined
           }
           onRestoreStraighten={
             onRestoreStraighten && contextMenu.scopedIds.length === 1
-              ? () => onRestoreStraighten(contextMenu.scopedIds[0]!)
+              ? () => {
+                  const displayId =
+                    normalizeLivePhotoSelectionIds(
+                      [contextMenu.scopedIds[0]!],
+                      getContextMenuPhoto,
+                    )[0] ?? contextMenu.scopedIds[0]!;
+                  onRestoreStraighten(displayId);
+                }
               : undefined
           }
           straightenSelectionCount={(() => {
@@ -1299,7 +1348,9 @@ function PhotoGrid({
           onSendToFolder={
             onSendToFolder
               ? () => {
-                  onSendToFolder(contextMenu.scopedIds);
+                  onSendToFolder(
+                    normalizeLivePhotoSelectionIds(contextMenu.scopedIds, getContextMenuPhoto),
+                  );
                 }
               : undefined
           }

@@ -1,16 +1,54 @@
 import type { GroupBy, PhotoMetadata, PhotoSection, PhotoSummary, SectionBoundary } from './types';
 import { groupTitle } from './photosQuery';
-import { resolveDateTakenMs } from './photoDate';
+import { recordSortDateMs } from './recordSortDate';
 
 export type { SectionBoundary };
 
+/** Append boundaries while streaming sorted photos in flat-index order. */
+export function appendSectionBoundariesFromBatch(
+  boundaries: SectionBoundary[],
+  photos: PhotoSummary[],
+  flatOffset: number,
+  groupBy: GroupBy,
+): number {
+  if (groupBy === 'none' || photos.length === 0) return flatOffset;
+
+  let currentTitle =
+    boundaries.length > 0 ? boundaries[boundaries.length - 1]!.title : null;
+
+  for (let i = 0; i < photos.length; i++) {
+    const title = groupTitle(photos[i]!, groupBy);
+    if (title !== currentTitle) {
+      boundaries.push({ flatOffset: flatOffset + i, title });
+      currentTitle = title;
+    }
+  }
+
+  return flatOffset + photos.length;
+}
+
+export function computeSectionBoundariesFromIdStream(
+  batches: Iterable<PhotoSummary[]>,
+  groupBy: GroupBy,
+): SectionBoundary[] {
+  if (groupBy === 'none') return [];
+  const boundaries: SectionBoundary[] = [];
+  let flatOffset = 0;
+  for (const batch of batches) {
+    flatOffset = appendSectionBoundariesFromBatch(boundaries, batch, flatOffset, groupBy);
+  }
+  return boundaries;
+}
+
 export function groupTitleFromRecord(
-  record: { ext: string; mtimeMs: number; birthtimeMs?: number },
+  record: { ext: string; mtimeMs: number; captureTakenMs?: number | null },
   metadata: PhotoMetadata | null | undefined,
   groupBy: GroupBy,
 ): string {
   if (groupBy === 'type') return record.ext.replace(/^\./, '').toUpperCase();
-  const d = new Date(resolveDateTakenMs(record, metadata));
+  const ms = recordSortDateMs({ ...record, metadata });
+  if (ms === null) return 'Unknown date';
+  const d = new Date(ms);
   if (groupBy === 'year') return String(d.getFullYear());
   if (groupBy === 'month') {
     return d.toLocaleString(undefined, { month: 'long', year: 'numeric' });
@@ -37,7 +75,7 @@ export function computeSectionBoundaries(
 }
 
 export function computeSectionBoundariesFromRecords<
-  T extends { ext: string; mtimeMs: number; birthtimeMs?: number },
+  T extends { ext: string; mtimeMs: number; captureTakenMs?: number | null },
 >(
   sorted: T[],
   getMetadata: (record: T) => PhotoMetadata | null | undefined,
@@ -57,75 +95,23 @@ export function computeSectionBoundariesFromRecords<
   return boundaries;
 }
 
-export function computeSectionBoundariesFromIds(
-  sortedIds: string[],
-  summaries: Map<string, PhotoSummary>,
-  groupBy: GroupBy,
-): SectionBoundary[] {
-  const photos = sortedIds
-    .map((id) => summaries.get(id))
-    .filter((p): p is PhotoSummary => !!p);
-  return computeSectionBoundaries(photos, groupBy);
-}
-
-export function sectionsForWindow(
-  sortedIds: string[],
-  summaries: Map<string, PhotoSummary>,
-  boundaries: SectionBoundary[],
-  offset: number,
-  limit: number,
-  groupBy: GroupBy,
-): PhotoSection[] {
-  const windowIds = sortedIds.slice(offset, offset + limit);
-  if (windowIds.length === 0) return [];
-
-  if (groupBy === 'none') {
-    const photos = windowIds
-      .map((id) => summaries.get(id))
-      .filter((p): p is PhotoSummary => !!p);
-    return [{ title: '', photos }];
-  }
-
-  const sections: PhotoSection[] = [];
-  let current: PhotoSection | null = null;
-  for (let i = 0; i < windowIds.length; i++) {
-    const flatIndex = offset + i;
-    const photo = summaries.get(windowIds[i]!);
-    if (!photo) continue;
-    const title = boundaryTitleAt(boundaries, flatIndex);
-    if (!current || current.title !== title) {
-      current = { title, photos: [] };
-      sections.push(current);
-    }
-    current.photos.push(photo);
-  }
-  return sections;
-}
-
-function boundaryTitleAt(
-  boundaries: SectionBoundary[],
-  flatIndex: number,
-): string {
-  return boundaryTitleForIndex(boundaries, flatIndex);
-}
-
 export function boundaryTitleForIndex(
   boundaries: SectionBoundary[],
   flatIndex: number,
-): string {
-  if (boundaries.length === 0) return '';
+): string | undefined {
+  if (boundaries.length === 0) return undefined;
   let lo = 0;
   let hi = boundaries.length - 1;
-  let title = boundaries[0]!.title;
+  let best = boundaries[0]!;
   while (lo <= hi) {
     const mid = (lo + hi) >> 1;
     const boundary = boundaries[mid]!;
     if (boundary.flatOffset <= flatIndex) {
-      title = boundary.title;
+      best = boundary;
       lo = mid + 1;
     } else {
       hi = mid - 1;
     }
   }
-  return title;
+  return best.title;
 }

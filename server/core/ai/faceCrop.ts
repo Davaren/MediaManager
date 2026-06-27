@@ -9,7 +9,11 @@ import {
 } from '../../../src/shared/avatarCrop';
 import { resolveDecodeInput, cleanupDecodeTempPath, type DecodedImage } from './imageDecode';
 import { writeVideoPosterTempJpeg } from './videoFrameDecode';
-import { getUserDataDir } from '../paths';
+import {
+  faceCropPath as artifactFaceCropPath,
+  resolvePhotoLocationId,
+  unlinkIfExists,
+} from '../artifacts/paths';
 import { preservePersonAvatarsForFaces } from './personAvatar';
 import { decodeSemaphore } from '../semaphore';
 
@@ -95,14 +99,13 @@ export async function writePersonAvatarCrop(
   }
 }
 
-function getCropDir(): string {
-  const dir = path.join(getUserDataDir(), 'face-crops');
-  fs.mkdirSync(dir, { recursive: true });
-  return dir;
+export function faceCropPath(faceId: string, locationId: string): string {
+  return artifactFaceCropPath(faceId, locationId);
 }
 
-export function faceCropPath(faceId: string): string {
-  return path.join(getCropDir(), `${faceId}.jpg`);
+function resolveFaceCropWritePath(faceId: string, photoId: string, locationId?: string): string {
+  const locId = resolvePhotoLocationId(photoId, locationId);
+  return artifactFaceCropPath(faceId, locId);
 }
 
 function isValidCropFile(filePath: string): boolean {
@@ -133,8 +136,10 @@ export async function getFaceCropFromDecoded(
   faceId: string,
   decoded: DecodedImage,
   box: FaceBox,
+  photoId: string,
+  locationId?: string,
 ): Promise<string> {
-  const out = faceCropPath(faceId);
+  const out = resolveFaceCropWritePath(faceId, photoId, locationId);
   if (isValidCropFile(out)) return out;
   if (fs.existsSync(out)) {
     try {
@@ -217,8 +222,9 @@ export async function getFaceCrop(
   box: FaceBox,
   photoId: string,
   kind: MediaKind = 'photo',
+  locationId?: string,
 ): Promise<string> {
-  const out = faceCropPath(faceId);
+  const out = resolveFaceCropWritePath(faceId, photoId, locationId);
   if (isValidCropFile(out)) return out;
   if (fs.existsSync(out)) {
     try {
@@ -254,9 +260,15 @@ export async function getFaceCrop(
   }
 }
 
-export function deleteFaceCrop(faceId: string): void {
+export function deleteFaceCrop(faceId: string, locationId: string): void {
   preservePersonAvatarsForFaces([faceId]);
+  unlinkIfExists(faceCropPath(faceId, locationId));
+}
+
+export function deleteFaceCropForPhoto(faceId: string, photoId: string, locationId?: string): void {
   try {
-    fs.unlinkSync(faceCropPath(faceId));
-  } catch {}
+    deleteFaceCrop(faceId, resolvePhotoLocationId(photoId, locationId));
+  } catch {
+    // photo may already be removed from the catalog during purge
+  }
 }

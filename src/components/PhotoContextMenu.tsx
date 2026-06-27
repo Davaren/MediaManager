@@ -1,5 +1,6 @@
 import { supportsOpenExternal, supportsRevealInExplorer } from '../platform';
 import { isPlayableMedia } from '../shared/mediaKind';
+import { primaryLivePhotoForDisplay } from '../shared/livePhotoView';
 import type { PhoneMessageLink, PhotoSummary } from '../shared/types';
 import {
   buildContextMenuActions,
@@ -47,6 +48,10 @@ interface Props {
   /** When > 1, shown in the menu label as the scoped selection count. */
   slideshowSelectionCount?: number;
   straightenSelectionCount?: number;
+  tagMode?: boolean;
+  onToggleTag?: () => void;
+  /** Resolve bundle members — display actions target the primary still. */
+  getPhoto?: (id: string) => PhotoSummary | undefined;
 }
 
 export default function PhotoContextMenu({
@@ -72,10 +77,14 @@ export default function PhotoContextMenu({
   slideshowSelectionCount,
   aiAnalyzeSelectionCount,
   straightenSelectionCount,
+  tagMode,
+  onToggleTag,
+  getPhoto,
 }: Props) {
   const { photo, x, y, touch } = state;
-  const isPlayable = isPlayableMedia(photo);
-  const straightenBackupAvailable = useStraightenBackupAvailable(photo, !!onRestoreStraighten);
+  const displayPhoto = getPhoto ? primaryLivePhotoForDisplay(photo, getPhoto) ?? photo : photo;
+  const isPlayable = isPlayableMedia(displayPhoto);
+  const straightenBackupAvailable = useStraightenBackupAvailable(displayPhoto, !!onRestoreStraighten);
 
   const handlers: PhotoActionHandlers = {
     onOpen,
@@ -96,7 +105,7 @@ export default function PhotoContextMenu({
   };
 
   const actions = buildContextMenuActions({
-    photo,
+    photo: displayPhoto,
     isPlayable,
     selectedCount,
     copyOnly,
@@ -104,6 +113,8 @@ export default function PhotoContextMenu({
     aiAnalyzeSelectionCount,
     slideshowSelectionCount,
     straightenSelectionCount,
+    tagMode,
+    onToggleTag,
     handlers,
   });
 
@@ -116,7 +127,7 @@ export default function PhotoContextMenu({
 
   if (touch) {
     return (
-      <ActionSheet open title={photo.name} onClose={onClose}>
+      <ActionSheet open title={displayPhoto.name} onClose={onClose}>
         {groups.map((group, groupIndex) => (
           <span key={group.map((a) => a.id).join('-')}>
             {groupIndex > 0 && <div className="action-sheet-separator" role="separator" />}

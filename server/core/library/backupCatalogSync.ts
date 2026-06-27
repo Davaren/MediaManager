@@ -3,7 +3,11 @@ import { getMetadataStore } from '../metadata';
 import { yieldEventLoop } from '../asyncUtils';
 import { seedFromEmbeddedFile } from './importSeeder';
 import { getLibraryDb, scheduleLibraryFlush } from './libraryDb';
-import { syncPhotoCatalogRow, type CatalogSyncDateHints, type CatalogSyncGpsHints } from './queryIndex';
+import {
+  syncPhotoCatalogRow,
+  type CatalogSyncCaptureHints,
+  type CatalogSyncGpsHints,
+} from './queryIndex';
 
 export function upsertPhotoBackupRef(
   photoId: string,
@@ -44,12 +48,12 @@ export async function syncScannedPhotoToLibrary(
   record: PhotoRecord,
   options: {
     seedEmbedded?: boolean;
-    dateHints?: CatalogSyncDateHints;
+    captureHints?: CatalogSyncCaptureHints;
     gpsHints?: CatalogSyncGpsHints;
   } = {},
 ): Promise<void> {
   const metadataStore = getMetadataStore();
-  let exifDateMs = options.dateHints?.exifDateMs;
+  let embeddedCapture = options.captureHints?.embeddedCapture;
   let exifGps = options.gpsHints?.exifGps;
   if (options.seedEmbedded !== false && record.path) {
     try {
@@ -59,7 +63,7 @@ export async function syncScannedPhotoToLibrary(
         ext: record.ext,
         metadata: metadataStore.get(record.id),
       });
-      if (embedded.exifDateMs !== undefined) exifDateMs = embedded.exifDateMs;
+      if (embedded.embeddedCapture) embeddedCapture = embedded.embeddedCapture;
       if (embedded.gpsLatitude !== undefined && embedded.gpsLongitude !== undefined) {
         exifGps = { latitude: embedded.gpsLatitude, longitude: embedded.gpsLongitude };
       }
@@ -69,12 +73,13 @@ export async function syncScannedPhotoToLibrary(
   }
 
   const messageDateMs =
-    options.dateHints?.messageDateMs ?? record.backupRef?.messageContext?.dateMs;
+    options.captureHints?.messageDateMs ?? record.backupRef?.messageContext?.dateMs;
 
   syncPhotoCatalogRow(record, metadataStore, {
-    ...options.dateHints,
-    exifDateMs,
+    embeddedCapture,
+    iosDateMs: options.captureHints?.iosDateMs,
     messageDateMs,
+    userDateOverride: options.captureHints?.userDateOverride,
     exifGps,
     iosGps: options.gpsHints?.iosGps,
   });
@@ -86,7 +91,7 @@ export interface PendingCatalogSync {
   record: PhotoRecord;
   options: {
     seedEmbedded?: boolean;
-    dateHints?: CatalogSyncDateHints;
+    captureHints?: CatalogSyncCaptureHints;
     gpsHints?: CatalogSyncGpsHints;
   };
 }
@@ -124,3 +129,6 @@ export function syncPhotoCatalogWithIosGps(
     iosGps: { latitude, longitude },
   });
 }
+
+/** @deprecated Use captureHints */
+export type CatalogSyncDateHints = CatalogSyncCaptureHints;

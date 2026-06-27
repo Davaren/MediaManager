@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { rotateFaceBox, rotateFaceBoxDegrees } from './faceBoxGeometry';
+import { faceBoxOverlayStyle, rotateFaceBox, rotateFaceBoxDegrees } from './faceBoxGeometry';
 import type { FaceBox } from './shared/types';
 
 const box: FaceBox = { x: 0.1, y: 0.2, w: 0.3, h: 0.4 };
@@ -44,5 +44,38 @@ describe('rotateFaceBox', () => {
     expect(rotated.y).toBeCloseTo(rotateFaceBox(box, 'ccw').y, 3);
     expect(rotated.w).toBeCloseTo(rotateFaceBox(box, 'ccw').w, 3);
     expect(rotated.h).toBeCloseTo(rotateFaceBox(box, 'ccw').h, 3);
+  });
+});
+
+describe('faceBoxOverlayStyle', () => {
+  it('positions overlays relative to the container, not a wider parent', () => {
+    const body = document.createElement('div');
+    const stage = document.createElement('div');
+    const img = document.createElement('img');
+    Object.defineProperty(img, 'naturalWidth', { value: 1000 });
+    Object.defineProperty(img, 'naturalHeight', { value: 1000 });
+    body.style.width = '600px';
+    body.style.height = '400px';
+    stage.style.width = '400px';
+    stage.style.height = '400px';
+    img.style.width = '400px';
+    img.style.height = '400px';
+    body.append(stage);
+    stage.append(img);
+    document.body.append(body);
+
+    body.getBoundingClientRect = () => new DOMRect(0, 0, 600, 400);
+    stage.getBoundingClientRect = () => new DOMRect(0, 0, 400, 400);
+    img.getBoundingClientRect = () => new DOMRect(0, 0, 400, 400);
+
+    const crop: FaceBox = { x: 0.25, y: 0.25, w: 0.5, h: 0.5 };
+    const style = faceBoxOverlayStyle(crop, stage);
+
+    expect(style.left).toBe('25%');
+    expect(style.top).toBe('25%');
+    expect(style.width).toBe('50%');
+    expect(style.height).toBe('50%');
+
+    body.remove();
   });
 });

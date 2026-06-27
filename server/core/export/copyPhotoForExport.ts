@@ -3,6 +3,7 @@ import * as os from 'os';
 import * as path from 'path';
 import sharp from 'sharp';
 import type { ManagedLocation, MediaKind, PhotoRecord } from '../../../src/shared/types';
+import { isBrowserPlayableVideo } from '../../../src/shared/mediaKind';
 import { resolvePhotoDiskPath } from '../backups/resolve';
 import { bmpToTempPng, isBmpPath } from '../bmp';
 import { renderPath } from '../edits';
@@ -12,11 +13,8 @@ import { decodeSemaphore } from '../semaphore';
 
 const DISPLAY_MAX = 2048;
 const THUMB_SIZE = 320;
-const BROWSER_VIDEO_EXTS = new Set(['.mp4', '.m4v', '.webm']);
 
-export function isBrowserPlayableVideo(ext: string): boolean {
-  return BROWSER_VIDEO_EXTS.has(ext.toLowerCase());
-}
+export { isBrowserPlayableVideo };
 
 function parseDuration(stderr: string): number | undefined {
   const m = stderr.match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/);
@@ -48,7 +46,7 @@ async function decodeRasterInput(
   kind: MediaKind,
 ): Promise<DecodeInput> {
   const cleanup: string[] = [];
-  const override = renderPath(photo.id);
+  const override = renderPath(photo.id, photo.locationId);
   const diskPath = override ?? (await resolvePhotoDiskPath(photo, location));
 
   if (kind === 'video') {
@@ -138,7 +136,7 @@ export async function copyVideoOriginal(
   location: ManagedLocation | undefined,
   destPath: string,
 ): Promise<void> {
-  const override = renderPath(photo.id);
+  const override = renderPath(photo.id, photo.locationId);
   const sourcePath = override ?? (await resolvePhotoDiskPath(photo, location));
   if (!fs.existsSync(sourcePath)) {
     throw new Error('Source file not found.');

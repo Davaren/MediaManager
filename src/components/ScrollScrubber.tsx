@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 export interface ScrubberMarker {
   y: number;
@@ -19,9 +19,21 @@ interface Props {
 }
 
 const THUMB_MIN = 28;
+const MAX_SCRUBBER_TICKS = 48;
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
+}
+
+/** Sample markers for DOM ticks while preserving order for label lookup. */
+function sampleScrubberMarkers(markers: ScrubberMarker[], maxTicks: number): ScrubberMarker[] {
+  if (markers.length <= maxTicks) return markers;
+  const step = (markers.length - 1) / (maxTicks - 1);
+  const sampled: ScrubberMarker[] = [];
+  for (let i = 0; i < maxTicks; i++) {
+    sampled.push(markers[Math.round(i * step)]!);
+  }
+  return sampled;
 }
 
 function labelAtScrollTop(scrollTop: number, markers: ScrubberMarker[]): string {
@@ -57,6 +69,10 @@ export default function ScrollScrubber({
   const displayScrollTop = dragging && dragScrollTop !== null ? dragScrollTop : scrollTop;
   const thumbTop = maxScroll > 0 ? (displayScrollTop / maxScroll) * trackTravel : 0;
   const label = labelAtScrollTop(displayScrollTop, markers);
+  const tickMarkers = useMemo(
+    () => sampleScrubberMarkers(markers, MAX_SCRUBBER_TICKS),
+    [markers],
+  );
 
   const flushPendingScroll = useCallback(() => {
     if (rafRef.current !== null) {
@@ -149,8 +165,8 @@ export default function ScrollScrubber({
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerCancel}
       >
-        {markers.length > 1 &&
-          markers.map((marker) => (
+        {tickMarkers.length > 1 &&
+          tickMarkers.map((marker) => (
             <span
               key={`${marker.y}-${marker.label}`}
               className="scroll-scrubber-tick"

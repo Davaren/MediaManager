@@ -14,3 +14,5 @@ export * from './parseMappedPeopleCountIntent';
 export * from './parseRatingIntent';
 export * from './parseTagCaptionIntent';
 export * from './resolveRelationTerms';
+export * from './isSearchRefinement';
+export * from './parseAssistantSearchTurn';

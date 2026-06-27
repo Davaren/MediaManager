@@ -1,7 +1,8 @@
 import type { PhotoSection, PhotoSummary, PhotosQueryOptions } from '../../shared/types';
+import type { NsfwResolvedPhotosQueryOptions } from '../../shared/nsfwQueryPolicy';
 import { collectDateSearchFields } from '../../shared/dateSearchFields';
 import { photoDateInRange } from '../../shared/dateRangeQuery';
-import { resolveDateTakenMs } from '../../shared/photoDate';
+import { recordSortDateMs } from '../../shared/recordSortDate';
 import { applyPhotoAiFilters } from '../../shared/photoAiFilters';
 import { PhotoSearchIndex } from '../../shared/searchIndex';
 import { computeSectionBoundaries } from '../../shared/sectionLayout';
@@ -17,7 +18,11 @@ function collectMobileSearchFields(photo: PhotoSummary): string[] {
   for (const tag of photo.metadata?.tags ?? []) parts.push(tag);
   for (const name of photo.analysis?.personNames ?? []) parts.push(name);
   for (const tag of photo.analysis?.sceneTags ?? []) parts.push(tag);
-  parts.push(...collectDateSearchFields(resolveDateTakenMs(photo, photo.metadata)));
+  parts.push(
+    ...collectDateSearchFields(
+      recordSortDateMs(photo),
+    ),
+  );
   return parts.map((p) => p.toLowerCase());
 }
 
@@ -37,7 +42,7 @@ function filterBySearch(photos: PhotoSummary[], search?: string): PhotoSummary[]
 export function queryMobilePhotos(
   all: PhotoSummary[],
   options: Pick<
-    PhotosQueryOptions,
+    NsfwResolvedPhotosQueryOptions,
     | 'locationIds'
     | 'kind'
     | 'sort'
@@ -50,7 +55,7 @@ export function queryMobilePhotos(
     | 'personMatch'
     | 'excludePersonIds'
     | 'hasFaces'
-    | 'hideNsfw'
+    | 'nsfwOnly'
     | 'dateFromMs'
     | 'dateToMs'
   >,
@@ -61,7 +66,7 @@ export function queryMobilePhotos(
   }
   if (options.dateFromMs !== undefined || options.dateToMs !== undefined) {
     filtered = filtered.filter((p) =>
-      photoDateInRange(resolveDateTakenMs(p, p.metadata), options),
+      photoDateInRange(recordSortDateMs(p), options),
     );
   }
   filtered = applyPhotoAiFilters(filtered, options);

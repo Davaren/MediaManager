@@ -2,6 +2,7 @@ import { userDataFile } from '../paths';
 import { openWritableDatabase, type WritableDb } from '../sqlite/writableDb';
 import { LIBRARY_FTS_SCHEMA_SQL, LIBRARY_INDEXES_SQL, LIBRARY_TABLES_SQL } from './schema';
 import { bootMark, bootTimedSync } from '../../../src/shared/bootLog';
+import { migrateFaceReviewClustersSchema } from '../ai/faceClustering/migrateFaceReviewClusters';
 
 const FLUSH_INTERVAL = 25;
 
@@ -116,6 +117,30 @@ function migrateLibrarySchema(database: WritableDb): void {
   if (changelogCols.length > 0 && !changelogCols.some((c) => c.name === 'change_hints')) {
     database.exec('ALTER TABLE sync_changelog ADD COLUMN change_hints TEXT');
   }
+
+  if (!photoCols.some((c) => c.name === 'capture_taken_ms')) {
+    database.exec(`
+      ALTER TABLE photos ADD COLUMN capture_taken_ms INTEGER;
+      ALTER TABLE photos ADD COLUMN capture_source TEXT NOT NULL DEFAULT 'unknown';
+      ALTER TABLE photos ADD COLUMN capture_confidence TEXT NOT NULL DEFAULT 'none';
+    `);
+    database
+      .prepare(
+        `INSERT INTO catalog_meta (key, value) VALUES ('capture_date_reextract_v1', 0)
+         ON CONFLICT(key) DO UPDATE SET value = 0`,
+      )
+      .run();
+    try {
+      database.exec(`
+        CREATE INDEX IF NOT EXISTS idx_photos_capture_date ON photos(capture_taken_ms);
+        CREATE INDEX IF NOT EXISTS idx_photos_location_capture_date ON photos(location_id, capture_taken_ms DESC);
+      `);
+    } catch {
+      /* index may exist */
+    }
+  }
+
+  migrateFaceReviewClustersSchema(database);
 }
 
 export function getLibraryDb(): WritableDb {
@@ -183,20 +208,4 @@ export function setCatalogMeta(key: string, value: number): void {
     .prepare('INSERT INTO catalog_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
     .run(key, value);
   scheduleLibraryFlush();
-}
-
-export function isLibraryMigrationComplete(): boolean {
-  return getCatalogMeta('json_migrated', 0) === 1;
-}
-
-export function markLibraryMigrationComplete(): void {
-  setCatalogMeta('json_migrated', 1);
-}
-
-export function isCatalogMigrationComplete(): boolean {
-  return getCatalogMeta('catalog_migrated', 0) === 1;
-}
-
-export function markCatalogMigrationComplete(): void {
-  setCatalogMeta('catalog_migrated', 1);
 }

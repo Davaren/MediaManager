@@ -50,7 +50,15 @@ export function downloadMediaUrl(photoId: string): string {
 
 export function editBaseUrl(photoId: string): string {
   if (isMobile()) return getMobileMediaUrl(photoId);
-  return isElectron() ? `edit-base://photo/${photoId}` : `${API_BASE}/media/edit-base/${photoId}`;
+  return isElectron()
+    ? `edit-base://photo/${photoId}`
+    : `${API_BASE}/media/edit-base/${encodeURIComponent(photoId)}`;
+}
+
+/** Raster image URLs for avatar crop UI — try in order until one loads in an <img>. */
+export function avatarCropPhotoSources(photoId: string): string[] {
+  if (isMobile()) return [getMobileMediaUrl(photoId), getMobileThumbUrl(photoId)];
+  return [mediaUrl(photoId), editBaseUrl(photoId), thumbUrl(photoId)];
 }
 
 export function faceUrl(faceId: string): string {
@@ -69,6 +77,19 @@ export function personAvatarUrl(personId: string, cacheVersion?: string | number
   return isElectron()
     ? `person-avatar://${encoded}${version}`
     : `${API_BASE}/media/person-avatar/${encoded}${version}`;
+}
+
+export function characterSheetPanelUrl(
+  personId: string,
+  eraKey: string,
+  slotKey: string,
+  cacheVersion?: number,
+): string {
+  const pid = encodeURIComponent(personId);
+  const era = encodeURIComponent(eraKey);
+  const slot = encodeURIComponent(slotKey);
+  const version = cacheVersion !== undefined ? `?v=${cacheVersion}` : '';
+  return `${API_BASE}/media/character-sheet/${pid}/${era}/${slot}${version}`;
 }
 
 export function contactAvatarUrl(locationId: string, contactId: string): string {

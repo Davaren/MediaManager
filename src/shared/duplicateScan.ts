@@ -231,6 +231,7 @@ export async function findDuplicateGroups(deps: DuplicateScanDeps): Promise<Dupe
     if (forEachDhash) {
       await awaitStore(
         forEachDhash(locationIds, (row) => {
+          if (!Number.isFinite(row.dhashInt)) return;
           builder.add({
             id: row.photoId,
             sha256: row.sha256,
@@ -243,10 +244,17 @@ export async function findDuplicateGroups(deps: DuplicateScanDeps): Promise<Dupe
       await awaitStore(
         hashStore.forEachInLocations(locationIds, (row) => {
           if (!row.dhash || row.kind === 'video' || row.kind === 'audio') return;
+          let dhashInt: number;
+          try {
+            dhashInt = Number(BigInt(`0x${row.dhash}`));
+          } catch {
+            return;
+          }
+          if (!Number.isFinite(dhashInt)) return;
           builder.add({
             id: row.photoId,
             sha256: row.sha256,
-            dhashInt: Number(BigInt(`0x${row.dhash}`)),
+            dhashInt,
             kind: row.kind,
           });
         }),

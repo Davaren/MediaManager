@@ -1,8 +1,8 @@
 import type { NavigationProp } from '@react-navigation/native';
 import { CommonActions } from '@react-navigation/native';
-import type { NavAction } from '../app/nav/types';
-import type { ToolId } from '../app/nav/descriptions';
-import type { ContentStackParamList, MobileStackParamList } from '../app/nav/types';
+import type { NavAction } from '@shell/nav/types';
+import type { ToolId } from '@shell/nav/descriptions';
+import type { ContentStackParamList, MobileStackParamList } from '@shell/nav/types';
 import { openAssistantOverlay } from './assistantOverlayRef';
 import { contentNavigationRef, mobileNavigationRef } from './navigationRef';
 
@@ -172,6 +172,33 @@ export function navigateToTool(tool: ToolId): void {
   if (contentNavigationRef.isReady()) {
     contentNavigationRef.navigate('Tool', { tool });
   }
+}
+
+/** Navigate from a nav action, retrying until a navigation container is ready. */
+export function navigateFromActionWithRetry(
+  action: NavAction,
+  opts?: { stackNavLayout?: boolean },
+): void {
+  const tryNavigate = (): boolean => {
+    if (opts?.stackNavLayout && mobileNavigationRef.isReady()) {
+      navigateFromAction(mobileNavigationRef as never, action);
+      return true;
+    }
+    if (contentNavigationRef.isReady()) {
+      navigateFromAction(contentNavigationRef as never, action, { desktop: true });
+      return true;
+    }
+    return false;
+  };
+
+  if (tryNavigate()) return;
+
+  let attempts = 0;
+  const retry = () => {
+    if (tryNavigate() || ++attempts >= 24) return;
+    window.requestAnimationFrame(retry);
+  };
+  window.requestAnimationFrame(retry);
 }
 
 export function navigateToPhoneBrowser(

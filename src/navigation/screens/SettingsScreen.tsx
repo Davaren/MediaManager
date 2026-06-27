@@ -1,8 +1,8 @@
 import { useEffect } from 'react';
 import { StyleSheet, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import type { ContentStackParamList } from '../../app/nav/types';
-import type { SettingsTab } from '../../components/SettingsView';
+import type { ContentStackParamList } from '@shell/nav/types';
+import type { SettingsTab } from '@modules/settings';
 import { useAppSessionActions } from '../../context/AppSessionContext';
 import { loadSettingsRouteStyles } from '../../styles/loadStyles';
 import { SettingsRouteContent } from './SettingsRouteContent';

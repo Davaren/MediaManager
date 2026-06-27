@@ -5,28 +5,27 @@ import { getLibraryDb } from '../library/libraryDb';
 import type { PlannerBuildDeps } from './queryPlanner';
 import { resolveCandidateIds, materializeCandidates } from './queryPlanner';
 import { tryBuildFilterWhere } from './sqlFilterWhere';
-
+import type { NsfwResolvedPhotosQueryOptions } from '../../../src/shared/nsfwQueryPolicy';
 function sortColumn(sort: PhotosQueryOptions['sort']): string {
   switch (sort) {
     case 'name':
       return 'p.name COLLATE NOCASE';
     case 'rating-desc':
-      return 'COALESCE(p.rating, 0) DESC, p.effective_date_taken_ms DESC';
+      return 'COALESCE(p.rating, 0) DESC, p.capture_taken_ms DESC NULLS LAST';
     case 'date-asc':
-      return 'p.effective_date_taken_ms ASC';
+      return 'p.capture_taken_ms ASC NULLS LAST';
     case 'date-desc':
     default:
-      return 'p.effective_date_taken_ms DESC';
+      return 'p.capture_taken_ms DESC NULLS LAST';
   }
 }
 
 function queryWithLegacyPlanner(
-  options: PhotosQueryOptions,
+  options: NsfwResolvedPhotosQueryOptions,
   deps: PlannerBuildDeps,
   offset: number,
   limit: number,
-): { ids: string[]; total: number } {
-  const candidateIds = resolveCandidateIds(options, deps);
+): { ids: string[]; total: number } {  const candidateIds = resolveCandidateIds(options, deps);
   let ids = [...candidateIds];
 
   if (options.hideNsfw || options.nsfwOnly) {
@@ -47,19 +46,17 @@ function queryWithLegacyPlanner(
   };
 }
 
-function legacyCount(options: PhotosQueryOptions, deps: PlannerBuildDeps): number {
-  const candidateIds = resolveCandidateIds(options, deps);
+function legacyCount(options: NsfwResolvedPhotosQueryOptions, deps: PlannerBuildDeps): number {  const candidateIds = resolveCandidateIds(options, deps);
   if (!options.hideNsfw && !options.nsfwOnly) return candidateIds.size;
   return materializeCandidates(candidateIds, options, deps).length;
 }
 
 export function queryPhotoIdsPage(
-  options: PhotosQueryOptions,
+  options: NsfwResolvedPhotosQueryOptions,
   deps: PlannerBuildDeps,
   offset: number,
   limit: number,
-): { ids: string[]; total: number } {
-  const where = tryBuildFilterWhere(options, deps);
+): { ids: string[]; total: number } {  const where = tryBuildFilterWhere(options, deps);
   if (where.fallback) {
     return queryWithLegacyPlanner(options, deps, offset, limit);
   }
@@ -82,10 +79,9 @@ export function queryPhotoIdsPage(
 }
 
 export function queryPhotoIdsCount(
-  options: PhotosQueryOptions,
+  options: NsfwResolvedPhotosQueryOptions,
   deps: PlannerBuildDeps,
-): number {
-  const where = tryBuildFilterWhere(options, deps);
+): number {  const where = tryBuildFilterWhere(options, deps);
   if (where.fallback) return legacyCount(options, deps);
 
   const row = getLibraryDb()
@@ -96,11 +92,10 @@ export function queryPhotoIdsCount(
 
 /** Flat index under current filter/sort for each photo id (0-based). */
 export function queryPhotoFlatIndices(
-  options: PhotosQueryOptions,
+  options: NsfwResolvedPhotosQueryOptions,
   deps: PlannerBuildDeps,
   photoIds: string[],
-): Record<string, number> {
-  if (photoIds.length === 0) return {};
+): Record<string, number> {  if (photoIds.length === 0) return {};
 
   const where = tryBuildFilterWhere(options, deps);
   const orderBy = sortColumn(options.sort);

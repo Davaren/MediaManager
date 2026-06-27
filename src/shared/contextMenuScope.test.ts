@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { filterAnalyzableIds } from './contextMenuScope';
+import { filterAnalyzableIds, filterStraightenableIds } from './contextMenuScope';
 import type { PhotoSummary } from './types';
 
 describe('filterAnalyzableIds', () => {
@@ -30,5 +30,45 @@ describe('filterAnalyzableIds', () => {
     const getPhoto = (id: string) => (id === 'p1' ? photo : id === 'v1' ? video : undefined);
     const ids = filterAnalyzableIds(['p1', 'v1'], getPhoto);
     expect(ids).toEqual(['p1', 'v1']);
+  });
+
+  it('includes live companion video when the still is selected', () => {
+    const still: PhotoSummary = {
+      ...photo,
+      id: 'still',
+      isLivePhoto: true,
+      livePhotoCompanionId: 'mov',
+    };
+    const mov: PhotoSummary = {
+      ...video,
+      id: 'mov',
+      name: 'clip.MOV',
+      ext: '.mov',
+      livePhotoRole: 'companion',
+      livePhotoCompanionId: 'still',
+    };
+    const getPhoto = (id: string) => (id === 'still' ? still : id === 'mov' ? mov : undefined);
+    expect(filterAnalyzableIds(['still'], getPhoto)).toEqual(['still']);
+    expect(filterAnalyzableIds(['mov'], getPhoto)).toEqual(['mov']);
+  });
+
+  it('maps companion rows to primary still for straighten', () => {
+    const still: PhotoSummary = {
+      ...photo,
+      id: 'still',
+      isLivePhoto: true,
+      livePhotoCompanionId: 'mov',
+    };
+    const mov: PhotoSummary = {
+      ...video,
+      id: 'mov',
+      name: 'clip.MOV',
+      ext: '.mov',
+      livePhotoRole: 'companion',
+      livePhotoCompanionId: 'still',
+    };
+    const getPhoto = (id: string) => (id === 'still' ? still : id === 'mov' ? mov : undefined);
+    expect(filterStraightenableIds(['mov'], getPhoto)).toEqual(['still']);
+    expect(filterStraightenableIds(['still'], getPhoto)).toEqual(['still']);
   });
 });

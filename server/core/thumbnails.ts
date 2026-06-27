@@ -7,7 +7,7 @@ import { bmpToTempPng, isBmpPath } from './bmp';
 import { extractVideoPosterBuffer } from './ai/videoFrameDecode';
 import { runFfmpeg } from './ffmpeg';
 import { getHeicDisplayPath, isHeicPath } from './heic';
-import { getUserDataDir } from './paths';
+import { thumbnailPath as artifactThumbnailPath } from './artifacts/paths';
 import { decodeSemaphore, videoThumbSemaphore } from './semaphore';
 import { resizeThumbInWorker } from './thumbWorkerRunner';
 
@@ -68,6 +68,23 @@ function invalidateThumbCache(out: string): void {
   } catch {}
 }
 
+/** True when a disk-cached thumb exists and matches the source (skip generation). */
+export function hasValidThumbnail(
+  id: string,
+  sourcePath: string,
+  overrideSource?: string,
+  locationId?: string,
+): boolean {
+  const out = artifactThumbnailPath(id, locationId);
+  const effectiveSource = overrideSource ?? sourcePath;
+  if (overrideSource) {
+    // Edited renders are always regenerated on serve — never treat as warm.
+    return false;
+  }
+  if (!fs.existsSync(out)) return false;
+  return isThumbCacheValid(out, effectiveSource);
+}
+
 async function encodeThumbnail(input: string | Buffer, out: string): Promise<void> {
   if (typeof input === 'string') {
     await resizeThumbInWorker({ inputPath: input, outPath: out, thumbSize: THUMB_SIZE });
@@ -84,18 +101,8 @@ async function encodeThumbnail(input: string | Buffer, out: string): Promise<voi
   fs.renameSync(tmp, out);
 }
 
-let thumbDir: string | null = null;
-
-function getThumbDir(): string {
-  if (!thumbDir) {
-    thumbDir = path.join(getUserDataDir(), 'thumbs');
-    fs.mkdirSync(thumbDir, { recursive: true });
-  }
-  return thumbDir;
-}
-
-export function thumbnailPath(id: string): string {
-  return path.join(getThumbDir(), `${id}.webp`);
+export function thumbnailPath(id: string, locationId?: string): string {
+  return artifactThumbnailPath(id, locationId);
 }
 
 export interface ThumbnailResult {
@@ -168,16 +175,18 @@ export async function getThumbnail(
   kind: MediaKind,
   overrideSource?: string,
   ext?: string,
+  locationId?: string,
 ): Promise<ThumbnailResult> {
-  const out = thumbnailPath(id);
+  const writePath = thumbnailPath(id, locationId);
   const effectiveSource = overrideSource ?? sourcePath;
-  if (fs.existsSync(out)) {
+
+  if (fs.existsSync(writePath)) {
     if (overrideSource) {
-      invalidateThumbCache(out);
-    } else if (isThumbCacheValid(out, effectiveSource)) {
-      return { path: out };
+      invalidateThumbCache(writePath);
+    } else if (isThumbCacheValid(writePath, effectiveSource)) {
+      return { path: writePath };
     } else {
-      invalidateThumbCache(out);
+      invalidateThumbCache(writePath);
     }
   }
 
@@ -193,7 +202,7 @@ export async function getThumbnail(
     try {
       let input: string | Buffer = effectiveSource;
       if (isHeicPath(effectiveSource)) {
-        input = await getHeicDisplayPath(id, sourcePath, overrideSource);
+        input = await getHeicDisplayPath(id, sourcePath, overrideSource, locationId);
       } else if (isBmpPath(effectiveSource, ext)) {
         bmpTemp = await bmpToTempPng(effectiveSource, id);
         input = bmpTemp;
@@ -210,11 +219,11 @@ export async function getThumbnail(
           input = placeholderPath;
         }
       }
-      await encodeThumbnail(input, out);
-      writeThumbCacheMeta(out, effectiveSource);
-      return { path: out, durationMs: frame?.durationMs ?? probedDurationMs };
+      await encodeThumbnail(input, writePath);
+      writeThumbCacheMeta(writePath, effectiveSource);
+      return { path: writePath, durationMs: frame?.durationMs ?? probedDurationMs };
     } catch (err) {
-      invalidateThumbCache(out);
+      invalidateThumbCache(writePath);
       throw err;
     } finally {
       if (audioArt?.framePath) {
@@ -240,14 +249,14 @@ export async function getThumbnail(
   return job;
 }
 
-export function deleteThumbnail(id: string): void {
-  invalidateThumbCache(thumbnailPath(id));
+export function deleteThumbnail(id: string, locationId?: string): void {
+  invalidateThumbCache(artifactThumbnailPath(id, locationId));
 }
 
 /** Moves a cached thumbnail to a new id (used when a file is moved on disk). */
-export function rekeyThumbnail(oldId: string, newId: string): void {
-  const oldOut = thumbnailPath(oldId);
-  const newOut = thumbnailPath(newId);
+export function rekeyThumbnail(oldId: string, newId: string, locationId?: string): void {
+  const oldOut = artifactThumbnailPath(oldId, locationId);
+  const newOut = artifactThumbnailPath(newId, locationId);
   try {
     fs.renameSync(oldOut, newOut);
   } catch {}

@@ -18,7 +18,7 @@ vi.mock('./useBypassToggles', () => ({
   useStartupBypassEnabled: (key: string) => !bypassSnapshot[key as keyof typeof bypassSnapshot],
 }));
 
-vi.mock('../app/appLoadLog', () => ({
+vi.mock('@shell/appLoadLog', () => ({
   noteAppLoadSecondary: vi.fn(),
 }));
 

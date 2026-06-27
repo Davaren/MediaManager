@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { clearPhotoQueryCache } from '../hooks/photoCache';
+import { clearPhotoQueryCache } from '@kernel/photo-cache';
 import { api } from '../api';
 import { useConfirm } from '../context/Confirm';
 import { formatBytes } from '../format';

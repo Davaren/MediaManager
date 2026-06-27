@@ -13,6 +13,10 @@ export default defineConfig({
   base: './',
   resolve: {
     alias: [
+      { find: '@shared', replacement: path.resolve(root, 'src/shared') },
+      { find: '@shell', replacement: path.resolve(root, 'src/shell') },
+      { find: '@kernel', replacement: path.resolve(root, 'src/kernel') },
+      { find: '@modules', replacement: path.resolve(root, 'src/modules') },
       {
         find: 'react-native-screens',
         replacement: shim('react-native-screens'),
@@ -54,6 +58,10 @@ export default defineConfig({
       'react-native-safe-area-context',
     ],
     include: [
+      'react',
+      'react-dom',
+      'react-dom/client',
+      'react/jsx-dev-runtime',
       'react-native-web',
       'use-latest-callback',
       'use-sync-external-store',
@@ -92,11 +100,11 @@ export default defineConfig({
       output: {
         codeSplitting: {
           groups: [
-            { name: 'editor', test: /src[\\/](components[\\/]editor|editor)[\\/]/, priority: 40 },
-            { name: 'phone', test: /src[\\/]components[\\/]phone[\\/]/, priority: 40 },
+            { name: 'editor', test: /src[\\/]modules[\\/]editor[\\/]/, priority: 40 },
+            { name: 'phone', test: /src[\\/]modules[\\/]phone[\\/]/, priority: 40 },
             {
               name: 'route-library',
-              test: /src[\\/]navigation[\\/]screens[\\/]LibraryScreen/,
+              test: /src[\\/]modules[\\/]library[\\/]/,
               priority: 35,
             },
             {
@@ -106,7 +114,7 @@ export default defineConfig({
             },
             {
               name: 'route-settings',
-              test: /src[\\/]components[\\/](SettingsView|AiSettingsPanel|ai[\\/])/,
+              test: /src[\\/]modules[\\/]settings[\\/]/,
               priority: 35,
             },
             {

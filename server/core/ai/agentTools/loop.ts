@@ -22,7 +22,7 @@ import {
 } from './agentLoop';
 import type { AssistantTurnContext } from '../../../../src/shared/assistantRunner';
 import { runSingleShotAssistant } from '../../../../src/shared/assistantRunner';
-import type { RoutedToolCall } from '../../../../src/shared/assistantIntentRouter';
+import type { RoutedToolCall } from '@modules/assistant/nl';
 import { waitForGenerationJob } from '../generationJobs';
 import { completeChatWithTools } from '../providers/registry';
 import type { AgentCompletionOutcome, AgentConversationMessage } from '../remoteLlmClient';

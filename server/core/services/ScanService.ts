@@ -21,8 +21,11 @@ import { enrichSummary } from '../ai/queryFilter';
 import { toSummary } from '../photosQuery';
 import { normalizePathForCompare } from '../pathNormalize';
 import { scanLocation, formatScanFolder } from '../scanner';
-import { whenCatalogReady } from '../library/init';
 import { yieldEventLoop } from '../asyncUtils';
+import {
+  purgeLocationFileArtifactsSync,
+} from '../artifacts/purge';
+import { scheduleThumbPregenForLocation } from '../thumbPregen';
 import { runGeocodeJob } from '../geo/geocodeJob';
 import { invalidateQuerySnapshots } from '../querySnapshot';
 import {
@@ -93,6 +96,8 @@ function mergeAiSettingsPatch(
 export class ScanService {
   private scanChains = new Map<string, Promise<void>>();
   private scanCancelIds = new Set<string>();
+  /** Parent location ids with nested backups registered; emit after parent scan settles. */
+  private pendingNestedDiscoveryParents = new Set<string>();
   private startAnalysis: StartAnalysisFn = async () => ({
     analyzed: 0,
     skipped: 0,
@@ -146,10 +151,15 @@ export class ScanService {
   updateGeneralSettings(
     patch: Pick<
       Settings,
-      'embedMetadataOnSave' | 'hideLivePhotoCompanions' | 'scanOnLoad' | 'preserveAppleOriginalsOnExport'
+      'embedMetadataOnSave' | 'hideLivePhotoCompanions' | 'hideNsfw' | 'scanOnLoad' | 'preserveAppleOriginalsOnExport'
     >,
   ): Settings {
-    return this.deps.settings.update(patch);
+    const before = this.deps.settings.get();
+    const next = this.deps.settings.update(patch);
+    if (patch.hideNsfw !== undefined && patch.hideNsfw !== before.hideNsfw) {
+      invalidateQuerySnapshots();
+    }
+    return next;
   }
 
   async addLocation(dir: string): Promise<Settings> {
@@ -190,9 +200,6 @@ export class ScanService {
   }
 
   async autoUnlockSavedBackups(): Promise<Settings> {
-    // Backup unlock enqueues scans that write to the catalog; wait for any
-    // in-progress first-run migration so the two don't interleave.
-    await whenCatalogReady();
     const current = this.deps.settings.get();
     let locations = current.locations;
     let changed = false;
@@ -362,7 +369,9 @@ export class ScanService {
     const { index, metadataStore, emit } = this.deps;
     const photo = index.get(id);
     if (!photo) throw new Error('Photo not found');
-    const metadata = metadataStore.update(id, patch);
+    const metadata = metadataStore.update(id, patch, {
+      treatDateAsUser: patch.dateTakenMs !== undefined && patch.dateTakenMs !== null,
+    });
     index.upsert(photo, false, ['metadata']);
     emit('photos:changed', null);
     return metadata;
@@ -439,11 +448,39 @@ export class ScanService {
       }
     }
     if (orphans.length === 0) return 0;
+    const orphanLocationIds = new Set<string>();
     for (const photo of orphans) {
+      orphanLocationIds.add(photo.locationId);
       this.deps.index.remove(photo.id);
+    }
+    for (const locId of orphanLocationIds) {
+      purgeLocationFileArtifactsSync(locId);
     }
     this.deps.index.flush();
     return orphans.length;
+  }
+
+  /** Yields between catalog batches so startup maintenance does not block the event loop. */
+  async purgeOrphanedPhotosAsync(): Promise<number> {
+    const active = new Set(this.deps.settings.get().locations.map((l) => l.id));
+    let removed = 0;
+    const orphanLocationIds = new Set<string>();
+    for (const batch of this.deps.repositories.catalog.iterPhotoRecords(500)) {
+      const orphans = batch.filter((p) => !active.has(p.locationId));
+      if (orphans.length > 0) {
+        for (const photo of orphans) {
+          orphanLocationIds.add(photo.locationId);
+          this.deps.index.remove(photo.id);
+          removed++;
+        }
+        this.deps.index.flush();
+      }
+      await yieldEventLoop();
+    }
+    for (const locId of orphanLocationIds) {
+      purgeLocationFileArtifactsSync(locId);
+    }
+    return removed;
   }
 
   rescanEmptyLocationsOnStartup(): void {
@@ -512,6 +549,20 @@ export class ScanService {
     if (changed) this.deps.settings.update({ locations });
   }
 
+  private emitSettingsChanged(reason?: string): void {
+    if (process.env.NODE_ENV !== 'production' && reason) {
+      console.debug(`[ScanService] settings:changed (${reason})`);
+    }
+    this.deps.emit('settings:changed', null);
+  }
+
+  private flushNestedDiscoverySettings(parentId: string): void {
+    if (!this.pendingNestedDiscoveryParents.has(parentId)) return;
+    if (this.scanChains.has(parentId)) return;
+    this.pendingNestedDiscoveryParents.delete(parentId);
+    this.emitSettingsChanged('nested-discovery');
+  }
+
   private registerNestedBackupsInBackground(rootPath: string, parentId: string): void {
     void (async () => {
       let changed = false;
@@ -528,7 +579,8 @@ export class ScanService {
         changed = true;
       }
       if (changed) {
-        this.deps.emit('settings:changed', null);
+        this.pendingNestedDiscoveryParents.add(parentId);
+        this.flushNestedDiscoverySettings(parentId);
       }
     })();
   }
@@ -597,37 +649,40 @@ export class ScanService {
     return updated;
   }
 
-  private persistPhoneDetection(locationId: string): void {
+  private async persistPhoneDetection(locationId: string): Promise<boolean> {
     const current = this.deps.settings.get();
     const location = current.locations.find((l) => l.id === locationId);
-    if (!location || !isBackupLocation(location.kind)) return;
-    void buildPhoneDetectionMeta(location, this.deps.index)
-      .then(async (detectionMeta) => {
-        const latest = this.deps.settings.get();
-        const loc = latest.locations.find((l) => l.id === locationId);
-        if (!loc) return;
-        const merged: ManagedLocation = {
-          ...loc,
-          backupMeta: { ...loc.backupMeta, ...detectionMeta },
-        };
-        const ownerPatch = await applyBackupOwnerResolution(merged, this.deps.index);
-        const locations = latest.locations.map((l) => {
-          if (l.id !== locationId) return l;
-          return {
-            ...l,
-            ...(ownerPatch.label ? { label: ownerPatch.label } : {}),
-            backupMeta: {
-              ...l.backupMeta,
-              ...detectionMeta,
-              ...ownerPatch.backupMeta,
-            },
-          };
-        });
-        this.deps.settings.update({ locations });
-      })
-      .catch((err) => {
-        console.warn(`[ScanService] Phone detection metadata failed for ${locationId}:`, err);
-      });
+    if (!location || !isBackupLocation(location.kind)) return false;
+    try {
+      const detectionMeta = await buildPhoneDetectionMeta(location, this.deps.index);
+      const latest = this.deps.settings.get();
+      const loc = latest.locations.find((l) => l.id === locationId);
+      if (!loc) return false;
+      const merged: ManagedLocation = {
+        ...loc,
+        backupMeta: { ...loc.backupMeta, ...detectionMeta },
+      };
+      const ownerPatch = await applyBackupOwnerResolution(merged, this.deps.index);
+      const nextLocation: ManagedLocation = {
+        ...loc,
+        ...(ownerPatch.label ? { label: ownerPatch.label } : {}),
+        backupMeta: {
+          ...loc.backupMeta,
+          ...detectionMeta,
+          ...ownerPatch.backupMeta,
+        },
+      };
+      const unchanged =
+        loc.label === nextLocation.label &&
+        JSON.stringify(loc.backupMeta) === JSON.stringify(nextLocation.backupMeta);
+      if (unchanged) return false;
+      const locations = latest.locations.map((l) => (l.id !== locationId ? l : nextLocation));
+      this.deps.settings.update({ locations });
+      return true;
+    } catch (err) {
+      console.warn(`[ScanService] Phone detection metadata failed for ${locationId}:`, err);
+      return false;
+    }
   }
 
   private async applyBackupUnlock(location: ManagedLocation, password: string): Promise<void> {
@@ -640,7 +695,7 @@ export class ScanService {
     const session = await handler.unlockSession(location.path, location.id, password);
     setBackupSession(location.id, session);
     this.wirePhoneBackupRepository(location);
-    this.persistPhoneDetection(location.id);
+    void this.persistPhoneDetection(location.id);
   }
 
   private backupRequiresPasswordUnlock(location: ManagedLocation): boolean {
@@ -671,7 +726,7 @@ export class ScanService {
     });
     if (changed) {
       this.deps.settings.update({ locations });
-      this.deps.emit('settings:changed', null);
+      this.emitSettingsChanged('backup-locked');
     }
   }
 
@@ -707,7 +762,6 @@ export class ScanService {
       }
       await yieldEventLoop();
       await handler.scan(location, index, onProgress, scanOptions);
-      this.persistPhoneDetection(location.id);
     } else {
       const locationRoot = normalizePathForCompare(path.resolve(location.path));
       const skipPrefixes = settings
@@ -724,11 +778,20 @@ export class ScanService {
     const cancelled = shouldCancel();
     this.scanCancelIds.delete(location.id);
 
+    let locationMetadataChanged = false;
+    if (!cancelled && handler) {
+      locationMetadataChanged = await this.persistPhoneDetection(location.id);
+    }
+
     this.deps.metadataStore.flush();
     index.flush();
     invalidateQuerySnapshots();
     emit('photos:changed', null);
+    if (!cancelled && locationMetadataChanged) {
+      this.emitSettingsChanged('scan-complete');
+    }
     if (!cancelled) {
+      scheduleThumbPregenForLocation({ index, settings }, location.id);
       const ai = normalizeAiSettings(settings.get().ai);
       if (ai.autoAnalyzeOnScan) {
         void this.startAnalysis({ locationIds: [location.id] });
@@ -761,6 +824,7 @@ export class ScanService {
         if (this.scanChains.get(location.id) === next) {
           this.scanChains.delete(location.id);
         }
+        this.flushNestedDiscoverySettings(location.id);
       });
     this.scanChains.set(location.id, next);
   }

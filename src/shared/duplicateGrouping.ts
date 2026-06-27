@@ -79,6 +79,7 @@ export function buildSimilarDuplicateGroups(
   const reps: HashedPhotoRef[] = [];
   for (const p of representatives) {
     if (p.dhashInt == null && !p.dhash) continue;
+    if (p.dhashInt != null && !Number.isFinite(p.dhashInt)) continue;
     if (p.sha256 && inExactGroup.has(p.id)) {
       if (seenSha.has(p.sha256)) continue;
       seenSha.add(p.sha256);

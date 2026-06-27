@@ -1,7 +1,7 @@
 import type { LinkingOptions } from '@react-navigation/native';
-import type { ToolId } from '../app/nav/descriptions';
+import type { ToolId } from '@shell/nav/descriptions';
 import { isBrowser } from '../platform';
-import type { MobileStackParamList } from '../app/nav/types';
+import type { MobileStackParamList } from '@shell/nav/types';
 import { buildAppPath, parseAppPath } from './linkingPaths';
 
 export function getWebLinking(): LinkingOptions<MobileStackParamList> | undefined {

@@ -1,4 +1,5 @@
 import { isMobile } from '../platform';
+import { thumbUrl } from '../mediaUrls';
 
 export type ThumbPriority = 'critical' | 'visible' | 'overscan' | 'prefetch';
 
@@ -25,7 +26,10 @@ interface QueueItem {
 }
 
 const DEFAULT_BYTE_BUDGET = isMobile() ? 48 * 1024 * 1024 : 192 * 1024 * 1024;
-const MAX_CONCURRENCY = isMobile() ? 3 : 8;
+const MAX_CONCURRENCY = isMobile() ? 3 : 6;
+/** Estimated size for desktop direct-URL cache entries (no blob copy). */
+const ESTIMATED_THUMB_BYTES = 32 * 1024;
+const SCROLL_IDLE_MS = 150;
 
 class ThumbLoaderImpl {
   private cache = new Map<string, CacheEntry>();
@@ -33,6 +37,10 @@ class ThumbLoaderImpl {
   private active = 0;
   private byteBudget = DEFAULT_BYTE_BUDGET;
   private listeners = new Map<string, Set<(url: string) => void>>();
+  private scrolling = false;
+  private scrollIdleTimer: ReturnType<typeof setTimeout> | null = null;
+  private notifyRaf: number | null = null;
+  private pendingNotify = new Set<string>();
 
   private cacheKey(photoId: string, cacheVersion?: number): string {
     return cacheVersion !== undefined ? `${photoId}:${cacheVersion}` : photoId;
@@ -92,6 +100,28 @@ class ThumbLoaderImpl {
     this.queue = this.queue.filter((q) => q.key !== key);
   }
 
+  /** Pause non-critical thumb loads while the library grid is scrolling. */
+  notifyScrollActivity(): void {
+    if (this.scrollIdleTimer !== null) clearTimeout(this.scrollIdleTimer);
+    this.scrolling = true;
+    this.scrollIdleTimer = setTimeout(() => {
+      this.scrollIdleTimer = null;
+      this.scrolling = false;
+      this.pump();
+    }, SCROLL_IDLE_MS);
+  }
+
+  /** Resume thumb loads immediately (e.g. when scroll scrubbing ends). */
+  endScrollActivity(): void {
+    if (this.scrollIdleTimer !== null) {
+      clearTimeout(this.scrollIdleTimer);
+      this.scrollIdleTimer = null;
+    }
+    if (!this.scrolling) return;
+    this.scrolling = false;
+    this.pump();
+  }
+
   evictPhoto(photoId: string): void {
     for (const key of [...this.cache.keys()]) {
       if (key === photoId || key.startsWith(`${photoId}:`)) {
@@ -107,8 +137,14 @@ class ThumbLoaderImpl {
     this.queue.sort((a, b) => PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority]);
   }
 
-  private async pump(): Promise<void> {
+  private shouldDeferLoad(priority: ThumbPriority): boolean {
+    return this.scrolling && priority !== 'critical';
+  }
+
+  private pump(): void {
     while (this.active < MAX_CONCURRENCY && this.queue.length > 0) {
+      const next = this.queue[0]!;
+      if (this.shouldDeferLoad(next.priority)) break;
       const item = this.queue.shift()!;
       this.active++;
       void this.load(item).finally(() => {
@@ -118,18 +154,41 @@ class ThumbLoaderImpl {
     }
   }
 
+  private scheduleNotify(key: string): void {
+    this.pendingNotify.add(key);
+    if (this.notifyRaf !== null) return;
+    this.notifyRaf = requestAnimationFrame(() => {
+      this.notifyRaf = null;
+      const keys = this.pendingNotify;
+      this.pendingNotify = new Set();
+      for (const notifyKey of keys) {
+        const entry = this.cache.get(notifyKey);
+        if (!entry) continue;
+        const subs = this.listeners.get(notifyKey);
+        if (subs) for (const cb of subs) cb(entry.url);
+      }
+    });
+  }
+
   private async load(item: QueueItem): Promise<void> {
     try {
-      const { thumbUrl } = await import('../mediaUrls');
       const url = thumbUrl(item.photoId, item.cacheVersion);
+
+      if (!isMobile()) {
+        // Desktop: let <img> load via custom protocol / HTTP — avoids fetch+blob on the UI thread.
+        this.store(item.key, url, ESTIMATED_THUMB_BYTES);
+        item.resolve(url);
+        this.scheduleNotify(item.key);
+        return;
+      }
+
       const response = await fetch(url);
       if (!response.ok) throw new Error(`Thumb fetch failed: ${response.status}`);
       const blob = await response.blob();
       const objectUrl = URL.createObjectURL(blob);
       this.store(item.key, objectUrl, blob.size);
       item.resolve(objectUrl);
-      const subs = this.listeners.get(item.key);
-      if (subs) for (const cb of subs) cb(objectUrl);
+      this.scheduleNotify(item.key);
     } catch (e) {
       item.reject(e instanceof Error ? e : new Error(String(e)));
     }

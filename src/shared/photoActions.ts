@@ -60,6 +60,8 @@ export interface PhotoActionOptions {
   aiAnalyzeSelectionCount?: number;
   slideshowSelectionCount?: number;
   straightenSelectionCount?: number;
+  tagMode?: boolean;
+  onToggleTag?: () => void;
   handlers: PhotoActionHandlers;
 }
 
@@ -128,6 +130,15 @@ export function buildContextMenuActions(opts: PhotoActionOptions): ResolvedPhoto
       label: 'Edit metadata',
       group: 'edit',
       run: () => handlers.onPreview!(photo.id),
+    });
+  }
+  if (!isPlayable && opts.onToggleTag) {
+    actions.push({
+      id: 'tag',
+      label: opts.tagMode ? 'Cancel tag' : 'Tag person',
+      group: 'edit',
+      shortcut: 'T',
+      run: opts.onToggleTag,
     });
   }
   if (!isPlayable && handlers.onEdit) {
@@ -401,9 +412,7 @@ export function buildToolbarActions(opts: PhotoActionOptions): ResolvedPhotoActi
   return actions;
 }
 
-export function buildPreviewActions(
-  opts: PhotoActionOptions & { tagMode?: boolean; onToggleTag?: () => void },
-): ResolvedPhotoAction[] {
+export function buildPreviewActions(opts: PhotoActionOptions): ResolvedPhotoAction[] {
   const toolbar = buildToolbarActions(opts);
   if (!opts.isPlayable && opts.onToggleTag) {
     return [

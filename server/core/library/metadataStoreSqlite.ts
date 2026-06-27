@@ -1,10 +1,5 @@
 import type { PhotoMetadata, PhotoMetadataUpdate, PhotoRecord } from '../../../src/shared/types';
-import {
-  defaultDateTakenMs,
-  inferDateTakenFromPath,
-  shouldCorrectStoredDateTaken,
-  shouldPopulateDateTaken,
-} from '../../../src/shared/photoDate';
+import { defaultDateTakenMs, shouldPopulateDateTaken } from '../../../src/shared/photoDate';
 import { getLibraryDb, scheduleLibraryFlush, flushLibraryDb } from './libraryDb';
 import { ensurePhotoRow } from './ensurePhotoRow';
 import type { PhotoIndexSqlite } from './photoIndexSqlite';
@@ -222,32 +217,16 @@ export class MetadataStoreSqlite {
 
   backfillIncorrectDateTaken(
     photos: PhotoRecord[],
-    locationPathById: ReadonlyMap<string, string>,
+    _locationPathById: ReadonlyMap<string, string>,
   ): number {
-    let updated = 0;
-    for (const photo of photos) {
-      const locationPath = locationPathById.get(photo.locationId);
-      const pathDate = locationPath
-        ? inferDateTakenFromPath(photo.path, locationPath, photo.mtimeMs)
-        : undefined;
-      if (pathDate !== undefined) {
-        const stored = this.get(photo.id)?.dateTakenMs;
-        if (stored !== pathDate) {
-          this.update(photo.id, { dateTakenMs: pathDate });
-          updated++;
-        }
-        continue;
-      }
-      const stored = this.get(photo.id);
-      if (!shouldCorrectStoredDateTaken(stored?.dateTakenMs, photo)) continue;
-      this.update(photo.id, { dateTakenMs: defaultDateTakenMs(photo) });
-      updated++;
-    }
-    if (updated > 0) this.flush();
-    return updated;
+    return 0;
   }
 
-  update(photoId: string, patch: PhotoMetadataUpdate): PhotoMetadata {
+  update(
+    photoId: string,
+    patch: PhotoMetadataUpdate,
+    options: { treatDateAsUser?: boolean } = {},
+  ): PhotoMetadata {
     const existing = this.get(photoId) ?? {};
     const merged: PhotoMetadata = { ...existing, updatedAt: Date.now() };
 
@@ -323,7 +302,8 @@ export class MetadataStoreSqlite {
       const record = this._photoIndex?.get(photoId);
       if (record) {
         const { syncPhotoCatalogRow } = require('./queryIndex') as typeof import('./queryIndex');
-        syncPhotoCatalogRow(record, this);
+        const userDateOverride = options.treatDateAsUser === true;
+        syncPhotoCatalogRow(record, this, userDateOverride ? { userDateOverride: true } : {});
       }
     });
 

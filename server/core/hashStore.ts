@@ -1,6 +1,5 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { readJson } from '../../src/shared/jsonStore';
 import type {
   HashBatchEntry,
   HashEntry,
@@ -60,7 +59,6 @@ function rowToPhotoHashRow(row: Record<string, unknown>): PhotoHashRow {
 
 export class HashStore implements IHashStore {
   private readonly dbPath: string;
-  private readonly legacyJsonPath: string;
   private db: WritableDb;
   private writesSinceFlush = 0;
 
@@ -100,12 +98,10 @@ export class HashStore implements IHashStore {
     console.warn(`[PhotoManager] Recreated corrupt hash database (backup: ${path.basename(backup)})`);
   }
 
-  constructor(options?: { dbPath?: string; legacyJsonPath?: string }) {
+  constructor(options?: { dbPath?: string }) {
     this.dbPath = options?.dbPath ?? userDataFile('hashes.db');
-    this.legacyJsonPath = options?.legacyJsonPath ?? userDataFile('hashes.json');
     this.db = openWritableDatabase(this.dbPath);
     this.db.exec(SCHEMA_SQL);
-    this.migrateFromLegacyJsonIfNeeded();
   }
 
   private getStmtGet(): WritableStatement {
@@ -147,45 +143,6 @@ export class HashStore implements IHashStore {
       );
     }
     return this.stmtSyncMeta;
-  }
-
-  private migrateFromLegacyJsonIfNeeded(): void {
-    if (!fs.existsSync(this.legacyJsonPath)) return;
-    if (fs.existsSync(this.dbPath) && this.countRows() > 0) {
-      this.archiveLegacyJson();
-      return;
-    }
-
-    const legacy = readJson<{ hashes: Record<string, HashEntry> }>(this.legacyJsonPath, {
-      hashes: {},
-    });
-    const insert = this.getStmtUpsert();
-
-    this.db.transaction(() => {
-      for (const [photoId, entry] of Object.entries(legacy.hashes)) {
-        if (!entry.sha256 && !entry.dhash) continue;
-        const dhashInt = entry.dhash ? Number(dhashHexToInt(entry.dhash)) : null;
-        insert.run(photoId, '', 0, 0, 'photo', entry.sha256 ?? null, dhashInt);
-      }
-    });
-    this.db.checkpoint();
-    this.archiveLegacyJson();
-  }
-
-  private archiveLegacyJson(): void {
-    const archived = `${this.legacyJsonPath}.migrated`;
-    if (!fs.existsSync(archived)) {
-      try {
-        fs.renameSync(this.legacyJsonPath, archived);
-      } catch {
-        /* already archived or missing */
-      }
-    }
-  }
-
-  private countRows(): number {
-    const row = this.db.prepare('SELECT COUNT(*) AS c FROM photo_hashes').get();
-    return Number(row?.c ?? 0);
   }
 
   get(id: string, meta?: Pick<PhotoHashMeta, 'size' | 'mtimeMs'>): HashEntry | undefined {
@@ -420,6 +377,11 @@ export class HashStore implements IHashStore {
     this.scheduleFlush();
   }
 
+  removeByLocation(locationId: string): void {
+    this.db.prepare('DELETE FROM photo_hashes WHERE location_id = ?').run(locationId);
+    this.scheduleFlush();
+  }
+
   clearHashesForPhoto(id: string): void {
     if (!this.stmtClearHashes) {
       this.stmtClearHashes = this.db.prepare(
@@ -463,6 +425,7 @@ export class HashStore implements IHashStore {
     for (const row of rows) {
       const base = rowToPhotoHashRow(row);
       const dhashInt = Number(row.dhash);
+      if (!Number.isFinite(dhashInt)) continue;
       cb({ ...base, dhashInt });
     }
   }
@@ -525,7 +488,13 @@ export class HashStore implements IHashStore {
   }
 
   flush(): void {
-    this.db.checkpoint();
+    try {
+      this.db.checkpoint();
+    } catch (err) {
+      if (!isSqliteCorruptError(err)) throw err;
+      this.rebuildDatabase();
+      this.db.checkpoint();
+    }
     this.writesSinceFlush = 0;
     this.invalidateCachedStatements();
   }

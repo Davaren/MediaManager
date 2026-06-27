@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { mailtoHref, telHref } from '../../../../src/components/phone/contactLinks';
+import { mailtoHref, telHref } from '@modules/phone/contactLinks';
 
 describe('contactLinks', () => {
   it('telHref keeps digits and leading plus', () => {

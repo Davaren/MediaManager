@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   defaultDateTakenMs,
   inferDateTakenFromPath,
+  minPositiveMs,
   shouldCorrectStoredDateTaken,
 } from './photoDate';
 
@@ -48,6 +49,19 @@ describe('inferDateTakenFromPath', () => {
     expect(d.getDate()).toBe(21);
   });
 
+  it('infers year-month from organizer path without day folder', () => {
+    const mtimeMs = Date.UTC(2026, 2, 18, 14, 30, 0);
+    const ms = inferDateTakenFromPath(
+      String.raw`E:\Pictures\2026\03 - March\018.MOV`,
+      'E:/Pictures',
+      mtimeMs,
+    );
+    const d = new Date(ms!);
+    expect(d.getFullYear()).toBe(2026);
+    expect(d.getMonth()).toBe(2);
+    expect(d.getDate()).toBe(18);
+  });
+
   it('ignores paths outside the location root', () => {
     expect(inferDateTakenFromPath('D:/Other/2001/photo.jpg', root, ref)).toBeUndefined();
   });
@@ -64,6 +78,16 @@ describe('defaultDateTakenMs', () => {
       birthtimeMs: 1529532300572,
     });
     expect(ms).toBe(987832298000);
+  });
+});
+
+describe('minPositiveMs', () => {
+  it('returns the earliest valid timestamp', () => {
+    expect(minPositiveMs(undefined, 500, 200, 0, -1)).toBe(200);
+  });
+
+  it('returns undefined when no valid timestamps exist', () => {
+    expect(minPositiveMs(undefined, null, 0)).toBeUndefined();
   });
 });
 

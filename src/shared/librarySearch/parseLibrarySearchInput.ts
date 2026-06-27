@@ -24,6 +24,7 @@ import {
   resolvePersonNames,
   stripPersonIdMessageSuffix,
 } from './personResolve';
+import { isSearchRefinement } from './isSearchRefinement';
 
 const MEDIA_KIND_PHOTO =
   /\b(?:photos?|pictures?|images?|selfies?)\s+(?:of|with|featuring)\b/i;
@@ -47,16 +48,11 @@ export function inferMediaKindFromMessage(message: string): KindFilter | undefin
   return undefined;
 }
 
-export function isHideNsfwIntent(message: string): boolean {
-  const text = stripPersonIdMessageSuffix(message).trim().toLowerCase();
-  return /\b(hide\s+nsfw|without\s+nsfw|non[- ]?nsfw|sfw\s+only|exclude\s+nsfw|not\s+nsfw)\b/.test(
-    text,
-  );
-}
-
 export function isNsfwOnlyIntent(message: string): boolean {
   const text = stripPersonIdMessageSuffix(message).trim().toLowerCase();
-  if (isHideNsfwIntent(message)) return false;
+  if (/\b(hide\s+nsfw|without\s+nsfw|exclude\s+nsfw|not\s+nsfw|sfw\s+only|non[- ]?nsfw)\b/.test(text)) {
+    return false;
+  }
   return /\b(nsfw|not\s+safe\s+for\s+work|explicit(?:\s+content|\s+photos?|\s+images?)?|adult[- ]?only|adult\s+content)\b/.test(
     text,
   );
@@ -188,7 +184,6 @@ function finalizeParsedLibrarySearch(
     Boolean(next.captionSearch?.trim()) ||
     next.resultLimit !== undefined ||
     next.hasFaces === true ||
-    next.hideNsfw === true ||
     next.nsfwOnly === true ||
     (next.kind !== undefined && next.kind !== 'all');
 
@@ -220,10 +215,40 @@ function isRefinementInput(
   const hasPrior =
     Boolean(session?.lastSearchFilters) || hasActiveLibraryFilters(baseState);
   if (!hasPrior) return false;
+  return isSearchRefinement(rawInput, session);
+}
 
-  const text = stripPersonIdMessageSuffix(rawInput).trim();
-  if (CLEAR_DATE_PHRASES.test(text)) return true;
-  return /\b(only|just|also|most recent|narrow)\b/i.test(text);
+function parseBackupSourceFromMessage(rawInput: string): BackupSourceFilter | undefined {
+  const lower = rawInput.toLowerCase();
+  if (/\b(camera roll|camera photos)\b/.test(lower)) return 'camera';
+  if (/\b(from messages|text messages|message attachments)\b/.test(lower)) return 'messages';
+  if (/\b(backup music|music backup)\b/.test(lower)) return 'music';
+  return undefined;
+}
+
+function parseGroupByFromMessage(rawInput: string): GroupBy | undefined {
+  const m = rawInput.match(/\bgroup by\s+(year|month|day|type|country|city|none)\b/i);
+  if (!m) return undefined;
+  const value = m[1]!.toLowerCase();
+  if (
+    value === 'year' ||
+    value === 'month' ||
+    value === 'day' ||
+    value === 'type' ||
+    value === 'country' ||
+    value === 'city' ||
+    value === 'none'
+  ) {
+    return value;
+  }
+  return undefined;
+}
+
+function parseRecencyWithoutLimit(rawInput: string): { recencyIntent: boolean; kind?: KindFilter } | null {
+  if (/\b(most recent|latest|newest|recent)\s+\d+\b/i.test(rawInput)) return null;
+  if (!/\b(recent|latest|newest)\b/i.test(rawInput)) return null;
+  const kind = inferMediaKindFromMessage(rawInput);
+  return { recencyIntent: true, kind: kind && kind !== 'all' ? kind : 'photo' };
 }
 
 export interface ParseLibrarySearchInputOptions {
@@ -323,12 +348,8 @@ export function parseLibrarySearchInput(
     state.mappedPeopleCount = countIntent.mappedPeopleCount;
   }
 
-  if (isHideNsfwIntent(rawInput)) {
-    state.hideNsfw = true;
-    state.nsfwOnly = false;
-  } else if (isNsfwOnlyIntent(rawInput)) {
+  if (isNsfwOnlyIntent(rawInput)) {
     state.nsfwOnly = true;
-    state.hideNsfw = false;
   }
 
   if (/\bhas\s+faces?\b/i.test(rawInput)) state.hasFaces = true;
@@ -342,7 +363,20 @@ export function parseLibrarySearchInput(
     state.recencyIntent = limitParsed.recencyIntent;
     if (limitParsed.kind) state.kind = limitParsed.kind;
     if (limitParsed.recencyIntent) state.sort = 'date-desc';
+  } else {
+    const recency = parseRecencyWithoutLimit(rawInput);
+    if (recency) {
+      state.recencyIntent = recency.recencyIntent;
+      state.sort = 'date-desc';
+      if (recency.kind && (!state.kind || state.kind === 'all')) state.kind = recency.kind;
+    }
   }
+
+  const backupSource = parseBackupSourceFromMessage(rawInput);
+  if (backupSource) state.backupSource = backupSource;
+
+  const groupBy = parseGroupByFromMessage(rawInput);
+  if (groupBy) state.groupBy = groupBy;
 
   state = enrichFastPathDateArgs(rawInput, state);
 
@@ -441,7 +475,6 @@ export function librarySearchStateToToolArgs(state: LibrarySearchState): Record<
   if (state.tags?.length) args.tags = state.tags;
   if (state.tagMatch) args.tagMatch = state.tagMatch;
   if (state.hasFaces) args.hasFaces = true;
-  if (state.hideNsfw) args.hideNsfw = true;
   if (state.nsfwOnly) args.nsfwOnly = true;
   if (state.kind && state.kind !== 'all') args.kind = state.kind;
   if (state.backupSource && state.backupSource !== 'all') args.backupSource = state.backupSource;
@@ -467,7 +500,7 @@ export function hasActionableSearchState(state: LibrarySearchState): boolean {
   if (state.mappedPeopleCount !== undefined) return true;
   if (state.minRating !== undefined || state.maxRating !== undefined) return true;
   if (state.hasFaces) return true;
-  if (state.nsfwOnly || state.hideNsfw) return true;
+  if (state.nsfwOnly) return true;
   if (state.dateFromMs !== undefined || state.dateToMs !== undefined) return true;
   if (state.placeSearch?.trim()) return true;
   if ((state.placeIds?.length ?? 0) > 0) return true;

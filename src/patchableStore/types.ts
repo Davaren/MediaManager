@@ -46,6 +46,10 @@ export interface PatchablePagedStoreController<TItem, TSessionMeta = unknown> {
   error: string | null;
 
   getCell: (index: number) => TItem | undefined;
+  /** Loaded cell ids in ascending flat-index order — O(loaded), not O(total). */
+  getLoadedScopeIds: () => string[];
+  /** Find a loaded item by id — O(loaded). */
+  findCellById: (id: string) => TItem | undefined;
   bootstrap: () => Promise<void>;
   /** Re-fetch totals/meta and reload loaded pages without a full session reset. */
   refreshBootstrap: () => Promise<void>;

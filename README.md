@@ -290,13 +290,20 @@ Under **Settings → AI → Assistant tools**, enable or disable individual capa
 ## Architecture
 
 ```text
-src/          React UI (library, editor, wizards)
-src/api.ts    Routes to Electron IPC, HTTP client, or mobile bridge
-server/core/  Shared backend: scan, index, thumbs, dupes, organize, edits, AI
-electron/     Thin Electron shell: window, protocols, IPC
-server/       HTTP + SSE server for browser mode
-src/platform/mobile/  Capacitor gallery bridge (subset MediaManagerApi)
+src/shell/           Bootstrap, AppContent, session providers
+src/modules/         Feature modules (library, people, phone, editor, tools, assistant, settings)
+src/kernel/          Cross-feature runtime (media-host, library-grid, photo-cache)
+src/shared/          Types, API contract (routes.ts), parsers
+src/navigation/      Route shells (import screens via @modules/*)
+src/orchestration/   Event bus + per-domain subscribers
+src/api.ts           Routes to Electron IPC, HTTP client, or mobile bridge
+server/routes/       HTTP handlers split by domain
+server/core/         Backend services, catalog, AI, backups
+electron/            Thin Electron shell: window, protocols, IPC
+src/platform/mobile/ Capacitor gallery bridge (subset MediaManagerApi)
 ```
+
+See [docs/MODULES.md](docs/MODULES.md) for module layout, import rules, and path aliases (`@modules/*`, `@kernel/*`, `@shell/*`, `@shared/*`).
 
 - **Electron:** custom `thumb://`, `media://`, `edit-base://` protocols.
 - **Browser:** `/api/media/...` HTTP routes.

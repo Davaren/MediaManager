@@ -1,10 +1,12 @@
 import type { PhotoRecord, PhotosQueryOptions, PhotoSummary } from '../../../src/shared/types';
 import { effectiveMediaKind } from '../../../src/shared/mediaKind';
+import { isLivePhotoCompanionPhoto } from '../../../src/shared/livePhotoView';
 import type { PhotoIndex } from '../store';
 import type { getMetadataStore } from '../metadata';
-import { NSFW_SUGGESTED_TAG } from '../../../src/shared/nsfwFlag';
+import { getActiveNsfwPhotoIds } from '../library/queryIndex';
 import { intersectSets, unionSets } from './setOps';
 import type { QueryFilterIndex, QuerySearchIndex } from './queryFilterIndex';
+import type { NsfwResolvedPhotosQueryOptions } from '../../../src/shared/nsfwQueryPolicy';
 
 type MetadataStore = ReturnType<typeof getMetadataStore>;
 
@@ -78,7 +80,7 @@ export function collectPlannerSeeds(
   }
 
   if (options.nsfwOnly) {
-    seeds.push(filterIndex.getPhotosForTags([NSFW_SUGGESTED_TAG]));
+    seeds.push(getActiveNsfwPhotoIds());
   }
 
   if (options.hasFaces) {
@@ -157,8 +159,9 @@ export function passesRecordFilters(
   record: PhotoRecord,
   options: PhotosQueryOptions,
   hideCompanions: boolean,
+  resolve?: (id: string) => PhotoRecord | undefined,
 ): boolean {
-  if (hideCompanions && record.livePhotoRole === 'companion') return false;
+  if (hideCompanions && isLivePhotoCompanionPhoto(record, resolve)) return false;
   if (options.locationIds?.length) {
     if (!options.locationIds.includes(record.locationId)) return false;
   }
@@ -172,13 +175,13 @@ export function passesRecordFilters(
   return true;
 }
 
-export function nsfwTaggedPhotoIds(deps: PlannerBuildDeps): Set<string> {
-  return deps.filterIndex.getPhotosForTags([NSFW_SUGGESTED_TAG]);
+export function nsfwTaggedPhotoIds(_deps: PlannerBuildDeps): Set<string> {
+  return getActiveNsfwPhotoIds();
 }
 
 export function materializeCandidates(
   candidateIds: Set<string>,
-  options: PhotosQueryOptions,
+  options: NsfwResolvedPhotosQueryOptions,
   deps: PlannerBuildDeps,
 ): PhotoRecord[] {
   const hideCompanions = deps.hideLivePhotoCompanions;
@@ -189,7 +192,7 @@ export function materializeCandidates(
     const record = deps.index.get(id);
     if (!record) continue;
     if (!deps.activeLocationIds.has(record.locationId)) continue;
-    if (!passesRecordFilters(record, options, hideCompanions)) continue;
+    if (!passesRecordFilters(record, options, hideCompanions, (id) => deps.index.get(id))) continue;
     if (options.nsfwOnly && nsfwTagged && !nsfwTagged.has(id)) continue;
     if (options.hideNsfw && nsfwTagged?.has(id)) continue;
     records.push(record);

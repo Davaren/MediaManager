@@ -1,6 +1,6 @@
-import type { AiHubTab } from '../components/AiHubPanel';
-import type { ToolId } from '../app/nav/descriptions';
-import type { NavPath, SettingsSection } from '../app/nav/types';
+import type { AiHubTab } from '@modules/people';
+import type { ToolId } from '@shell/nav/descriptions';
+import type { NavPath, SettingsSection } from '@shell/nav/types';
 
 export type AppContentRoute =
   | { screen: 'Library'; locationId: 'all' | string; title?: string }
@@ -191,7 +191,7 @@ export function buildAppPath(parsed: ParsedAppPath): string {
 
 export function contentRouteToNavAction(
   content: AppContentRoute,
-): import('../app/nav/types').NavAction {
+): import('@shell/nav/types').NavAction {
   switch (content.screen) {
     case 'Library':
       return {

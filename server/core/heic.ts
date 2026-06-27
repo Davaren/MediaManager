@@ -2,7 +2,7 @@ import convert from 'heic-convert';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { getUserDataDir } from './paths';
+import { heicCachePath as artifactHeicCachePath, listHeicCacheFiles, unlinkIfExists } from './artifacts/paths';
 import { decodeSemaphore } from './semaphore';
 
 export const HEIC_EXTENSIONS = new Set(['.heic', '.heif']);
@@ -32,26 +32,14 @@ export async function convertHeicToJpeg(sourcePath: string, outPath: string): Pr
   });
 }
 
-let cacheDir: string | null = null;
-
-function getCacheDir(): string {
-  if (!cacheDir) {
-    cacheDir = path.join(getUserDataDir(), 'heic-cache');
-    fs.mkdirSync(cacheDir, { recursive: true });
-  }
-  return cacheDir;
-}
-
-export function heicCachePath(id: string): string {
-  return path.join(getCacheDir(), `${id}.jpg`);
+export function heicCachePath(id: string, locationId?: string): string {
+  return artifactHeicCachePath(id, locationId);
 }
 
 export function evictHeicCacheIfNeeded(): void {
-  const dir = getCacheDir();
   let entries: { path: string; size: number; mtimeMs: number }[];
   try {
-    entries = fs.readdirSync(dir).map((name) => {
-      const full = path.join(dir, name);
+    entries = listHeicCacheFiles().map((full) => {
       const stat = fs.statSync(full);
       return { path: full, size: stat.size, mtimeMs: stat.mtimeMs };
     });
@@ -76,9 +64,10 @@ export async function getHeicDisplayPath(
   id: string,
   sourcePath: string,
   overrideSource?: string,
+  locationId?: string,
 ): Promise<string> {
   const effective = overrideSource ?? sourcePath;
-  const out = heicCachePath(id);
+  const out = heicCachePath(id, locationId);
   const cacheKey = overrideSource ? `${id}:override` : id;
 
   if (fs.existsSync(out)) {
@@ -113,15 +102,15 @@ export async function getHeicDisplayPath(
   return job;
 }
 
-export function deleteHeicCache(id: string): void {
-  try {
-    fs.unlinkSync(heicCachePath(id));
-  } catch {}
+export function deleteHeicCache(id: string, locationId?: string): void {
+  unlinkIfExists(heicCachePath(id, locationId));
 }
 
-export function rekeyHeicCache(oldId: string, newId: string): void {
+export function rekeyHeicCache(oldId: string, newId: string, locationId?: string): void {
+  const from = heicCachePath(oldId, locationId);
+  const to = heicCachePath(newId, locationId);
   try {
-    fs.renameSync(heicCachePath(oldId), heicCachePath(newId));
+    if (fs.existsSync(from)) fs.renameSync(from, to);
   } catch {}
 }
 

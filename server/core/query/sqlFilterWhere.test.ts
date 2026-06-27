@@ -82,13 +82,17 @@ function seedTag(photoId: string, tag: string, kind = 'user'): void {
     .run(photoId, tag, kind);
 }
 
-function seedNsfw(photoId: string): void {
+function seedNsfwAnalysisOnly(photoId: string): void {
   getLibraryDb()
     .prepare(
       `INSERT INTO photo_analysis (photo_id, status, is_nsfw) VALUES (?, 'done', 1)
-       ON CONFLICT(photo_id) DO UPDATE SET is_nsfw = 1`,
+       ON CONFLICT(photo_id) DO UPDATE SET is_nsfw = 1, nsfw_dismissed = 0`,
     )
     .run(photoId);
+}
+
+function seedNsfw(photoId: string): void {
+  seedNsfwAnalysisOnly(photoId);
   seedTag(photoId, 'nsfw', 'llm');
 }
 
@@ -159,6 +163,14 @@ describe('sqlFilterWhere via queryPhotoIdsCount', () => {
     seedNsfw('p2');
     assert.equal(queryPhotoIdsCount({ locationIds: ['loc-a'] }, deps(['loc-a'])), 2);
     assert.equal(queryPhotoIdsCount({ locationIds: ['loc-a'], hideNsfw: true }, deps(['loc-a'])), 1);
+  });
+
+  it('excludes analysis-only nsfw when hideNsfw is set', () => {
+    seedPhoto('p1', 'loc-a');
+    seedPhoto('p2', 'loc-a');
+    seedNsfwAnalysisOnly('p2');
+    assert.equal(queryPhotoIdsCount({ locationIds: ['loc-a'], hideNsfw: true }, deps(['loc-a'])), 1);
+    assert.equal(queryPhotoIdsCount({ locationIds: ['loc-a'], nsfwOnly: true }, deps(['loc-a'])), 1);
   });
 
   it('counts hasGeo filter', () => {

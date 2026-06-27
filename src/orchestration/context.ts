@@ -9,7 +9,6 @@ import type {
   PhotosSyncResult,
   ReviewDeltaEvent,
   ReviewQueueReadyEvent,
-  ScanProgress,
 } from '../shared/types';
 
 export interface OrchestrationHandlers {
@@ -26,11 +25,11 @@ export interface OrchestrationHandlers {
   bootstrapLibraryGrid?: () => void;
   bootstrapPersonDetailGrid?: (personId?: string) => void;
   syncPreviewToSelection?: (sessionKey: string, photoId: string, flatIndex: number) => void;
+  syncPersonDetailSelection?: (photoIds: string[]) => void;
   ensurePreviewPhotoAtIndex?: (sessionKey: string, photoId: string, flatIndex: number) => void;
   handlePreviewDetailsRequested?: (tab?: string, expanded?: boolean) => void;
   handlePhotoMetadataSaved?: (photoId: string) => void;
   handleEditorSaved?: (photoId: string) => void;
-  handleScanUnlockPrompt?: (progress: ScanProgress) => void;
   handleAiAnalysisProgress?: (progress: AiProgress) => void;
   handleAiDownloadProgress?: (progress: AiProgress) => void;
   handleReviewAutoAssignProgress?: (progress: AutoAssignProgress) => void;

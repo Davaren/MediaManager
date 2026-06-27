@@ -43,6 +43,7 @@ export async function persistPhotoAnalysis(input: PersistPhotoAnalysisInput): Pr
   const facesStore = getFacesStore();
   const ai = normalizeAiSettings(settings);
 
+  const priorFaceIds = facesStore.getByPhoto(photo.id).map((f) => f.id);
   const deduped = sanitizeFaceDetections(detected);
   const faceRecords = facesStore.replaceForPhoto(
     photo.id,
@@ -59,8 +60,11 @@ export async function persistPhotoAnalysis(input: PersistPhotoAnalysisInput): Pr
   );
 
   await Promise.all(
-    faceRecords.map((face) => getFaceCropFromDecoded(face.id, decoded, face.box)),
+    faceRecords.map((face) => getFaceCropFromDecoded(face.id, decoded, face.box, photo.id, photo.locationId)),
   );
+
+  const { syncFaceClustersAfterPhotoUpdate } = await import('./faceClusterHooks');
+  syncFaceClustersAfterPhotoUpdate(photo.id, priorFaceIds, faceRecords, settings);
 
   let sceneTags = input.sceneTags ?? [];
   if (!input.sceneTags && classifyScene) {

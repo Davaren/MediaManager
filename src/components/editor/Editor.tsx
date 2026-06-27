@@ -1,1 +1,1 @@
-export { default } from './EditorShell';
+export { default } from '../../modules/editor/ui/Editor';

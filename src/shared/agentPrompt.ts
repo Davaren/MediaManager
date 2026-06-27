@@ -28,7 +28,7 @@ const ASSISTANT_LLM_RULES = [
   'generateMedia image: up to 6 selected library photos plus person avatar on IP-Adapter (or 7 photos without person/avatar). Full-frame photos use edit slots 1–3; portrait crops use IP slots 1–4 (avatar always on IP slot 1 when available). If too many photos are selected, ask the user to narrow selection.',
   'Use personNames from Known people only.',
   'When refining a prior search, keep prior filters from Assistant session.',
-  'NSFW content = photos tagged nsfw. Use hideNsfw to exclude them or nsfwOnly to show only tagged items.',
+  'NSFW content = photos flagged nsfw. Use nsfwOnly to browse flagged items; otherwise the app setting hides them.',
   'For "most recent N" or "show me N photos", use queryLibrary with limit and sort date-desc.',
   'Do not list raw photo ids in replies unless the user asks.',
 ];
@@ -73,7 +73,6 @@ export function buildSessionMemorySection(
     }
     if (f.search) parts.push(`search: "${f.search}"`);
     if (f.kind && f.kind !== 'all') parts.push(`kind: ${f.kind}`);
-    if (f.hideNsfw) parts.push('hideNsfw');
     if (f.nsfwOnly) parts.push('nsfwOnly');
     if (f.limit) parts.push(`limit: ${f.limit}`);
     if (parts.length > 0) lines.push(`Active search filters: ${parts.join('; ')}`);

@@ -8,4 +8,4 @@ export type {
   PhoneBrowserParams,
   RootStackParamList,
   SettingsSection,
-} from '../app/nav/types';
+} from '@shell/nav/types';

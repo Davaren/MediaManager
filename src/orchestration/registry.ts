@@ -1,12 +1,15 @@
-import { startTransition } from 'react';
 import type { OrchestrationBus, OrchestrationPublisher, OrchestrationSubscriber } from './bus';
 import type { OrchestrationContext } from './context';
 import { registerInlineBypassSubscribers } from './inlineBypass';
-import { isRequestSyncPayload, resolveSyncScope, syncScopeAllows } from './syncScope';
-import type { CatalogPeopleMutatedPayload, CatalogSyncScope } from './topics';
+import { registerLibraryBusSubscribers } from '../modules/library/orchestration/busSubscribers';
+import { registerPeopleBusSubscribers } from '../modules/people/orchestration/busSubscribers';
+import {
+  registerPhoneSubscribers,
+  registerSettingsSubscribers,
+  registerTaskSubscribers,
+} from './subscribers';
 
-export const ORCHESTRATION_PUBLISHERS: OrchestrationPublisher[] = [
-  {
+export const ORCHESTRATION_PUBLISHERS: OrchestrationPublisher[] = [  {
     id: 'ipc.photosChanged',
     label: 'IPC photos:changed',
     description: 'Server catalog mutation',
@@ -169,41 +172,7 @@ export const ORCHESTRATION_PUBLISHERS: OrchestrationPublisher[] = [
   },
 ];
 
-const CATALOG_SYNC_ON_COMPLETE_KINDS = new Set([
-  'source-scan',
-  'dupe-scan',
-  'organize-apply',
-  'ai-analysis',
-]);
-
-function requestSyncScope(event: { topic: string; payload: unknown }): CatalogSyncScope {
-  if (event.topic !== 'catalog.requestSync' || !isRequestSyncPayload(event.payload)) {
-    return 'full';
-  }
-  return resolveSyncScope(event.payload);
-}
-
-function peopleMutatedScope(payload: CatalogPeopleMutatedPayload): CatalogSyncScope {
-  return resolveSyncScope(payload);
-}
-
 export const ORCHESTRATION_SUBSCRIBERS: OrchestrationSubscriber[] = [
-  {
-    id: 'photoCatalogSync',
-    label: 'Photo catalog sync',
-    description: 'syncPhotos + React Query cache patch',
-    topics: ['catalog.photosChanged', 'catalog.requestSync'],
-    debounceMs: (event) => (event.topic === 'catalog.requestSync' ? 0 : 150),
-    debugOrder: 1,
-    handle: (ctx, event) => {
-      if (event.topic === 'catalog.requestSync') {
-        const scope = requestSyncScope(event);
-        if (!syncScopeAllows(scope, ['full', 'metadata'])) return;
-      }
-      if (event.topic !== 'catalog.requestSync' && ctx.isSourceScanRunning()) return;
-      void ctx.handlers.syncPhotos?.();
-    },
-  },
   {
     id: 'aiDataSync',
     label: 'AI data sync',
@@ -217,129 +186,6 @@ export const ORCHESTRATION_SUBSCRIBERS: OrchestrationSubscriber[] = [
     },
   },
   {
-    id: 'locationCounts',
-    label: 'Location counts',
-    description: 'Invalidate sidebar location counts',
-    topics: ['catalog.photosChanged', 'catalog.requestSync'],
-    debounceMs: 1500,
-    debugOrder: 4,
-    handle: (ctx, event) => {
-      if (event.topic === 'catalog.requestSync') {
-        const scope = requestSyncScope(event);
-        if (!syncScopeAllows(scope, 'full')) return;
-      }
-      if (event.topic !== 'catalog.requestSync' && ctx.isSourceScanRunning()) return;
-      ctx.handlers.invalidateLocationCounts?.();
-    },
-  },
-  {
-    id: 'reviewPanelLiveDelta',
-    label: 'Review panel live delta',
-    description: 'Apply review queue delta in ReviewPanel',
-    topics: ['catalog.reviewDelta'],
-    debugOrder: 5,
-    handle: (ctx, event) => {
-      ctx.handlers.applyReviewDelta?.(event.payload);
-    },
-  },
-  {
-    id: 'reviewPanelClusterProgress',
-    label: 'Review panel cluster progress',
-    description: 'Apply clustering progress in ReviewPanel',
-    topics: ['catalog.clusterProgress'],
-    debugOrder: 5,
-    handle: (ctx, event) => {
-      ctx.handlers.applyClusterProgress?.(event.payload);
-    },
-  },
-  {
-    id: 'reviewPanelQueueReady',
-    label: 'Review panel queue ready',
-    description: 'Apply review queue ready in ReviewPanel',
-    topics: ['catalog.reviewQueueReady'],
-    debugOrder: 5,
-    handle: (ctx, event) => {
-      ctx.handlers.applyReviewQueueReady?.(event.payload);
-    },
-  },
-  {
-    id: 'reviewStats',
-    label: 'Review stats',
-    description: 'Invalidate review badge stats',
-    topics: ['catalog.photosChanged', 'catalog.requestSync'],
-    debounceMs: 500,
-    debugOrder: 5,
-    handle: (ctx, event) => {
-      if (event.topic === 'catalog.requestSync') {
-        const scope = requestSyncScope(event);
-        if (!syncScopeAllows(scope, ['full', 'people', 'review'])) return;
-      }
-      ctx.handlers.invalidateReviewStats?.();
-    },
-  },
-  {
-    id: 'peopleList',
-    label: 'People list',
-    description: 'Invalidate people query',
-    topics: ['catalog.photosChanged', 'catalog.peopleMutated', 'catalog.requestSync'],
-    debounceMs: 200,
-    debugOrder: 6,
-    handle: (ctx, event) => {
-      if (event.topic === 'catalog.requestSync') {
-        const scope = requestSyncScope(event);
-        if (!syncScopeAllows(scope, ['full', 'people', 'review', 'people-list'])) return;
-      }
-      if (event.topic === 'catalog.peopleMutated') {
-        const scope = peopleMutatedScope(event.payload);
-        if (!syncScopeAllows(scope, ['full', 'people', 'review', 'people-list'])) return;
-      }
-      ctx.handlers.invalidatePeopleQuery?.();
-    },
-  },
-  {
-    id: 'personDetailPhotos',
-    label: 'Person detail photos',
-    description: 'Bootstrap person detail grid on scoped catalog sync or people mutation',
-    topics: ['catalog.requestSync', 'catalog.peopleMutated'],
-    debounceMs: 200,
-    debugOrder: 7,
-    handle: (ctx, event) => {
-      if (event.topic === 'catalog.requestSync') {
-        const scope = requestSyncScope(event);
-        if (!syncScopeAllows(scope, ['full', 'people'])) return;
-        ctx.handlers.bootstrapPersonDetailGrid?.();
-        return;
-      }
-      if (event.topic === 'catalog.peopleMutated') {
-        const scope = peopleMutatedScope(event.payload);
-        if (!syncScopeAllows(scope, ['full', 'people'])) return;
-        if (
-          event.payload.reason === 'face-assigned' ||
-          event.payload.reason === 'tag-review-changed'
-        ) {
-          return;
-        }
-        ctx.handlers.bootstrapPersonDetailGrid?.(event.payload.personId);
-      }
-    },
-  },
-  {
-    id: 'faceOverlayReload',
-    label: 'Face overlay reload',
-    description: 'Reload face analysis when people or metadata changes affect the open photo',
-    topics: ['catalog.peopleMutated', 'ui.photoMetadataSaved'],
-    debounceMs: 200,
-    debugOrder: 9,
-    handle: (ctx, event) => {
-      if (event.topic === 'catalog.peopleMutated') {
-        if (!event.payload.photoId) return;
-        ctx.handlers.reloadFaceOverlay?.(event.payload.photoId);
-        return;
-      }
-      ctx.handlers.reloadFaceOverlay?.(event.payload.photoId);
-    },
-  },
-  {
     id: 'settingsRefetch',
     label: 'Settings refetch',
     description: 'Refetch settings on settings:changed',
@@ -348,86 +194,6 @@ export const ORCHESTRATION_SUBSCRIBERS: OrchestrationSubscriber[] = [
     debugOrder: 10,
     handle: (ctx) => {
       ctx.handlers.invalidateSettings?.();
-    },
-  },
-  {
-    id: 'libraryGridBootstrapOnScan',
-    label: 'Library grid bootstrap on scan',
-    description: 'Library grid bootstrap when a source scan task completes',
-    topics: ['task.completed'],
-    debugOrder: 14,
-    handle: (ctx, event) => {
-      if (event.payload.kind !== 'source-scan') return;
-      startTransition(() => {
-        ctx.handlers.bootstrapLibraryGrid?.();
-      });
-    },
-  },
-  {
-    id: 'selectionPreviewSync',
-    label: 'Selection preview sync',
-    description: 'Sync preview pane to grid selection',
-    topics: ['ui.selectionChanged'],
-    debugOrder: 15,
-    handle: (ctx, event) => {
-      const { sessionKey, anchorId, anchorFlatIndex, previewSync } = event.payload;
-      if (!previewSync || !anchorId) return;
-      ctx.handlers.syncPreviewToSelection?.(
-        sessionKey,
-        anchorId,
-        anchorFlatIndex != null && anchorFlatIndex >= 0 ? anchorFlatIndex : undefined,
-      );
-    },
-  },
-  {
-    id: 'previewDetailsUi',
-    label: 'Preview details UI',
-    description: 'Preview details tab/expand',
-    topics: ['ui.previewDetailsRequested'],
-    debugOrder: 20,
-    handle: (ctx, event) => {
-      ctx.handlers.handlePreviewDetailsRequested?.(event.payload.tab, event.payload.expanded);
-    },
-  },
-  {
-    id: 'metadataSavedRefresh',
-    label: 'Metadata saved refresh',
-    description: 'Cache/preview update after metadata save',
-    topics: ['ui.photoMetadataSaved'],
-    debugOrder: 21,
-    handle: (ctx, event) => {
-      ctx.handlers.handlePhotoMetadataSaved?.(event.payload.photoId);
-    },
-  },
-  {
-    id: 'editorSavedRefresh',
-    label: 'Editor saved refresh',
-    description: 'Patch grid/preview cache after editor save',
-    topics: ['ui.editorSaved'],
-    debugOrder: 22,
-    handle: (ctx, event) => {
-      ctx.handlers.handleEditorSaved?.(event.payload.photoId);
-    },
-  },
-  {
-    id: 'scanUnlockPrompt',
-    label: 'Scan unlock prompt',
-    description: 'Backup unlock prompt on scan progress',
-    topics: ['task.scanProgress'],
-    debugOrder: 30,
-    handle: (ctx, event) => {
-      ctx.handlers.handleScanUnlockPrompt?.(event.payload);
-    },
-  },
-  {
-    id: 'catalogSyncOnTaskComplete',
-    label: 'Catalog sync on task complete',
-    description: 'Catalog sync when catalog-mutating background tasks complete',
-    topics: ['task.completed'],
-    debugOrder: 31,
-    handle: (ctx, event) => {
-      if (!CATALOG_SYNC_ON_COMPLETE_KINDS.has(event.payload.kind)) return;
-      void ctx.handlers.syncPhotos?.();
     },
   },
   {
@@ -450,16 +216,6 @@ export const ORCHESTRATION_SUBSCRIBERS: OrchestrationSubscriber[] = [
       ctx.handlers.handleAiDownloadProgress?.(event.payload);
     },
   },
-  {
-    id: 'reviewAutoAssignProgress',
-    label: 'Review auto-assign progress',
-    description: 'Review panel auto-assign progress bar',
-    topics: ['task.reviewAutoAssignProgress'],
-    debugOrder: 34,
-    handle: (ctx, event) => {
-      ctx.handlers.handleReviewAutoAssignProgress?.(event.payload);
-    },
-  },
 ];
 
 export function registerAllOrchestration(bus: OrchestrationBus): () => void {
@@ -471,6 +227,11 @@ export function registerAllOrchestration(bus: OrchestrationBus): () => void {
   for (const subscriber of ORCHESTRATION_SUBSCRIBERS) {
     unsubs.push(bus.registerSubscriber(subscriber));
   }
+  unsubs.push(registerLibraryBusSubscribers(bus));
+  unsubs.push(registerPeopleBusSubscribers(bus));
+  unsubs.push(registerPhoneSubscribers(bus));
+  unsubs.push(registerSettingsSubscribers(bus));
+  unsubs.push(registerTaskSubscribers(bus));
   return () => {
     for (const unsub of unsubs) unsub();
   };

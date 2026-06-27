@@ -1,31 +1,21 @@
 import type {
   AssistantChatRequest,
   AssistantChatResponse,
-  AssistantConfirmRequest,
-  AssistantConfirmResponse,
   AiSettings,
   PhotosQueryOptions,
 } from '../../../src/shared/types';
-import {
-  buildActiveFiltersSummary,
-  computeSuggestedFollowUps,
-  formatSearchReply,
-  isClearSessionIntent,
-  isUndoIntent,
-  popSearchHistory,
-} from '../../../src/shared/assistantSearch';
-import {
-  buildSummarySystemSection,
-  planHistoryCompaction,
-} from '../../../src/shared/assistantHistory';
+import { planHistoryCompaction } from '../../../src/shared/assistantHistory';
 import { isAiCapabilityEnabled, isLibraryAssistantSearchEnabled } from '../../../src/shared/aiCapabilities';
 import { isEmbeddedChatProvider } from '../../../src/shared/aiProviders';
 import { aiSettingsForProviderCall } from './aiModalitySettings';
 import { normalizeAiSettings } from './aiSettingsMigration';
 import { agentSemaphore } from '../semaphore';
-import { confirmPendingAction, executeTool, type LibraryAssistantDeps } from './agentTools/execute';
+import { confirmPendingAction, type LibraryAssistantDeps } from './agentTools/execute';
 import { runDirectAgentTool, runSingleShotAssistantTurn } from './agentTools/loop';
-import { routeAssistantIntent } from '../../../src/shared/assistantIntentRouter';
+import {
+  applyAssistantSessionRoute,
+  routeAssistantNl,
+} from '@modules/assistant/nl';
 import type { AssistantTurnContext } from '../../../src/shared/assistantRunner';
 import { summarizeConversationHistory } from './assistantHistory';
 
@@ -66,39 +56,25 @@ export async function runLibraryAssistantTurn(
     screenContext: request.context,
   };
 
-  if (isUndoIntent(userMessage)) {
-    const popped = popSearchHistory(session);
-    if (popped) {
-      session = popped.session;
-      const options = popped.entry.filters as PhotosQueryOptions;
-      const total = deps.queryPhotosCount(options);
-      return {
-        reply: `Restored previous search. ${formatSearchReply(options, total, people)}`,
-        suggestedFilters: options,
-        resultCount: total,
-        toolUsed: 'queryLibrary',
-        sessionState: session,
-        activeFiltersSummary: buildActiveFiltersSummary(options, people),
-        suggestedFollowUps: computeSuggestedFollowUps(options, total, request.context),
-      };
-    }
-  }
-
-  if (isClearSessionIntent(userMessage)) {
-    return {
-      reply: 'Search session cleared.',
-      sessionState: undefined,
-      toolUsed: 'queryLibrary',
-    };
-  }
-
-  const routed = routeAssistantIntent({
+  const routed = routeAssistantNl({
     message: userMessage,
     people,
     locations,
     context: request.context,
     session,
+    scopeLocationIds: request.scopeLocationIds,
   });
+
+  const sessionAction = applyAssistantSessionRoute(
+    routed,
+    (options) => deps.queryPhotosCount(options),
+    people,
+    session,
+    request.context,
+  );
+  if (sessionAction) {
+    return sessionAction;
+  }
 
   const runTurn = async (): Promise<AssistantChatResponse> => {
     if (routed.kind === 'session') {
@@ -117,7 +93,7 @@ export async function runLibraryAssistantTurn(
       const response = await runDirectAgentTool(loopOpts, routed.toolCall);
       if (ASSISTANT_TIMING) {
         console.log(
-          `[assistant] route=direct tool=${routed.toolCall.tool} totalMs=${Date.now() - started} llmMs=0`,
+          `[assistant] route=direct matcher=${routed.reason ?? routed.toolCall.tool} tool=${routed.toolCall.tool} totalMs=${Date.now() - started} llmMs=0`,
         );
       }
       return response;
@@ -185,10 +161,10 @@ export async function runLibraryAssistantTurn(
 }
 
 export async function confirmAssistantAction(
-  request: AssistantConfirmRequest,
+  request: import('../../../src/shared/types').AssistantConfirmRequest,
   settings: AiSettings,
   deps: LibraryAssistantDeps,
-): Promise<AssistantConfirmResponse> {
+): Promise<import('../../../src/shared/types').AssistantConfirmResponse> {
   const ai = normalizeAiSettings(settings);
   if (!isAiCapabilityEnabled(ai, 'libraryAssistantChat')) {
     throw new Error('Library Assistant chat is disabled. Enable it in Settings → AI.');

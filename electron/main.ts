@@ -39,6 +39,7 @@ import type {
 import { IPC_EVENT_CHANNELS } from '../src/shared/routes';
 import { registerIpcRoutes } from '../src/shared/routeBinding';
 import { MediaManagerContext } from '../server/core/context';
+import { SettingsStore } from '../server/core/store';
 import { sanitizeSettingsForClient } from '../server/settingsSanitize';
 import { serveMediaFetchResponse } from '../server/core/mediaServe';
 import { configurePaths } from '../server/core/paths';
@@ -48,7 +49,6 @@ import { initLibraryStore } from '../server/core/library/init';
 import { createDefaultSecretCrypto } from '../server/core/secretCrypto';
 import { listenHttpApi } from '../server/index';
 import {
-  bypassStartupBackupUnlock,
   bypassStartupHttpApi,
 } from '../src/shared/startupBypass';
 import { bootMark, bootSummary, bootTimed, bootTimedSync } from '../src/shared/bootLog';
@@ -163,15 +163,28 @@ protocol.registerSchemesAsPrivileged([
 
 let mainWindow: BrowserWindow | null = null;
 let ctx: MediaManagerContext | undefined;
-let backendReady = false;
+let shellSettings: SettingsStore | undefined;
+let shellBootstrapDone = false;
+let catalogReady = false;
 let rendererLoaded = false;
 
-function signalStartupReady(): void {
-  if (!backendReady || !rendererLoaded) {
-    bootMark('main:waiting-for-startup', {
-      backendReady,
+function trySignalShellReady(): void {
+  if (!shellBootstrapDone || !rendererLoaded) {
+    bootMark('main:waiting-for-shell', {
+      shellBootstrapDone,
       rendererLoaded,
-      waitingFor: !backendReady ? 'backend' : 'renderer',
+    });
+    return;
+  }
+  bootMark('main:shell-ready');
+  send('startup:shell-ready', {});
+}
+
+function signalCatalogReady(): void {
+  if (!catalogReady || !rendererLoaded) {
+    bootMark('main:waiting-for-catalog', {
+      catalogReady,
+      rendererLoaded,
     });
     return;
   }
@@ -183,19 +196,6 @@ function signalStartupReady(): void {
 function send(channel: string, payload: unknown): void {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send(channel, payload);
-  }
-}
-
-function importLegacyUserDataDir(): void {
-  const userData = app.getPath('userData');
-  const legacy = path.join(path.dirname(userData), 'photo-manager');
-  if (legacy === userData || !fs.existsSync(legacy)) return;
-  try {
-    const hasNewData = fs.existsSync(userData) && fs.readdirSync(userData).length > 0;
-    if (hasNewData) return;
-    fs.cpSync(legacy, userData, { recursive: true });
-  } catch {
-    // Non-fatal — fresh install if migration fails.
   }
 }
 
@@ -246,8 +246,9 @@ function createWindow(): void {
   });
   mainWindow.webContents.on('did-finish-load', () => {
     rendererLoaded = true;
-    bootMark('main:renderer-did-finish-load', { backendReady });
-    signalStartupReady();
+    bootMark('main:renderer-did-finish-load', { shellBootstrapDone, catalogReady });
+    trySignalShellReady();
+    signalCatalogReady();
   });
 
   const devUrl = process.env.VITE_DEV_SERVER_URL;
@@ -427,13 +428,15 @@ function createIpcHandlerMap(): Record<string, (...args: unknown[]) => unknown> 
         ctx!.updateGeneralSettings(
           patch as Pick<
             Settings,
-            'embedMetadataOnSave' | 'hideLivePhotoCompanions' | 'scanOnLoad' | 'preserveAppleOriginalsOnExport'
+            'embedMetadataOnSave' | 'hideLivePhotoCompanions' | 'hideNsfw' | 'scanOnLoad' | 'preserveAppleOriginalsOnExport'
           >,
         ),
       ),
     'cache:stats': () => ctx!.getCacheStats(),
     'cache:clear': (request) => ctx!.clearCache(request as ClearCacheRequest),
-    'migration:status': () => ctx!.getMigrationStatus(),
+    'startup:appLoadInteractive': () => {
+      ctx!.notifyAppLoadInteractive();
+    },
     'locations:unlock': (id, password, rememberPassword) =>
       ctx!
         .unlockLocation(id as string, password as string, (rememberPassword as boolean) ?? false)
@@ -566,6 +569,52 @@ function createIpcHandlerMap(): Record<string, (...args: unknown[]) => unknown> 
       ctx!.deletePerson(personId as string);
     },
     'ai:mergePeople': (sourceId, targetId) => ctx!.mergePeople(sourceId as string, targetId as string),
+    'ai:listCharacterReferenceSheets': (personId) =>
+      ctx!.listCharacterReferenceSheets(personId as string),
+    'ai:getCharacterReferenceSheet': (personId, eraKey) =>
+      ctx!.getCharacterReferenceSheet(personId as string, eraKey as string),
+    'ai:buildCharacterReferenceSheet': (personId, request) =>
+      ctx!.buildCharacterReferenceSheet(
+        personId as string,
+        request as import('../src/shared/characterSheet').CharacterSheetBuildRequest,
+      ),
+    'ai:setCharacterReferenceSheetActive': (personId, eraKey) =>
+      ctx!.setCharacterReferenceSheetActive(personId as string, eraKey as string),
+    'ai:renameCharacterReferenceSheetLabel': (personId, eraKey, labelOrBody) =>
+      ctx!.renameCharacterReferenceSheetLabel(
+        personId as string,
+        eraKey as string,
+        typeof labelOrBody === 'string'
+          ? labelOrBody
+          : (labelOrBody as { label: string }).label,
+      ),
+    'ai:assignCharacterReferenceSheetSlot': (personId, eraKey, slotKey, assign) =>
+      ctx!.assignCharacterReferenceSheetSlot(
+        personId as string,
+        eraKey as string,
+        slotKey as string,
+        assign as import('../src/shared/characterSheet').CharacterSheetSlotAssignRequest,
+      ),
+    'ai:deleteCharacterReferenceSheet': (personId, eraKey) =>
+      ctx!.deleteCharacterReferenceSheet(personId as string, eraKey as string),
+    'ai:normalizeCharacterReferenceSheet': (personId, eraKey, request) =>
+      ctx!.normalizeCharacterReferenceSheet(
+        personId as string,
+        eraKey as string,
+        request as import('../src/shared/characterSheet').CharacterSheetNormalizeRequest,
+      ),
+    'ai:getCharacterSheetNormalizeProgress': (_personId, _eraKey, taskId) =>
+      ctx!.getCharacterSheetNormalizeProgress(taskId as string),
+    'ai:cancelCharacterSheetNormalize': (_personId, _eraKey, taskId) =>
+      ctx!.cancelCharacterSheetNormalize(taskId as string),
+    'ai:regenerateCharacterReferenceSheetSlot': (personId, eraKey, slotKey, body) =>
+      ctx!.regenerateCharacterReferenceSheetSlot(
+        personId as string,
+        eraKey as string,
+        slotKey as string,
+        (body as { normalization?: import('../src/shared/characterSheet').CharacterSheetNormalizationOptions })
+          .normalization,
+      ),
     'ai:assignFace': (faceId, patch) => ctx!.assignFace(faceId as string, patch as FaceAssignPatch),
     'ai:assignFacesBatch': (payload) => ctx!.assignFacesBatch(payload as FaceAssignBatchPayload),
     'ai:excludeFacesFromReview': (payload) =>
@@ -649,6 +698,8 @@ function createIpcHandlerMap(): Record<string, (...args: unknown[]) => unknown> 
 }
 
 function registerIpc(): void {
+  // bootstrapShellEarly registers these before ctx exists; swap to ctx-backed handlers.
+  ipcMain.removeHandler('settings:get');
   registerIpcRoutes(ipcMain, createIpcHandlerMap());
 
   ipcMain.handle('locations:add', async (_e, folderPath?: string) => {
@@ -704,6 +755,25 @@ function registerIpc(): void {
     }
     return ctx!.exportPerson(personId, folder);
   });
+
+  ipcMain.handle(
+    'ai:exportCharacterReferenceSheet',
+    async (_e, personId: string, eraKey: string, destDir?: string) => {
+      let folder = destDir;
+      if (!folder) {
+        const picked = await dialog.showOpenDialog(mainWindow!, {
+          title: 'Choose export destination folder',
+          properties: ['openDirectory', 'createDirectory'],
+        });
+        if (picked.canceled || picked.filePaths.length === 0) {
+          return { path: '' };
+        }
+        folder = picked.filePaths[0];
+      }
+      const destPath = path.join(folder, `character-sheet-${eraKey}.jpg`);
+      return ctx!.exportCharacterReferenceSheet(personId, eraKey, destPath);
+    },
+  );
 
   ipcMain.handle('photos:export', async (_e, photoIds: string[], destDir?: string, title?: string) => {
     let folder = destDir;
@@ -817,7 +887,7 @@ function registerIpc(): void {
   });
 }
 
-async function bootstrapBackend(): Promise<void> {
+async function bootstrapCatalog(): Promise<void> {
   console.log('[PhotoManager] Initializing SQLite backends…');
   await bootTimed('main:sqlite-readonly', () => initReadonlySqliteBackend());
   await bootTimed('main:sqlite-writable', () => initWritableSqliteBackend());
@@ -826,30 +896,45 @@ async function bootstrapBackend(): Promise<void> {
   bootTimedSync('main:library-store', () => initLibraryStore());
 
   console.log('[PhotoManager] Starting MediaManagerContext…');
+  if (!shellSettings) {
+    throw new Error('Shell settings store was not initialized');
+  }
   ctx = bootTimedSync(
     'main:context',
     () =>
       new MediaManagerContext({
         trashItem: (filePath) => shell.trashItem(filePath),
         secretCrypto: createSecretCrypto(),
+        settings: shellSettings,
       }),
   );
   bootTimedSync('main:wire-events', () => wireContextEvents());
   bootTimedSync('main:register-protocols', () => registerProtocols());
   bootTimedSync('main:register-ipc', () => registerIpc());
 
-  backendReady = true;
-  bootMark('main:backend-ready');
-  signalStartupReady();
+  catalogReady = true;
+  bootMark('main:catalog-ready');
+  signalCatalogReady();
   console.log(
     `[PhotoManager] Indexed ${ctx!.getIndexedCount().toLocaleString()} photos (revision ${ctx!.getRevision()})`,
   );
+}
+
+/** Load settings.json and expose settings IPC before library.db opens. */
+function bootstrapShellEarly(): void {
+  console.log('[PhotoManager] Loading settings for shell…');
+  shellSettings = bootTimedSync('main:shell-settings', () => new SettingsStore());
+  ipcMain.handle('settings:get', () => clientSettings(shellSettings!.get()));
+  shellBootstrapDone = true;
+  bootMark('main:shell-bootstrap-done');
+  trySignalShellReady();
 }
 
 function runDeferredStartupTasks(): void {
   setImmediate(() => {
     try {
       if (process.env.VITE_DEV_SERVER_URL && !bypassStartupHttpApi()) {
+        console.log('[PhotoManager] Starting HTTP API for browser dev…');
         bootMark('main:http-api-start');
         void listenHttpApi(ctx!, { serveStatic: false })
           .then(() => bootMark('main:http-api-done'))
@@ -868,13 +953,6 @@ function runDeferredStartupTasks(): void {
       } else {
         bootMark('main:http-api-skipped');
       }
-
-      if (!bypassStartupBackupUnlock()) {
-        bootMark('main:backup-unlock:start');
-        void ctx!.autoUnlockSavedBackups().finally(() => bootMark('main:backup-unlock:done'));
-      } else {
-        bootMark('main:backup-unlock:skipped');
-      }
     } catch (err) {
       console.error('[PhotoManager] Deferred startup failed:', err);
     }
@@ -884,7 +962,6 @@ function runDeferredStartupTasks(): void {
 app.whenReady().then(async () => {
   bootMark('main:electron-ready');
   console.log('[PhotoManager] Electron main ready');
-  bootTimedSync('main:legacy-import', () => importLegacyUserDataDir());
   bootTimedSync('main:configure-paths', () =>
     configurePaths({
       userDataDir: app.getPath('userData'),
@@ -892,12 +969,14 @@ app.whenReady().then(async () => {
     }),
   );
 
+  bootTimedSync('main:shell-bootstrap', () => bootstrapShellEarly());
+
   console.log('[PhotoManager] Opening window…');
   bootMark('main:create-window');
   createWindow();
 
   try {
-    await bootstrapBackend();
+    await bootstrapCatalog();
     runDeferredStartupTasks();
   } catch (err) {
     console.error('[PhotoManager] Startup failed:', err);

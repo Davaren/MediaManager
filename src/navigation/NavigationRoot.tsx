@@ -9,7 +9,7 @@ import RootNavigator from './RootNavigator';
 import WebUrlSync from './WebUrlSync';
 import { useEffect } from 'react';
 import { bootMarkOnce } from '../shared/bootLog';
-import { noteAppLoadSecondary } from '../app/appLoadLog';
+import { noteAppLoadSecondary } from '@shell/appLoadLog';
 
 export default function NavigationRoot() {
   useEffect(() => {

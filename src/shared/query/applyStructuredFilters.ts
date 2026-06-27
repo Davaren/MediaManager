@@ -1,4 +1,5 @@
 import type { PhotoSummary, PhotosQueryOptions } from '../types';
+import type { NsfwResolvedPhotosQueryOptions } from '../nsfwQueryPolicy';
 import { photoMeetsRating } from '../photoRating';
 import { assignedPeopleCount } from '../assignedPeopleCount';
 import { NSFW_SUGGESTED_TAG } from '../nsfwFlag';
@@ -13,7 +14,11 @@ function collectPhotoTags(photo: PhotoSummary, deps: StructuredFilterDeps): stri
   const meta = photo.metadata?.tags?.map((t) => t.toLowerCase()) ?? [];
   const scene = photo.analysis?.sceneTags?.map((t) => t.toLowerCase()) ?? [];
   const extra = deps.extraTagsForPhoto?.(photo.id).map((t) => t.toLowerCase()) ?? [];
-  return [...meta, ...scene, ...extra];
+  const tags = [...meta, ...scene, ...extra];
+  if (photo.analysis?.isNsfw && !tags.includes(NSFW_SUGGESTED_TAG)) {
+    tags.push(NSFW_SUGGESTED_TAG);
+  }
+  return tags;
 }
 
 function allowedPhotoIdsForPersonFilter(
@@ -48,7 +53,7 @@ function captionMatches(photo: PhotoSummary, query: string): boolean {
 export function applyStructuredFilters(
   photos: PhotoSummary[],
   options: Pick<
-    PhotosQueryOptions,
+    NsfwResolvedPhotosQueryOptions,
     | 'personIds'
     | 'personMatch'
     | 'excludePersonIds'

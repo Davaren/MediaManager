@@ -1,5 +1,9 @@
 import { isFaceAnalyzableMedia } from './mediaKind';
 import { isRepairablePhoto } from './imageRepair';
+import {
+  normalizeLivePhotoSelectionIds,
+  resolveLivePhotoBundle,
+} from './livePhotoView';
 import type { PhotoSummary } from './types';
 
 export function resolveContextMenuScopedIds(
@@ -30,7 +34,13 @@ export function filterAnalyzableIds(
 ): string[] {
   return scopedIds.filter((id) => {
     const photo = getPhoto(id);
-    return photo != null && isFaceAnalyzableMedia(photo);
+    if (!photo) return false;
+    const bundle = resolveLivePhotoBundle(photo, getPhoto);
+    if (!bundle) return false;
+    return (
+      isFaceAnalyzableMedia(bundle.primary) ||
+      (bundle.companion != null && isFaceAnalyzableMedia(bundle.companion))
+    );
   });
 }
 
@@ -38,7 +48,8 @@ export function filterStraightenableIds(
   scopedIds: string[],
   getPhoto: (id: string) => PhotoSummary | undefined,
 ): string[] {
-  return scopedIds.filter((id) => {
+  const displayIds = normalizeLivePhotoSelectionIds(scopedIds, getPhoto);
+  return displayIds.filter((id) => {
     const photo = getPhoto(id);
     return photo != null && isRepairablePhoto(photo);
   });

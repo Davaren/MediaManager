@@ -102,6 +102,9 @@ export function createHttpApi(): MediaManagerApi {
     ...(manifestMethods as unknown as MediaManagerApi),
 
     isReady: () => checkApiHealth().then(() => undefined),
+    isCatalogReady: () => checkApiHealth().then(() => undefined),
+    notifyAppLoadInteractive: () =>
+      request('/startup/app-load-interactive', { method: 'POST', body: '{}' }).then(() => undefined),
 
     addLocation: (path?: string) =>
       request('/locations', {
@@ -229,6 +232,22 @@ export function createHttpApi(): MediaManagerApi {
         method: 'POST',
         body: JSON.stringify({ destDir: folder }),
       });
+    },
+    exportCharacterReferenceSheet: async (personId, eraKey, destDir) => {
+      if (isElectron() && typeof window.api.exportCharacterReferenceSheet === 'function') {
+        return window.api.exportCharacterReferenceSheet(personId, eraKey, destDir);
+      }
+      let folder = destDir;
+      if (!folder) {
+        folder = await pickExportDestinationFolder();
+        if (!folder) return { path: '' };
+      }
+      const fileName = `character-sheet-${eraKey}.jpg`;
+      const destPath = `${folder.replace(/\\/g, '/')}/${fileName}`;
+      return request(
+        `/ai/people/${encodeURIComponent(personId)}/character-reference-sheets/${encodeURIComponent(eraKey)}/export`,
+        { method: 'POST', body: JSON.stringify({ destPath }) },
+      );
     },
     exportPhotos: async (photoIds, destDir, title) => {
       if (isElectron() && typeof window.api.exportPhotos === 'function') {

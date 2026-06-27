@@ -102,7 +102,28 @@ UI code registers handlers via `registerHandlers()` or publishes from event hand
 
 `photoCatalogSync` → `syncPhotos` → `queueLibrarySyncDelta` applies insert/remove/patch deltas via `useLibraryRefreshPolicy`. `resetCache` triggers `refreshBootstrap()`; tag-filter + removals can force `bootstrap()`.
 
-There is no separate `gridBootstrap` registry subscriber — grid cold loads after source scan use `libraryGridBootstrapOnScan` on `task.completed`.
+There is no separate `gridBootstrap` registry subscriber — grid cold loads after source scan use `libraryGridBootstrapOnScan` on `task.completed`. When the Library route is not focused, `AppContent` defers the refresh confirm via `useLibraryGridRefreshGate` pending state instead of showing the dialog.
+
+## Server `settings:changed` during scans
+
+`ScanService` is the only server emitter of `settings:changed`. User settings API calls return updated `Settings` in the response and do not broadcast.
+
+| Reason | When | Channel |
+|--------|------|---------|
+| `backup-locked` | Encrypted backup scan fails (`markBackupLocked`) | Immediate |
+| `scan-complete` | Backup scan finishes and `persistPhoneDetection` patched locations | After scan, before follow-up jobs |
+| `nested-discovery` | Nested phone backups registered under a folder add | After parent location scan chain settles |
+
+Routine folder rescans emit `photos:changed` only. Phone detection metadata is awaited at backup scan completion so one push covers label/owner updates.
+
+## Settings route reactivity
+
+| Subscriber / handler | On Settings route |
+|--------------------|-------------------|
+| `settingsRefetch` | Deferred — `AppContent` skips `invalidateSettings` while `contentNavLeafId` is `settings:*`; refetches once when leaving Settings if stale |
+| `libraryGridBootstrapOnScan` | Deferred — uses pending library refresh instead of confirm dialog |
+| Backup lock scan errors | Sidebar patched optimistically in `useLocationManagement` (no full settings refetch required) |
+| `locationCounts` | Unchanged — sidebar counts still update on `photos:changed` |
 
 ## Intentional non-bus paths
 

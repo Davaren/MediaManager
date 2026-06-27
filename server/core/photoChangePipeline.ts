@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import type { PhotoChangeScope, PhotoRecord } from '../../src/shared/types';
 import { deleteHeicCache } from './heic';
 import { deleteMotionCache } from './motionPhotoExtract';
+import { deleteVideoCache } from './videoDisplay';
 import { purgePhotoArtifacts } from './purgeArtifacts';
 import { deleteThumbnail } from './thumbnails';
 import type { MediaManagerDeps } from './services/deps';
@@ -40,7 +41,7 @@ export function applyPhotoChanges(
   changes: PhotoChangeRequest[],
   options: ApplyPhotoChangesOptions = {},
 ): void {
-  const { index, metadataStore, hashStore } = deps;
+  const { index, hashStore } = deps;
   let shouldScheduleReview = false;
   let reviewDelayMs = 1500;
 
@@ -48,11 +49,13 @@ export function applyPhotoChanges(
     const current = index.get(change.photoId);
     if (!current && !change.nextRecord) continue;
 
+    const locationId = current?.locationId ?? change.nextRecord?.locationId;
+
     if (change.remove) {
-      index.remove(change.photoId, [change.scope]);
       if (change.purgeArtifacts) {
-        purgePhotoArtifacts(change.photoId, metadataStore);
+        purgePhotoArtifacts(change.photoId, locationId);
       }
+      index.remove(change.photoId, [change.scope]);
     } else {
       let nextRecord = change.nextRecord ?? current!;
       if (change.diskPath) {
@@ -70,10 +73,11 @@ export function applyPhotoChanges(
     }
 
     if (change.clearHashes) hashStore.clearHashesForPhoto(change.photoId);
-    if (change.clearThumbnail) deleteThumbnail(change.photoId);
+    if (change.clearThumbnail) deleteThumbnail(change.photoId, locationId);
     if (change.clearDisplayCache) {
-      deleteHeicCache(change.photoId);
-      deleteMotionCache(change.photoId);
+      deleteHeicCache(change.photoId, locationId);
+      deleteMotionCache(change.photoId, locationId);
+      deleteVideoCache(change.photoId, locationId);
     }
 
     if (change.scheduleReviewRebuild) {

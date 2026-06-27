@@ -17,7 +17,9 @@ import {
   revertProject,
   saveProject,
 } from '../edits';
-import { applyInPlaceRepair, isRepairablePath } from '../imageRepair';
+import { getMetadataStore } from '../metadata';
+import { syncPhotoCatalogRow } from '../library/queryIndex';
+import { readScanEmbeddedHints } from '../scanEmbedded';
 import {
   discoverAaeSidecars,
   expandPhotoIdsForBundle,
@@ -26,6 +28,9 @@ import {
 import { getMotionVideoPath } from '../motionPhotoExtract';
 import { getHeicDisplayPath, isHeicPath } from '../heic';
 import { getTiffDisplayPath, isTiffPath } from '../tiff';
+import { guessMediaContentType } from '../mediaServe';
+import { needsVideoTranscodeForPlayback } from '../../../src/shared/mediaKind';
+import { getVideoDisplayPath } from '../videoDisplay';
 import { getFaceCrop } from '../ai/faceCrop';
 import { getFacesStore } from '../ai/facesStore';
 import {
@@ -198,6 +203,15 @@ export class MediaService {
     if (options.mode === 'overwrite') {
       const stat = fs.statSync(result.path);
       revertProject(options.photoId);
+      const embedded = await readScanEmbeddedHints(result.path, photo.ext);
+      const nextRecord = {
+        ...photo,
+        size: stat.size,
+        mtimeMs: stat.mtimeMs,
+      };
+      syncPhotoCatalogRow(nextRecord, getMetadataStore(), {
+        embeddedCapture: embedded.embeddedCapture,
+      });
       applyPhotoChanges(
         this.deps,
         [
@@ -272,9 +286,16 @@ export class MediaService {
     const location = settings.getLocation(photo.locationId);
     try {
       const diskPath = await resolvePhotoDiskPath(photo, location);
-      const override = renderPath(id);
+      const override = renderPath(id, photo.locationId);
       const generate = () =>
-        getThumbnail(photo.id, diskPath, photo.kind, override ?? undefined, photo.ext);
+        getThumbnail(
+          photo.id,
+          diskPath,
+          photo.kind,
+          override ?? undefined,
+          photo.ext,
+          photo.locationId,
+        );
       let thumb: Awaited<ReturnType<typeof getThumbnail>>;
       try {
         thumb = await generate();
@@ -310,7 +331,7 @@ export class MediaService {
     const location = settings.get().locations.find((l) => l.id === photo.locationId);
     try {
       const diskPath = await resolvePhotoDiskPath(photo, location);
-      const motionPath = await getMotionVideoPath(photo.id, diskPath);
+      const motionPath = await getMotionVideoPath(photo.id, diskPath, photo.locationId);
       if (!motionPath || !fs.existsSync(motionPath)) return null;
       return { path: motionPath, contentType: 'video/mp4' };
     } catch {
@@ -318,16 +339,21 @@ export class MediaService {
     }
   }
 
-  async resolveMedia(id: string): Promise<MediaFileResult | null> {
+  async resolveMedia(id: string, opts?: { original?: boolean }): Promise<MediaFileResult | null> {
     const { index, settings } = this.deps;
     const photo = index.get(id);
     if (!photo) return null;
     const location = settings.getLocation(photo.locationId);
-    const override = renderPath(id);
+    const override = renderPath(id, photo.locationId);
     try {
       const diskPath = override ?? (await resolvePhotoDiskPath(photo, location));
       if (isHeicPath(diskPath)) {
-        const display = await getHeicDisplayPath(photo.id, diskPath, override ?? undefined);
+        const display = await getHeicDisplayPath(
+          photo.id,
+          diskPath,
+          override ?? undefined,
+          photo.locationId,
+        );
         if (!fs.existsSync(display)) return null;
         return { path: display, contentType: 'image/jpeg' };
       }
@@ -337,6 +363,28 @@ export class MediaService {
         return { path: display, contentType: 'image/jpeg' };
       }
       if (!fs.existsSync(diskPath)) return null;
+      if (
+        !opts?.original &&
+        photo.kind === 'video' &&
+        needsVideoTranscodeForPlayback(photo.ext)
+      ) {
+        try {
+          const display = await getVideoDisplayPath(
+            photo.id,
+            diskPath,
+            override ?? undefined,
+            photo.locationId,
+          );
+          if (fs.existsSync(display)) {
+            return { path: display, contentType: 'video/mp4' };
+          }
+        } catch (err) {
+          console.warn(
+            `[PhotoManager] Video transcode failed for ${photo.name}, serving original:`,
+            err,
+          );
+        }
+      }
       return { path: diskPath, contentType: guessMediaContentType(diskPath) };
     } catch {
       return null;
@@ -414,6 +462,11 @@ export class MediaService {
     const affectedLocationIds = new Set<string>();
     const expandedIds = expandPhotoIdsForBundle(ids, index);
     const trashed = new Set<string>();
+    const pendingChanges: import('../photoChangePipeline').PhotoChangeRequest[] = [];
+
+    const queueRemove = (id: string) => {
+      pendingChanges.push({ photoId: id, scope: 'remove', remove: true, purgeArtifacts: true });
+    };
 
     for (const id of expandedIds) {
       if (trashed.has(id)) continue;
@@ -429,11 +482,7 @@ export class MediaService {
           if (fs.existsSync(sidecar)) await trashItem(sidecar);
         }
         affectedLocationIds.add(photo.locationId);
-        applyPhotoChanges(
-          this.deps,
-          [{ photoId: id, scope: 'remove', remove: true, purgeArtifacts: true }],
-          { emit: false, flush: false },
-        );
+        queueRemove(id);
         result.trashed.push(id);
         trashed.add(id);
 
@@ -444,11 +493,7 @@ export class MediaService {
             for (const sidecar of discoverAaeSidecars(companion.path)) {
               if (fs.existsSync(sidecar)) await trashItem(sidecar);
             }
-            applyPhotoChanges(
-              this.deps,
-              [{ photoId: companion.id, scope: 'remove', remove: true, purgeArtifacts: true }],
-              { emit: false, flush: false },
-            );
+            queueRemove(companion.id);
             result.trashed.push(companion.id);
             trashed.add(companion.id);
           } catch (err) {
@@ -461,6 +506,10 @@ export class MediaService {
       } catch (err) {
         result.failed.push({ id, error: String((err as Error)?.message ?? err) });
       }
+    }
+
+    if (pendingChanges.length > 0) {
+      applyPhotoChanges(this.deps, pendingChanges, { emit: false, flush: false });
     }
     index.flush();
     emit('photos:changed', null);

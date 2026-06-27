@@ -108,6 +108,43 @@ describe('buildAssistantScreenContext', () => {
     expect(ctx.personName).toBe('Sarah');
   });
 
+  it('prefers person-detail selection when drilled into a person on People screen', () => {
+    const ctx = buildAssistantScreenContext(
+      baseInput({
+        contentNavLeafId: 'people',
+        selectedPersonId: 'p1',
+        personDetailSelectedIds: ['person-photo'],
+        selectedIds: ['library-photo'],
+      }),
+    );
+    expect(ctx.selectedPhotoIds).toEqual(['person-photo']);
+    expect(ctx.personId).toBe('p1');
+  });
+
+  it('uses library selection on browse when person-detail ids are absent', () => {
+    const ctx = buildAssistantScreenContext(
+      baseInput({
+        contentNavLeafId: 'all',
+        selectedIds: ['library-photo'],
+        personDetailSelectedIds: ['person-photo'],
+      }),
+    );
+    expect(ctx.selectedPhotoIds).toEqual(['library-photo']);
+  });
+
+  it('sets focus photo from person-detail single selection on People screen', () => {
+    const ctx = buildAssistantScreenContext(
+      baseInput({
+        contentNavLeafId: 'people',
+        selectedPersonId: 'p1',
+        personDetailSelectedIds: ['photo1'],
+        getPhotoName: (id) => (id === 'photo1' ? 'beach.jpg' : undefined),
+      }),
+    );
+    expect(ctx.focusPhotoId).toBe('photo1');
+    expect(ctx.focusPhotoName).toBe('beach.jpg');
+  });
+
   it('scopes location from phone browser', () => {
     const ctx = buildAssistantScreenContext(
       baseInput({
@@ -153,5 +190,19 @@ describe('formatAssistantContextLabel', () => {
     expect(label).toContain('Browse · Mom backup');
     expect(label).toContain('3 selected');
     expect(label).toContain('"sunset"');
+  });
+
+  it('shows photo name for single person-detail selection', () => {
+    const ctx = buildAssistantScreenContext(
+      baseInput({
+        contentNavLeafId: 'people',
+        selectedPersonId: 'p1',
+        personDetailSelectedIds: ['photo1'],
+        getPhotoName: (id) => (id === 'photo1' ? 'beach.jpg' : undefined),
+      }),
+    );
+    const label = formatAssistantContextLabel(ctx);
+    expect(label).toContain('People · Sarah');
+    expect(label).toContain('beach.jpg');
   });
 });

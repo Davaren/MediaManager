@@ -12,31 +12,38 @@ function resolveThumbWorkerPath(): string | null {
 let pool: WorkerPool<ThumbWorkerJob, void> | null = null;
 let poolSize = -1;
 
+function effectiveThumbWorkers(): number {
+  const { workerConcurrency, decodeConcurrency } = getPerformanceLimits();
+  if (workerConcurrency > 0) return workerConcurrency;
+  // General workers may be disabled on low RAM, but thumbnail encode must stay off the main process.
+  return Math.min(2, decodeConcurrency);
+}
+
 function getThumbPool(): WorkerPool<ThumbWorkerJob, void> | null {
   const workerPath = resolveThumbWorkerPath();
   if (!workerPath) return null;
 
-  const { workerConcurrency } = getPerformanceLimits();
-  if (workerConcurrency === 0) {
+  const workers = effectiveThumbWorkers();
+  if (workers === 0) {
     pool?.terminate();
     pool = null;
     poolSize = -1;
     return null;
   }
 
-  if (pool && poolSize === workerConcurrency) return pool;
+  if (pool && poolSize === workers) return pool;
 
   pool?.terminate();
   pool = new WorkerPool<ThumbWorkerJob, void>(
     workerPath,
-    workerConcurrency,
+    workers,
     () => undefined,
     (message) => {
       const payload = message as { error?: string };
       return payload.error ?? null;
     },
   );
-  poolSize = workerConcurrency;
+  poolSize = workers;
   return pool;
 }
 

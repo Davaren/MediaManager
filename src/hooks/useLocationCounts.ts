@@ -4,9 +4,10 @@ import { api } from '../api';
 import { useOrchestrationPublish } from '../orchestration/OrchestrationProvider';
 import type { LocationCounts } from '../shared/types';
 import { bootMark, bootMarkOnce } from '../shared/bootLog';
-import { noteAppLoadBypassed, noteAppLoadMilestone } from '../app/appLoadLog';
+import { noteAppLoadBypassed, noteAppLoadMilestone } from '@shell/appLoadLog';
 
 import { useStartupBypassEnabled } from '../hooks/useBypassToggles';
+import { useCatalogReady } from '../hooks/useCatalogReady';
 
 export const locationCountsKey = ['locations', 'counts'] as const;
 
@@ -14,12 +15,13 @@ export function useLocationCounts(): LocationCounts | undefined {
   const queryClient = useQueryClient();
   const { registerHandlers } = useOrchestrationPublish();
   const locationCountsLoadEnabled = useStartupBypassEnabled('locationCounts');
+  const catalogReady = useCatalogReady();
   const readyLoggedRef = useRef(false);
   const bypassLoggedRef = useRef(false);
   const { data, isSuccess } = useQuery({
     queryKey: locationCountsKey,
     queryFn: () => api.getLocationCounts(),
-    enabled: locationCountsLoadEnabled,
+    enabled: locationCountsLoadEnabled && catalogReady,
     staleTime: 30_000,
   });
 

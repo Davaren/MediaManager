@@ -120,7 +120,6 @@ export function buildSearchOptionsFromToolArgs(
 
   if (args.hasFaces === true) options.hasFaces = true;
   if (args.nsfwOnly === true) options.nsfwOnly = true;
-  if (args.hideNsfw === true) options.hideNsfw = true;
 
   if (typeof args.dateFromMs === 'number') options.dateFromMs = args.dateFromMs;
   if (typeof args.dateToMs === 'number') options.dateToMs = args.dateToMs;

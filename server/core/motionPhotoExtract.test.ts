@@ -4,6 +4,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { configurePaths } from './paths';
+import { configureArtifactPaths, resetArtifactPathsForTests } from './artifacts/paths';
 import {
   deleteMotionCache,
   extractMotionVideo,
@@ -15,10 +16,13 @@ describe('motionPhotoExtract', () => {
   let tmpDir: string;
   let sourcePath: string;
   const photoId = 'motion-photo-1';
+  const locationId = 'loc-motion';
 
   before(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mm-motion-'));
     configurePaths({ userDataDir: tmpDir });
+    resetArtifactPathsForTests();
+    configureArtifactPaths(() => locationId);
     const still = Buffer.from('FAKEJPEG');
     const motion = Buffer.from('FAKEMP4CLIP');
     sourcePath = path.join(tmpDir, 'motion.jpg');
@@ -30,13 +34,13 @@ describe('motionPhotoExtract', () => {
   });
 
   it('extracts embedded motion bytes to cache', async () => {
-    deleteMotionCache(photoId);
+    deleteMotionCache(photoId, locationId);
     const outPath = await extractMotionVideo(photoId, sourcePath, {
       variant: 'micro-video',
       offset: 8,
       length: 11,
-    });
-    assert.equal(outPath, motionCachePath(photoId));
+    }, locationId);
+    assert.equal(outPath, motionCachePath(photoId, locationId));
     assert.equal(fs.readFileSync(outPath, 'utf8'), 'FAKEMP4CLIP');
     assert.ok(fs.existsSync(`${outPath}.meta.json`));
   });
@@ -44,17 +48,17 @@ describe('motionPhotoExtract', () => {
   it('rekeys cached motion files when photo id changes', async () => {
     const oldId = 'old-motion-id';
     const newId = 'new-motion-id';
-    deleteMotionCache(oldId);
-    deleteMotionCache(newId);
+    deleteMotionCache(oldId, locationId);
+    deleteMotionCache(newId, locationId);
 
     await extractMotionVideo(oldId, sourcePath, {
       variant: 'micro-video',
       offset: 8,
       length: 11,
-    });
-    rekeyMotionCache(oldId, newId);
+    }, locationId);
+    rekeyMotionCache(oldId, newId, locationId);
 
-    assert.equal(fs.existsSync(motionCachePath(oldId)), false);
-    assert.equal(fs.readFileSync(motionCachePath(newId), 'utf8'), 'FAKEMP4CLIP');
+    assert.equal(fs.existsSync(motionCachePath(oldId, locationId)), false);
+    assert.equal(fs.readFileSync(motionCachePath(newId, locationId), 'utf8'), 'FAKEMP4CLIP');
   });
 });

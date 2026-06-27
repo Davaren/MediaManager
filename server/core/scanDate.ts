@@ -1,59 +1,51 @@
-import type { PhotoMetadata } from '../../src/shared/types';
-import {
-  defaultDateTakenMs,
-  inferDateTakenFromPath,
-  shouldCorrectStoredDateTaken,
-} from '../../src/shared/photoDate';
-import { readScanEmbeddedHints, type ScanEmbeddedHints } from './scanEmbedded';
+import type { CaptureTaken } from '../../src/shared/captureTaken';
+import { resolveCaptureTaken } from './capture/resolve';
+import type { ScanEmbeddedHints } from './scanEmbedded';
+import { readScanEmbeddedHints } from './scanEmbedded';
 
 export type { ScanEmbeddedHints };
 
+export interface ScanDateHints {
+  embedded?: ScanEmbeddedHints;
+  iosDateMs?: number;
+  messageDateMs?: number;
+}
+
+export async function resolveScanCaptureTaken(
+  filePath: string,
+  timestamps: { mtimeMs: number; birthtimeMs?: number },
+  ext: string,
+  options: { readEmbedded?: boolean; hints?: ScanDateHints } = {},
+): Promise<{ capture: CaptureTaken; embedded: ScanEmbeddedHints }> {
+  const embedded =
+    options.hints?.embedded ??
+    (options.readEmbedded !== false ? await readScanEmbeddedHints(filePath, ext) : {});
+
+  const capture = resolveCaptureTaken({
+    photo: timestamps,
+    embedded: embedded.embeddedCapture,
+    iosDateMs: options.hints?.iosDateMs,
+    messageDateMs: options.hints?.messageDateMs,
+  });
+
+  return { capture, embedded };
+}
+
+/** @deprecated Use resolveScanCaptureTaken */
 export async function resolveScanDateTakenMs(
   filePath: string,
-  locationRoot: string,
+  _locationRoot: string,
   timestamps: { mtimeMs: number; birthtimeMs?: number },
   ext: string,
   options: { readExif?: boolean; embedded?: ScanEmbeddedHints } = {},
 ): Promise<{ dateMs: number; authoritative: boolean; embedded: ScanEmbeddedHints }> {
-  const embedded =
-    options.embedded ??
-    (options.readExif !== false ? await readScanEmbeddedHints(filePath, ext) : {});
-
-  if (embedded.exifDateMs !== undefined) {
-    return { dateMs: embedded.exifDateMs, authoritative: true, embedded };
-  }
-
-  const pathDateMs = inferDateTakenFromPath(filePath, locationRoot, timestamps.mtimeMs);
-  if (pathDateMs !== undefined) {
-    return { dateMs: pathDateMs, authoritative: true, embedded };
-  }
-
-  return { dateMs: defaultDateTakenMs(timestamps), authoritative: false, embedded };
-}
-
-export function resolvePathDateTakenMs(
-  filePath: string,
-  locationRoot: string,
-  referenceMs: number,
-): number | undefined {
-  return inferDateTakenFromPath(filePath, locationRoot, referenceMs);
-}
-
-/** Refresh capture date for unchanged files (path folders, copy-date mistakes). */
-export function resolveRefreshScanDateTakenMs(
-  filePath: string,
-  locationRoot: string,
-  timestamps: { mtimeMs: number; birthtimeMs?: number },
-  storedMetadata?: PhotoMetadata | null,
-): { dateMs: number; authoritative: boolean } | null {
-  const pathDateMs = inferDateTakenFromPath(filePath, locationRoot, timestamps.mtimeMs);
-  if (pathDateMs !== undefined) {
-    return { dateMs: pathDateMs, authoritative: true };
-  }
-
-  if (shouldCorrectStoredDateTaken(storedMetadata?.dateTakenMs, timestamps)) {
-    return { dateMs: defaultDateTakenMs(timestamps), authoritative: true };
-  }
-
-  return null;
+  const { capture, embedded } = await resolveScanCaptureTaken(filePath, timestamps, ext, {
+    hints: { embedded: options.embedded },
+    readEmbedded: options.readExif,
+  });
+  return {
+    dateMs: capture.ms ?? 0,
+    authoritative: capture.confidence === 'high',
+    embedded,
+  };
 }

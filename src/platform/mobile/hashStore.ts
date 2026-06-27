@@ -11,12 +11,6 @@ import { dhashHexToInt, dhashIntToHex } from '../../shared/dhashCodec';
 import type { MobilePhotoRecord } from './store';
 
 const DB_NAME = 'mm_hashes';
-const LEGACY_HASHES_KEY = 'mm-hashes';
-
-interface LegacyMobileHashEntry {
-  sha256?: string;
-  dhash?: string;
-}
 
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS photo_hashes (
@@ -78,38 +72,7 @@ export class MobileHashStore implements HashStore {
     });
     await CapacitorSQLite.open({ database: DB_NAME });
     await CapacitorSQLite.execute({ database: DB_NAME, statements: SCHEMA_SQL });
-    await this.migrateLegacyJsonIfNeeded();
     this.initialized = true;
-  }
-
-  private async migrateLegacyJsonIfNeeded(): Promise<void> {
-    const { Preferences } = await import('@capacitor/preferences');
-    const { value } = await Preferences.get({ key: LEGACY_HASHES_KEY });
-    if (!value) return;
-
-    let legacy: Record<string, LegacyMobileHashEntry> = {};
-    try {
-      legacy = JSON.parse(value) as Record<string, LegacyMobileHashEntry>;
-    } catch {
-      await Preferences.remove({ key: LEGACY_HASHES_KEY });
-      return;
-    }
-
-    for (const [photoId, entry] of Object.entries(legacy)) {
-      if (!entry.sha256 && !entry.dhash) continue;
-      const dhashInt = entry.dhash ? Number(dhashHexToInt(entry.dhash)) : null;
-      await CapacitorSQLite.run({
-        database: DB_NAME,
-        statement: `INSERT INTO photo_hashes (photo_id, location_id, size, mtime_ms, kind, sha256, dhash)
-          VALUES (?, '', 0, 0, 'photo', ?, ?)
-          ON CONFLICT(photo_id) DO UPDATE SET
-            sha256 = COALESCE(excluded.sha256, photo_hashes.sha256),
-            dhash = COALESCE(excluded.dhash, photo_hashes.dhash)`,
-        values: [photoId, entry.sha256 ?? null, dhashInt],
-      });
-    }
-    await Preferences.remove({ key: LEGACY_HASHES_KEY });
-    await this.flush();
   }
 
   async syncAllPhotoMeta(photos: Record<string, MobilePhotoRecord>): Promise<void> {

@@ -1,3 +1,5 @@
+import { captureDateFromExifRecord, IMAGE_EMBEDDED_EXIF_PICK } from '../capture/imageEmbedded';
+import type { EmbeddedCaptureHint } from '../../../src/shared/captureTaken';
 import { parseExif } from '../exifrRead';
 import type { PhotoMetadata } from '../../../src/shared/types';
 import { supportsExifDate } from '../../../src/shared/mediaExtensions';
@@ -11,6 +13,7 @@ export interface EmbeddedMetadata {
   rating?: number;
   tags: string[];
   exifDateMs?: number;
+  embeddedCapture?: EmbeddedCaptureHint;
   gpsLatitude?: number;
   gpsLongitude?: number;
 }
@@ -42,9 +45,7 @@ export async function readEmbeddedMetadata(
   try {
     const data = (await parseExif(filePath, {
       pick: [
-        'DateTimeOriginal',
-        'CreateDate',
-        'ModifyDate',
+        ...IMAGE_EMBEDDED_EXIF_PICK,
         'ImageDescription',
         'UserComment',
         'Rating',
@@ -78,10 +79,10 @@ export async function readEmbeddedMetadata(
       }
     }
 
-    const date =
-      data.DateTimeOriginal ?? data.CreateDate ?? data.ModifyDate;
-    if (date instanceof Date && Number.isFinite(date.getTime())) {
-      result.exifDateMs = date.getTime();
+    const embeddedCapture = captureDateFromExifRecord(data);
+    if (embeddedCapture) {
+      result.embeddedCapture = embeddedCapture;
+      result.exifDateMs = embeddedCapture.ms;
     }
 
     if (isValidGpsCoordinate(data.latitude, data.longitude)) {

@@ -248,6 +248,7 @@ async function storePhotoResult(
       }
 
       const dedupedDetected = sanitizeFaceDetections(detected) as DetectedFaceWithSource[];
+      const priorFaceIds = facesStore.getByPhoto(photo.id).map((f) => f.id);
       let faceRecords: FaceRecord[];
       if (mediaSteps.faceDetection) {
         faceRecords = facesStore.replaceForPhoto(
@@ -360,6 +361,11 @@ async function storePhotoResult(
       );
       rebuildAiSummaryForPhoto(photo.id);
 
+      if (mediaSteps.faceDetection || mediaSteps.faceEmbeddings) {
+        const { syncFaceClustersAfterPhotoUpdate } = await import('./faceClusterHooks');
+        syncFaceClustersAfterPhotoUpdate(photo.id, priorFaceIds, faceRecords, settings);
+      }
+
       timings.storeMs = Date.now() - storeStart;
 
       try {
@@ -372,7 +378,7 @@ async function storePhotoResult(
             faceRecords.map((face, i) => {
               const srcDecoded = dedupedDetected[i]?.sourceDecoded ?? decoded;
               if (srcDecoded) {
-                return getFaceCropFromDecoded(face.id, srcDecoded, face.box);
+                return getFaceCropFromDecoded(face.id, srcDecoded, face.box, photo.id, photo.locationId);
               }
               return getFaceCrop(face.id, sourcePath, face.box, photo.id, photo.kind);
             }),

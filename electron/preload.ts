@@ -40,10 +40,16 @@ const ipcReady = new Promise<void>((resolve) => {
   ipcReadyResolve = resolve;
 });
 
+let catalogReadyResolve: (() => void) | undefined;
+const catalogReady = new Promise<void>((resolve) => {
+  catalogReadyResolve = resolve;
+});
+
 const api: MediaManagerApi = {
   ...(manifestMethods as unknown as MediaManagerApi),
 
   isReady: () => ipcReady,
+  isCatalogReady: () => catalogReady,
 
   addLocation: (path?: string) => invoke('locations:add', path) as Promise<Settings>,
   addBackupLocation: (path?: string) =>
@@ -58,6 +64,10 @@ const api: MediaManagerApi = {
   cancelPhoneBackupExport: () => invoke('phone:exportBackupsCancel').then(() => undefined),
   exportPerson: (personId, destDir) =>
     invoke('people:export', personId, destDir) as Promise<PersonExportResult>,
+  exportCharacterReferenceSheet: (personId, eraKey, destDir) =>
+    invoke('ai:exportCharacterReferenceSheet', personId, eraKey, destDir) as Promise<
+      import('./shared/characterSheet').CharacterSheetExportResult
+    >,
   exportPhotos: (photoIds, destDir, title) =>
     invoke('photos:export', photoIds, destDir, title) as Promise<PhotosExportResult>,
   exportPhotosFromQuery: (query, destDir, title) =>
@@ -97,10 +107,15 @@ const api: MediaManagerApi = {
 };
 
 export type Api = MediaManagerApi;
+contextBridge.exposeInMainWorld('__MEDIA_MANAGER_ELECTRON__', true);
 contextBridge.exposeInMainWorld('api', api);
-ipcRenderer.once('startup:ready', () => {
-  bootMark('preload:startup-ready-received');
+ipcRenderer.once('startup:shell-ready', () => {
+  bootMark('preload:shell-ready-received');
   ipcReadyResolve?.();
+});
+ipcRenderer.once('startup:ready', () => {
+  bootMark('preload:catalog-ready-received');
+  catalogReadyResolve?.();
 });
 contextBridge.exposeInMainWorld('runtimePlatform', process.platform);
 contextBridge.exposeInMainWorld('electronFs', {

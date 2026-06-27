@@ -1,6 +1,6 @@
 import type { PhotoMetadata, PhotoRecord } from '../../../src/shared/types';
+import { resolveCaptureTaken } from '../capture/resolve';
 import { getLibraryDb } from './libraryDb';
-import { resolveEffectiveDate, type DateProvenance } from './provenance';
 
 /** Ensure a photos row exists before FK inserts (faces, analysis, etc.). */
 export function ensurePhotoRow(
@@ -9,18 +9,18 @@ export function ensurePhotoRow(
   record?: PhotoRecord,
   metadata?: PhotoMetadata | null,
 ): void {
-  const effective = resolveEffectiveDate({
+  const capture = resolveCaptureTaken({
     photo: record ?? { mtimeMs: metadata?.dateTakenMs ?? Date.now() },
-    metadata,
-    currentProvenance: 'mtime' as DateProvenance,
+    userDateMs: metadata?.dateTakenMs,
+    userDateOverride: metadata?.dateTakenMs !== undefined,
   });
 
   getLibraryDb()
     .prepare(
       `INSERT INTO photos (id, location_id, path, name, ext, kind, size, mtime_ms, birthtime_ms,
         width, height, duration_ms, is_live_photo, live_photo_role, live_photo_companion_id,
-        live_photo_content_id, effective_date_taken_ms, date_provenance)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        live_photo_content_id, capture_taken_ms, capture_source, capture_confidence)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
          location_id = excluded.location_id,
          path = excluded.path,
@@ -30,8 +30,9 @@ export function ensurePhotoRow(
          size = excluded.size,
          mtime_ms = excluded.mtime_ms,
          birthtime_ms = excluded.birthtime_ms,
-         effective_date_taken_ms = excluded.effective_date_taken_ms,
-         date_provenance = excluded.date_provenance`,
+         capture_taken_ms = excluded.capture_taken_ms,
+         capture_source = excluded.capture_source,
+         capture_confidence = excluded.capture_confidence`,
     )
     .run(
       photoId,
@@ -50,7 +51,8 @@ export function ensurePhotoRow(
       record?.livePhotoRole ?? null,
       record?.livePhotoCompanionId ?? null,
       record?.livePhotoContentId ?? null,
-      effective.ms,
-      effective.provenance,
+      capture.ms,
+      capture.source,
+      capture.confidence,
     );
 }

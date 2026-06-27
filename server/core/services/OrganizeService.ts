@@ -164,7 +164,9 @@ export class OrganizeService {
     const result = this.dupeScanChain.then(run, run);
     this.dupeScanChain = result.then(
       () => undefined,
-      () => undefined,
+      (err) => {
+        console.error('[OrganizeService] Duplicate scan failed:', err);
+      },
     );
     return result;
   }

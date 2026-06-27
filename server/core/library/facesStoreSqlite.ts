@@ -11,7 +11,7 @@ import {
   REVIEW_MIN_REFERENCE_CONFIDENCE,
 } from '../ai/reviewFacesLoad';
 import { rebuildAiSummaryForPhoto } from '../ai/aiSummaryCompute';
-import { deleteFaceCrop } from '../ai/faceCrop';
+import { deleteFaceCropForPhoto } from '../ai/faceCrop';
 import { isValidFaceBox } from '../ai/faceBox';
 import { faceBoxIoU, hasOverlappingFaceBoxes } from '../ai/faceOverlap';
 import { blobToEmbedding, embeddingToBlob } from './embeddingCodec';
@@ -21,11 +21,11 @@ import { rebuildPhotoSearch } from './queryIndex';
 
 const STABLE_FACE_IOU = 0.5;
 
-const REVIEW_FACE_SELECT_WITH_EMBEDDING = `f.id, f.photo_id, f.person_id, f.box_x, f.box_y, f.box_w, f.box_h,
+const REVIEW_FACE_SELECT_WITH_EMBEDDING = `f.id, f.photo_id, f.person_id, f.review_cluster_id, f.box_x, f.box_y, f.box_w, f.box_h,
   f.embedding, f.confidence, f.embedding_version, f.review_skipped,
   f.external_face_id, f.external_provider`;
 
-const REVIEW_FACE_SELECT_NO_EMBEDDING = `f.id, f.photo_id, f.person_id, f.box_x, f.box_y, f.box_w, f.box_h,
+const REVIEW_FACE_SELECT_NO_EMBEDDING = `f.id, f.photo_id, f.person_id, f.review_cluster_id, f.box_x, f.box_y, f.box_w, f.box_h,
   f.confidence, f.embedding_version, f.review_skipped,
   f.external_face_id, f.external_provider`;
 
@@ -60,6 +60,7 @@ function rowToFace(row: Record<string, unknown>): FaceRecord {
     embeddingVersion: row.embedding_version != null ? Number(row.embedding_version) : undefined,
   };
   if (row.person_id) face.personId = String(row.person_id);
+  if (row.review_cluster_id) face.reviewClusterId = String(row.review_cluster_id);
   if (row.review_skipped) face.reviewSkipped = true;
   if (row.external_face_id) face.externalFaceId = String(row.external_face_id);
   if (row.external_provider) face.externalProvider = String(row.external_provider) as FaceRecord['externalProvider'];
@@ -70,12 +71,13 @@ function upsertFaceRecord(face: FaceRecord): void {
   ensurePhotoRow(face.photoId, 'unknown');
   getLibraryDb()
     .prepare(
-      `INSERT INTO faces (id, photo_id, person_id, box_x, box_y, box_w, box_h, embedding, confidence,
+      `INSERT INTO faces (id, photo_id, person_id, review_cluster_id, box_x, box_y, box_w, box_h, embedding, confidence,
         embedding_version, review_skipped, external_face_id, external_provider)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
          photo_id = excluded.photo_id,
          person_id = excluded.person_id,
+         review_cluster_id = excluded.review_cluster_id,
          box_x = excluded.box_x,
          box_y = excluded.box_y,
          box_w = excluded.box_w,
@@ -91,6 +93,7 @@ function upsertFaceRecord(face: FaceRecord): void {
       face.id,
       face.photoId,
       face.personId ?? null,
+      face.reviewClusterId ?? null,
       face.box.x,
       face.box.y,
       face.box.w,
@@ -196,7 +199,7 @@ export class FacesStoreSqlite {
          INNER JOIN photos p ON p.id = f.photo_id
          WHERE ${reviewBaseWhere(placeholders)}
            AND ${reviewClusterCandidateWhere()}
-         ORDER BY p.effective_date_taken_ms DESC, (f.confidence * f.box_w * f.box_h) DESC, f.id`,
+         ORDER BY p.capture_taken_ms DESC NULLS LAST, (f.confidence * f.box_w * f.box_h) DESC, f.id`,
       )
       .all(...locationIds, embeddingVersion, minConfidence) as Array<Record<string, unknown>>;
     return rows.map(rowToFace);
@@ -460,7 +463,7 @@ export class FacesStoreSqlite {
 
     for (const prev of existing) {
       if (usedExisting.has(prev.id)) continue;
-      deleteFaceCrop(prev.id);
+      deleteFaceCropForPhoto(prev.id, prev.photoId);
       getLibraryDb().prepare('DELETE FROM faces WHERE id = ?').run(prev.id);
     }
 
@@ -603,10 +606,19 @@ export class FacesStoreSqlite {
 
   deleteForPhoto(photoId: string): void {
     const faces = this.getByPhoto(photoId);
-    for (const face of faces) deleteFaceCrop(face.id);
+    for (const face of faces) deleteFaceCropForPhoto(face.id, photoId);
     getLibraryDb().prepare('DELETE FROM faces WHERE photo_id = ?').run(photoId);
     this.save();
     this.touchPhoto(photoId);
+  }
+
+  getFaceIdsForPhotos(photoIds: string[]): string[] {
+    if (photoIds.length === 0) return [];
+    const placeholders = photoIds.map(() => '?').join(',');
+    const rows = getLibraryDb()
+      .prepare(`SELECT id FROM faces WHERE photo_id IN (${placeholders})`)
+      .all(...photoIds) as Array<{ id: string }>;
+    return rows.map((row) => row.id);
   }
 
   deleteFace(faceId: string): boolean {
@@ -625,7 +637,7 @@ export class FacesStoreSqlite {
     const face = this.get(faceId);
     if (!face) return null;
     if (patch.box) face.box = patch.box;
-    if (patch.embedding) face.embedding = patch.embedding;
+    if (patch.embedding !== undefined) face.embedding = patch.embedding;
     if (patch.confidence !== undefined) face.confidence = patch.confidence;
     if (patch.embeddingVersion !== undefined) face.embeddingVersion = patch.embeddingVersion;
     upsertFaceRecord(face);

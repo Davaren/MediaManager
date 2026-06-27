@@ -1,5 +1,5 @@
 import { useAppSession } from '../context/AppSessionContext';
-import LocationScopePanel from '../components/LocationScopePanel';
+import { LocationScopePanel } from '@modules/library';
 
 /** Mounted locations with rename, rescan, and remove — shown under Browse. */
 export default function BrowseLocationsSection() {

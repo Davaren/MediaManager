@@ -20,7 +20,9 @@ CREATE TABLE IF NOT EXISTS photos (
   duration_ms             INTEGER,
   asset_uri               TEXT NOT NULL DEFAULT '',
   asset_id                TEXT NOT NULL DEFAULT '',
-  effective_date_taken_ms INTEGER NOT NULL DEFAULT 0,
+  capture_taken_ms        INTEGER,
+  capture_source          TEXT NOT NULL DEFAULT 'unknown',
+  capture_confidence      TEXT NOT NULL DEFAULT 'none',
   rating                  INTEGER
 );
 
@@ -41,7 +43,7 @@ CREATE TABLE IF NOT EXISTS photo_tags (
 );
 
 CREATE INDEX IF NOT EXISTS idx_photos_location ON photos(location_id);
-CREATE INDEX IF NOT EXISTS idx_photos_location_date ON photos(location_id, effective_date_taken_ms DESC);
+CREATE INDEX IF NOT EXISTS idx_photos_location_date ON photos(location_id, capture_taken_ms DESC);
 CREATE INDEX IF NOT EXISTS idx_photo_tags_tag ON photo_tags(tag);
 `;
 

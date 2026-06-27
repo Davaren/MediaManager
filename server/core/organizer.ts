@@ -25,6 +25,7 @@ import { rekeyAnalysis } from './ai/analysisStore';
 import { rekeyThumbnail } from './thumbnails';
 import { rekeyLivePhotoReferences } from './livePhotoLink';
 import { rekeyMotionCache } from './motionPhotoExtract';
+import { rekeyVideoCache } from './videoDisplay';
 import { removeEmptyDirs } from './emptyDirs';
 import { runPool } from './workPool';
 import { getPerformanceLimits } from './ai/hardwareProfile';
@@ -315,10 +316,12 @@ export async function applyOrganize(
           name: path.basename(move.to),
           locationId: location?.id ?? record.locationId,
         });
-        rekeyThumbnail(record.id, newId);
-        rekeyHeicCache(record.id, newId);
-        rekeyMotionCache(record.id, newId);
-        rekeyEdits(record.id, newId);
+        const locId = location?.id ?? record.locationId;
+        rekeyThumbnail(record.id, newId, locId);
+        rekeyHeicCache(record.id, newId, locId);
+        rekeyMotionCache(record.id, newId, locId);
+        rekeyVideoCache(record.id, newId, locId);
+        rekeyEdits(record.id, newId, locId);
         rekeyMetadata(record.id, newId);
         rekeyFaces(record.id, newId);
         rekeyAnalysis(record.id, newId);

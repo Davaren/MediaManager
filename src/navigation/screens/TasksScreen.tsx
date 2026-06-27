@@ -1,6 +1,6 @@
 import { StyleSheet, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import type { ContentStackParamList } from '../../app/nav/types';
+import type { ContentStackParamList } from '@shell/nav/types';
 import { useAppSession } from '../../context/AppSessionContext';
 import NavScreenHeader from '../NavScreenHeader';
 

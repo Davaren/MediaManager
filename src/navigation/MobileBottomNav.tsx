@@ -1,4 +1,4 @@
-import { ROOT_NAV_ITEMS } from '../app/nav/descriptions';
+import { ROOT_NAV_ITEMS } from '@shell/nav/descriptions';
 import { useAppSession } from '../context/AppSessionContext';
 import { useBackgroundTaskState } from '../context/BackgroundTasks';
 import { NavIcon } from './NavIcon';

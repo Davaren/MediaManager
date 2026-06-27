@@ -1,0 +1,10 @@
+export type { AssistantModuleDeps } from './orchestration/register';
+export { registerAssistantOrchestration } from './orchestration/register';
+export type { LibraryAssistantDeps, MobileAssistantContext } from './deps';
+export { default as LibraryAssistantDrawer } from './ui/LibraryAssistantDrawer';
+export { default as AssistantFab } from './ui/AssistantFab';
+export { default as AssistantGeneratedImage } from './ui/AssistantGeneratedImage';
+export { default as AssistantGeneratedVideo } from './ui/AssistantGeneratedVideo';
+export { default as RecentPromptsCollapsible } from './ui/assistant/RecentPromptsCollapsible';
+export { PhotoStripBlock } from './ui/assistant/blocks/PhotoStripBlock';
+export * from './nl/index';

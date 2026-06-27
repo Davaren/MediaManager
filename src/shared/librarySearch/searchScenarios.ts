@@ -15,7 +15,7 @@ export const SEARCH_SCENARIOS: SearchScenario[] = [
   { id: 'messages', label: 'Messages', patch: { backupSource: 'messages' } },
   { id: 'music-backup', label: 'Backup music', patch: { backupSource: 'music' } },
   { id: 'faces', label: 'Has faces', patch: { hasFaces: true } },
-  { id: 'hide-nsfw', label: 'Hide NSFW', patch: { hideNsfw: true, nsfwOnly: false } },
+  { id: 'nsfw-only', label: 'NSFW only', patch: { nsfwOnly: true } },
   { id: 'recent-20', label: 'Recent 20', patch: { resultLimit: 20, recencyIntent: true, sort: 'date-desc' } },
   { id: 'recent-50', label: 'Recent 50', patch: { resultLimit: 50, recencyIntent: true, sort: 'date-desc' } },
 ];
@@ -26,5 +26,5 @@ export const SEARCH_SCENARIO_EXAMPLES = [
   'Most recent 20',
   'Show me 5 photos of John',
   'Beach vacation',
-  'Hide NSFW',
+  'NSFW only',
 ];

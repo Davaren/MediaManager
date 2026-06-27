@@ -38,6 +38,11 @@ function getObjectFitContentRect(img: HTMLImageElement): DOMRect | null {
 }
 
 export function getImageRect(container: HTMLElement | null): DOMRect | null {
+  if (!container) return null;
+  const directImg = container.querySelector('img');
+  if (directImg instanceof HTMLImageElement) {
+    return getObjectFitContentRect(directImg);
+  }
   const root = getOverlayRoot(container);
   if (!root) return null;
   const img = root.querySelector('img');
@@ -169,8 +174,7 @@ export function faceBoxOverlayStyle(box: FaceBox, container: HTMLElement | null)
     };
   }
 
-  const root = getOverlayRoot(container);
-  const wrapRect = root?.getBoundingClientRect();
+  const wrapRect = container.getBoundingClientRect();
   const imgRect = getImageRect(container);
   if (!wrapRect?.width || !wrapRect.height || !imgRect) {
     return {

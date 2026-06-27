@@ -3,7 +3,6 @@ export interface AiStoreShardPlan {
   faces: 'json' | 'sqlite';
   analysis: 'json' | 'sqlite';
   people: 'json' | 'sqlite';
-  /** Photo index + metadata remain JSON until catalog migration (phase 4). */
   catalog: 'json' | 'sqlite';
 }
 

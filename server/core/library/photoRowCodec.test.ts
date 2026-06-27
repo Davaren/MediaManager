@@ -13,12 +13,12 @@ function photo(id: string, dateMs: number, mtimeMs = dateMs): PhotoRecord {
     kind: 'photo',
     size: 100,
     mtimeMs,
-    effectiveDateTakenMs: dateMs,
+    captureTakenMs: dateMs,
   };
 }
 
 describe('sortPhotosForAnalyzeNewestFirst', () => {
-  it('sorts by effective date descending', () => {
+  it('sorts by capture date descending', () => {
     const sorted = sortPhotosForAnalyzeNewestFirst([
       photo('old', 1000),
       photo('new', 3000),
@@ -31,8 +31,8 @@ describe('sortPhotosForAnalyzeNewestFirst', () => {
   });
 
   it('falls back to mtime when capture date missing', () => {
-    const a: PhotoRecord = { ...photo('a', 0), effectiveDateTakenMs: undefined, mtimeMs: 500 };
-    const b: PhotoRecord = { ...photo('b', 0), effectiveDateTakenMs: undefined, mtimeMs: 900 };
+    const a: PhotoRecord = { ...photo('a', 0), captureTakenMs: undefined, mtimeMs: 500 };
+    const b: PhotoRecord = { ...photo('b', 0), captureTakenMs: undefined, mtimeMs: 900 };
     const sorted = sortPhotosForAnalyzeNewestFirst([a, b]);
     assert.deepEqual(
       sorted.map((p) => p.id),
@@ -42,7 +42,7 @@ describe('sortPhotosForAnalyzeNewestFirst', () => {
 });
 
 describe('photoAnalyzeSortDateMs', () => {
-  it('prefers effectiveDateTakenMs over mtime', () => {
+  it('prefers captureTakenMs over mtime', () => {
     assert.equal(photoAnalyzeSortDateMs({ ...photo('x', 2000), mtimeMs: 100 }), 2000);
   });
 });

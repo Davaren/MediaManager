@@ -55,7 +55,7 @@ export function indexBackupMediaEntry(index: PhotoIndex, input: BackupMediaUpser
     const record = index.get(input.id);
     if (record) {
       void syncScannedPhotoToLibrary(record, {
-        dateHints: { messageDateMs: input.backupRef?.messageContext?.dateMs },
+        captureHints: { messageDateMs: input.backupRef?.messageContext?.dateMs },
       });
     }
   }

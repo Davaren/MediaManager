@@ -6,6 +6,8 @@ A companion mobile app (Android and iPhone) provides a lighter gallery experienc
 
 For installation and build instructions, see the [project README](../README.md).
 
+Developers: the codebase is organized into feature modules (`library`, `people`, `phone`, etc.) with a shared kernel and application shell. See [MODULES.md](MODULES.md) for layout and import rules.
+
 ---
 
 ## Table of contents
@@ -466,7 +468,7 @@ Ask the assistant to “generate an image of …” or “animate this photo”.
 - **Qwen person generation** defaults: IP-Adapter weight **0.85**, denoise **0.85** when portrait references are present. Override under Settings → AI → Image generation → IP-Adapter weight / Person likeness weight (Qwen).
 - Remote providers (xAI, OpenAI) use a single reference image only — the first portrait or edit frame from the layout.
 
-**AI Hub → Generate** uses the same multi-reference pipeline when you select photos in the library before opening Generate.
+**AI Hub → Generate** uses the same multi-reference pipeline when you select photos in the library or on a **person’s photo grid** (People) before generating via the assistant or Generate tab.
 
 #### Custom workflows (multi-reference)
 

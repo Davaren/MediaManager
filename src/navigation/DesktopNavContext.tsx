@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react';
-import type { NavPath } from '../app/nav/types';
+import type { NavPath } from '@shell/nav/types';
 
 export interface DesktopNavContextValue {
   menuPath: NavPath;

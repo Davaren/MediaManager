@@ -1,9 +1,9 @@
 import type { GeoBounds, PhotosQueryOptions } from '../../../src/shared/types';
-import { NSFW_SUGGESTED_TAG } from '../../../src/shared/nsfwFlag';
 import { toFtsMatchQuery, tokenizeQuery } from '../../../src/shared/searchIndexCore';
 import { getLibraryDb } from '../library/libraryDb';
 import type { PersonMatchMode, TagMatchMode } from './queryFilterIndex';
 import type { PlannerBuildDeps } from './queryPlanner';
+import type { NsfwResolvedPhotosQueryOptions } from '../../../src/shared/nsfwQueryPolicy';
 
 export type FilterWhereResult =
   | { sql: string; params: unknown[]; fallback: false }
@@ -24,14 +24,16 @@ function tagMatchMode(options: PhotosQueryOptions): TagMatchMode {
   return options.tagMatch ?? 'all';
 }
 
-/** Photos tagged nsfw via photo_tags (matches SqliteFilterIndex.getPhotosForTags). */
+/** Active NSFW flags from photo_analysis (not dismissed). */
 function nsfwTaggedClause(): { sql: string; params: unknown[] } {
   return {
     sql: `EXISTS (
-      SELECT 1 FROM photo_tags pt
-      WHERE pt.photo_id = p.id AND pt.tag = ? COLLATE NOCASE
+      SELECT 1 FROM photo_analysis pa
+      WHERE pa.photo_id = p.id
+        AND pa.is_nsfw = 1
+        AND pa.nsfw_dismissed = 0
     )`,
-    params: [NSFW_SUGGESTED_TAG],
+    params: [],
   };
 }
 
@@ -162,7 +164,7 @@ function appendClause(
 
 /** Compose a single SQL WHERE for photos p, mirroring SqliteFilterIndex + base filters. */
 export function buildFilterWhere(
-  options: PhotosQueryOptions,
+  options: NsfwResolvedPhotosQueryOptions,
   deps: PlannerBuildDeps,
   ftsFallback = false,
 ): FilterWhereResult {
@@ -179,6 +181,15 @@ export function buildFilterWhere(
 
   if (deps.hideLivePhotoCompanions) {
     clauses.push(`(p.live_photo_role IS NULL OR p.live_photo_role != 'companion')`);
+    clauses.push(`NOT (
+      p.kind = 'video'
+      AND p.live_photo_companion_id IS NOT NULL
+      AND EXISTS (
+        SELECT 1 FROM photos s
+        WHERE s.id = p.live_photo_companion_id
+        AND s.kind = 'photo'
+      )
+    )`);
   }
 
   if (options.photoIds?.length) {
@@ -200,11 +211,11 @@ export function buildFilterWhere(
   }
 
   if (options.dateFromMs !== undefined) {
-    clauses.push('p.effective_date_taken_ms >= ?');
+    clauses.push('p.capture_taken_ms IS NOT NULL AND p.capture_taken_ms >= ?');
     params.push(options.dateFromMs);
   }
   if (options.dateToMs !== undefined) {
-    clauses.push('p.effective_date_taken_ms <= ?');
+    clauses.push('p.capture_taken_ms IS NOT NULL AND p.capture_taken_ms <= ?');
     params.push(options.dateToMs);
   }
 
@@ -335,7 +346,7 @@ export function buildFilterWhere(
 
 /** Detect whether FTS caption/search is unavailable (triggers legacy planner fallback). */
 export function tryBuildFilterWhere(
-  options: PhotosQueryOptions,
+  options: NsfwResolvedPhotosQueryOptions,
   deps: PlannerBuildDeps,
 ): FilterWhereResult {
   let result = buildFilterWhere(options, deps, false);

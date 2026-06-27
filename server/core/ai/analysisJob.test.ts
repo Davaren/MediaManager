@@ -28,7 +28,7 @@ function photo(id: string, dateMs: number): PhotoRecord {
     kind: 'photo',
     size: 100,
     mtimeMs: dateMs,
-    effectiveDateTakenMs: dateMs,
+    captureTakenMs: dateMs,
   };
 }
 

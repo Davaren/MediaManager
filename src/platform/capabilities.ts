@@ -13,6 +13,7 @@ export interface PlatformCapabilities {
 
 declare global {
   interface Window {
+    __MEDIA_MANAGER_ELECTRON__?: boolean;
     runtimePlatform?: NodeJS.Platform;
     Capacitor?: {
       getPlatform(): string;
@@ -33,7 +34,12 @@ export function isMobile(): boolean {
 }
 
 export function isElectron(): boolean {
-  return typeof window !== 'undefined' && !!(window as Window & { api?: unknown }).api && !isMobile();
+  return (
+    typeof window !== 'undefined' &&
+    (window.__MEDIA_MANAGER_ELECTRON__ === true ||
+      !!(window as Window & { api?: unknown }).api) &&
+    !isMobile()
+  );
 }
 
 export function isBrowser(): boolean {

@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import sharp from 'sharp';
+import { withPreservedMetadata } from './capture/preserveMetadata';
 import type {
   EditorLoadResult,
   EditorProject,
@@ -11,15 +12,14 @@ import type {
 } from '../../src/shared/types';
 import { heicToTempJpeg, isHeicPath } from './heic';
 import { bmpToTempPng, isBmpPath } from './bmp';
-import { getUserDataDir } from './paths';
+import {
+  libraryArtifactsRoot,
+  projectDir as artifactProjectDir,
+  resolvePhotoLocationId,
+  rmIfExists,
+} from './artifacts/paths';
 import type { TrashItemFn } from './services/types';
 import { createDefaultTrashItem } from './trashFile';
-
-function editsRoot(): string {
-  const root = path.join(getUserDataDir(), 'edits');
-  fs.mkdirSync(root, { recursive: true });
-  return root;
-}
 
 let editedPhotoIdsCache: Set<string> | null = null;
 
@@ -27,34 +27,34 @@ export function invalidateEditedPhotoIdsCache(): void {
   editedPhotoIdsCache = null;
 }
 
-export function projectDir(photoId: string): string {
-  return path.join(editsRoot(), photoId);
+export function projectDir(photoId: string, locationId?: string): string {
+  return artifactProjectDir(photoId, locationId);
 }
 
-export function renderPath(photoId: string): string | null {
-  const p = path.join(projectDir(photoId), 'render.png');
+export function renderPath(photoId: string, locationId?: string): string | null {
+  const p = path.join(projectDir(photoId, locationId), 'render.png');
   return fs.existsSync(p) ? p : null;
 }
 
 /** Display / face-pipeline source: edited render when present, otherwise disk file. */
-export function resolveEffectivePhotoPath(photoId: string, diskPath: string): string {
-  return renderPath(photoId) ?? diskPath;
+export function resolveEffectivePhotoPath(photoId: string, diskPath: string, locationId?: string): string {
+  return renderPath(photoId, locationId) ?? diskPath;
 }
 
-export function hasEdits(photoId: string): boolean {
-  return fs.existsSync(path.join(projectDir(photoId), 'project.json'));
+export function hasEdits(photoId: string, locationId?: string): boolean {
+  return fs.existsSync(path.join(projectDir(photoId, locationId), 'project.json'));
 }
 
-export function getEditUpdatedAt(photoId: string): number | undefined {
-  return readProject(photoId)?.updatedAt;
+export function getEditUpdatedAt(photoId: string, locationId?: string): number | undefined {
+  return readProject(photoId, locationId)?.updatedAt;
 }
 
-export function layerFilePath(photoId: string, layerId: string): string {
-  return path.join(projectDir(photoId), `layer-${layerId}.png`);
+export function layerFilePath(photoId: string, layerId: string, locationId?: string): string {
+  return path.join(projectDir(photoId, locationId), `layer-${layerId}.png`);
 }
 
-export function readProject(photoId: string): EditorProject | null {
-  const file = path.join(projectDir(photoId), 'project.json');
+export function readProject(photoId: string, locationId?: string): EditorProject | null {
+  const file = path.join(projectDir(photoId, locationId), 'project.json');
   if (!fs.existsSync(file)) return null;
   try {
     return JSON.parse(fs.readFileSync(file, 'utf8')) as EditorProject;
@@ -63,12 +63,12 @@ export function readProject(photoId: string): EditorProject | null {
   }
 }
 
-export function loadProject(photoId: string): EditorLoadResult | null {
-  const project = readProject(photoId);
+export function loadProject(photoId: string, locationId?: string): EditorLoadResult | null {
+  const project = readProject(photoId, locationId);
   if (!project) return null;
 
   const layers = project.layers.map((layer) => {
-    const file = layerFilePath(photoId, layer.id);
+    const file = layerFilePath(photoId, layer.id, locationId);
     if (!fs.existsSync(file)) {
       throw new Error(`Missing layer file for ${layer.id}`);
     }
@@ -79,16 +79,16 @@ export function loadProject(photoId: string): EditorLoadResult | null {
   return { project, layers };
 }
 
-export function saveProject(payload: EditorSavePayload): void {
-  const dir = projectDir(payload.project.photoId);
+export function saveProject(payload: EditorSavePayload, locationId?: string): void {
+  const photoId = payload.project.photoId;
+  const dir = projectDir(photoId, locationId);
   fs.mkdirSync(dir, { recursive: true });
 
   for (const layer of payload.layers) {
     const buf = Buffer.from(layer.pngBase64, 'base64');
-    fs.writeFileSync(layerFilePath(payload.project.photoId, layer.id), buf);
+    fs.writeFileSync(layerFilePath(photoId, layer.id, locationId), buf);
   }
 
-  // Remove stale layer files
   const keep = new Set(payload.layers.map((l) => l.id));
   for (const file of fs.readdirSync(dir)) {
     const m = /^layer-(.+)\.png$/.exec(file);
@@ -109,18 +109,17 @@ export function saveProject(payload: EditorSavePayload): void {
   invalidateEditedPhotoIdsCache();
 }
 
-export function revertProject(photoId: string): void {
-  const dir = projectDir(photoId);
-  if (!fs.existsSync(dir)) return;
-  fs.rmSync(dir, { recursive: true, force: true });
+export function revertProject(photoId: string, locationId?: string): void {
+  rmIfExists(projectDir(photoId, locationId));
   invalidateEditedPhotoIdsCache();
 }
 
 /** Moves edit project storage when a photo id changes after a file move. */
-export function rekeyEdits(oldId: string, newId: string): void {
-  const oldDir = projectDir(oldId);
+export function rekeyEdits(oldId: string, newId: string, locationId?: string): void {
+  const locId = resolvePhotoLocationId(oldId, locationId);
+  const oldDir = projectDir(oldId, locId);
   if (!fs.existsSync(oldDir)) return;
-  const newDir = projectDir(newId);
+  const newDir = projectDir(newId, locId);
   if (fs.existsSync(newDir)) {
     fs.rmSync(newDir, { recursive: true, force: true });
   }
@@ -164,6 +163,7 @@ export async function exportImage(
   const trashItem = deps.trashItem ?? createDefaultTrashItem();
   const input = Buffer.from(options.imageBase64, 'base64');
   let pipeline = sharp(input).resize(options.width, options.height, { fit: 'fill' });
+  pipeline = await withPreservedMetadata(pipeline, sourcePath, { orientation: 1 });
 
   const ext = path.extname(sourcePath);
   const dir = path.dirname(sourcePath);
@@ -204,14 +204,19 @@ export async function exportImage(
 
 export function listEditedPhotoIds(): Set<string> {
   if (editedPhotoIdsCache) return editedPhotoIdsCache;
-  const root = editsRoot();
   const ids = new Set<string>();
+  const root = libraryArtifactsRoot();
   if (!fs.existsSync(root)) {
     editedPhotoIdsCache = ids;
     return ids;
   }
-  for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
-    if (entry.isDirectory() && hasEdits(entry.name)) ids.add(entry.name);
+  for (const loc of fs.readdirSync(root, { withFileTypes: true })) {
+    if (!loc.isDirectory()) continue;
+    const editsDir = path.join(root, loc.name, 'edits');
+    if (!fs.existsSync(editsDir)) continue;
+    for (const entry of fs.readdirSync(editsDir, { withFileTypes: true })) {
+      if (entry.isDirectory() && hasEdits(entry.name, loc.name)) ids.add(entry.name);
+    }
   }
   editedPhotoIdsCache = ids;
   return ids;

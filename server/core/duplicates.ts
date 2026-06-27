@@ -10,7 +10,8 @@ import { getPerformanceLimits } from './ai/hardwareProfile';
 import { applySemaphoreLimits } from './semaphore';
 import { resetDhashWorkerPool } from './dhashWorkerRunner';
 import { isBackupLocation } from './backups/detect';
-import { ensureContentHashes, ensureDhash } from './photoContentHash';
+import { computeDhashFromFile, computeSha256Stream, ensureDhash } from './photoContentHash';
+import type { HashEntry } from '../../src/shared/hashStore.types';
 
 function* iterateDupesCandidates(index: PhotoIndex, locationIds: string[]): Generator<DuplicateScanCandidate> {
   for (const locationId of locationIds) {
@@ -59,30 +60,23 @@ export async function findDuplicates(
       const diskPath = candidate.path ?? index.get(candidate.photoId)?.path;
       if (!diskPath) return {};
 
-      const wantSha256 = !cached.sha256 && needsSha256;
-      const wantDhash =
-        includeSimilar && candidate.kind !== 'video' && candidate.kind !== 'audio' && !cached.dhash;
-
-      if (wantSha256 && wantDhash) {
-        return ensureContentHashes(hashStore, candidate, diskPath, {
-          sha256: true,
-          dhash: true,
-          deferFlush: true,
-        });
+      const patch: Partial<HashEntry> = {};
+      if (!cached.sha256 && needsSha256) {
+        patch.sha256 = await computeSha256Stream(diskPath);
       }
-      if (wantSha256) {
-        return ensureContentHashes(hashStore, candidate, diskPath, {
-          sha256: true,
-          deferFlush: true,
-        });
+      if (
+        includeSimilar &&
+        candidate.kind !== 'video' &&
+        candidate.kind !== 'audio' &&
+        !cached.dhash
+      ) {
+        try {
+          patch.dhash = await computeDhashFromFile(diskPath, candidate.photoId, diskPath);
+        } catch {
+          /* unreadable/undecodable file: skip */
+        }
       }
-      if (wantDhash) {
-        return ensureContentHashes(hashStore, candidate, diskPath, {
-          dhash: true,
-          deferFlush: true,
-        });
-      }
-      return {};
+      return patch;
     },
   });
 }

@@ -3,6 +3,7 @@ import { useCallback, useEffect } from 'react';
 import { api } from '../api';
 import { useOrchestrationPublish } from '../orchestration/OrchestrationProvider';
 import { useStartupBypassEnabled } from './useBypassToggles';
+import { registerSettingsOrchestration } from '../modules/settings';
 import type { Settings } from '../shared/types';
 
 export function useSettingsQuery(enabled = true) {
@@ -33,8 +34,12 @@ export function useSettingsQuery(enabled = true) {
   }, [queryClient]);
 
   useEffect(() => {
-    return registerHandlers({ invalidateSettings: invalidate });
-  }, [registerHandlers, invalidate]);
+    return registerSettingsOrchestration({
+      api,
+      queryClient,
+      registerHandlers,
+    });
+  }, [registerHandlers, queryClient]);
 
   return { ...query, updateSettings, invalidate };
 }

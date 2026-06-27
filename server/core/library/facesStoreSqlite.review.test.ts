@@ -22,13 +22,13 @@ import {
 } from '../../../src/shared/types';
 import { getLibraryDb } from './libraryDb';
 
-function insertPhoto(id: string, locationId: string, effectiveDateTakenMs = 0): void {
+function insertPhoto(id: string, locationId: string, captureTakenMs: number | null = 0): void {
   getLibraryDb()
     .prepare(
-      `INSERT INTO photos (id, location_id, path, name, ext, kind, size, mtime_ms, effective_date_taken_ms, date_provenance)
-       VALUES (?, ?, '', '', 'jpg', 'photo', 0, 0, ?, 'mtime')`,
+      `INSERT INTO photos (id, location_id, path, name, ext, kind, size, mtime_ms, capture_taken_ms, capture_source, capture_confidence)
+       VALUES (?, ?, '', '', 'jpg', 'photo', 0, 0, ?, 'filesystem_min', 'low')`,
     )
-    .run(id, locationId, effectiveDateTakenMs);
+    .run(id, locationId, captureTakenMs);
 }
 
 function insertFace(params: {

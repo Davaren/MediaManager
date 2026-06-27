@@ -52,4 +52,30 @@ describe('queryPhotos live photo companions', () => {
       ['still', 'motion', 'plain'],
     );
   });
+
+  it('hides linked video companions without companion role by default', () => {
+    const linked = [
+      photo({
+        id: 'still-unlabeled',
+        name: 'd.heic',
+        ext: '.heic',
+        kind: 'photo',
+        isLivePhoto: true,
+        livePhotoCompanionId: 'motion-unlabeled',
+      }),
+      photo({
+        id: 'motion-unlabeled',
+        name: 'e.mov',
+        ext: '.mov',
+        kind: 'video',
+        livePhotoCompanionId: 'still-unlabeled',
+      }),
+      ...library,
+    ];
+    const result = queryPhotos(linked, { groupBy: 'none' }) as PhotoSummary[];
+    assert.deepEqual(
+      result.map((p) => p.id),
+      ['still-unlabeled', 'still', 'plain'],
+    );
+  });
 });

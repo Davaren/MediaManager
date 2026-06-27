@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react';
-import type { LibraryViewProps } from '../app/LibraryView';
+import type { LibraryViewProps } from '@modules/library';
 
 /** Library route session — volatile grid/selection state; consumed by LibraryRouteContent only. */
 export type LibrarySessionValue = Omit<LibraryViewProps, 'toolbarTitle'> & {

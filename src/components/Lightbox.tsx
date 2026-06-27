@@ -130,6 +130,7 @@ export default function Lightbox({
   const shell = usePhotoViewerShell({
     photo,
     callbacks: shellCallbacks,
+    resolvePhoto,
     highlightFaceIds,
     trackEdits: true,
     faceBoxPreference: 'lightbox',
@@ -363,7 +364,24 @@ export default function Lightbox({
         )}
 
         <div className={`lightbox-media${slideshowActive ? ' lightbox-media--slideshow' : ''}`}>
-          {shell.isVideo ? (
+          {shell.isLivePhoto && !shell.showOriginal ? (
+            <LivePhotoStage
+              photo={photo}
+              stillSrc={shell.resolveMediaUrl(shell.actionPhotoId)}
+              motionVideoSrc={shell.motionVideoSrc}
+              transformStyle={slideshowActive ? undefined : shell.transformStyle}
+              slideshowActive={slideshowActive}
+              zoomPanBlocked={slideshowActive}
+            >
+              <PhotoViewerShellFaceOverlay
+                shell={shell}
+                callbacks={shellCallbacks}
+                highlightFaceIds={highlightFaceIds}
+                hidden={slideshowActive}
+                showBoxes={shell.faceBoxesVisible}
+              />
+            </LivePhotoStage>
+          ) : shell.isVideo ? (
             shell.playbackFailed ? (
               <div className="lightbox-fallback">
                 <h3>This video can&apos;t be played here</h3>
@@ -412,23 +430,6 @@ export default function Lightbox({
                 />
               </div>
             )
-          ) : shell.isLivePhoto && !shell.showOriginal ? (
-            <LivePhotoStage
-              photo={photo}
-              stillSrc={shell.resolveMediaUrl(photo.id)}
-              motionVideoSrc={shell.motionVideoSrc}
-              transformStyle={slideshowActive ? undefined : shell.transformStyle}
-              slideshowActive={slideshowActive}
-              zoomPanBlocked={slideshowActive}
-            >
-              <PhotoViewerShellFaceOverlay
-                shell={shell}
-                callbacks={shellCallbacks}
-                highlightFaceIds={highlightFaceIds}
-                hidden={slideshowActive}
-                showBoxes={shell.faceBoxesVisible}
-              />
-            </LivePhotoStage>
           ) : (
             <div
               className="lightbox-image-wrap"
@@ -437,7 +438,7 @@ export default function Lightbox({
             >
               <img
                 key={`${photo.id}-${shell.mediaCacheKey}`}
-                src={shell.showOriginal && shell.originalSrc ? shell.originalSrc : shell.resolveMediaUrl(photo.id)}
+                src={shell.showOriginal && shell.originalSrc ? shell.originalSrc : shell.resolveMediaUrl(shell.actionPhotoId)}
                 alt={photo.name}
                 draggable={false}
                 className="lightbox-media-element"

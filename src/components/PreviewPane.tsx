@@ -17,26 +17,28 @@ import {
   resolveContextMenuScopedIds,
   type PreviewContextMenuScope,
 } from '../shared/contextMenuScope';
+import { expandLivePhotoAnalyzeIds, normalizeLivePhotoSelectionIds } from '../shared/livePhotoView';
 import type { PhoneMessageLink, PhotoSummary } from '../shared/types';
 import PhotoContextMenu, { type PhotoContextMenuState } from './PhotoContextMenu';
 import PhotoSummaryStrip from './viewer/PhotoSummaryStrip';
 import {
-  PhotoViewerShellActionBar,
   PhotoViewerShellFaceOverlay,
   PhotoViewerShellInfoPanel,
   PhotoViewerShellStageTools,
   usePhotoViewerShell,
   type PhotoViewerShellCallbacks,
 } from './viewer/PhotoViewerShell';
+import LivePhotoStage from './viewer/LivePhotoStage';
 import ViewerNavButton from './viewer/ViewerNavButton';
 import ViewerAnalyzeButton from './viewer/ViewerAnalyzeButton';
 import ViewerRotateButtons from './viewer/ViewerRotateButtons';
 import { IconClose, IconInfo, IconMaximize } from './viewer/ViewerIcons';
 import { PhotoViewerRating } from './viewer/PhotoMetaDetails';
-import PersonPhotoViewerContextMenu, {
+import {
+  PersonPhotoViewerContextMenu,
   type PersonPhotoViewerContextMenuState,
   type PersonViewerContext,
-} from './PersonPhotoViewerContextMenu';
+} from '@modules/people';
 
 export interface PreviewPaneHandlers {
   onNavigate: (photoId: string) => void;
@@ -194,9 +196,18 @@ export default function PreviewPane({
     };
   }, [handlePreviewDetailsRequested]);
 
+  const resolvePhotoForShell = useCallback(
+    (id: string) => {
+      if (id === photo.id) return photo;
+      return contextMenuScope?.getPhoto?.(id);
+    },
+    [photo, contextMenuScope?.getPhoto],
+  );
+
   const shell = usePhotoViewerShell({
     photo,
     callbacks: shellCallbacks,
+    resolvePhoto: resolvePhotoForShell,
     highlightFaceIds,
     resetViewOnPhotoChange: true,
     deferSideEffectLoads: false,
@@ -339,10 +350,6 @@ export default function PreviewPane({
         </div>
       </header>
 
-      <div className="preview-toolbar">
-        <PhotoViewerShellActionBar shell={shell} surface="preview-compact" similarLoading={similarLoading} />
-      </div>
-
       <div className="preview-body">
         <div className="preview-stage-column">
           <div
@@ -371,7 +378,22 @@ export default function PreviewPane({
               />
             )}
             <div className="preview-media">
-            {shell.isVideo ? (
+            {shell.isLivePhoto && !shell.showOriginal ? (
+              <LivePhotoStage
+                photo={photo}
+                stillSrc={shell.resolveMediaUrl(shell.actionPhotoId)}
+                motionVideoSrc={shell.motionVideoSrc}
+                transformStyle={shell.transformStyle}
+                onContextMenu={handleStageContextMenu}
+              >
+                <PhotoViewerShellFaceOverlay
+                  shell={shell}
+                  callbacks={shellCallbacks}
+                  highlightFaceIds={highlightFaceIds}
+                  skipInitialLoad={false}
+                />
+              </LivePhotoStage>
+            ) : shell.isVideo ? (
               shell.playbackFailed ? (
                 <div className="preview-video-fallback">
                   <p>Can&apos;t play this video here.</p>
@@ -419,11 +441,6 @@ export default function PreviewPane({
               )
             ) : (
               <div className="preview-image-wrap" key={`${photo.id}-${shell.mediaCacheKey}`} style={shell.transformStyle}>
-                {photo.isLivePhoto && (
-                  <span className="live-photo-badge live-photo-badge--viewer" aria-hidden>
-                    LIVE
-                  </span>
-                )}
                 {mediaLoadFailed ? (
                   <div className="preview-video-fallback">
                     <p>Couldn&apos;t load this image in preview.</p>
@@ -437,7 +454,7 @@ export default function PreviewPane({
                   <img
                     key={`${photo.id}-${shell.mediaCacheKey}`}
                     className="preview-media-element"
-                    src={shell.showOriginal && shell.originalSrc ? shell.originalSrc : shell.resolveMediaUrl(photo.id)}
+                    src={shell.showOriginal && shell.originalSrc ? shell.originalSrc : shell.resolveMediaUrl(shell.actionPhotoId)}
                     alt={photo.name}
                     draggable={false}
                     onContextMenu={handleStageContextMenu}
@@ -515,6 +532,9 @@ export default function PreviewPane({
         <PhotoContextMenu
           state={contextMenu}
           selectedCount={photoContextMenuScopedIds.length}
+          getPhoto={getContextMenuPhoto}
+          tagMode={shell.tagMode}
+          onToggleTag={shell.isPhoto ? () => shell.setTagMode((v) => !v) : undefined}
           onClose={() => setContextMenu(null)}
           onOpen={() => onOpenFullscreen()}
           onEditMetadata={() => expandDetails('edit')}
@@ -549,7 +569,13 @@ export default function PreviewPane({
           onSlideshow={
             contextMenuScope?.onSlideshow
               ? () => {
-                  contextMenuScope.onSlideshow!(photoContextMenuScopedIds, photo.id);
+                  const displayIds = normalizeLivePhotoSelectionIds(
+                    photoContextMenuScopedIds,
+                    getContextMenuPhoto,
+                  );
+                  const startId =
+                    normalizeLivePhotoSelectionIds([photo.id], getContextMenuPhoto)[0] ?? photo.id;
+                  contextMenuScope.onSlideshow!(displayIds, startId);
                 }
               : undefined
           }
@@ -560,7 +586,10 @@ export default function PreviewPane({
             filterAnalyzableIds(photoContextMenuScopedIds, getContextMenuPhoto).length > 0 &&
             (contextMenuScope?.onAiAnalyzeSelection || onAiAnalyze)
               ? () => {
-                  const ids = filterAnalyzableIds(photoContextMenuScopedIds, getContextMenuPhoto);
+                  const ids = expandLivePhotoAnalyzeIds(
+                    photoContextMenuScopedIds,
+                    getContextMenuPhoto,
+                  );
                   if (contextMenuScope?.onAiAnalyzeSelection) {
                     contextMenuScope.onAiAnalyzeSelection(ids);
                   } else if (onAiAnalyze) {
@@ -585,7 +614,14 @@ export default function PreviewPane({
           }
           onRestoreStraighten={
             onRestoreStraighten && photoContextMenuScopedIds.length === 1
-              ? () => onRestoreStraighten(photoContextMenuScopedIds[0]!)
+              ? () => {
+                  const displayId =
+                    normalizeLivePhotoSelectionIds(
+                      [photoContextMenuScopedIds[0]!],
+                      getContextMenuPhoto,
+                    )[0] ?? photoContextMenuScopedIds[0]!;
+                  onRestoreStraighten(displayId);
+                }
               : undefined
           }
           straightenSelectionCount={(() => {
@@ -593,7 +629,12 @@ export default function PreviewPane({
             return n > 1 ? n : undefined;
           })()}
           onSendToFolder={
-            onSendToFolder ? () => onSendToFolder(photoContextMenuScopedIds) : undefined
+            onSendToFolder
+              ? () =>
+                  onSendToFolder(
+                    normalizeLivePhotoSelectionIds(photoContextMenuScopedIds, getContextMenuPhoto),
+                  )
+              : undefined
           }
           copyOnly={isCopyOnlyScope(
             photoContextMenuScopedIds,

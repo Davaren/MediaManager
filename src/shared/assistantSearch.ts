@@ -5,7 +5,6 @@ import {
   fromPhotosQueryOptions,
   hasActionableSearchState,
   inferMediaKindFromMessage,
-  isHideNsfwIntent,
   isNsfwOnlyIntent,
   kindAwareMediaLabel,
   librarySearchStateToToolArgs,
@@ -43,7 +42,6 @@ export {
   stripPersonIdMessageSuffix,
   extractPersonIdsFromMessage,
   inferMediaKindFromMessage,
-  isHideNsfwIntent,
   isNsfwOnlyIntent,
   messageImpliesDateFilter,
   parseGroupBy,
@@ -54,12 +52,7 @@ export {
 const SEARCH_KEYWORDS =
   /\b(photo|photos|picture|pictures|image|images|video|videos|audio|music|songs?|selfie|selfies|find|search|show|how many|count)\b/i;
 
-const MEDIA_KIND_PHOTO =
-  /\b(?:photos?|pictures?|images?|selfies?)\s+(?:of|with|featuring)\b/i;
-const MEDIA_KIND_VIDEO =
-  /\b(?:videos?)\s+(?:of|with|featuring)\b/i;
-const MEDIA_KIND_AUDIO =
-  /\b(?:audio|music|songs?)\s+(?:of|from|by|with|featuring)\b/i;
+import { isSearchRefinement } from './librarySearch/isSearchRefinement';
 
 const UNDO_PHRASES =
   /\b(go back|previous search|undo|back to previous|last search)\b/i;
@@ -151,14 +144,14 @@ export function hasActionableSearchArgs(args: Record<string, unknown>): boolean 
   if (typeof args.search === 'string' && args.search.trim()) return true;
   if (tags.length > 0) return true;
   if (args.hasFaces === true) return true;
-  if (args.nsfwOnly === true || args.hideNsfw === true) return true;
+  if (args.nsfwOnly === true) return true;
   if (hasDateSearchArgs(args)) return true;
   if (typeof args.limit === 'number' && args.limit > 0) return true;
   if (args.kind && args.kind !== 'all') return true;
   return false;
 }
 
-function resolvePendingPersonDisambiguation(
+export function resolvePendingPersonDisambiguation(
   userMessage: string,
   session?: AssistantSessionState,
 ): string[] | undefined {
@@ -348,20 +341,6 @@ export function extractPersonNamesFromGenerationMessage(
   return parsed.personNames;
 }
 
-function isRefinementMessage(message: string): boolean {
-  const text = stripPersonIdMessageSuffix(message).trim();
-  if (text.length > 80) return false;
-  if (MEDIA_KIND_PHOTO.test(text) || MEDIA_KIND_VIDEO.test(text) || MEDIA_KIND_AUDIO.test(text)) {
-    return false;
-  }
-  return (
-    shouldClearDateFilters(text) ||
-    /\b(only|just|also|add|remove|narrow|widen|(?:photos?|videos?|pictures?|images?)\s+only|only\s+(?:photos?|videos?|pictures?|images?)|from last|this year|last year|most recent)\b/i.test(
-      text,
-    )
-  );
-}
-
 export function mergeSearchFilters(
   userMessage: string,
   args: Record<string, unknown>,
@@ -376,7 +355,8 @@ export function mergeSearchFilters(
   const parsed = parseLibrarySearchInput(userMessage, {
     people,
     session,
-    baseState: isRefinementMessage(userMessage) ? baseState : undefined,
+    baseState: isSearchRefinement(userMessage, session) ? baseState : undefined,
+    primaryPersonId: undefined,
   });
 
   let merged: Record<string, unknown> = {

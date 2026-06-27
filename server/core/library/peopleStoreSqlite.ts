@@ -2,6 +2,7 @@ import * as crypto from 'crypto';
 import type { Person } from '../../../src/shared/types';
 import { getLibraryDb, scheduleLibraryFlush, flushLibraryDb } from './libraryDb';
 import { blobToEmbedding } from './embeddingCodec';
+import { getFacesStore } from '../ai/facesStore';
 
 const PLACEHOLDER_NAME_RE = /^Person (\d+)$/;
 
@@ -43,6 +44,21 @@ const PERSON_SELECT = `
   SELECT p.*, f.embedding AS avatar_embedding, f.embedding_version AS avatar_embedding_version
   FROM people p
   LEFT JOIN faces f ON f.id = p.representative_face_id`;
+
+export type PersonStoreUpdatePatch = Partial<
+  Pick<
+    Person,
+    | 'name'
+    | 'representativeFaceId'
+    | 'isPlaceholder'
+    | 'externalPersonId'
+    | 'externalProvider'
+    | 'avatarEmbedding'
+    | 'avatarEmbeddingVersion'
+  >
+> & {
+  avatarCropBox?: import('../../../src/shared/types').FaceBox | null;
+};
 
 export class PeopleStoreSqlite {
   get(id: string): Person | null {
@@ -143,17 +159,7 @@ export class PeopleStoreSqlite {
 
   update(
     id: string,
-    patch: Partial<
-      Pick<
-        Person,
-        | 'name'
-        | 'representativeFaceId'
-        | 'isPlaceholder'
-        | 'externalPersonId'
-        | 'externalProvider'
-        | 'avatarCropBox'
-      >
-    > & { avatarCropBox?: import('../../../src/shared/types').FaceBox | null },
+    patch: PersonStoreUpdatePatch,
   ): Person {
     const person = this.get(id);
     if (!person) throw new Error('Person not found.');
@@ -174,6 +180,19 @@ export class PeopleStoreSqlite {
     if (patch.avatarCropBox !== undefined) {
       if (patch.avatarCropBox === null) delete person.avatarCropBox;
       else person.avatarCropBox = patch.avatarCropBox;
+    }
+    if (patch.avatarEmbedding !== undefined || patch.avatarEmbeddingVersion !== undefined) {
+      const repFaceId = person.representativeFaceId;
+      if (repFaceId) {
+        const facePatch: Partial<
+          Pick<import('../../../src/shared/types').FaceRecord, 'embedding' | 'embeddingVersion'>
+        > = {};
+        if (patch.avatarEmbedding !== undefined) facePatch.embedding = patch.avatarEmbedding;
+        if (patch.avatarEmbeddingVersion !== undefined) {
+          facePatch.embeddingVersion = patch.avatarEmbeddingVersion;
+        }
+        getFacesStore().updateFace(repFaceId, facePatch);
+      }
     }
     this.savePerson(person);
     return person;

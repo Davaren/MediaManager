@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import sharp from 'sharp';
 import { encodeImageToFile } from './sharpEncode';
+import { withPreservedMetadata } from './capture/preserveMetadata';
 import type {
   AiSettings,
   EditorProject,
@@ -39,7 +40,7 @@ import { getPerformanceLimits } from './ai/hardwareProfile';
 import { applySemaphoreLimits } from './semaphore';
 import { isTiffPath } from './tiff';
 import { rotateFaceBoxDegrees } from '../../src/faceBoxGeometry';
-import { getFaceCropFromDecoded, deleteFaceCrop } from './ai/faceCrop';
+import { getFaceCropFromDecoded, deleteFaceCropForPhoto } from './ai/faceCrop';
 import { rebuildAiSummaryForPhoto } from './ai/aiSummaryCompute';
 import type { FaceProviderContext } from './ai/faceProvider';
 import { getFacesStore } from './ai/facesStore';
@@ -95,13 +96,12 @@ async function encodeRotatedToFile(
   degreesCw: number,
   autoOrient: boolean,
 ): Promise<void> {
-  const pipeline = sharp(input, {
+  let pipeline = sharp(input, {
     failOn: 'none',
     sequentialRead: true,
     autoOrient,
-  })
-    .rotate(degreesCw)
-    .withMetadata({ orientation: 1 });
+  }).rotate(degreesCw);
+  pipeline = await withPreservedMetadata(pipeline, input, { orientation: 1 });
 
   await encodeImageToFile(pipeline, ext, out);
 }
@@ -247,9 +247,9 @@ export async function rotateFacesForPhoto(
 
   for (const face of existing) {
     const rotatedBox = rotateFaceBoxDegrees(face.box, degreesCw);
-    deleteFaceCrop(face.id);
+    deleteFaceCropForPhoto(face.id, photo.id, photo.locationId);
     facesStore.updateFace(face.id, { box: rotatedBox });
-    await getFaceCropFromDecoded(face.id, decoded, rotatedBox);
+    await getFaceCropFromDecoded(face.id, decoded, rotatedBox, photo.id, photo.locationId);
   }
   rebuildAiSummaryForPhoto(photo.id);
 }

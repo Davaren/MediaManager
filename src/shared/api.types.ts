@@ -121,20 +121,23 @@ import type {
 } from './types';
 
 export interface MediaManagerApi {
-  /** Resolves when the platform backend is ready to accept API calls. */
+  /** Resolves when settings IPC/HTTP is available (shell can paint). */
   isReady?(): Promise<void>;
+  /** Resolves when the photo catalog backend is fully initialized. */
+  isCatalogReady?(): Promise<void>;
+  /** Notifies the backend that core renderer app-load milestones completed. */
+  notifyAppLoadInteractive(): Promise<void>;
   getSettings(): Promise<Settings>;
   setTheme(theme: ThemePreference): Promise<Settings>;
   updateAiSettings(patch: Partial<AiSettings>): Promise<Settings>;
   updateGeneralSettings(
     patch: Pick<
       Settings,
-      'embedMetadataOnSave' | 'hideLivePhotoCompanions' | 'scanOnLoad' | 'preserveAppleOriginalsOnExport'
+      'embedMetadataOnSave' | 'hideLivePhotoCompanions' | 'hideNsfw' | 'scanOnLoad' | 'preserveAppleOriginalsOnExport'
     >,
   ): Promise<Settings>;
   getCacheStats(): Promise<CacheStats>;
   clearCache(request: ClearCacheRequest): Promise<ClearCacheResult>;
-  getMigrationStatus(): Promise<{ migrating: boolean }>;
 
   addLocation(path?: string): Promise<Settings>;
   addBackupLocation(path?: string): Promise<Settings>;
@@ -248,6 +251,65 @@ export interface MediaManagerApi {
   deletePerson(personId: string): Promise<void>;
   mergePeople(sourceId: string, targetId: string): Promise<Person>;
   clearAllPlaceholders(): Promise<ClearPlaceholdersResult>;
+  listCharacterReferenceSheets(
+    personId: string,
+  ): Promise<import('./characterSheet').PersonCharacterSheetManifest>;
+  getCharacterReferenceSheet(
+    personId: string,
+    eraKey: import('./characterSheet').CharacterSheetEraKey,
+  ): Promise<import('./characterSheet').PersonCharacterReferenceSheet | null>;
+  buildCharacterReferenceSheet(
+    personId: string,
+    request: import('./characterSheet').CharacterSheetBuildRequest,
+  ): Promise<
+    | import('./characterSheet').CharacterSheetBuildResult
+    | { error: string }
+  >;
+  setCharacterReferenceSheetActive(
+    personId: string,
+    eraKey: import('./characterSheet').CharacterSheetEraKey,
+  ): Promise<import('./characterSheet').PersonCharacterSheetManifest>;
+  renameCharacterReferenceSheetLabel(
+    personId: string,
+    eraKey: import('./characterSheet').CharacterSheetEraKey,
+    label: string,
+  ): Promise<import('./characterSheet').PersonCharacterSheetManifest>;
+  assignCharacterReferenceSheetSlot(
+    personId: string,
+    eraKey: import('./characterSheet').CharacterSheetEraKey,
+    slotKey: string,
+    assign: import('./characterSheet').CharacterSheetSlotAssignRequest,
+  ): Promise<
+    | { sheet: import('./characterSheet').PersonCharacterReferenceSheet }
+    | { error: string }
+  >;
+  deleteCharacterReferenceSheet(
+    personId: string,
+    eraKey: import('./characterSheet').CharacterSheetEraKey,
+  ): Promise<import('./characterSheet').PersonCharacterSheetManifest>;
+  normalizeCharacterReferenceSheet(
+    personId: string,
+    eraKey: import('./characterSheet').CharacterSheetEraKey,
+    request: import('./characterSheet').CharacterSheetNormalizeRequest,
+  ): Promise<import('./characterSheet').CharacterSheetNormalizeTaskResult | { error: string }>;
+  getCharacterSheetNormalizeProgress(
+    taskId: string,
+  ): Promise<import('./characterSheet').CharacterSheetNormalizeProgress | null>;
+  cancelCharacterSheetNormalize(taskId: string): Promise<boolean>;
+  regenerateCharacterReferenceSheetSlot(
+    personId: string,
+    eraKey: import('./characterSheet').CharacterSheetEraKey,
+    slotKey: string,
+    normalization?: import('./characterSheet').CharacterSheetNormalizationOptions,
+  ): Promise<
+    | { sheet: import('./characterSheet').PersonCharacterReferenceSheet }
+    | { error: string }
+  >;
+  exportCharacterReferenceSheet(
+    personId: string,
+    eraKey: import('./characterSheet').CharacterSheetEraKey,
+    destPath: string,
+  ): Promise<import('./characterSheet').CharacterSheetExportResult>;
   assignFace(faceId: string, patch: FaceAssignPatch): Promise<FaceRecord>;
   assignFacesBatch(payload: FaceAssignBatchPayload): Promise<FaceAssignBatchResult>;
   excludeFacesFromReviewCluster(

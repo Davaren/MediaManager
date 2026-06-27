@@ -1,8 +1,11 @@
 import * as path from 'path';
 import type { ManagedLocation, PhotoRecord, ScanProgress } from '../../src/shared/types';
+import { DEFAULT_SIMILAR_THRESHOLD } from '../../src/shared/types';
 import { IMAGE_EXTENSIONS } from '../../src/shared/mediaKind';
+import { hammingDistance } from '../../src/shared/duplicateGrouping';
+import type { HashStore } from '../../src/shared/hashStore.types';
 import type { PhotoIndex } from './store';
-import type { ScanLocationOptions } from './scanner';
+import { shouldReportScanProgress, type ScanLocationOptions } from './scanner';
 import {
   fileContainsContentId,
   isLivePhotoProbeCandidate,
@@ -10,6 +13,9 @@ import {
 } from './livePhotoMetadata';
 import { runPool } from './workPool';
 import { getPerformanceLimits } from './ai/hardwareProfile';
+import { decodeVideoSampleFrames } from './ai/videoFrameDecode';
+import { ensureDhash } from './photoContentHash';
+import { computeDhashFromDecodedImage } from './photoDhashSharp';
 
 export interface LivePhotoPairPaths {
   photoRelativePath: string;
@@ -135,11 +141,77 @@ function basenameKey(record: PhotoRecord): string {
   return path.basename(record.path, path.extname(record.path)).toLowerCase();
 }
 
-function pairByBasename(
+/** True when still dhash is within threshold of at least one video sample frame dhash. */
+export function stillMatchesVideoFrameDhashes(
+  stillDhash: string,
+  frameDhashes: string[],
+  threshold = DEFAULT_SIMILAR_THRESHOLD,
+): boolean {
+  for (const frameDhash of frameDhashes) {
+    if (hammingDistance(stillDhash, frameDhash) <= threshold) return true;
+  }
+  return false;
+}
+
+export async function computeVideoSampleFrameDhashes(
+  videoPath: string,
+  durationMs?: number,
+): Promise<string[]> {
+  const { decoded } = await decodeVideoSampleFrames(videoPath, durationMs);
+  const dhashes: string[] = [];
+  for (const frame of decoded) {
+    const dhash = await computeDhashFromDecodedImage(frame);
+    if (dhash) dhashes.push(dhash);
+  }
+  return dhashes;
+}
+
+export async function verifyBasenameVisualMatch(
+  still: PhotoRecord,
+  video: PhotoRecord,
+  stillPath: string,
+  videoPath: string,
+  hashStore: HashStore,
+  threshold = DEFAULT_SIMILAR_THRESHOLD,
+): Promise<boolean> {
+  const stillDhash = await ensureDhash(
+    hashStore,
+    {
+      photoId: still.id,
+      locationId: still.locationId,
+      size: still.size,
+      mtimeMs: still.mtimeMs,
+      kind: still.kind,
+    },
+    stillPath,
+  );
+  if (!stillDhash) return false;
+
+  const frameDhashes = await computeVideoSampleFrameDhashes(videoPath, video.durationMs);
+  if (frameDhashes.length === 0) return false;
+
+  return stillMatchesVideoFrameDhashes(stillDhash, frameDhashes, threshold);
+}
+
+export type BasenameSimilarityVerifier = (
+  still: PhotoRecord,
+  video: PhotoRecord,
+  stillPath: string,
+  videoPath: string,
+) => Promise<boolean>;
+
+async function pairByBasename(
   records: PhotoRecord[],
   usedPhotos: Set<string>,
   usedVideos: Set<string>,
-): Map<string, { primaryId: string; companionId: string }> {
+  deps: {
+    resolvePath: (record: PhotoRecord) => Promise<string | null>;
+    hashStore: HashStore;
+    threshold?: number;
+    verifySimilarity?: BasenameSimilarityVerifier;
+    isCancelled?: () => boolean;
+  },
+): Promise<Map<string, { primaryId: string; companionId: string }>> {
   const byDir = new Map<string, { photos: PhotoRecord[]; videos: PhotoRecord[] }>();
 
   for (const record of records) {
@@ -176,7 +248,34 @@ function pairByBasename(
       if (!video || usedVideos.has(video.id)) continue;
       const stillCandidates = photos.filter((p) => !usedPhotos.has(p.id));
       if (stillCandidates.length === 0) continue;
-      const primary = pickPrimaryStill(stillCandidates, video);
+
+      const videoPath = await deps.resolvePath(video);
+      if (!videoPath) continue;
+
+      const verify =
+        deps.verifySimilarity ??
+        ((still, vid, stillPath, vidPath) =>
+          verifyBasenameVisualMatch(
+            still,
+            vid,
+            stillPath,
+            vidPath,
+            deps.hashStore,
+            deps.threshold ?? DEFAULT_SIMILAR_THRESHOLD,
+          ));
+
+      const matching: PhotoRecord[] = [];
+      for (const still of stillCandidates) {
+        if (deps.isCancelled?.()) break;
+        const stillPath = await deps.resolvePath(still);
+        if (!stillPath) continue;
+        if (await verify(still, video, stillPath, videoPath)) {
+          matching.push(still);
+        }
+      }
+      if (matching.length === 0) continue;
+
+      const primary = pickPrimaryStill(matching, video);
       const key = `basename:${dir}:${base}`;
       pairs.set(key, { primaryId: primary.id, companionId: video.id });
       usedPhotos.add(primary.id);
@@ -283,6 +382,9 @@ export async function linkLivePhotosForLocation(
   options: {
     resolvePath?: (record: PhotoRecord) => Promise<string | null>;
     isCancelled?: () => boolean;
+    basenameSimilarityThreshold?: number;
+    verifyBasenameSimilarity?: BasenameSimilarityVerifier;
+    onProgress?: (stepDone: number, stepTotal: number) => void;
   } = {},
 ): Promise<number> {
   const records: PhotoRecord[] = [];
@@ -290,6 +392,12 @@ export async function linkLivePhotosForLocation(
 
   const probeTargets = records.filter((r) => isLivePhotoProbeCandidate(r.kind, r.ext));
   const limits = getPerformanceLimits();
+  const stepTotal = probeTargets.length;
+  let stepDone = 0;
+
+  if (stepTotal > 0) {
+    options.onProgress?.(0, stepTotal);
+  }
 
   const probeResults = await runPool(
     probeTargets,
@@ -316,6 +424,11 @@ export async function linkLivePhotosForLocation(
         };
       } catch {
         return { id: record.id };
+      } finally {
+        stepDone++;
+        if (shouldReportScanProgress(stepDone) || stepDone === stepTotal) {
+          options.onProgress?.(stepDone, stepTotal);
+        }
       }
     },
     { isCancelled: options.isCancelled },
@@ -349,12 +462,19 @@ export async function linkLivePhotosForLocation(
     usedPhotos.add(primaryId);
     usedVideos.add(companionId);
   }
-  for (const [key, pair] of pairByBasename(working, usedPhotos, usedVideos)) {
-    pairs.set(key, pair);
-  }
 
   const resolvePath =
     options.resolvePath ?? (async (record: PhotoRecord) => record.path);
+  for (const [key, pair] of await pairByBasename(working, usedPhotos, usedVideos, {
+    resolvePath,
+    hashStore: index.hashStore,
+    threshold: options.basenameSimilarityThreshold,
+    verifySimilarity: options.verifyBasenameSimilarity,
+    isCancelled: options.isCancelled,
+  })) {
+    pairs.set(key, pair);
+  }
+
   for (const [key, pair] of await pairByBinaryContentId(
     working,
     usedPhotos,
@@ -422,11 +542,24 @@ export async function finishLocationScanWithLivePhotoLink(
     found: stats.found,
     processed: stats.processed,
     currentFolder: stats.currentFolder,
+    stepDone: 0,
+    stepTotal: 0,
   });
   try {
     await linkLivePhotosForLocation(location.id, index, {
       resolvePath: options.resolvePath,
       isCancelled: options.shouldCancel,
+      onProgress: (stepDone, stepTotal) => {
+        onProgress({
+          locationId: location.id,
+          phase: 'linking-live-photos',
+          found: stats.found,
+          processed: stats.processed,
+          currentFolder: stats.currentFolder,
+          stepDone,
+          stepTotal,
+        });
+      },
     });
   } catch (err) {
     console.error('[live-photo-link] failed for location', location.id, err);

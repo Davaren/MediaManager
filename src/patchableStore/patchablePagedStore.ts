@@ -234,11 +234,25 @@ export function evictOutsideState<TItem, TSessionMeta>(
   };
 }
 
+export function buildCellIndexById<TItem>(
+  cells: Map<number, TItem>,
+  getItemId: (item: TItem) => string,
+): Map<string, number> {
+  const map = new Map<string, number>();
+  for (const [idx, item] of cells) {
+    map.set(getItemId(item), idx);
+  }
+  return map;
+}
+
 export function findCellIndexById<TItem>(
   cells: Map<number, TItem>,
   id: string,
   getItemId: (item: TItem) => string,
+  indexById?: Map<string, number>,
 ): number | undefined {
+  const hit = indexById?.get(id);
+  if (hit !== undefined) return hit;
   for (const [idx, item] of cells) {
     if (getItemId(item) === id) return idx;
   }
